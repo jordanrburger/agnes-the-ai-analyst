@@ -681,7 +681,10 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
         spa_stylesheets=list(route.stylesheets),
         spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
         spa_asset_tags=asset_tags(manifest, dev_server),
-        spa_build_missing=dev_server is None and not bundle_available(manifest),
+        # The VALIDATED origin: an invalid AGNES_SPA_DEV_SERVER is ignored by asset_tags, so it
+        # must not count as a dev server here either — the page would be a blank mount with no tags
+        # and no failure panel.
+        spa_build_missing=(dev_server is None or dev_server_origin(dev_server) is None) and not bundle_available(manifest),
         spa_tokens_css=Markup(spa_tokens_css()),
     )
     template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"
@@ -926,7 +929,7 @@ def test_dev_server_origin(value: str, expected: str | None) -> None:
 def test_asset_tags_refuses_non_origin_dev_server(bad: str, caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="app.web.spa"):
         html = str(spa.asset_tags(None, dev_server=bad))
-    assert 'role="alert"' in html  # fell through to the (missing) manifest, nothing interpolated
+    assert html == ""  # fell through to the (missing) manifest: no tags, nothing interpolated; the shell shows the failed panel
     assert "alert(1)" not in html and "/x?y" not in html
     assert "AGNES_SPA_DEV_SERVER is not a plain http(s) origin" in caplog.text
 
@@ -1038,8 +1041,14 @@ def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> No
     assert '"name":"user@example.com"' in r.text
 
 
-def test_missing_bundle_flags_the_shell_for_the_failed_panel(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("dev_server", [None, "javascript:alert(1)", "localhost:5173"])
+def test_missing_bundle_flags_the_shell_for_the_failed_panel(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, dev_server: str | None
+) -> None:
+    """No manifest and no VALID dev server: the shell must show the failed panel, never a blank mount."""
     monkeypatch.setattr(spa, "read_manifest", lambda path=None: None)
+    if dev_server is not None:
+        monkeypatch.setenv(spa.DEV_SERVER_ENV, dev_server)  # rejected by dev_server_origin, so it must not count
     r = shell_app.get("/admin/widgets")
     assert r.status_code == 200  # never a 500: the Python lane has no Node
     assert "MISSING|" in r.text and 'src="/static/spa/' not in r.text

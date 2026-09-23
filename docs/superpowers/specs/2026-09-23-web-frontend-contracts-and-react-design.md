@@ -294,8 +294,12 @@ Therefore, in Phases 3–5:
 
 ## 11. Gates
 
-All gates run in CI on the e2e compose stack (`docker-compose.e2e.yml`) and
-locally against `uvicorn` on `:8000`.
+All gates run against one environment, identically in CI and locally: a
+dev-mode `uvicorn` started by `web/gates/serve.sh` (`LOCAL_DEV_MODE=1`, a
+fresh `DATA_DIR`, every off-by-default page switch on, port
+`AGNES_GATES_PORT`, default `8000`). The e2e compose stack is not involved —
+the gates test rendering, not deployment, and a compose build would put
+Docker on the critical path of every PR.
 
 - **Visual parity** (Playwright + pixelmatch). Two modes. `selftest` renders
   the same page twice with a fixed clock, `reducedMotion`, and masked dynamic

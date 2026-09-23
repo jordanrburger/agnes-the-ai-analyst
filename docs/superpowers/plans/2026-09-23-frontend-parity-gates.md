@@ -37,7 +37,7 @@
 | `web/playwright.config.ts` | Create. The deterministic rendering contract (viewport, reduced motion, locale, timezone), projects, reporters, output dirs. |
 | `web/gates/serve.sh` | Create. `start`/`stop`/`url` for the dev-mode `uvicorn` the gates run against; waits on `/api/health`. |
 | `web/gates/lib/manifest.ts` | Create. Loads `pages.json` and (optionally) `spa-routes.json`; typed accessors. |
-| `web/gates/lib/render.ts` | Create. `installClock` (once per page — Playwright installs a clock only once), `applyMasks` (parity only: hidden regions leave the accessibility tree), `preparePage` (both), `settle`, `capture` (full-page PNG buffer), `assertAuthenticated`. |
+| `web/gates/lib/render.ts` | Create. `installClock` (once per page — Playwright installs a clock only once), `applyMasks` (parity only: hidden regions leave the accessibility tree), `preparePage` (both), `settle`, `capture` (full-page PNG buffer), `assertLanded`. |
 | `web/gates/lib/compare.ts` | Create. `comparePng` with size padding; returns `diffRatio` and the diff PNG. |
 | `web/gates/parity.spec.ts` | Create. Selftest mode (every page vs itself) and legacy mode (`<path>` vs `/_legacy<path>` for `spa: true` routes). |
 | `web/gates/lib/allowlist.ts` | Create. Allowlist load/save, key derivation, stale-entry detection, record mode. |
@@ -330,8 +330,8 @@ git commit -m "feat(web): page manifest generator for the frontend gates"
 - Modify: `.gitignore` (add `web/gates/output/`)
 
 **Interfaces:**
-- Consumes: `LOCAL_DEV_MODE=1` (`app/auth/dependencies.py::is_local_dev_mode`), `AGNES_KNOWLEDGE_DIGESTS_ENABLED` (`app/instance_config.py::get_knowledge_digests_ui_enabled`), `GET /api/health` (`app/api/health.py`).
-- Produces: `pnpm gates`, `pnpm gates:parity`, `pnpm gates:a11y`, `pnpm gates:record-a11y`, `pnpm typecheck`; `web/gates/serve.sh start|stop|url`; env `AGNES_GATES_BASE_URL` (default `http://127.0.0.1:8000`), `AGNES_GATES_PORT` (default `8000`); output under `web/gates/output/` (`uvicorn.log`, `uvicorn.pid`, `data/`, `test-results/`, `report/`, `diffs/`).
+- Consumes: `LOCAL_DEV_MODE=1` (`app/auth/dependencies.py::is_local_dev_mode`); the off-by-default page switches the web router redirects to `/` when unset — `AGNES_KNOWLEDGE_DIGESTS_ENABLED`, `AGNES_NEWS_ENABLED`, `AGNES_STUDIO_ENABLED`, `AGNES_AGENT_PROFILES_ENABLED`, `AGNES_MCP_CONNECTOR_UI_ENABLED` (all resolved through `app/instance_config.py::feature_enabled`, env var first); `GET /api/health` (`app/api/health.py`).
+- Produces: `pnpm gates`, `pnpm gates:parity`, `pnpm gates:a11y`, `pnpm gates:record-a11y`, `pnpm typecheck`; `web/gates/serve.sh start|stop|url`; env `AGNES_GATES_PORT` (default `8000`; both `serve.sh` and the Playwright config read it, so one variable moves both sides) and `AGNES_GATES_BASE_URL` (overrides the whole base URL, for a server started some other way); output under `web/gates/output/` (`uvicorn.log`, `uvicorn.pid`, `data/`, `test-results/`, `report/`, `diffs/`).
 
 - [ ] **Step 1: Create the package**
 
@@ -411,7 +411,8 @@ import { defineConfig } from '@playwright/test';
 // The deterministic rendering contract every gate relies on. Change a value
 // here and every baseline in gates/ changes with it — so do not.
 export const GATE_CLOCK = new Date('2026-01-01T12:00:00Z');
-export const BASE_URL = process.env.AGNES_GATES_BASE_URL ?? 'http://127.0.0.1:8000';
+export const BASE_URL =
+  process.env.AGNES_GATES_BASE_URL ?? `http://127.0.0.1:${process.env.AGNES_GATES_PORT ?? '8000'}`;
 
 export default defineConfig({
   testDir: './gates',
@@ -453,6 +454,13 @@ export default defineConfig({
 # renders without minting a cookie. A fresh DATA_DIR per start keeps the two
 # sides of a comparison in the same (empty) state. Prefers .venv/bin/uvicorn;
 # falls back to the uvicorn on PATH (CI installs into the system interpreter).
+#
+# Every off-by-default PAGE switch is turned on: with a switch off the router
+# answers its pages with a 302 to `/`, Playwright follows it, and the gate
+# would audit the home page under the gated route's name. `assertLanded`
+# (lib/render.ts) fails on any such redirect, so a new switch shows up here as
+# a red gate naming the route — add the variable below, or `skip` the page
+# with a reason (a Postgres-only page on this DuckDB-backed server, say).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -472,7 +480,9 @@ case "${1:-}" in
     rm -rf "$DATA"; mkdir -p "$OUT" "$DATA"
     (
       cd "$ROOT"
-      LOCAL_DEV_MODE=1 TESTING=1 AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 \
+      LOCAL_DEV_MODE=1 TESTING=1 \
+      AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 AGNES_NEWS_ENABLED=1 AGNES_STUDIO_ENABLED=1 \
+      AGNES_AGENT_PROFILES_ENABLED=1 AGNES_MCP_CONNECTOR_UI_ENABLED=1 \
       JWT_SECRET_KEY="${JWT_SECRET_KEY:-$(openssl rand -hex 32)}" DATA_DIR="$DATA" \
       nohup "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
       echo $! >"$PIDFILE"
@@ -524,7 +534,7 @@ git commit -m "chore(web): frontend gate package, Playwright rendering contract,
 
 **Interfaces:**
 - Consumes: `web/gates/pages.json` (Task 1 shape); `web/spa-routes.json` **if present** — `{ "routes": [ { "path": string, "spa": boolean, … } ] }`; only `path` and `spa` are read here. The SPA plan creates the file and the `/_legacy<path>` mirror.
-- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `installClock(page, entry, manifest)` (idempotent per page: Playwright installs a clock only once), `applyMasks(page, entry, manifest)` (idempotent; parity only — never before axe), `preparePage(page, entry, manifest)` (both), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertAuthenticated(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry, manifest)` (calls `installClock` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
+- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `installClock(page, entry, manifest)` (idempotent per page: Playwright installs a clock only once), `applyMasks(page, entry, manifest)` (idempotent; parity only — never before axe), `preparePage(page, entry, manifest)` (both), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertLanded(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry, manifest)` (calls `installClock` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
 
 - [ ] **Step 1: Write the manifest loader**
 
@@ -631,11 +641,19 @@ export async function preparePage(page: Page, entry: PageEntry, manifest: Manife
   await applyMasks(page, entry, manifest);
 }
 
-/** Fail loudly when dev-mode auth did not take: every page would otherwise "match" the login form. */
-export async function assertAuthenticated(page: Page, requested: string): Promise<void> {
+/** Fail loudly when the page under test is not the page that was requested. Playwright follows
+ *  redirects silently, so without this a `/login` redirect (dev-mode auth did not take) would make
+ *  every page "match" the login form, and a `/` redirect (a feature switch off, a Postgres-only page
+ *  on the DuckDB dev server) would audit the HOME page under the gated route's name. A page that
+ *  legitimately cannot render here carries a `skip` with a reason; nothing is audited by proxy. */
+export async function assertLanded(page: Page, requested: string): Promise<void> {
   const url = new URL(page.url());
   expect(url.pathname, `${requested} redirected to the login page — is LOCAL_DEV_MODE=1 set on the server?`)
     .not.toBe('/login');
+  expect(
+    url.pathname,
+    `${requested} redirected to ${url.pathname} — enable its feature switch in web/gates/serve.sh or give it a "skip" with a reason in pages.json`,
+  ).toBe(requested);
 }
 
 /** Wait for fonts, an optional page-specific selector, then a short settle for fetch-populated tables. */
@@ -666,7 +684,7 @@ export async function renderOnce(page: Page, path: string, entry: PageEntry, man
   await preparePage(page, entry, manifest);
   const response = await page.goto(path, { waitUntil: 'load' });
   expect(response, `${path}: no response`).not.toBeNull();
-  await assertAuthenticated(page, path);
+  await assertLanded(page, path);
   expect(response!.status(), `${path}: unexpected status`).toBeLessThan(400);
   await settle(page, entry);
   return capture(page);
@@ -810,7 +828,7 @@ Expected on the first run: the compare-pipeline test passes; most selftests pass
 |---|---|
 | A relative timestamp, a live counter, a randomly ordered list | `"masks": ["<selector>"], "reason": "<what it is>"` — the narrowest selector that covers it |
 | A table that is filled by `fetch` after load and was not there yet | `"waitFor": "<selector of the filled state>"` or `"settleMs": 1000`, with `"reason"` |
-| A page that redirects to another page in the manifest | leave it — the redirect target renders deterministically and the test follows it |
+| A page that redirects (`assertLanded` names the target, usually `/`) | a feature switch is off: add its `AGNES_*_ENABLED=1` to `web/gates/serve.sh`; or the page cannot render on this server (Postgres-only, needs an external service): `"skip": "<why, and what would unblock it>"`. Never let the gate audit the redirect target under this route's name |
 | A page that cannot render without data or an external service in dev mode | `"skip": "<why, and what would unblock it>"` |
 
 Never raise `maxDiffRatio` to make a selftest pass: two renders of the same page are supposed to be identical; a residual difference is a live element, and the mask names it.
@@ -837,7 +855,7 @@ git commit -m "feat(web): pixel parity gate — selftest mode now, legacy mode o
 - Create: `web/gates/a11y-allowlist.json` (recorded by the first run)
 
 **Interfaces:**
-- Consumes: `loadManifest`, `installClock` (never `preparePage` — its masks would hide regions from axe), `settle`, `assertAuthenticated` (Task 3); axe results (`@axe-core/playwright` `AxeBuilder`).
+- Consumes: `loadManifest`, `installClock` (never `preparePage` — its masks would hide regions from axe), `settle`, `assertLanded` (Task 3); axe results (`@axe-core/playwright` `AxeBuilder`).
 - Produces: `A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']`, `loadAllowlist(): Allowlist`, `saveAllowlist(list)`, `violationKeys(results): ViolationKey[]` (`{ id, target, help }`), `keyOf(v): string` (`"<id>::<target>"`); file shape `{ "pages": { "<path>": [ { "id": string, "target": string, "reason": string } ] } }`; env `AGNES_A11Y_RECORD=1` rewrites the allowlist from the current findings instead of asserting.
 
 - [ ] **Step 1: Write the allowlist helpers**
@@ -899,7 +917,7 @@ export const RECORDED_REASON =
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { loadManifest } from './lib/manifest';
-import { installClock, settle, assertAuthenticated, runSeed } from './lib/render';
+import { installClock, settle, assertLanded, runSeed } from './lib/render';
 import {
   A11Y_TAGS, RECORD, RECORDED_REASON, keyOf, loadAllowlist, saveAllowlist, violationKeys,
 } from './lib/allowlist';
@@ -919,7 +937,7 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
       // regions from the accessibility tree and would silently exclude them from the axe audit.
       await installClock(page, entry, manifest);
       await page.goto(entry.path, { waitUntil: 'load' });
-      await assertAuthenticated(page, entry.path);
+      await assertLanded(page, entry.path);
       await settle(page, entry);
 
       const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
