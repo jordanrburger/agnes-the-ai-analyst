@@ -197,11 +197,18 @@ def collect(changes: list[dict], user: dict) -> list[dict]:
             reason = "the artifact no longer exists"
         elif pub.get("status") == "trashed":
             reason = "the artifact is in the trash"
-        elif _subscriber_level(user, pub) is None:
-            reason = "you can no longer read this artifact"
+        else:
+            level = _subscriber_level(user, pub)
+            if level is None:
+                reason = "you can no longer read this artifact"
         if reason is not None:
             if change.get("watch_id"):
                 repo.record_watch_status(change["watch_id"], "skipped", reason)
+            continue
+        # Feedback, proposals and reads are for the owner and managers only
+        # — dropped here too, for a change queued before a demotion.
+        change["kinds"] = w.visible_kinds(change["kinds"], level)
+        if not change["kinds"]:
             continue
         head = change.get("head_version") or pub.get("head_version")
         diff, previous = _diff(svc, pid, head) if "version" in change["kinds"] else (None, None)

@@ -7858,6 +7858,9 @@ def register_foundation_tools(
             channel:        One of your watch channels, by name or id
                              (``artifact_watch_channel_list``).
             events:         Change kinds to deliver; defaults to ``["version"]``.
+                             ``feedback``, ``proposal`` and ``read`` are private to the
+                             artifact's owner and managers; anyone else may
+                             watch ``version`` and ``comment`` only.
 
         Mirrors ``POST /api/artifacts/{id}/watches`` and ``agnes artifact watch add``.
         """

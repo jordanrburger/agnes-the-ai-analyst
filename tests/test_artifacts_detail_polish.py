@@ -153,11 +153,12 @@ def test_script_filled_lists_page_through_the_shared_helper():
     watch = Path("app/web/static/js/artifact_watch.js").read_text(encoding="utf-8")
     shared = Path("app/web/static/js/detail_sections.js").read_text(encoding="utf-8")
     assert "window.AgnesDetailSections = {" in shared
-    # Data queries, readers, webhooks (tbody) and feedback (list).
-    assert pubs.count("paginate(tbody)") >= 4 and pubs.count("paginate(list)") >= 2
-    assert "AgnesDetailSections.paginate(list)" in watch
-    # The Notifications header counts watches the other script loads.
-    assert "artifact-watch:count" in watch and "artifact-watch:count" in pubs
+    # Data queries and readers (tbody), feedback (list); the Webhooks table
+    # and a reader's watch list live in artifact_watch.js.
+    assert pubs.count("paginate(tbody)") >= 2 and pubs.count("paginate(list)") >= 2
+    assert "paginate(tbody)" in watch and "AgnesDetailSections.paginate(list)" in watch
+    # That script also owns the section's header status ("2 webhooks" / "Watching").
+    assert 'setStatus("pd-notifications"' in watch
     assert "innerHTML" not in shared
 
 

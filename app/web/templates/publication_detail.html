@@ -39,6 +39,7 @@
 {%- endmacro %}
 
 {% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
@@ -191,23 +192,6 @@
   .pd-tile { padding: 12px 14px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-dim); }
   .pd-tile__label { display: block; font-size: 12px; color: var(--ds-text-muted); }
   .pd-tile__value { display: block; margin-top: 4px; font-size: 20px; font-weight: var(--font-semibold); color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
-
-  /* ── Webhooks ──────────────────────────────────────────────────────── */
-  .pd-events { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; padding: 0; border: 0; }
-  .pd-events legend { padding: 0; margin: 0 0 6px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); }
-  .pd-event {
-    display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; cursor: pointer;
-    font-size: 13px; color: var(--ds-text-primary);
-    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface);
-  }
-  .pd-event input { accent-color: var(--ds-primary); margin: 0; }
-  .pd-event:has(input:checked) { border-color: var(--ds-primary); }
-  .pd-event:hover { border-color: var(--ds-text-muted); }
-  .pd-event:has(input:checked):hover { border-color: var(--ds-primary); }
-  .pd-event:focus-within { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
-  .pd-hook-result { display: block; margin-top: 4px; font-size: 12.5px; }
-  .pd-hook-result.is-ok { color: var(--ds-accent-success-ink); }
-  .pd-hook-result.is-failed { color: var(--ds-accent-danger-ink); }
 
   /* ── Compare versions modal ────────────────────────────────────────── */
   .pd-compare .modal-card {
@@ -917,60 +901,89 @@
 {{ detail.section_close() }}
 {% endif %}
 
-{# ── Notifications (readers' watches + owner webhooks) ───────────────────
-   ONE panel, two parts, both driven by js/artifact_watch.js (the webhook
-   table itself is still filled by publications.js):
-   - "Notify me" — every reader: route this artifact into one of your own
-     channels (your agent, whose answer reaches you in Agnes / Telegram /
-     Slack, or your URL). Private to you; the owner never sees it. Hidden on a
-     trashed artifact (nothing can change any more).
-   - "Artifact webhooks" — owner/managers: a URL notified on every change,
-     with "Send test" that works BEFORE saving (POST …/webhooks/test-url) and
-     a way to use your agent instead (a channel, through "Notify me").
+{# ── Webhooks (your artifact) / Watch this artifact (someone else's) ─────
+   ONE section, by role — both driven by js/artifact_watch.js:
+   - owner / manager → "Webhooks": tell a system (a URL) or your own agent
+     whenever something happens here — every event, feedback and proposals
+     included. A URL target is an artifact webhook (`/webhooks`, with "Send
+     test" before saving, POST …/webhooks/test-url); a "my agent" target is
+     your own watch through one of your agent channels (`/watches`). There is
+     no "notify me" here: you made the change, you know about it.
+   - anyone else who can read it → "Watch this artifact": route it into one
+     of your channels, for what a reader can see — new versions and comments.
+     Private to you; the owner never sees it. Hidden on a trashed artifact.
    The signing secret is shown once, in the guide dialog (_webhook_guide.html). #}
-{% if pub.status != 'trashed' or can_manage %}
-{{ detail.section_open('Notifications', icon='history', id='pd-notifications', collapse='artifact-notifications', collapsed=True) }}
-  {% if pub.status != 'trashed' %}
+{% set _aw_events = [
+     {'value': 'version', 'label': 'New version', 'desc': 'A new version was published.', 'on': True},
+     {'value': 'comment', 'label': 'Comment', 'desc': 'Someone left a note on a passage.', 'on': True},
+     {'value': 'feedback', 'label': 'Feedback', 'desc': 'Someone sent you a whole written reply.', 'on': True},
+     {'value': 'proposal', 'label': 'Proposal', 'desc': 'Someone proposed a new version.', 'on': True},
+     {'value': 'read', 'label': 'Read', 'desc': 'Someone opened it.', 'on': False},
+   ] %}
+{% if can_manage %}
+{{ detail.section_open('Webhooks', icon='history', id='pd-notifications', collapse='artifact-notifications', collapsed=True) }}
+  <div class="aw-part" id="pd-webhooks-part" data-aw-owner
+       data-webhooks-url="/api/artifacts/{{ pub.id }}/webhooks" data-watches-url="/api/artifacts/{{ pub.id }}/watches">
+    <p class="aw-intro">Tell a system — or your own agent — when something happens to this artifact. Only you and
+      the other managers see these.</p>
+    <div class="data-table-wrap">
+      <table class="data-table aw-hooks" id="pd-webhooks-table">
+        <thead><tr><th>Sends to</th><th>When</th><th>Status</th><th></th></tr></thead>
+        <tbody id="pd-webhooks-tbody"><tr><td colspan="4">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    {% if pub.status != 'trashed' %}
+    <div class="aw-add" id="pd-webhook-form">
+      <h3 class="aw-part__title">Add a webhook</h3>
+      <fieldset class="aw-cards" data-aw-target>
+        <legend>Send to</legend>
+        <label class="aw-card-opt"><input type="radio" name="pd-webhook-target" value="url" checked>
+          <span class="aw-card-opt__title">A URL</span>
+          <span class="aw-card-opt__desc">A signed POST to a system of yours.</span></label>
+        <label class="aw-card-opt"><input type="radio" name="pd-webhook-target" value="agent">
+          <span class="aw-card-opt__title">My agent</span>
+          <span class="aw-card-opt__desc">Your agent reads what happened and tells you what it means.</span></label>
+      </fieldset>
+      <div class="aw-grid" data-aw-target-url>
+        <div class="aw-full aw-inline">
+          {{ ds.drawer_field(id='pd-webhook-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='aw-grow') }}
+          {{ ds.button('Send test', variant='secondary', size='sm', id='pd-webhook-test-url', attrs='data-test-url="/api/artifacts/' ~ pub.id ~ '/webhooks/test-url"') }}
+        </div>
+        <span class="aw-result aw-full" id="pd-webhook-test-result" role="status"></span>
+      </div>
+      <div data-aw-target-agent hidden>
+        {% set aw_mode = 'agent' %}
+        {% include "_artifact_watch_form.html" %}
+      </div>
+      <fieldset class="aw-cards aw-cards--grid" id="pd-webhook-events">
+        <legend>When</legend>
+        {% for e in _aw_events %}
+        <label class="aw-card-opt"><input type="checkbox" value="{{ e.value }}"{% if e.on %} checked{% endif %}>
+          <span class="aw-card-opt__title">{{ e.label }}</span>
+          <span class="aw-card-opt__desc">{{ e.desc }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <p class="aw-err" id="pd-webhook-err" hidden></p>
+      <div class="aw-actions">
+        {{ ds.button('Add webhook', variant='primary', size='sm', id='pd-webhook-add') }}
+      </div>
+    </div>
+    {% endif %}
+    <p class="aw-note aw-aside">Watching is for artifacts shared with you — follow them from
+      <a href="/artifacts?view=shared">Shared with me</a>.</p>
+  </div>
+{{ detail.section_close() }}
+{% include "_webhook_guide.html" %}
+{% elif pub.status != 'trashed' %}
+{{ detail.section_open('Watch this artifact', icon='history', id='pd-notifications', collapse='artifact-notifications', collapsed=True) }}
   <div class="aw-part" id="aw-panel" data-watches-url="/api/artifacts/{{ pub.id }}/watches">
-    <h3 class="aw-part__title">Notify me</h3>
-    <p class="aw-intro">Get told when this changes — by your agent (it reads the change and tells you what it
-      means, in Agnes, Telegram or Slack) or at a URL of yours. Pick one of your channels or make one; everything
-      you watch through one channel arrives bundled together. Only you see this.
+    <p class="aw-intro">Hear about new versions and comments — from your agent, which reads the change and tells you
+      what it means, or at a URL of yours. Only you see this.
       <a href="/me/artifact-watches">All my watches</a></p>
     <ul class="aw-list" id="aw-watch-list" data-aw-list><li class="aw-note">Loading…</li></ul>
     {% set aw_mode = 'watch' %}
     {% include "_artifact_watch_form.html" %}
   </div>
-  {% endif %}
-  {% if can_manage %}
-  <div class="aw-part" id="pd-webhooks-part">
-    <h3 class="aw-part__title">Artifact webhooks</h3>
-    <p class="pd-note">For the owner and managers: notify a system when this artifact changes — a new version,
-      a comment, a proposal, feedback (sent or resolved), or a read. Rather have your agent read the change and
-      tell you? <button type="button" class="aw-linkbtn" data-aw-use-agent{% if pub.status == 'trashed' %} hidden{% endif %}>Run my agent instead</button></p>
-    <div class="pd-form-row">
-      {{ ds.drawer_field(id='pd-webhook-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='pd-grow') }}
-      {{ ds.button('Send test', variant='secondary', size='sm', id='pd-webhook-test-url', attrs='data-test-url="/api/artifacts/' ~ pub.id ~ '/webhooks/test-url"') }}
-      {{ ds.button('Add webhook', variant='secondary', size='sm', id='pd-webhook-add') }}
-    </div>
-    <span class="aw-result" id="pd-webhook-test-result" role="status"></span>
-    <fieldset class="pd-events" id="pd-webhook-events">
-      <legend>Notify on</legend>
-      <label class="pd-event"><input type="checkbox" value="version" checked> New version</label>
-      <label class="pd-event"><input type="checkbox" value="comment" checked> Comment</label>
-      <label class="pd-event"><input type="checkbox" value="proposal" checked> Proposal</label>
-      <label class="pd-event"><input type="checkbox" value="feedback" checked> Feedback</label>
-      <label class="pd-event"><input type="checkbox" value="read"> Read</label>
-    </fieldset>
-    <p class="pd-err" id="pd-webhook-err" hidden></p>
-    <div class="data-table-wrap">
-      <table class="data-table" id="pd-webhooks-table">
-        <thead><tr><th>URL</th><th>Events</th><th>Status</th><th></th></tr></thead>
-        <tbody id="pd-webhooks-tbody"><tr><td colspan="4">Loading…</td></tr></tbody>
-      </table>
-    </div>
-  </div>
-  {% endif %}
 {{ detail.section_close() }}
 {% include "_webhook_guide.html" %}
 {% endif %}

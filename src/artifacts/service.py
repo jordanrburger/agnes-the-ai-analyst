@@ -1885,28 +1885,44 @@ class PublicationsService:
     # reader's own channels — see src/artifacts/watches.py)
     # ------------------------------------------------------------------
 
-    def create_watch(self, *, actor: Any, publication_id: str, channel: str, events: list[str] | None = None) -> dict:
+    def create_watch(
+        self, *, actor: Any, publication_id: str, channel: str | None, events: list[str] | None = None
+    ) -> dict:
         """Watch this artifact through one of the caller's channels.
 
         Anyone who may READ the artifact may watch it — the same gate the
         detail page uses. The channel must be the caller's own (by id or
-        name). One watch per (artifact, channel); ``events`` defaults to
-        new versions.
+        name); ``None`` means their default channel (``409
+        no_default_channel`` when they have none — the artifacts list then
+        asks which to use). One watch per (artifact, channel); ``events``
+        defaults to new versions. Feedback, proposals and reads are private
+        to the owner and managers, so only they may ask for them.
         """
         import sqlalchemy as sa
 
-        from src.artifacts.watches import check_events
+        from src.artifacts.watches import check_events, may_manage
 
         publication = self._require(publication_id)
-        if self._level(actor, publication) is None:
+        level = self._level(actor, publication)
+        if level is None:
             raise NotFound("no such artifact")
         self._refuse_if_trashed(publication)
         user_id = self._user_id(actor)
         assert user_id is not None  # required=True raises instead
-        chosen = self.watches.find_channel(user_id, channel) if isinstance(channel, str) and channel else None
+        if channel is None:
+            chosen = self.watches.default_channel(user_id)
+            if chosen is None:
+                raise PublicationError(
+                    "no_default_channel",
+                    409,
+                    "you have no default watch channel yet",
+                    hint="pick or create a channel for this first watch",
+                )
+        else:
+            chosen = self.watches.find_channel(user_id, channel) if isinstance(channel, str) and channel else None
         if chosen is None:
             raise NotFound("no such watch channel", hint="create one first with 'agnes artifact channel add'")
-        wanted = check_events(events)
+        wanted = check_events(events, manager=may_manage(level))
         try:
             row = self.watches.create_watch(publication_id, user_id, channel_id=chosen["id"], events=wanted)
         except sa.exc.IntegrityError:

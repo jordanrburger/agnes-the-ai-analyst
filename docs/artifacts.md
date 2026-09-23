@@ -591,7 +591,29 @@ nothing an owner/manager could not already infer from the artifact itself.
 
 ## Webhooks
 
-Wave 2 (spec §3), manage-only, up to
+**Your own artifact → webhooks; someone else's → watch.** The artifact page
+has one notifications section, and what it is depends on who you are there:
+
+- **Owner or manager — *Webhooks*.** You made the change, so there is no
+  "notify me" here. Instead: tell a system, or your own agent, whenever
+  something happens — every event, including the private ones (feedback,
+  proposals, reads). One table lists every target; the *Add a webhook* form
+  asks *Send to: a URL · my agent*. A URL is an owner webhook (this section);
+  *my agent* is your own watch on the artifact through one of your agent
+  channels (see [Watches](#watches)), so it gets the same digest, agent run
+  and answer delivery as any watch, and every event is open to it because
+  you manage the artifact. A muted line points to *Shared with me* for
+  watching.
+- **Anyone else who can read it — *Watch this artifact*.** See
+  [Watches](#watches); a reader can also watch straight from the artifacts
+  list.
+
+Each event checkbox says what it means: *New version* (a new version was
+published), *Comment* (someone left a note on a passage), *Feedback*
+(someone sent you a whole written reply), *Proposal* (someone proposed a new
+version), *Read* (someone opened it).
+
+URL webhooks are wave 2 (spec §3), manage-only, up to
 `publications.limits.max_webhooks_per_publication` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
 non-empty subset of `read`/`version`/`comment`/`proposal`/`feedback`) validates the
@@ -670,9 +692,32 @@ Audited as `artifact.webhook.test`.
 ## Watches
 
 Webhooks are the OWNER's notifications. **Watches** are the READER's: anyone
-who can read an artifact — including one that was only shared with them — can
-follow its changes and decide what happens. The owner never sees who watches
-or how.
+who can read an artifact — something a colleague shared with you, or an
+artifact open to the whole company — can follow its changes and decide what
+happens. The owner never sees who watches or how.
+
+**What a reader can watch.** *New version* and *New comment* — what a reader
+can see. Feedback and proposals are private to the owner and managers, and so
+is who read it: a watch by anyone who does not manage the artifact may not ask
+for `feedback`, `proposal` or `read` (`400 invalid_content`), and never
+receives one — the change fan-out drops those kinds for a watcher who does not
+manage the artifact at that moment, and the digest drops them again for one
+demoted since. An owner or manager may watch every kind (that is the *my
+agent* target of their Webhooks section).
+
+**Watch from the list.** On `/artifacts` every row that is not yours (under
+*Shared with me* and *All I can see*) has a **Watch / Watching ✓** toggle. The
+first watch asks where changes go — pick one of your channels or set one up
+("My agent" or "A URL") — and that channel becomes your **default**; every
+later Watch is one click, for new versions and comments. The **Watching**
+filter shows only what you watch. The default is marked on *My watches*,
+where *Make default* switches it. REST: `POST /api/artifacts/{id}/watches`
+without `channel` uses the default (`409 no_default_channel` when there is
+none); `PATCH /api/me/artifact-watch-channels/{id} {"is_default": true}`
+switches it; `GET /api/me/artifact-watch-channels` reports
+`default_channel_id`. Your first channel is your default automatically
+(column `artifact_watch_channels.is_default`, migration
+`0129_artifact_watch_default`, at most one per user).
 
 Two objects, both belonging to the watching user
 (`src/artifacts/watches.py`, Postgres-only tables `artifact_watch_channels`
@@ -681,24 +726,35 @@ and `artifact_watches`, migration `0128_artifact_watches`):
 - A **channel** is where changes go, set up once and reused for every
   artifact you watch (at most `publications.limits.max_watch_channels_per_user`,
   default 20):
-  - **Run my agent** — one of your agents (your own, or one shared with you)
-    runs with your standing `instruction` (≤4000 characters). Its answer
-    reaches you on `deliver_to`: `agnes` (an in-app notification; the answer
-    is in your session history either way), `telegram` or `slack` — offered
-    only when Agnes can already push to you there (the Telegram bot is
-    configured and your account is linked; the Slack bot is configured and
-    your Slack account is bound). Needs agent profiles turned on
-    (`409 agent_profiles_disabled` otherwise).
-  - **Notify a URL** — a signed POST, with the same SSRF rules and the same
+  - **My agent** — one of your agents (your own, or one shared with you)
+    runs with your standing `instruction` (≤4000 characters; the form
+    pre-fills "When an artifact I watch changes, read the change, tell me in
+    two sentences what changed and whether it affects me."). Its short note
+    reaches you where *Where your agent's answer goes* says (`deliver_to`):
+    `agnes` — the bell icon (top right) and the agent's conversation history
+    (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
+    until Agnes can push to you there they are disabled with the next step —
+    *Connect Telegram in your profile* (`/me/profile#notifications`), *Connect
+    Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
+    the bot itself is missing (`surface_status` on `GET
+    /api/me/artifact-watch-channels`: `ready` / `not_linked` /
+    `not_configured`). Needs agent profiles turned on (`409
+    agent_profiles_disabled` otherwise). No agent yet? The form offers
+    *Create a watcher agent*: it opens the agent builder on a fresh agent in a
+    new tab (`/agents?new=1` — the builder has no prefill, so the form shows
+    the instruction to copy) and *Refresh agents* reloads the list in place.
+  - **A URL** — a signed POST, with the same SSRF rules and the same
     signing scheme as an owner webhook (secret shown once, key
     `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`).
 - A **watch** routes one artifact into one channel for a subset of the change
   kinds (the webhook vocabulary: `version`, `comment`, `proposal`,
   `feedback`, `read`; default `version`). One watch per (artifact, channel).
 
-**Digest.** Changes for one channel are coalesced for its `digest_minutes`
-(default 15; `0` delivers each change on its own) into ONE delivery listing
-every changed artifact. The window is a fixed bucket per channel; a worker
+**Digest — the *Send* setting.** Changes for one channel are coalesced for
+its `digest_minutes` into ONE delivery listing every changed artifact:
+*Immediately* (`0`), *A summary every 15 minutes* (`15`, the default),
+*Hourly* (`60`) or *Daily* (`1440`) — several changes arrive as one message,
+so fewer pings and fewer agent runs. The window is a fixed bucket per channel; a worker
 job (`artifact-watch-deliver`) is queued for the bucket's end. Following
 twenty artifacts through one agent channel costs one agent run per window, not
 twenty.
@@ -755,13 +811,12 @@ Telegram message assessing the three together. `agnes artifact channel test
 "Policy watcher"` runs the agent once with a test notice to prove the whole
 path.
 
-Surfaces: the **Notifications** panel on every artifact's page — its
-*Notify me* part is the watch (pick a channel or make one inline, choose the
-events), and for the owner and managers its *Artifact webhooks* part holds the
-owner webhooks, with *Run my agent instead* opening the same agent-channel
-form — the **My watches** page
-(`/me/artifact-watches` — channels with Test / Pause / Remove, and every
-watched artifact), REST (`/api/me/artifact-watch-channels` CRUD + `/test`,
+Surfaces: the **Watch this artifact** section on a shared artifact's page
+(pick a channel or make one inline, choose new versions and/or comments), the
+**Watch** toggle and **Watching** filter on the artifacts list, the owner's
+**Webhooks** section (*Send to: my agent*), the **My watches** page
+(`/me/artifact-watches` — channels with Test / Make default / Pause / Remove,
+and every watched artifact), REST (`/api/me/artifact-watch-channels` CRUD + `/test`,
 `/api/artifacts/{id}/watches`, `/api/me/artifact-watches`; see
 `docs/api-reference.md`), `agnes artifact channel add|list|update|remove|test`
 and `agnes artifact watch add|list|remove`, and the MCP tools

@@ -42,6 +42,11 @@ log = logging.getLogger(__name__)
 WATCH_EVENTS: tuple[str, ...] = ("read", "version", "comment", "proposal", "feedback")
 #: A reader cares about the content: new versions, unless they ask for more.
 DEFAULT_WATCH_EVENTS: tuple[str, ...] = ("version",)
+#: What anyone who can read the artifact can see happen to it. Feedback and
+#: proposals are private to the owner and managers, and so is who read it:
+#: a watch by anyone else may neither ask for those kinds nor receive them.
+READER_WATCH_EVENTS: tuple[str, ...] = ("version", "comment")
+MANAGER_ONLY_EVENTS: frozenset[str] = frozenset(WATCH_EVENTS) - frozenset(READER_WATCH_EVENTS)
 TARGET_KINDS: tuple[str, ...] = ("url", "agent")
 DELIVER_TO: tuple[str, ...] = ("agnes", "telegram", "slack")
 DEFAULT_DIGEST_MINUTES = 15
@@ -129,16 +134,53 @@ def slack_user_id(user_id: str) -> str | None:
     return user.get("slack_user_id") or None
 
 
+def surface_status(user_id: str) -> dict[str, str]:
+    """Why each place an agent's answer can go is (un)available for this
+    user: ``ready``, ``not_linked`` (the bot is set up, this account is not
+    connected — Telegram on the profile page, Slack with ``/agnes link``)
+    or ``not_configured`` (the instance has no such bot)."""
+
+    def _one(configured: bool, linked: Any) -> str:
+        if not configured:
+            return "not_configured"
+        return "ready" if linked() else "not_linked"
+
+    return {
+        "agnes": "ready",
+        "telegram": _one(bool(telegram_token()), lambda: telegram_chat_id(user_id) is not None),
+        "slack": _one(bool(slack_token()), lambda: bool(slack_user_id(user_id))),
+    }
+
+
 def available_surfaces(user_id: str) -> dict[str, bool]:
     """Where an agent channel's answer can reach this user. Only surfaces
     Agnes can already PUSH to exist here: Telegram needs the bot configured
     and the account linked (``/profile`` -> Telegram); Slack needs the bot
     configured and the account bound (``/agnes link`` in Slack)."""
-    return {
-        "agnes": True,
-        "telegram": bool(telegram_token()) and telegram_chat_id(user_id) is not None,
-        "slack": bool(slack_token()) and bool(slack_user_id(user_id)),
-    }
+    return {name: state == "ready" for name, state in surface_status(user_id).items()}
+
+
+def may_manage(level: str | None) -> bool:
+    from app.artifacts.access import at_least
+
+    return at_least(level, "manage")
+
+
+def visible_kinds(kinds: Any, level: str | None) -> list[str]:
+    """The change kinds a user at ``level`` may be told about."""
+    kinds = list(kinds or [])
+    if may_manage(level):
+        return kinds
+    return [k for k in kinds if k not in MANAGER_ONLY_EVENTS]
+
+
+def watcher_level(user_id: str, publication: dict) -> str | None:
+    """The watching user's level on the artifact now — the detail page's
+    read gate, evaluated for them."""
+    from app.artifacts.access import effective_level
+    from app.auth.access import is_user_admin
+
+    return effective_level({"id": user_id, "is_admin": is_user_admin(user_id)}, publication)
 
 
 def validate_url(url: str) -> None:
@@ -170,11 +212,20 @@ def _repo() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def check_events(events: Any) -> list[str]:
+def check_events(events: Any, *, manager: bool = False) -> list[str]:
+    """``events`` validated for a watcher who does (``manager``) or does not
+    manage the artifact — only a manager may ask for feedback, proposals and
+    reads, because only a manager can see them."""
     if events is None:
         return list(DEFAULT_WATCH_EVENTS)
     if not isinstance(events, list) or not events or any(e not in WATCH_EVENTS for e in events):
         raise InvalidContent(f"events must be a non-empty subset of {', '.join(WATCH_EVENTS)}")
+    private = sorted({e for e in events if e in MANAGER_ONLY_EVENTS})
+    if private and not manager:
+        raise InvalidContent(
+            f"{', '.join(private)} {'is' if len(private) == 1 else 'are'} private to the artifact's owner and managers",
+            hint=f"watch {' and '.join(READER_WATCH_EVENTS)}",
+        )
     return list(dict.fromkeys(events))
 
 
@@ -266,6 +317,7 @@ def create_channel(
     instruction: Any = None,
     deliver_to: Any = "agnes",
     digest_minutes: Any = DEFAULT_DIGEST_MINUTES,
+    is_default: Any = False,
 ) -> dict:
     """Create one channel. A URL channel's response carries the plaintext
     ``secret`` ONCE — it is the signing key: the receiver verifies a delivery
@@ -303,6 +355,11 @@ def create_channel(
         raise PublicationError("channel_exists", 409, f"you already have a channel named '{name}'") from None
     if row is None:
         raise QuotaExceeded(f"you already have {cap} watch channels", hint="remove one you no longer use")
+    # A user's first channel — or one they ask for — is the default the
+    # artifacts list's "Watch" reuses.
+    if is_default is True or _repo().default_channel(user_id) is None:
+        _repo().set_default_channel(user_id, row["id"])
+        row = {**row, "is_default": True}
     out = public_channel(row)
     if secret is not None:
         out["secret"] = secret
@@ -310,11 +367,20 @@ def create_channel(
 
 
 def list_channels(user_id: str) -> dict:
+    rows = [public_channel(r) for r in _repo().list_channels(user_id)]
+    status = surface_status(user_id)
     return {
-        "data": [public_channel(r) for r in _repo().list_channels(user_id)],
-        "surfaces": available_surfaces(user_id),
+        "data": rows,
+        "default_channel_id": next((r["id"] for r in rows if r.get("is_default")), None),
+        "surfaces": {name: state == "ready" for name, state in status.items()},
+        "surface_status": status,
         "max_channels": max_channels_per_user(),
     }
+
+
+def default_channel(user_id: str) -> dict | None:
+    row = _repo().default_channel(user_id)
+    return public_channel(row) if row is not None else None
 
 
 def get_channel(user_id: str, ref: str) -> dict:
@@ -322,12 +388,21 @@ def get_channel(user_id: str, ref: str) -> dict:
 
 
 def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
-    """Rename, retune (instruction, digest, delivery surface) or switch a
-    channel on/off. The target itself (URL, agent) is not editable — a
+    """Rename, retune (instruction, digest, delivery surface), switch a
+    channel on/off, or make it (``is_default``) the one the artifacts list's
+    "Watch" reuses. The target itself (URL, agent) is not editable — a
     different target is a different channel."""
     import sqlalchemy as sa
 
     row = _find(user_id, ref)
+    if fields.get("is_default") is not None:
+        if not isinstance(fields["is_default"], bool):
+            raise InvalidContent("is_default must be true or false")
+        if fields["is_default"]:
+            _repo().set_default_channel(user_id, row["id"])
+        elif row.get("is_default"):
+            _repo().set_default_channel(user_id, None)
+        row = _find(user_id, row["id"])
     patch: dict[str, Any] = {}
     if fields.get("name") is not None:
         patch["name"] = _check_name(fields["name"])
@@ -477,6 +552,22 @@ def fan_out(publication: dict, kind: str, *, repo: Any = None) -> None:
     except Exception:
         log.exception("watch fan-out: listing watches failed for publication=%s", publication.get("id"))
         return
+    if kind in MANAGER_ONLY_EVENTS:
+        # Feedback, proposals and reads are for the owner and managers only:
+        # a watch by anyone else never gets one, whatever it once asked for.
+        manages: dict[str, bool] = {}
+        kept = []
+        for watch in watches:
+            uid = watch["user_id"]
+            if uid not in manages:
+                try:
+                    manages[uid] = may_manage(watcher_level(uid, publication))
+                except Exception:
+                    log.exception("watch fan-out: level check failed for user=%s", uid)
+                    manages[uid] = False
+            if manages[uid]:
+                kept.append(watch)
+        watches = kept
     ts = datetime.now(UTC).isoformat()
     for watch in watches:
         event_id = prefixed("evt")

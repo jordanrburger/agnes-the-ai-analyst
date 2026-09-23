@@ -239,7 +239,7 @@ def watch_add(
     publication_id: str = _ARTIFACT,
     channel: str = typer.Option(..., "--channel", help="Your channel's name or id"),
     events: str | None = typer.Option(
-        None, "--events", help="Comma-separated subset of read,version,comment,proposal,feedback (default: version)"
+        None, "--events", help="Comma-separated subset of version,comment (default: version); read,proposal,feedback need manage"
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

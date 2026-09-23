@@ -8,7 +8,7 @@
  *   - /artifacts/design-systems — "New design system" modal
  *   - /artifacts/{id}              — every detail-page action: the compare
  *                                    modal, data panel, access analytics,
- *                                    webhooks (incl. Send test),
+ *                                    (webhooks/watches: js/artifact_watch.js),
  *                                    feedback (send / mark addressed)
  *
  * Every write is a `fetch` against the REST API (`credentials:
@@ -1451,144 +1451,10 @@
       loadReads();
     })();
 
-    // ── Webhooks panel (wave 2 Task 5) ────────────────────────────────────
-    // Notifications section status: "1 webhook, 2 watches". The watch count
-    // comes from js/artifact_watch.js as an `artifact-watch:count` event.
-    const notifCounts = { webhooks: null, watches: null };
-    function renderNotifStatus() {
-      const parts = [];
-      if (notifCounts.webhooks != null) parts.push(plural(notifCounts.webhooks, "webhook", "webhooks"));
-      if (notifCounts.watches != null) parts.push(plural(notifCounts.watches, "watch", "watches"));
-      sectionStatus("pd-notifications", parts.join(", "));
-    }
-    document.addEventListener("artifact-watch:count", function (e) {
-      notifCounts.watches = e.detail && typeof e.detail.count === "number" ? e.detail.count : null;
-      renderNotifStatus();
-    });
-
-    (function webhooksPanel() {
-      const addBtn = $("pd-webhook-add");
-      if (!addBtn) return;
-      const urlInput = $("pd-webhook-url");
-      const errEl = $("pd-webhook-err");
-      const tbody = $("pd-webhooks-tbody");
-      const eventsWrap = $("pd-webhook-events");
-      const EVENT_LABELS = { version: "New version", comment: "Comment", proposal: "Proposal", read: "Read" };
-
-      async function sendTest(btn, resultEl, webhookId) {
-        setBusy(btn, true, "Sending…");
-        resultEl.className = "pd-hook-result";
-        resultEl.textContent = "Sending a test delivery…";
-        try {
-          const res = await postJSON(base + "/webhooks/" + encodeURIComponent(webhookId) + "/test", {});
-          if (!res.ok) {
-            resultEl.classList.add("is-failed");
-            resultEl.textContent = await errorMessage(res, "Could not send the test");
-            return;
-          }
-          const r = await res.json();
-          resultEl.classList.add(r.ok ? "is-ok" : "is-failed");
-          resultEl.textContent = r.ok
-            ? "Test delivered — HTTP " + r.status_code + " in " + r.duration_ms + " ms"
-            : "Test failed — " + (r.error || "HTTP " + r.status_code) + " (" + r.duration_ms + " ms)";
-        } catch (e) {
-          resultEl.classList.add("is-failed");
-          resultEl.textContent = "Could not send the test: " + (e && e.message ? e.message : e);
-        } finally {
-          setBusy(btn, false, "Send test");
-        }
-      }
-
-      async function loadWebhooks() {
-        try {
-          const res = await fetch(base + "/webhooks", { credentials: "same-origin" });
-          if (!res.ok) { messageRow(tbody, 4, await errorMessage(res, "Could not load webhooks")); return; }
-          const body = await res.json();
-          const rows = body.data || [];
-          notifCounts.webhooks = rows.length;
-          renderNotifStatus();
-          if (!rows.length) {
-            messageRow(tbody, 4, "No notifications yet — add a URL or connect your agent.");
-            paginate(tbody);
-            return;
-          }
-          tbody.replaceChildren();
-          rows.forEach(function (w) {
-            const tr = document.createElement("tr");
-            tr.dataset.webhookId = w.id;
-            const urlCell = document.createElement("span");
-            urlCell.appendChild(el("span", "pd-mono", w.url));
-            const resultEl = el("span", "pd-hook-result", "");
-            urlCell.appendChild(resultEl);
-            tr.appendChild(cell(urlCell));
-            tr.appendChild(cell((w.events || []).map(function (e) { return EVENT_LABELS[e] || e; }).join(", ")));
-            const status = el("span", "badge " + (w.active ? "badge--success" : "badge--danger"), w.active ? "active" : "disabled");
-            const statusWrap = document.createElement("span");
-            statusWrap.appendChild(status);
-            if (w.failures) statusWrap.appendChild(el("span", "pd-sub", w.failures + " failed deliver" + (w.failures === 1 ? "y" : "ies") + " in a row"));
-            tr.appendChild(cell(statusWrap));
-            const actions = cell("", "pd-actions-cell");
-            const testBtn = el("button", "btn btn-secondary btn-sm", "Send test");
-            testBtn.type = "button";
-            testBtn.dataset.webhookTest = w.id;
-            testBtn.addEventListener("click", function () { sendTest(testBtn, resultEl, w.id); });
-            const removeBtn = el("button", "btn btn-secondary btn-sm", "Remove");
-            removeBtn.type = "button";
-            removeBtn.dataset.webhookRemove = w.id;
-            removeBtn.addEventListener("click", function () {
-              withConfirmedAction(
-                { title: "Remove this webhook?", message: "It stops receiving change notifications.", confirmText: "Remove", successMsg: "Webhook removed" },
-                function () { return del(base + "/webhooks/" + encodeURIComponent(w.id)); }
-              );
-            });
-            const howBtn = el("button", "btn btn-secondary btn-sm", "How to verify");
-            howBtn.type = "button";
-            howBtn.addEventListener("click", function () {
-              if (window.AgnesWebhookGuide) window.AgnesWebhookGuide.open({});
-            });
-            actions.appendChild(testBtn);
-            actions.appendChild(howBtn);
-            actions.appendChild(removeBtn);
-            tr.appendChild(actions);
-            tbody.appendChild(tr);
-          });
-          paginate(tbody);
-        } catch (e) {
-          messageRow(tbody, 4, "Could not load webhooks: " + (e && e.message ? e.message : e));
-        }
-      }
-
-      addBtn.addEventListener("click", async function () {
-        clearErr(errEl);
-        const url = urlInput.value.trim();
-        if (!url) { showErr(errEl, "Enter the receiver's URL."); return; }
-        const events = Array.prototype.slice.call(eventsWrap.querySelectorAll("input[type=checkbox]"))
-          .filter(function (i) { return i.checked; }).map(function (i) { return i.value; });
-        if (!events.length) { showErr(errEl, "Pick at least one change to notify on."); return; }
-        setBusy(addBtn, true, "Adding…");
-        try {
-          const res = await postJSON(base + "/webhooks", { url: url, events: events });
-          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the webhook")); return; }
-          const webhook = await res.json();
-          // The guide (artifact_watch.js) shows the secret once, with the
-          // verification recipe; a bare alert is the fallback only.
-          if (window.AgnesWebhookGuide) {
-            window.AgnesWebhookGuide.open({ secret: webhook.secret });
-          } else {
-            await window.alertModal({
-              title: "Webhook created — signing secret shown once",
-              message: "Store this secret to verify deliveries:\n" + webhook.secret,
-            });
-          }
-          urlInput.value = "";
-          await loadWebhooks();
-        } finally {
-          setBusy(addBtn, false, "Add webhook");
-        }
-      });
-
-      loadWebhooks();
-    })();
+    // ── Webhooks / Watch this artifact ───────────────────────────────────
+    // The role-based notifications section (URL webhooks and agent targets
+    // for a manager, a reader's watches otherwise) lives in
+    // js/artifact_watch.js, section status included.
 
     // ── Feedback (wave 3) ────────────────────────────────────────────────
     // One card per feedback. Every piece of author text goes in through

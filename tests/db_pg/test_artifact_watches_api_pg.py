@@ -212,3 +212,39 @@ def test_webhook_test_url_is_capped_per_hour(state_backend, seeded_app_both, mon
         assert c.post(path, json={"url": "https://receiver.example.com/hook"}, headers=owner).status_code == 200
     capped = c.post(path, json={"url": "https://receiver.example.com/hook"}, headers=owner)
     assert capped.status_code == 429 and capped.json()["detail"]["error"] == "quota_exceeded"
+
+
+def test_watch_from_the_list_uses_the_default_channel(state_backend, seeded_app_both):
+    """The list's Watch toggle posts no channel: the default is used, and a
+    reader with none gets a typed 409 so the page can ask."""
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    pub = _create(c, owner)
+    path = f"/api/artifacts/{pub['id']}/watches"
+
+    none = c.post(path, json={"events": ["version", "comment"]}, headers=reader)
+    assert none.status_code == 409 and none.json()["detail"]["error"] == "no_default_channel"
+
+    first = _channel(c, reader, name="first")
+    second = _channel(c, reader, name="second")
+    listed = c.get("/api/me/artifact-watch-channels", headers=reader).json()
+    assert listed["default_channel_id"] == first["id"] and listed["surface_status"]["agnes"] == "ready"
+    patched = c.patch(f"/api/me/artifact-watch-channels/{second['id']}", json={"is_default": True}, headers=reader)
+    assert patched.status_code == 200 and patched.json()["is_default"] is True
+
+    made = c.post(path, json={"events": ["version", "comment"]}, headers=reader)
+    assert made.status_code == 201 and made.json()["channel_id"] == second["id"]
+
+
+def test_a_reader_cannot_ask_for_feedback_or_proposals(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    pub = _create(c, owner)
+    _channel(c, reader)
+    r = c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "hook", "events": ["feedback"]}, headers=reader)
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "invalid_content"
+    _channel(c, owner, name="mine")
+    ok = c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "mine", "events": ["feedback", "proposal"]}, headers=owner)
+    assert ok.status_code == 201, ok.text

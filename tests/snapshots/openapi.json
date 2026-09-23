@@ -16152,6 +16152,12 @@
             "description": "agent channels: what the agent does with each digest of changes.",
             "title": "Instruction"
           },
+          "is_default": {
+            "default": false,
+            "description": "Make this the default channel a watch without a channel uses (your first channel always is).",
+            "title": "Is Default",
+            "type": "boolean"
+          },
           "name": {
             "description": "Your label, unique among your channels.",
             "maxLength": 64,
@@ -16240,6 +16246,18 @@
             ],
             "title": "Instruction"
           },
+          "is_default": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true = make this your default channel.",
+            "title": "Is Default"
+          },
           "name": {
             "anyOf": [
               {
@@ -16259,9 +16277,16 @@
       "WatchCreate": {
         "properties": {
           "channel": {
-            "description": "One of your watch channels, by id or name.",
-            "title": "Channel",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of your watch channels, by id or name; omitted = your default channel (409 no_default_channel when you have none).",
+            "title": "Channel"
           },
           "events": {
             "anyOf": [
@@ -16282,13 +16307,10 @@
                 "type": "null"
               }
             ],
-            "description": "Change kinds to deliver; default new versions.",
+            "description": "Change kinds to deliver; default new versions. feedback, proposal and read are private to the artifact's owner and managers \u2014 anyone else may watch version and comment only.",
             "title": "Events"
           }
         },
-        "required": [
-          "channel"
-        ],
         "title": "WatchCreate",
         "type": "object"
       },
@@ -49478,7 +49500,7 @@
         ]
       },
       "post": {
-        "description": "Watch this artifact through one of your channels.",
+        "description": "Watch this artifact through one of your channels (your default one\nwhen ``channel`` is omitted).",
         "operationId": "create_watch_api_artifacts__publication_id__watches_post",
         "parameters": [
           {
@@ -61810,7 +61832,7 @@
     },
     "/api/me/artifact-watch-channels": {
       "get": {
-        "description": "Your channels, the surfaces an agent channel can deliver to right now\n(``surfaces``), and the per-user channel cap.",
+        "description": "Your channels, your default (``default_channel_id``), the surfaces an\nagent channel can deliver to right now (``surfaces``) and why one is not\n(``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),\nand the per-user channel cap.",
         "operationId": "list_watch_channels_api_me_artifact_watch_channels_get",
         "parameters": [
           {
@@ -61990,7 +62012,7 @@
         ]
       },
       "patch": {
-        "description": "Rename, retune or switch a channel on/off (``channel_id`` may be its name).",
+        "description": "Rename, retune, switch a channel on/off or make it your default\n(``channel_id`` may be its name).",
         "operationId": "update_watch_channel_api_me_artifact_watch_channels__channel_id__patch",
         "parameters": [
           {

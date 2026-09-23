@@ -135,6 +135,10 @@ Open http://localhost:8010/artifacts as the admin.
 | 1.6 | Reload the page (⌘R) | The last view and your tags are still there. | ☐ |
 | 1.7 | In a private window, view as Bob (0.7), open http://localhost:8010/artifacts, view **Shared with me** | Bob sees artifacts shared with Sales or with everyone signed in. He does not see your `marketing` tag: tags are private to each person. | ☐ |
 | 1.8 | Back as admin, look at Reach for "Artifacts — life situations" | "Signed-in · Everyone" (not "Private"). | ☐ |
+| 1.9 | Still as Bob (1.7), in **Shared with me** click **Watch** on any row | The first time a small dialog asks where changes go: pick **My agent** (or **Create a watcher agent** if Bob has none) or **A URL**, click **Watch this artifact**. The button turns to **Watching ✓**. | ☐ |
+| 1.10 | Click **Watch** on a second row | No dialog this time: it reuses the channel from 1.9 (marked **Default** on http://localhost:8010/me/artifact-watches). | ☐ |
+| 1.11 | Click the **Watching** filter next to "Has live data" | Only the two watched artifacts remain. Click **Watching ✓** on one: it goes back to **Watch**. | ☐ |
+| 1.12 | Open one of them | Its section is **Watch this artifact**, offering **New version** and **New comment** only (feedback and proposals are private to the owner). Your own artifacts have a **Webhooks** section instead, and no Watch button in the list. | ☐ |
 
 ## 2. The artifact page: versions and comparing them
 
@@ -303,7 +307,7 @@ about reads, new versions, comments and proposals.
 | E.2 | Private window, view as Bob, open {{E_READER}}. Then the same as Carol. | "New pricing goes live on October 1". The reader menu says that reads are recorded. | ☐ |
 | E.3 | As admin reload {{E_PAGE}} | Tiles Total opens and Unique readers; the table lists **names**, Bob Sales and Carol Sales, with the version and time. No ids. | ☐ |
 | E.4 | View as Bob and open it again within 15 minutes | The count does not go up: one read per reader every 15 minutes. | ☐ |
-| E.5 | Section **Webhooks**: paste your webhook.site address (0.6) into **Receiver URL**, also tick **Read**, click **Add webhook** | The webhook appears in the list. A signing secret is shown once. | ☐ |
+| E.5 | Section **Webhooks**: **Send to** stays on **A URL**; paste your webhook.site address (0.6) into **Receiver URL**, also tick **Read**, click **Add webhook** | The webhook appears in the list. A signing secret is shown once. Switching **Send to** to **My agent** instead lets your own agent get the same events. | ☐ |
 | E.6 | Click **Send test** next to it | "Test delivered — HTTP 200 in … ms". webhook.site shows a request containing `"kinds":["test"]`. | ☐ |
 | E.7 | View as Bob and open the announcement (or, as admin, add a comment) | Within a few seconds webhook.site shows `artifact.changed` with `"kinds":["read"]` (or `comment`). Only ids and a link, no content. | ☐ |
 | E.8 | Try adding a webhook with `http://localhost:9999` | Refused: only public `https` addresses are accepted. | ☐ |

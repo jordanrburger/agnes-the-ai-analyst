@@ -64,6 +64,10 @@ class WatchChannelCreate(BaseModel):
         le=w.MAX_DIGEST_MINUTES,
         description="Coalesce changes for this many minutes into one delivery; 0 = every change on its own.",
     )
+    is_default: bool = Field(
+        default=False,
+        description="Make this the default channel a watch without a channel uses (your first channel always is).",
+    )
 
 
 class WatchChannelUpdate(BaseModel):
@@ -72,11 +76,20 @@ class WatchChannelUpdate(BaseModel):
     deliver_to: Literal["agnes", "telegram", "slack"] | None = None
     digest_minutes: int | None = Field(default=None, ge=0, le=w.MAX_DIGEST_MINUTES)
     active: bool | None = None
+    is_default: bool | None = Field(default=None, description="true = make this your default channel.")
 
 
 class WatchCreate(BaseModel):
-    channel: str = Field(description="One of your watch channels, by id or name.")
-    events: list[_Event] | None = Field(default=None, description="Change kinds to deliver; default new versions.")
+    channel: str | None = Field(
+        default=None,
+        description="One of your watch channels, by id or name; omitted = your default channel "
+        "(409 no_default_channel when you have none).",
+    )
+    events: list[_Event] | None = Field(
+        default=None,
+        description="Change kinds to deliver; default new versions. feedback, proposal and read are private "
+        "to the artifact's owner and managers — anyone else may watch version and comment only.",
+    )
 
 
 def _person(user: Any) -> str:
@@ -100,8 +113,10 @@ def _person(user: Any) -> str:
 
 @router.get("/api/me/artifact-watch-channels")
 async def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
-    """Your channels, the surfaces an agent channel can deliver to right now
-    (``surfaces``), and the per-user channel cap."""
+    """Your channels, your default (``default_channel_id``), the surfaces an
+    agent channel can deliver to right now (``surfaces``) and why one is not
+    (``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),
+    and the per-user channel cap."""
     return w.list_channels(human_id(user))
 
 
@@ -123,6 +138,7 @@ async def create_watch_channel(
             "target_kind": row["target_kind"],
             "deliver_to": row.get("deliver_to"),
             "digest": row["digest_minutes"],
+            "is_default": bool(row.get("is_default")),
         },
     )
     return row
@@ -132,7 +148,8 @@ async def create_watch_channel(
 async def update_watch_channel(
     channel_id: str, body: WatchChannelUpdate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
-    """Rename, retune or switch a channel on/off (``channel_id`` may be its name)."""
+    """Rename, retune, switch a channel on/off or make it your default
+    (``channel_id`` may be its name)."""
     uid = _person(user)
     fields = body.model_dump(exclude_unset=True)
     try:
@@ -268,7 +285,8 @@ async def list_watches(
 
 @router.post("/api/artifacts/{publication_id}/watches", status_code=201)
 async def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
-    """Watch this artifact through one of your channels."""
+    """Watch this artifact through one of your channels (your default one
+    when ``channel`` is omitted)."""
     user, pub, level = ctx
     uid = _person(user)
     try:
