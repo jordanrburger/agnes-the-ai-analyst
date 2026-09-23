@@ -912,7 +912,9 @@ async def get_comment_attachment(
     """
     row = _owned_or_admin(repo, issue_id, user)
     attachment = repo.get_attachment(row["id"], attachment_id)
-    if not attachment or not attachment.get("stored_path"):
+    # Removed by support is the same answer: the bytes are already unlinked,
+    # and the row alone must not be enough to reach a file that is not there.
+    if not attachment or not attachment.get("stored_path") or attachment.get("removed_at"):
         raise _err(404, "issue_not_found", "no such attachment on this issue")
 
     # `stored_path` is a record of where the bytes went; the path is rebuilt
@@ -1076,7 +1078,85 @@ async def post_comment_upload(
     from app.services.support_sender import deliver_comment_after_upload
 
     background.add_task(deliver_comment_after_upload, comment_id)
-    return upload
+    # The caller's own file, and not sent yet: what `get_issue` would say about
+    # it, so the chip the page paints from this answer offers the same delete.
+    return {**upload, "sent": False, "removed": False, "deletable": True}
+
+
+@router.delete("/api/issues/{issue_id}/uploads/{upload_id}", status_code=204)
+async def delete_comment_upload(
+    issue_id: str,
+    upload_id: str,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Delete a file the caller attached, while it has not left this instance.
+
+    **Only while the tracker holds no id for it.** Once it does, deleting the
+    local copy would remove nothing support can see and leave the reporter
+    believing it gone; the answer is ``409 already_sent`` with a hint to ask
+    support, who can remove it in the tracker — which then reaches this
+    instance as a tombstone (``removed_attachments`` on the push).
+
+    **CSRF**: ``DELETE`` is outside what a cross-origin HTML form can send, so
+    a forged request must come from ``fetch``, which the browser preflights
+    and this app does not answer cross-origin — the reasoning
+    :func:`post_comment_upload` gives for its fixed content type, reached here
+    by the method alone. ``CsrfOriginMiddleware`` refuses a cookie-borne
+    cross-site one as well.
+
+    **Whose file**: the comment's author only, the rule the upload route
+    applies, and narrower than ``_owned_or_admin``. An admin reads the thread
+    and may not take a reporter's file off it. Every refusal about WHICH file
+    is a 404, like every other ownership refusal here.
+
+    **Never under a send.** The file's claim (``claim_upload_send``) is what
+    the sender holds while its bytes are on the wire; losing it here is ``409
+    upload_in_flight``, because a delete that won would tell the reporter a
+    file was gone that support is about to receive. Once the claim is held,
+    the guarded UPDATE decides, not the read above it.
+    """
+    row = _owned_or_admin(repo, issue_id, user)
+    author_id, _ = _reporter(user)
+    upload = repo.get_upload(row["id"], upload_id) if ATTACHMENT_ID_RE.match(upload_id) else None
+    comment = repo.get_comment(str(upload["comment_id"])) if upload else None
+    if (
+        not upload
+        or upload.get("removed_at")
+        or not comment
+        or str(comment.get("author_id") or "") != str(author_id)
+    ):
+        raise _err(404, "issue_not_found", "no such upload on this issue")
+
+    with repo.claim_upload_send(upload_id) as claimed:
+        if not claimed:
+            raise _err(
+                409,
+                "upload_in_flight",
+                "this file is being sent to support right now",
+                "try again in a moment; if it has gone, ask support to remove it",
+            )
+        removed = repo.remove_local_upload(row["id"], upload_id)
+        if removed is None:
+            fresh = repo.get_upload(row["id"], upload_id)
+            if fresh and fresh.get("external_attachment_id") and not fresh.get("removed_at"):
+                raise _err(
+                    409,
+                    "already_sent",
+                    "this file has already been sent to support, so deleting it here would not remove their copy",
+                    "ask support to remove it from the ticket; it then disappears here too",
+                )
+            raise _err(404, "issue_not_found", "no such upload on this issue")
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=author_id,
+        action="issue.comment_upload_delete",
+        resource=row["id"],
+        params={"comment_id": str(removed["comment_id"]), "upload_id": upload_id},
+    )
+    return Response(status_code=204)
 
 
 @router.get("/api/issues/{issue_id}/uploads/{upload_id}")
@@ -1108,7 +1188,7 @@ async def get_comment_upload(
     """
     row = _owned_or_admin(repo, issue_id, user)
     upload = repo.get_upload(row["id"], upload_id)
-    if not upload or not upload.get("stored_path"):
+    if not upload or not upload.get("stored_path") or upload.get("removed_at"):
         raise _err(404, "issue_not_found", "no such upload on this issue")
     # Named on disk by its own primary key, which is the one difference from
     # the inbound route above — that one is named by the TRACKER's id.
@@ -1140,9 +1220,21 @@ async def get_issue(
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """One report and its comment thread — the reporter's own, or any as admin."""
+    """One report and its comment thread — the reporter's own, or any as admin.
+
+    Each upload carries ``deletable``: whether THIS caller may delete it
+    (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
+    removed). Decided here rather than in the page, which does not know who
+    is looking; the route still decides again on the request itself.
+    """
     row = _owned_or_admin(repo, issue_id, user)
-    return {**row, "comments": repo.list_comments(row["id"])}
+    caller, _ = _reporter(user)
+    comments = repo.list_comments(row["id"])
+    for comment in comments:
+        own = str(comment.get("author_id") or "") == str(caller)
+        for upload in comment["uploads"]:
+            upload["deletable"] = own and not upload["sent"] and not upload["removed"]
+    return {**row, "comments": comments}
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201)

@@ -191,3 +191,4 @@
 0137_issue_comment_uploads
 0138_session_annotations
 0139_comment_uploads_pending
+0140_attachment_removed_at

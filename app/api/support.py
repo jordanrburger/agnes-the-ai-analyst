@@ -8,7 +8,7 @@ changes there, the tracker pushes a snapshot here and this route applies it to
 Vendor-neutral throughout (``CONTRIBUTING.md`` -> "Vendor-agnostic public
 repo"): a configured endpoint and a shared secret, never a named product.
 
-Seven things about this route, each of which has a failure mode behind it:
+Eight things about this route, each of which has a failure mode behind it:
 
 * **200 means durably applied.** A non-2xx costs the sender nothing — its
   sweep re-pushes whatever did not land — while a premature 200 loses the
@@ -69,6 +69,12 @@ Seven things about this route, each of which has a failure mode behind it:
   to be new enough to say the word this side stores, it can, and the alias
   goes.
 
+* **A removal is a tombstone, never a reconciliation.** ``removed_attachments``
+  names the files support deleted, read from the ticket's own changelog. An
+  id merely missing from a snapshot means nothing: the sender's read of the
+  ticket's files returns empty on failure by design, so treating absence as
+  removal would let one failed read wipe a thread's pictures.
+
 * **An unknown issue is skipped, not fatal.** A report deleted locally must
   not wedge the rest of the batch: the sweep would re-push the same batch
   every hour and every other change in it would fail behind the one that
@@ -88,7 +94,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app import support_config
-from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUSES, WIRE_AUTHOR_KINDS
+from src.models.issue_reports import (
+    ATTACHMENT_ID_RE,
+    ISSUE_STATUSES,
+    TRACKER_ATTACHMENT_ID_RE,
+    WIRE_AUTHOR_KINDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +134,13 @@ _MAX_NAME = 300
 #: message is already unusual, and a push naming thousands would have this
 #: instance fetch them one at a time for as long as it took.
 _MAX_ATTACHMENTS = 25
+
+#: How many removed file ids one change may carry. The tracker keeps its
+#: removals in the ticket's changelog and the sender re-sends every one of
+#: them on every push of that ticket, so this bounds a ticket's whole history
+#: of deletions rather than one moment's; a ticket with hundreds of deleted
+#: attachments is already unusual, and each id costs one indexed update.
+_MAX_REMOVED_ATTACHMENTS = 500
 
 #: A media type is stored and handed back as a response header; nothing here
 #: parses it. Long enough for a real ``application/vnd.…`` carrying
@@ -339,6 +357,38 @@ def _attachments(raw: Any) -> list[dict[str, Any]]:
     return parsed
 
 
+def _removed_attachments(raw: Any) -> list[str]:
+    """The tracker ids support removed from this ticket: a tombstone list.
+
+    Absent and empty both mean none, the rule ``_attachments`` states for the
+    same reason. An id this instance does not hold is NOT refused here or
+    anywhere: the list is the ticket's whole history of removals and is
+    re-sent on every push, so most ids are ones already applied, and some
+    were never on this instance at all (a file support added and removed
+    before anything synced it). A refusal would 400 every change in the push.
+
+    **A malformed id is refused**, which is a different thing: it cannot have
+    come from the tracker, and the grammar is the one the sender already
+    enforces on ``comment.attachment_ids`` in the other direction. Strings
+    only, as on the wire today — a number would mean the sender changed shape,
+    and saying so beats guessing what it meant. Not trimmed either, unlike the
+    inbound ref id: this is machine-emitted from a changelog, never typed.
+
+    Duplicates collapse rather than refuse. Applying a removal twice is the
+    same as applying it once, which is the property the whole key rests on.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise _Invalid("removed_attachments must be a list")
+    if len(raw) > _MAX_REMOVED_ATTACHMENTS:
+        raise _Invalid(f"removed_attachments may carry at most {_MAX_REMOVED_ATTACHMENTS} ids")
+    for item in raw:
+        if not isinstance(item, str) or not TRACKER_ATTACHMENT_ID_RE.match(item):
+            raise _Invalid("each removed_attachments id must be a string of 1-128 digits")
+    return list(dict.fromkeys(raw))
+
+
 def _comment(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise _Invalid("each comment must be an object")
@@ -379,6 +429,7 @@ def _change(raw: Any) -> dict[str, Any]:
         "external_category": _text(raw.get("category"), "category", required=False, max_length=_MAX_NAME),
         "external_updated_at": _timestamp(raw.get("updated_at"), "updated_at"),
         "comments": [_comment(c) for c in comments],
+        "removed_attachments": _removed_attachments(raw.get("removed_attachments")),
     }
 
 
@@ -442,7 +493,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
     from src.repositories import issue_reports_repo
 
     repo = issue_reports_repo()
-    applied = stale = unknown = conflicts = comments_added = attachments_added = 0
+    applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
     for change in changes:
         try:
             result = repo.apply_external_change(**change)
@@ -470,6 +521,9 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             logger.warning("support change for %s lost a concurrent insert; will be re-pushed", change["issue_id"])
             conflicts += 1
             continue
+        # Counted whatever the snapshot's fate: a removal applies even to a
+        # stale one (see `apply_external_change`).
+        attachments_removed += result["attachments_removed"]
         if result["applied"]:
             applied += 1
             comments_added += result["comments_added"]
@@ -497,6 +551,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             "conflicts": conflicts,
             "comments_added": comments_added,
             "attachments_added": attachments_added,
+            "attachments_removed": attachments_removed,
         },
     )
 
@@ -537,6 +592,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         "conflicts": conflicts,
         "comments_added": comments_added,
         "attachments_added": attachments_added,
+        "attachments_removed": attachments_removed,
     }
     if conflicts:
         # Non-2xx on purpose, and the counts still ride along so an operator

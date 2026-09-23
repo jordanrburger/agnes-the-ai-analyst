@@ -55,7 +55,10 @@ def _render_uploads(comment: dict) -> dict | None:
     script = (
         DOM_SHIM
         + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
-        + "".join(_function_source(name) for name in ("el", "uploadUrl", "uploadNode", "renderUploads"))
+        + "".join(
+            _function_source(name)
+            for name in ("el", "uploadUrl", "removedFileNode", "uploadDeleteButton", "uploadNode", "renderUploads")
+        )
         + "\nvar out = renderUploads("
         + json.dumps(comment)
         + ");\nprocess.stdout.write(JSON.stringify(out === null ? null : tree(out)));\n"

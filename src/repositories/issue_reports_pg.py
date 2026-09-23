@@ -10,8 +10,9 @@ row filter compares against.
 from __future__ import annotations
 
 import json
+import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -20,7 +21,9 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.models.issue_reports import ISSUE_STATUS_ACTIVE, OUTBOUND_AUTHOR_KINDS_SQL
+from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, OUTBOUND_AUTHOR_KINDS_SQL
+
+logger = logging.getLogger(__name__)
 
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
@@ -29,6 +32,38 @@ _ROW_SELECT = """
            (SELECT COUNT(*) FROM issue_comments c WHERE c.issue_id = r.id) AS comment_count
     FROM issue_reports r
 """
+
+
+def _unlink_removed_files(issue_id: str, files: Sequence[tuple[str, str]]) -> None:
+    """Take a removed file's bytes off disk, inside the directory it lives in.
+
+    ``files`` is ``(table, name)``: an inbound file is named by the tracker's
+    id under ``attachment_dir``, an upload by its own row id under
+    ``upload_dir``. The directory helpers are ``app/api/issues.py``'s, which
+    own the layout and its containment (the same reason the sender imports
+    them rather than rebuilding the path); the name is re-validated against
+    ``ATTACHMENT_ID_RE`` here, where it is appended to a directory, as every
+    other reader of these files does.
+
+    **Best effort, and loud.** The rows are already committed as removed, so
+    every serve route answers 404 whatever happens here; a failed unlink
+    leaves bytes nothing will serve, and the next push repeats the removal
+    and tries again.
+    """
+    if not files:
+        return
+    from app.api.issues import attachment_dir, upload_dir
+
+    directory = {"issue_comment_attachments": attachment_dir, "issue_comment_uploads": upload_dir}
+    for table, name in files:
+        if not ATTACHMENT_ID_RE.match(name):
+            continue
+        try:
+            (directory[table](issue_id) / name).unlink(missing_ok=True)
+        except OSError:
+            logger.warning(
+                "removed file %s on %s could not be unlinked; the next push retries", name, issue_id, exc_info=True
+            )
 
 
 class IssueAlreadyResolved(Exception):
@@ -311,7 +346,15 @@ class IssueReportsPgRepository:
         FROM the tracker reaches the reader through the comment's own body —
         the sender rewrites it to a minted URL that ``issue_markdown.js``
         renders — so surfacing those rows as well would draw every synced
-        picture twice.
+        picture twice. The exception is ``removed_attachments``: the ones
+        support has since REMOVED, as ``{id, filename}``. The body still
+        carries their URL, and the page needs the id to find that picture and
+        the name to say what it was.
+
+        Each upload carries ``sent`` and ``removed``. A file the uploader
+        deleted themselves is left out altogether: the person who wrote the
+        thread took it off, and there is nobody to tell. The two are told
+        apart by the tracker id (see the ``removed_at`` column note).
         """
         with self._engine.connect() as conn:
             rows = (
@@ -326,9 +369,29 @@ class IssueReportsPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT id, comment_id, filename, media_type, size_bytes, created_at
+                        SELECT id, comment_id, filename, media_type, size_bytes, created_at,
+                               (external_attachment_id IS NOT NULL) AS sent,
+                               (removed_at IS NOT NULL) AS removed
                           FROM issue_comment_uploads
                          WHERE issue_id = :id
+                           AND NOT (removed_at IS NOT NULL AND external_attachment_id IS NULL)
+                         ORDER BY created_at, id
+                        """
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .all()
+            )
+            # One row per (comment, file): two rows can name one tracker id
+            # only on different comments (the unique index), so no DISTINCT.
+            removed = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT comment_id, external_attachment_id AS id, filename
+                          FROM issue_comment_attachments
+                         WHERE issue_id = :id AND removed_at IS NOT NULL
                          ORDER BY created_at, id
                         """
                     ),
@@ -340,7 +403,13 @@ class IssueReportsPgRepository:
         by_comment: dict[str, list[dict[str, Any]]] = {}
         for upload in uploads:
             by_comment.setdefault(str(upload["comment_id"]), []).append(dict(upload))
-        return [{**dict(r), "uploads": by_comment.get(str(r["id"]), [])} for r in rows]
+        gone: dict[str, list[dict[str, Any]]] = {}
+        for ref in removed:
+            gone.setdefault(str(ref["comment_id"]), []).append({"id": ref["id"], "filename": ref["filename"]})
+        return [
+            {**dict(r), "uploads": by_comment.get(str(r["id"]), []), "removed_attachments": gone.get(str(r["id"]), [])}
+            for r in rows
+        ]
 
     # -- writes --------------------------------------------------------
     def create(
@@ -522,11 +591,24 @@ class IssueReportsPgRepository:
         # not carry: the UPDATE COALESCEs it, so omitting it preserves what
         # filing set rather than erasing it.
         external_key: str | None = None,
+        # Tracker ids support removed from this ticket. Defaulted for the same
+        # reason: absent means none.
+        removed_attachments: Sequence[str] = (),
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
-        Returns ``{"applied": bool, "reason": str, "comments_added": int}``.
-        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
+        Returns ``{"applied": bool, "reason": str, "comments_added": int,
+        "attachments_added": int, "attachments_removed": int}``. ``reason`` is
+        ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
+
+        **Removals apply whatever the fence decides**, and last, after this
+        snapshot's own comments are in. A removal is monotonic — the tracker
+        never gives a deleted id back — so there is no ordering for the fence
+        to protect, and fencing it would let a delayed push carry a removal
+        that then never lands. Last, so a comment arriving with a file support
+        has already deleted is written and immediately tombstoned, rather than
+        queued for a fetch the tracker would answer ``unknown_issue`` to. See
+        :meth:`_apply_removals`.
 
         **The whole thing is one transaction**, because the caller answers
         ``200`` on success and the sender treats that as durable and never
@@ -613,125 +695,138 @@ class IssueReportsPgRepository:
             ).rowcount
             if not applied:
                 exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                return {
+                removed, files = self._apply_removals(conn, issue_id, removed_attachments)
+                outcome = {
                     "applied": False,
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
                     "attachments_added": 0,
+                    "attachments_removed": removed,
                 }
+            else:
+                outcome = self._apply_snapshot_comments(conn, issue_id, comments)
+                removed, files = self._apply_removals(conn, issue_id, removed_attachments)
+                outcome["attachments_removed"] = removed
+        # After the commit, never inside it: a rollback would otherwise leave
+        # a row that still says the bytes are here with the bytes gone.
+        _unlink_removed_files(issue_id, files)
+        return outcome
 
-            owner = conn.execute(
-                sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}
-            ).scalar()
-            # The thread arrives WHOLE, not as a delta — that is what makes
-            # it self-healing — so everything already held is skipped. This
-            # also covers echo: a comment Agnes sent carries the id the
-            # tracker gave it, and authorship cannot do the job because both
-            # reply channels produce reporter-authored comments.
+    @staticmethod
+    def _apply_snapshot_comments(conn: Any, issue_id: str, comments: list[dict[str, Any]]) -> dict[str, Any]:
+        """The comment half of an applied snapshot, inside its transaction."""
+        owner = conn.execute(
+            sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}
+        ).scalar()
+        # The thread arrives WHOLE, not as a delta — that is what makes
+        # it self-healing — so everything already held is skipped. This
+        # also covers echo: a comment Agnes sent carries the id the
+        # tracker gave it, and authorship cannot do the job because both
+        # reply channels produce reporter-authored comments.
+        #
+        # This read and the INSERT below are two steps, so a concurrent
+        # push can slip a row in between them. The partial unique index
+        # is what stops that becoming a duplicate: the loser's INSERT
+        # raises and this whole transaction rolls back. The caller
+        # (`app/api/support.py`) catches that and answers 409, so the
+        # sender re-pushes into a state this read can see.
+        seen = {
+            row[0]
+            for row in conn.execute(
+                sa.text(
+                    "SELECT external_comment_id FROM issue_comments "
+                    "WHERE issue_id = :id AND external_comment_id IS NOT NULL"
+                ),
+                {"id": issue_id},
+            ).all()
+        }
+
+        added = 0
+        attachments_added = 0
+        for comment in comments:
+            external_id = str(comment["id"])
+            if external_id in seen:
+                continue
+            seen.add(external_id)
+            comment_row_id = f"isc_{uuid4().hex[:16]}"
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO issue_comments
+                      (id, issue_id, issue_owner_id, author_id, author_email, author_kind, body,
+                       created_at, external_comment_id, author_display_name)
+                    VALUES
+                      (:id, :issue_id, :owner, NULL, NULL, :author_kind, :body,
+                       :created_at, :external_id, :display_name)
+                    """
+                ),
+                {
+                    "id": comment_row_id,
+                    "issue_id": issue_id,
+                    # Denormalized from `issue_reports.created_by` so the
+                    # internal table row-filters without a join. Miss it
+                    # and the reporter cannot see the reply written for
+                    # them (connectors/internal/access.py).
+                    "owner": owner,
+                    # Verbatim. The sender classifies identity-first, so
+                    # a local guess would label a reporter's own emailed
+                    # reply as support in their own thread.
+                    "author_kind": comment["author_kind"],
+                    "body": comment["body"],
+                    # The tracker's timestamp, never `current_timestamp`:
+                    # `list_comments` sorts on this, so stamping it now
+                    # would put an older reply after a newer one.
+                    "created_at": comment["created_at"],
+                    "external_id": external_id,
+                    "display_name": comment.get("author_display_name"),
+                },
+            )
+            # The files that came with it, as REFS. Inside the same
+            # transaction as the comment on purpose: a comment whose
+            # attachments were written separately could be visible in the
+            # thread with its images missing and nothing queued to fetch
+            # them, and the sender — which got its 200 — would never
+            # re-push it.
             #
-            # This read and the INSERT below are two steps, so a concurrent
-            # push can slip a row in between them. The partial unique index
-            # is what stops that becoming a duplicate: the loser's INSERT
-            # raises and this whole transaction rolls back. The caller
-            # (`app/api/support.py`) catches that and answers 409, so the
-            # sender re-pushes into a state this read can see.
-            seen = {
-                row[0]
-                for row in conn.execute(
-                    sa.text(
-                        "SELECT external_comment_id FROM issue_comments "
-                        "WHERE issue_id = :id AND external_comment_id IS NOT NULL"
-                    ),
-                    {"id": issue_id},
-                ).all()
-            }
-
-            added = 0
-            attachments_added = 0
-            for comment in comments:
-                external_id = str(comment["id"])
-                if external_id in seen:
-                    continue
-                seen.add(external_id)
-                comment_row_id = f"isc_{uuid4().hex[:16]}"
+            # Only ever reached for a comment this push is INSERTING. A
+            # comment already held was skipped above, so a re-pushed
+            # snapshot cannot add refs to it; that is what keeps the
+            # unique index from firing on an ordinary re-push, and it
+            # means an attachment added to an existing tracker comment
+            # after the fact does not arrive. The tracker does not permit
+            # that (a file is attached by writing a comment), and were it
+            # ever to, the fix is a diff against the held refs rather
+            # than dropping this guard.
+            for attachment in comment.get("attachments") or ():
+                attachments_added += 1
                 conn.execute(
                     sa.text(
                         """
-                        INSERT INTO issue_comments
-                          (id, issue_id, issue_owner_id, author_id, author_email, author_kind, body,
-                           created_at, external_comment_id, author_display_name)
+                        INSERT INTO issue_comment_attachments
+                          (id, comment_id, issue_id, external_attachment_id,
+                           filename, media_type, size_bytes)
                         VALUES
-                          (:id, :issue_id, :owner, NULL, NULL, :author_kind, :body,
-                           :created_at, :external_id, :display_name)
+                          (:id, :comment_id, :issue_id, :external_attachment_id,
+                           :filename, :media_type, :size_bytes)
                         """
                     ),
                     {
-                        "id": comment_row_id,
+                        "id": f"ica_{uuid4().hex[:16]}",
+                        "comment_id": comment_row_id,
                         "issue_id": issue_id,
-                        # Denormalized from `issue_reports.created_by` so the
-                        # internal table row-filters without a join. Miss it
-                        # and the reporter cannot see the reply written for
-                        # them (connectors/internal/access.py).
-                        "owner": owner,
-                        # Verbatim. The sender classifies identity-first, so
-                        # a local guess would label a reporter's own emailed
-                        # reply as support in their own thread.
-                        "author_kind": comment["author_kind"],
-                        "body": comment["body"],
-                        # The tracker's timestamp, never `current_timestamp`:
-                        # `list_comments` sorts on this, so stamping it now
-                        # would put an older reply after a newer one.
-                        "created_at": comment["created_at"],
-                        "external_id": external_id,
-                        "display_name": comment.get("author_display_name"),
+                        "external_attachment_id": attachment["external_attachment_id"],
+                        "filename": attachment["filename"],
+                        "media_type": attachment["media_type"],
+                        "size_bytes": attachment["size_bytes"],
                     },
                 )
-                # The files that came with it, as REFS. Inside the same
-                # transaction as the comment on purpose: a comment whose
-                # attachments were written separately could be visible in the
-                # thread with its images missing and nothing queued to fetch
-                # them, and the sender — which got its 200 — would never
-                # re-push it.
-                #
-                # Only ever reached for a comment this push is INSERTING. A
-                # comment already held was skipped above, so a re-pushed
-                # snapshot cannot add refs to it; that is what keeps the
-                # unique index from firing on an ordinary re-push, and it
-                # means an attachment added to an existing tracker comment
-                # after the fact does not arrive. The tracker does not permit
-                # that (a file is attached by writing a comment), and were it
-                # ever to, the fix is a diff against the held refs rather
-                # than dropping this guard.
-                for attachment in comment.get("attachments") or ():
-                    attachments_added += 1
-                    conn.execute(
-                        sa.text(
-                            """
-                            INSERT INTO issue_comment_attachments
-                              (id, comment_id, issue_id, external_attachment_id,
-                               filename, media_type, size_bytes)
-                            VALUES
-                              (:id, :comment_id, :issue_id, :external_attachment_id,
-                               :filename, :media_type, :size_bytes)
-                            """
-                        ),
-                        {
-                            "id": f"ica_{uuid4().hex[:16]}",
-                            "comment_id": comment_row_id,
-                            "issue_id": issue_id,
-                            "external_attachment_id": attachment["external_attachment_id"],
-                            "filename": attachment["filename"],
-                            "media_type": attachment["media_type"],
-                            "size_bytes": attachment["size_bytes"],
-                        },
-                    )
-                added += 1
+            added += 1
 
-            if added:
-                conn.execute(
-                    sa.text("UPDATE issue_reports SET last_activity_at = current_timestamp WHERE id = :id"),
-                    {"id": issue_id},
-                )
+        if added:
+            conn.execute(
+                sa.text("UPDATE issue_reports SET last_activity_at = current_timestamp WHERE id = :id"),
+                {"id": issue_id},
+            )
 
         return {
             "applied": True,
@@ -739,6 +834,54 @@ class IssueReportsPgRepository:
             "comments_added": added,
             "attachments_added": attachments_added,
         }
+
+    @staticmethod
+    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> tuple[int, list[tuple[str, str]]]:
+        """Tombstone every file support removed, on THIS report only.
+
+        Returns how many rows were newly removed, and every file to unlink —
+        which includes rows removed by an earlier push, not only this one. The
+        sender repeats its removals on every push for ever, and a crash
+        between an earlier commit and its unlink would otherwise leave bytes
+        on disk that nothing ever looks at again; an unlink of a file already
+        gone costs one ``stat``.
+
+        **Both tables**, because a tracker id can name a file support sent in
+        (``issue_comment_attachments``) or one the reporter sent out
+        (``issue_comment_uploads``). **Scoped by** ``issue_id``, because the
+        change is about one ticket and the id is only unique within the
+        tracker: another report holding the same id is holding a different
+        file, and must not lose it to this push.
+
+        ``COALESCE`` rather than a guarded ``WHERE removed_at IS NULL`` on the
+        stamp itself, so the first removal's time survives every repeat; the
+        count is taken separately for the same reason.
+        """
+        if not external_ids:
+            return 0, []
+        params = {"issue": issue_id, "ids": list(external_ids)}
+        removed = 0
+        files: list[tuple[str, str]] = []
+        for table, name_col in (("issue_comment_attachments", "external_attachment_id"), ("issue_comment_uploads", "id")):
+            removed += int(
+                conn.execute(
+                    sa.text(
+                        f"SELECT COUNT(*) FROM {table} "
+                        "WHERE issue_id = :issue AND external_attachment_id = ANY(:ids) AND removed_at IS NULL"
+                    ),
+                    params,
+                ).scalar()
+                or 0
+            )
+            names = conn.execute(
+                sa.text(
+                    f"UPDATE {table} SET removed_at = COALESCE(removed_at, current_timestamp) "
+                    f"WHERE issue_id = :issue AND external_attachment_id = ANY(:ids) RETURNING {name_col}"
+                ),
+                params,
+            ).scalars()
+            files.extend((table, str(n)) for n in set(names))
+        return removed, files
 
     def list_pending_attachments(self, *, limit: int = 50) -> list[dict[str, Any]]:
         """Files named by a synced comment whose bytes are not here yet.
@@ -771,6 +914,7 @@ class IssueReportsPgRepository:
                       FROM issue_comment_attachments
                      WHERE stored_path IS NULL
                        AND fetch_error IS NULL
+                       AND removed_at IS NULL
                        AND next_attempt_at <= current_timestamp
                      ORDER BY next_attempt_at, created_at
                      LIMIT :limit
@@ -799,7 +943,7 @@ class IssueReportsPgRepository:
                     sa.text(
                         """
                     SELECT id, issue_id, external_attachment_id, filename, media_type,
-                           size_bytes, stored_path, fetch_error
+                           size_bytes, stored_path, fetch_error, removed_at
                       FROM issue_comment_attachments
                      WHERE issue_id = :issue_id
                        AND external_attachment_id = :external_attachment_id
@@ -814,20 +958,28 @@ class IssueReportsPgRepository:
             )
             return dict(row) if row else None
 
-    def mark_attachment_stored(self, attachment_id: str, *, stored_path: str) -> None:
+    def mark_attachment_stored(self, attachment_id: str, *, stored_path: str) -> bool:
         """Record that the bytes landed. Clears any earlier failure counter.
 
         ``attempts`` is reset rather than left standing: it exists to pace
         retries, and a row that has succeeded has nothing left to pace. Left
         behind it would only mislead whoever reads the table next.
+
+        **Refused for a removed row**, and the answer says so: a fetch that
+        read the queue before support's removal arrived lands its bytes after
+        it, and recording them would serve a file support took away. The
+        caller unlinks what it just wrote.
         """
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "UPDATE issue_comment_attachments "
-                    "SET stored_path = :path, attempts = 0, fetch_error = NULL WHERE id = :id"
-                ),
-                {"id": attachment_id, "path": stored_path},
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comment_attachments "
+                        "SET stored_path = :path, attempts = 0, fetch_error = NULL "
+                        "WHERE id = :id AND removed_at IS NULL"
+                    ),
+                    {"id": attachment_id, "path": stored_path},
+                ).rowcount
             )
 
     def record_failed_attachment_fetch(self, attachment_id: str, *, base_seconds: int, max_seconds: int) -> int:
@@ -973,7 +1125,8 @@ class IssueReportsPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT id, comment_id, issue_id, filename, media_type, size_bytes, stored_path
+                        SELECT id, comment_id, issue_id, filename, media_type, size_bytes, stored_path,
+                               external_attachment_id, external_error, removed_at
                           FROM issue_comment_uploads
                          WHERE issue_id = :issue_id AND id = :upload_id
                         """
@@ -1059,6 +1212,7 @@ class IssueReportsPgRepository:
                       JOIN issue_reports r ON r.id = u.issue_id
                      WHERE u.external_attachment_id IS NULL
                        AND u.external_error IS NULL
+                       AND u.removed_at IS NULL
                        AND u.next_attempt_at <= current_timestamp
                        AND c.{OUTBOUND_AUTHOR_KINDS_SQL}
                        AND c.external_comment_id IS NULL
@@ -1081,6 +1235,10 @@ class IssueReportsPgRepository:
         stamped (they never will), and which are still owed. ``due`` is
         computed by the database rather than compared here, so the schedule
         is judged by the same clock that wrote it.
+
+        A removed file is not on the list at all, whoever removed it: the
+        uploader's delete means it must never cross, and support's means the
+        tracker no longer holds it, so naming its id would draw nothing.
         """
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -1089,7 +1247,7 @@ class IssueReportsPgRepository:
                     SELECT id, comment_id, issue_id, filename, media_type, external_attachment_id,
                            external_error, attempts, (next_attempt_at <= current_timestamp) AS due
                       FROM issue_comment_uploads
-                     WHERE comment_id = :id
+                     WHERE comment_id = :id AND removed_at IS NULL
                      ORDER BY created_at, id
                     """
                 ),
@@ -1194,6 +1352,67 @@ class IssueReportsPgRepository:
             raise
         _release()
 
+    @contextmanager
+    def claim_upload_send(self, upload_id: str) -> Iterator[bool]:
+        """Hold one file while its bytes are on the wire, or while it is deleted.
+
+        The send and the uploader's delete are the two writers that must not
+        interleave: a delete landing between the send's read and its request
+        would tell the reporter a file was gone that support is about to
+        receive. The send takes this, re-reads the row and only then posts; the
+        delete takes it and refuses (409) when the send holds it. Never waits,
+        the shape :meth:`claim_comment_delivery` has for the same reasons.
+        """
+        with self._try_advisory_lock(f"issue-comment-upload:{upload_id}") as won:
+            yield won
+
+    @contextmanager
+    def _try_advisory_lock(self, key: str) -> Iterator[bool]:
+        with self._engine.connect() as conn:
+            params = {"k": key}
+            won = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), params).scalar())
+            conn.commit()
+            try:
+                yield won
+            finally:
+                if won:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), params)
+                    conn.commit()
+
+    def remove_local_upload(self, issue_id: str, upload_id: str) -> dict[str, Any] | None:
+        """The uploader's delete of a file that never left this instance.
+
+        Guarded in the UPDATE, not decided by the caller's earlier read: only
+        a row the tracker holds no id for, and not already removed. ``None``
+        when that guard refused, and the caller re-reads to say why. The row is
+        kept, like a tombstone's, so the comment's announced file count still
+        adds up for the sender's deferral (``count_uploads`` counts it).
+
+        The bytes are unlinked after the commit, by the same helper the
+        tombstone uses.
+        """
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_comment_uploads
+                           SET removed_at = current_timestamp
+                         WHERE issue_id = :issue_id AND id = :upload_id
+                           AND external_attachment_id IS NULL AND removed_at IS NULL
+                        RETURNING id, comment_id, issue_id, filename
+                        """
+                    ),
+                    {"issue_id": issue_id, "upload_id": upload_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        _unlink_removed_files(issue_id, [("issue_comment_uploads", str(row["id"]))])
+        return dict(row)
+
     def record_failed_upload_send(self, upload_id: str, *, base_seconds: int, max_seconds: int) -> int:
         """A transient send failure: back off, and leave the file queued.
 
@@ -1259,7 +1478,7 @@ class IssueReportsPgRepository:
         that landed after the comment had already gone), and then only files
         with no id at all are certain to be outside it.
         """
-        where = "comment_id = :id AND external_error IS NULL AND (external_attachment_id IS NULL"
+        where = "comment_id = :id AND external_error IS NULL AND removed_at IS NULL AND (external_attachment_id IS NULL"
         params: dict[str, Any] = {"id": comment_id, "err": error}
         if named is not None:
             where += " OR NOT (external_attachment_id = ANY(:named))"
@@ -1840,6 +2059,10 @@ class IssueReportsPgRepository:
                     "  FROM issue_comments c "
                     " WHERE c.id = u.comment_id AND u.issue_id = :id "
                     "   AND c.external_comment_id IS NULL"
+                    # A removed file has no bytes to re-send, and clearing
+                    # the id support's removal matched would make that
+                    # removal read as the uploader's own.
+                    "   AND u.removed_at IS NULL"
                 ),
                 {"id": issue_id},
             )
