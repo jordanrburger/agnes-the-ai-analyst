@@ -1,6 +1,6 @@
 /* Paper component skin — shape/typography layer of the `paper` theme.
  *
- * The palette lives in design-tokens.css (`:root:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"])`);
+ * The palette lives in design-tokens.css (`:root[data-theme="paper"]`);
  * this sheet carries the parts of the issue-#896 prototype look that
  * are NOT expressible as color tokens: button shape, hover-lift cards,
  * badge-pill tags, tight negative tracking on headlines, calm inputs.
@@ -23,7 +23,11 @@
 
 /* ── Type — heavy headline, calm body (prototype: Inter 15px/1.55,
    antialiased) ─────────────────────────────────────────────────── */
-:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) body {
+/* The canvas stays LIGHT-ONLY on purpose: page-level sheets such as
+   `html body.page-sheet` / `html body.detail-page` (style-custom.css) are
+   written to outrank a single attribute selector, and the dark variant paints
+   its own body from the dark tokens. */
+[data-theme="paper"] body {
     font-family: var(--ds-font);
     font-size: 15px;
     line-height: 1.55;
