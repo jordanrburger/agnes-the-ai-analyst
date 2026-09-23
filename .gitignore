@@ -123,6 +123,9 @@ yarn-error.log*
 .yarn/install-state.gz
 .pnp.*
 
+# Frontend gate run artifacts (screenshots, diffs, the dev-mode server's data dir)
+web/gates/output/
+
 # Logs
 logs/
 *.log
