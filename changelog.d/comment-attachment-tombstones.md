@@ -8,14 +8,14 @@
   not fetched yet is never fetched.
 - **The uploader can delete a file on their own comment before it reaches
   support** (`DELETE /api/issues/{issue_id}/uploads/{upload_id}`, a × on the
-  file in the thread). Once the tracker holds the file the answer is
-  `409 already_sent` with a pointer to ask support instead.
+  file in the thread). Once the file may have reached the tracker the answer
+  is `409 already_sent` with a pointer to ask support instead.
 
 ### Changed
 - `GET /api/issues/{issue_id}` carries `removed_attachments` on each comment
   and `sent`, `removed` and `deletable` on each upload; the support-change
   push response and its audit row count `attachments_removed`. Postgres-only
-  (migration `0139`, `removed_at` on `issue_comment_attachments` and
+  (a migration adds `removed_at` to `issue_comment_attachments` and
   `issue_comment_uploads`). **Deploy order:** this ships before the support
   intake starts sending `removed_attachments`; an older instance ignores the
   key, so removals sent to it are lost until the ticket is pushed again.

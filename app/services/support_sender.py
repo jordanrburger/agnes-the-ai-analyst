@@ -148,6 +148,11 @@ class SendResult:
     #: NOT draw into it (``dropped_attachment_ids``). Empty on every other
     #: operation and on the ordinary comment.
     dropped_attachment_ids: tuple[str, ...] = ()
+    #: An upload removed since the queue read it (the uploader deleted it, or
+    #: support removed it), so nothing was sent and nothing ever will be. Not
+    #: a failure of the file and not a reason to hold its comment, which goes
+    #: without it — unlike a plain ``attempted=False``, which defers it.
+    withdrawn: bool = False
 
     @property
     def ok(self) -> bool:
@@ -546,13 +551,6 @@ def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) ->
     return result
 
 
-#: What the receiver accepts in ``comment.attachment_ids``, refused otherwise
-#: as ``invalid_payload`` — permanently. So an id is checked HERE when it
-#: comes back from phase 1, where a bad one costs a retry of one file, rather
-#: than discovered on phase 2, where it would strand the comment. The grammar
-#: is shared with the inbound receiver's ``removed_attachments``.
-_TRACKER_ATTACHMENT_ID_RE = TRACKER_ATTACHMENT_ID_RE
-
 #: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.
 _MAX_COMMENT_ATTACHMENTS = 5
 
@@ -637,7 +635,10 @@ def post_comment_attachment(upload: dict[str, Any]) -> SendResult:
     result = _delivered_id(
         _post(payload, op="comment_attachment"), "external_attachment_id", op="comment_attachment", ref=upload["id"]
     )
-    if result.ok and not _TRACKER_ATTACHMENT_ID_RE.match(str(result.external_id)):
+    # What the receiver accepts in `comment.attachment_ids`, refused otherwise
+    # as `invalid_payload`, permanently: checked here, where a bad id costs a
+    # retry of one file, rather than on the comment, where it would strand it.
+    if result.ok and not TRACKER_ATTACHMENT_ID_RE.match(str(result.external_id)):
         # Permanent, not retried: the receiver keys this operation's
         # idempotency on THIS instance's upload id, so every retry is answered
         # with a replay of the same unusable id. Retrying only re-sends the
@@ -917,7 +918,7 @@ def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
     queue read, and between it and here the uploader may have deleted the
     file or a concurrent drain may have sent it. The claim is what the delete
     route takes too, so once it is held the re-read is the truth: a removed
-    file answers :data:`_UPLOAD_WITHDRAWN` and is never posted, and one that
+    file answers ``withdrawn`` and is never posted, and one that
     already crossed answers its tracker id without a second copy on the wire.
     Not won means another process holds the file right now, which is
     "nothing was sent" to every caller.
@@ -928,18 +929,12 @@ def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
             return SendResult(attempted=False), attempts
         fresh = repo.get_upload(str(upload["issue_id"]), str(upload["id"]))
         if fresh is None or fresh.get("removed_at"):
-            return _UPLOAD_WITHDRAWN, attempts
+            return SendResult(attempted=False, withdrawn=True), attempts
         if fresh.get("external_attachment_id"):
             return SendResult(external_id=str(fresh["external_attachment_id"])), attempts
         if fresh.get("external_error"):
             return SendResult(permanent_error=str(fresh["external_error"]), attempted=False), attempts
         return _post_upload(upload, repo, attempts)
-
-
-#: What :func:`_send_upload` answers for a file removed since the queue read.
-#: Compared by identity: it is not a failure of the file and not a reason to
-#: hold its comment, which simply goes without it.
-_UPLOAD_WITHDRAWN = SendResult(attempted=False)
 
 
 def _post_upload(upload: dict[str, Any], repo: Any, attempts: int) -> tuple[SendResult, int]:
@@ -1034,7 +1029,7 @@ def _send_comment_files(
             return None
         attempted_any = True
         result, attempts = _send_upload({**upload, "issue_key": issue_key}, repo)
-        if result is _UPLOAD_WITHDRAWN:
+        if result.withdrawn:
             continue  # deleted since this list was read; the comment goes without it
         if result.ok and result.external_id:
             sent.append(str(result.external_id))
@@ -1054,7 +1049,7 @@ def _send_comment_files(
     # The comment's own send is one more call against the same budget.
     if attempted_any and _near_deadline(deadline):
         return None
-    # Every id here passed `_TRACKER_ATTACHMENT_ID_RE` before it was stored.
+    # Every id here passed `TRACKER_ATTACHMENT_ID_RE` before it was stored.
     # The slice is the receiver's own cap; the upload route enforces the same
     # number under a row lock, so it is not expected to bite — but if it ever
     # does, naming five of six files beats a comment refused as
@@ -1607,9 +1602,9 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
         # stays a tombstone, and the bytes that raced in come back off: the
         # removal's own unlink ran before they existed. Every row naming this
         # id on this report was removed together, so nothing else reads them.
-        from app.api.issues import attachment_dir
+        from src.repositories.issue_reports_pg import unlink_removed_files
 
-        (attachment_dir(str(row["issue_id"])) / external_id).unlink(missing_ok=True)
+        unlink_removed_files(str(row["issue_id"]), [("issue_comment_attachments", external_id)])
         logger.info("support attachment %s was removed during its fetch; the bytes were discarded", attachment_id)
         return False
     logger.info("support attachment %s stored (%d bytes)", attachment_id, len(data))

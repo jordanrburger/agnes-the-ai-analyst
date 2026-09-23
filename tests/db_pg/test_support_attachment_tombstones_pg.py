@@ -258,6 +258,25 @@ class TestAnInboundFileIsTombstoned:
         [comment] = _thread(c, tok, row["id"])
         assert comment["removed_attachments"] == [{"id": "26793", "filename": "screenshot.png"}]
 
+    def test_the_list_is_thread_wide(self, state_backend, seeded_app_both):
+        """A body may draw a file whose row is on ANOTHER comment (an agent
+        quoting their own earlier screenshot); the page matches on the URL,
+        so every comment carries the thread's removals."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _inbound(c, tok)
+        quoting = {
+            **_support_comment(()),
+            "id": "10235",
+            "body": f"As before: ![s](/api/issues/{row['id']}/attachments/26793)",
+        }
+        assert _push(c, [_change(row["id"], comments=[quoting], updated_at=T1)]).status_code == 200
+        _remove(c, row["id"], ["26793"], updated_at="2026-09-10T14:00:00+00:00")
+
+        assert [cm["removed_attachments"] for cm in _thread(c, tok, row["id"])] == [
+            [{"id": "26793", "filename": "screenshot.png"}]
+        ] * 2
+
     def test_a_thread_with_nothing_removed_carries_an_empty_list(self, state_backend, seeded_app_both):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
@@ -408,10 +427,12 @@ def _delete(client, token, issue_id, upload_id, **headers):
 @pytest.fixture
 def no_send(monkeypatch):
     """The upload route schedules a send; keep it off the wire, so the file
-    stays unsent unless a test says otherwise."""
+    stays unsent unless a test says otherwise. Records what was scheduled."""
     import app.services.support_sender as sender
 
-    monkeypatch.setattr(sender, "deliver_comment_after_upload", lambda *_a, **_kw: False)
+    scheduled: list[str] = []
+    monkeypatch.setattr(sender, "deliver_comment_after_upload", lambda cid, *_a, **_kw: scheduled.append(cid) or False)
+    return scheduled
 
 
 class TestTheUploaderMayDeleteAnUnsentFile:
@@ -458,6 +479,25 @@ class TestTheUploaderMayDeleteAnUnsentFile:
         [as_admin] = _thread(c, seeded_app_both["admin_token"], row["id"])
         assert as_admin["uploads"][0]["deletable"] is False
 
+    def test_it_retries_the_comment_it_may_have_been_holding(self, state_backend, seeded_app_both, no_send):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, comment, up = _outbound(c, tok)
+        no_send.clear()
+        _delete(c, tok, row["id"], up["id"])
+        assert no_send == [comment["id"]]
+
+    def test_a_deleted_file_frees_its_slot(self, state_backend, seeded_app_both, no_send):
+        """The per-comment cap counts live files; picking the right one after
+        deleting the wrong one must not be refused as a sixth."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file(c, tok)
+        comment = _comment(c, tok, row["id"], expect=5)
+        ups = [_upload(c, tok, row["id"], comment["id"]) for _ in range(5)]
+        assert _delete(c, tok, row["id"], ups[0]["id"]).status_code == 204
+        _upload(c, tok, row["id"], comment["id"])  # asserts 201
+
     def test_it_is_audited(self, state_backend, seeded_app_both, no_send):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
@@ -482,6 +522,21 @@ class TestWhatTheUploaderMayNotDelete:
         assert r.json()["detail"]["error"] == "already_sent"
         assert "support" in r.json()["detail"]["hint"].lower()
         assert _upload_path(row["id"], up["id"]).is_file()
+
+    def test_a_file_whose_send_was_attempted_is_refused(self, state_backend, seeded_app_both, no_send):
+        """A send that timed out leaves the id NULL, yet the tracker may have
+        stored the file. "Removed for good" would then be false."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _cm, up = _outbound(c, tok)
+        _repo().record_failed_upload_send(up["id"], base_seconds=1, max_seconds=1)
+
+        r = _delete(c, tok, row["id"], up["id"])
+
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "already_sent", r.text
+        assert _upload_path(row["id"], up["id"]).is_file()
+        [listed] = _thread(c, tok, row["id"])[0]["uploads"]
+        assert listed["sent"] is True and listed["deletable"] is False
 
     def test_someone_elses_file_is_not_found(self, state_backend, seeded_app_both, no_send):
         """An admin can read the thread, and still may not delete the
@@ -637,4 +692,3 @@ class TestTheSenderRespectsARemoval:
 
         [held] = _rows("issue_comment_uploads", id=up["id"])
         assert held["external_attachment_id"] == "26880" and held["removed_at"] is not None
-

@@ -173,6 +173,6 @@ def test_the_delete_sends_a_DELETE_to_the_uploads_own_route():
     reasoning rests on, and that a refusal's hint reaches the toast."""
     src = _code_only(_function_source("uploadDeleteButton"))
     assert 'method: "DELETE"' in src
-    assert "uploadUrl(issueId, u.id)" in src
+    assert "uploadUrl(issueId, uploadId)" in src
     assert "deleteRefusal(body)" in src
     assert "innerHTML" not in src

@@ -1038,17 +1038,17 @@
   // Runs before the card is attached, so nothing has been fetched yet.
   function markRemovedAttachments(body, removed) {
     if (!removed || !removed.length) return;
-    var names = {};
+    // No prototype: a tracker id is data, and `names["constructor"]` is not.
+    var names = Object.create(null);
     removed.forEach(function (r) {
-      // Prefixed: a tracker id is data, and `names["constructor"]` is not.
-      names["#" + r.id] = r.filename;
+      names[r.id] = r.filename;
     });
     (function visit(parent) {
       for (var i = 0; i < parent.childNodes.length; i++) {
         var node = parent.childNodes[i];
         if (node.nodeType !== 1) continue;
         var ref = removedRef(node);
-        if (ref !== null && Object.prototype.hasOwnProperty.call(names, ref)) {
+        if (ref !== null && ref in names) {
           parent.replaceChild(removedFileNode(names[ref]), node);
         } else {
           visit(node);
@@ -1057,7 +1057,7 @@
     })(body);
   }
 
-  // Which tracker file this element draws, as "#<id>", or null. A link names
+  // Which tracker file this element draws, as its id, or null. A link names
   // it in `href`; a picture is the renderer's wrapper around one <img>.
   function removedRef(node) {
     var url = null;
@@ -1068,7 +1068,7 @@
       if (img.nodeType === 1 && img.tagName === "IMG") url = img.getAttribute("src");
     }
     var m = url === null ? null : ATTACHMENT_PATH_RE.exec(url);
-    return m ? "#" + m[1] : null;
+    return m ? m[1] : null;
   }
 
   // The files this comment carries, as a strip under its words.
@@ -1112,7 +1112,7 @@
     if (!u.deletable) return file;
     var item = el("span", { className: "iss-upload" });
     item.appendChild(file);
-    item.appendChild(uploadDeleteButton(issueId, u, item));
+    item.appendChild(uploadDeleteButton(issueId, u.id, name, item));
     return item;
   }
 
@@ -1120,13 +1120,18 @@
   // instance (`deletable`, decided by the server for this caller). Once it
   // has, the server answers 409 with a hint to ask support, which is shown as
   // it is and takes the control away: the file is theirs now, not ours.
-  function uploadDeleteButton(issueId, u, item) {
-    var name = u.filename || "attachment";
+  function uploadDeleteButton(issueId, uploadId, name, item) {
     var btn = el("button", {
       className: "iss-upload-delete",
       text: "\u00d7",
       attrs: { type: "button", "aria-label": "Delete " + name, title: "Delete this file" },
     });
+    function refused(body, status) {
+      toast("warn", deleteRefusal(body));
+      var sent = status === 409 && body && body.detail && body.detail.error === "already_sent";
+      if (sent && btn.parentNode) btn.parentNode.removeChild(btn);
+      else btn.disabled = false;
+    }
     btn.addEventListener("click", function () {
       var ask = window.confirmModal
         ? window.confirmModal({
@@ -1139,31 +1144,25 @@
       ask.then(function (yes) {
         if (!yes) return;
         btn.disabled = true;
-        fetch(uploadUrl(issueId, u.id), { method: "DELETE", credentials: "include" })
-          .then(function (r) {
+        fetch(uploadUrl(issueId, uploadId), { method: "DELETE", credentials: "include" }).then(
+          function (r) {
             if (r.status === 204) {
               if (item.parentNode) item.parentNode.removeChild(item);
               return;
             }
             return r.json().then(
               function (body) {
-                toast("warn", deleteRefusal(body));
-                if (r.status === 409 && body && body.detail && body.detail.error === "already_sent") {
-                  if (btn.parentNode) btn.parentNode.removeChild(btn);
-                } else {
-                  btn.disabled = false;
-                }
+                refused(body, r.status);
               },
               function () {
-                toast("warn", "Couldn't delete the file.");
-                btn.disabled = false;
+                refused(null, r.status);
               }
             );
-          })
-          .catch(function () {
-            toast("warn", "Couldn't delete the file — check your connection.");
-            btn.disabled = false;
-          });
+          },
+          function () {
+            refused({ detail: "Couldn't delete the file — check your connection." }, 0);
+          }
+        );
       });
     });
     return btn;

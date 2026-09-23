@@ -25,6 +25,13 @@ from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, OUTB
 
 logger = logging.getLogger(__name__)
 
+#: Whether an upload may already be on the tracker. Not only "it has an id":
+#: a send that timed out counts as a transient failure and leaves the id NULL,
+#: yet the tracker may have stored the file before the answer was lost. So
+#: once a request has been attempted the file is treated as sent — the
+#: uploader's delete is refused and the page offers none.
+_UPLOAD_MAY_HAVE_CROSSED_SQL = "(external_attachment_id IS NOT NULL OR attempts > 0)"
+
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
 _ROW_SELECT = """
@@ -34,7 +41,7 @@ _ROW_SELECT = """
 """
 
 
-def _unlink_removed_files(issue_id: str, files: Sequence[tuple[str, str]]) -> None:
+def unlink_removed_files(issue_id: str, files: Sequence[tuple[str, str]]) -> None:
     """Take a removed file's bytes off disk, inside the directory it lives in.
 
     ``files`` is ``(table, name)``: an inbound file is named by the tracker's
@@ -349,7 +356,8 @@ class IssueReportsPgRepository:
         picture twice. The exception is ``removed_attachments``: the ones
         support has since REMOVED, as ``{id, filename}``. The body still
         carries their URL, and the page needs the id to find that picture and
-        the name to say what it was.
+        the name to say what it was. The same thread-wide list rides on every
+        comment, since any body may link any of them.
 
         Each upload carries ``sent`` and ``removed``. A file the uploader
         deleted themselves is left out altogether: the person who wrote the
@@ -368,9 +376,9 @@ class IssueReportsPgRepository:
             uploads = (
                 conn.execute(
                     sa.text(
-                        """
+                        f"""
                         SELECT id, comment_id, filename, media_type, size_bytes, created_at,
-                               (external_attachment_id IS NOT NULL) AS sent,
+                               {_UPLOAD_MAY_HAVE_CROSSED_SQL} AS sent,
                                (removed_at IS NOT NULL) AS removed
                           FROM issue_comment_uploads
                          WHERE issue_id = :id
@@ -383,16 +391,17 @@ class IssueReportsPgRepository:
                 .mappings()
                 .all()
             )
-            # One row per (comment, file): two rows can name one tracker id
-            # only on different comments (the unique index), so no DISTINCT.
+            # Thread-wide, not per comment: a body may draw a file whose row
+            # belongs to ANOTHER comment (an agent quoting their own earlier
+            # screenshot), and the page matches on the URL in the body.
             removed = (
                 conn.execute(
                     sa.text(
                         """
-                        SELECT comment_id, external_attachment_id AS id, filename
+                        SELECT DISTINCT ON (external_attachment_id) external_attachment_id AS id, filename
                           FROM issue_comment_attachments
                          WHERE issue_id = :id AND removed_at IS NOT NULL
-                         ORDER BY created_at, id
+                         ORDER BY external_attachment_id, created_at
                         """
                     ),
                     {"id": issue_id},
@@ -403,13 +412,8 @@ class IssueReportsPgRepository:
         by_comment: dict[str, list[dict[str, Any]]] = {}
         for upload in uploads:
             by_comment.setdefault(str(upload["comment_id"]), []).append(dict(upload))
-        gone: dict[str, list[dict[str, Any]]] = {}
-        for ref in removed:
-            gone.setdefault(str(ref["comment_id"]), []).append({"id": ref["id"], "filename": ref["filename"]})
-        return [
-            {**dict(r), "uploads": by_comment.get(str(r["id"]), []), "removed_attachments": gone.get(str(r["id"]), [])}
-            for r in rows
-        ]
+        gone = [dict(ref) for ref in removed]
+        return [{**dict(r), "uploads": by_comment.get(str(r["id"]), []), "removed_attachments": gone} for r in rows]
 
     # -- writes --------------------------------------------------------
     def create(
@@ -695,29 +699,25 @@ class IssueReportsPgRepository:
             ).rowcount
             if not applied:
                 exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                removed, files = self._apply_removals(conn, issue_id, removed_attachments)
                 outcome = {
                     "applied": False,
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
                     "attachments_added": 0,
-                    "attachments_removed": removed,
                 }
             else:
                 outcome = self._apply_snapshot_comments(conn, issue_id, comments)
-                removed, files = self._apply_removals(conn, issue_id, removed_attachments)
-                outcome["attachments_removed"] = removed
+            files = self._apply_removals(conn, issue_id, removed_attachments)
+            outcome["attachments_removed"] = len(files)
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
-        _unlink_removed_files(issue_id, files)
+        unlink_removed_files(issue_id, files)
         return outcome
 
     @staticmethod
     def _apply_snapshot_comments(conn: Any, issue_id: str, comments: list[dict[str, Any]]) -> dict[str, Any]:
         """The comment half of an applied snapshot, inside its transaction."""
-        owner = conn.execute(
-            sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}
-        ).scalar()
+        owner = conn.execute(sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
         # The thread arrives WHOLE, not as a delta — that is what makes
         # it self-healing — so everything already held is skipped. This
         # also covers echo: a comment Agnes sent carries the id the
@@ -836,15 +836,15 @@ class IssueReportsPgRepository:
         }
 
     @staticmethod
-    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> tuple[int, list[tuple[str, str]]]:
+    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> list[tuple[str, str]]:
         """Tombstone every file support removed, on THIS report only.
 
-        Returns how many rows were newly removed, and every file to unlink —
-        which includes rows removed by an earlier push, not only this one. The
-        sender repeats its removals on every push for ever, and a crash
-        between an earlier commit and its unlink would otherwise leave bytes
-        on disk that nothing ever looks at again; an unlink of a file already
-        gone costs one ``stat``.
+        Returns the rows newly removed, as ``(table, file name)`` to unlink.
+        Guarded on ``removed_at IS NULL``, so a repeat is a no-op that writes
+        nothing: the sender re-sends a ticket's whole removal history on every
+        push, and the first removal's time is the one kept. The cost accepted
+        is that a crash between the commit and the unlink leaves bytes on disk
+        for good — never served, since the row says removed.
 
         **Both tables**, because a tracker id can name a file support sent in
         (``issue_comment_attachments``) or one the reporter sent out
@@ -852,36 +852,25 @@ class IssueReportsPgRepository:
         change is about one ticket and the id is only unique within the
         tracker: another report holding the same id is holding a different
         file, and must not lose it to this push.
-
-        ``COALESCE`` rather than a guarded ``WHERE removed_at IS NULL`` on the
-        stamp itself, so the first removal's time survives every repeat; the
-        count is taken separately for the same reason.
         """
         if not external_ids:
-            return 0, []
+            return []
         params = {"issue": issue_id, "ids": list(external_ids)}
-        removed = 0
         files: list[tuple[str, str]] = []
-        for table, name_col in (("issue_comment_attachments", "external_attachment_id"), ("issue_comment_uploads", "id")):
-            removed += int(
-                conn.execute(
-                    sa.text(
-                        f"SELECT COUNT(*) FROM {table} "
-                        "WHERE issue_id = :issue AND external_attachment_id = ANY(:ids) AND removed_at IS NULL"
-                    ),
-                    params,
-                ).scalar()
-                or 0
-            )
+        for table, name_col in (
+            ("issue_comment_attachments", "external_attachment_id"),
+            ("issue_comment_uploads", "id"),
+        ):
             names = conn.execute(
                 sa.text(
-                    f"UPDATE {table} SET removed_at = COALESCE(removed_at, current_timestamp) "
-                    f"WHERE issue_id = :issue AND external_attachment_id = ANY(:ids) RETURNING {name_col}"
+                    f"UPDATE {table} SET removed_at = current_timestamp "
+                    "WHERE issue_id = :issue AND external_attachment_id = ANY(:ids) AND removed_at IS NULL "
+                    f"RETURNING {name_col}"
                 ),
                 params,
             ).scalars()
-            files.extend((table, str(n)) for n in set(names))
-        return removed, files
+            files.extend((table, str(n)) for n in names)
+        return files
 
     def list_pending_attachments(self, *, limit: int = 50) -> list[dict[str, Any]]:
         """Files named by a synced comment whose bytes are not here yet.
@@ -1078,7 +1067,9 @@ class IssueReportsPgRepository:
                 raise KeyError(comment_id)
             held = int(
                 conn.execute(
-                    sa.text("SELECT COUNT(*) FROM issue_comment_uploads WHERE comment_id = :id"),
+                    # A file its uploader deleted frees its slot; the sender's
+                    # deferral (`count_uploads`) still counts it as landed.
+                    sa.text("SELECT COUNT(*) FROM issue_comment_uploads WHERE comment_id = :id AND removed_at IS NULL"),
                     {"id": comment_id},
                 ).scalar()
                 or 0
@@ -1126,7 +1117,7 @@ class IssueReportsPgRepository:
                     sa.text(
                         """
                         SELECT id, comment_id, issue_id, filename, media_type, size_bytes, stored_path,
-                               external_attachment_id, external_error, removed_at
+                               external_attachment_id, external_error, attempts, removed_at
                           FROM issue_comment_uploads
                          WHERE issue_id = :issue_id AND id = :upload_id
                         """
@@ -1379,12 +1370,13 @@ class IssueReportsPgRepository:
                     conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), params)
                     conn.commit()
 
-    def remove_local_upload(self, issue_id: str, upload_id: str) -> dict[str, Any] | None:
+    def remove_local_upload(self, issue_id: str, upload_id: str) -> bool:
         """The uploader's delete of a file that never left this instance.
 
         Guarded in the UPDATE, not decided by the caller's earlier read: only
-        a row the tracker holds no id for, and not already removed. ``None``
-        when that guard refused, and the caller re-reads to say why. The row is
+        a row no send has been attempted for (``_UPLOAD_MAY_HAVE_CROSSED_SQL``),
+        and not already removed. ``False`` when that guard refused, and the
+        caller re-reads to say why. The row is
         kept, like a tombstone's, so the comment's announced file count still
         adds up for the sender's deferral (``count_uploads`` counts it).
 
@@ -1392,26 +1384,20 @@ class IssueReportsPgRepository:
         tombstone uses.
         """
         with self._engine.begin() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        """
-                        UPDATE issue_comment_uploads
-                           SET removed_at = current_timestamp
-                         WHERE issue_id = :issue_id AND id = :upload_id
-                           AND external_attachment_id IS NULL AND removed_at IS NULL
-                        RETURNING id, comment_id, issue_id, filename
-                        """
-                    ),
-                    {"issue_id": issue_id, "upload_id": upload_id},
-                )
-                .mappings()
-                .first()
-            )
-        if row is None:
-            return None
-        _unlink_removed_files(issue_id, [("issue_comment_uploads", str(row["id"]))])
-        return dict(row)
+            removed = conn.execute(
+                sa.text(
+                    f"""
+                    UPDATE issue_comment_uploads
+                       SET removed_at = current_timestamp
+                     WHERE issue_id = :issue_id AND id = :upload_id
+                       AND NOT {_UPLOAD_MAY_HAVE_CROSSED_SQL} AND removed_at IS NULL
+                    """
+                ),
+                {"issue_id": issue_id, "upload_id": upload_id},
+            ).rowcount
+        if removed:
+            unlink_removed_files(issue_id, [("issue_comment_uploads", upload_id)])
+        return bool(removed)
 
     def record_failed_upload_send(self, upload_id: str, *, base_seconds: int, max_seconds: int) -> int:
         """A transient send failure: back off, and leave the file queued.

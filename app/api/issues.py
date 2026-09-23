@@ -399,6 +399,19 @@ def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     return row
 
 
+def _is_comment_author(comment: dict | None, user: Any) -> bool:
+    """Whether ``user`` wrote ``comment``: whose its files are.
+
+    One rule for three places — attaching a file, deleting one, and whether
+    the thread offers the delete — so the page cannot offer what the route
+    refuses.
+    """
+    if not comment:
+        return False
+    author_id, _ = _reporter(user)
+    return str(comment.get("author_id") or "") == str(author_id)
+
+
 def attachment_dir(issue_id: str) -> Path:
     """Where one report's fetched support attachments live.
 
@@ -1006,7 +1019,7 @@ async def post_comment_upload(
     row = _owned_or_admin(repo, issue_id, user)
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
-    if not comment or str(comment["issue_id"]) != str(row["id"]) or str(comment["author_id"] or "") != str(author_id):
+    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
         raise _err(404, "comment_not_found", "No comment you can attach to.")
 
     # Minted here, never taken from the caller: it names the file on disk, and
@@ -1083,16 +1096,28 @@ async def post_comment_upload(
     return {**upload, "sent": False, "removed": False, "deletable": True}
 
 
+#: The refusal for a file that is, or may already be, on the tracker.
+_ALREADY_SENT = (
+    409,
+    "already_sent",
+    "this file has been sent to support, or may have been, so deleting it here would not remove their copy",
+    "ask support to remove it from the ticket; it then disappears here too",
+)
+
+
 @router.delete("/api/issues/{issue_id}/uploads/{upload_id}", status_code=204)
 async def delete_comment_upload(
     issue_id: str,
     upload_id: str,
+    background: BackgroundTasks,
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
     """Delete a file the caller attached, while it has not left this instance.
 
-    **Only while the tracker holds no id for it.** Once it does, deleting the
+    **Only while no send has been attempted.** Not merely "the tracker holds
+    no id": a send that timed out leaves the id NULL, and the tracker may
+    have stored the file anyway. Once one may have crossed, deleting the
     local copy would remove nothing support can see and leave the reporter
     believing it gone; the answer is ``409 already_sent`` with a hint to ask
     support, who can remove it in the tracker — which then reaches this
@@ -1119,12 +1144,10 @@ async def delete_comment_upload(
     row = _owned_or_admin(repo, issue_id, user)
     author_id, _ = _reporter(user)
     upload = repo.get_upload(row["id"], upload_id) if ATTACHMENT_ID_RE.match(upload_id) else None
-    comment = repo.get_comment(str(upload["comment_id"])) if upload else None
     if (
         not upload
         or upload.get("removed_at")
-        or not comment
-        or str(comment.get("author_id") or "") != str(author_id)
+        or not _is_comment_author(repo.get_comment(str(upload["comment_id"])), user)
     ):
         raise _err(404, "issue_not_found", "no such upload on this issue")
 
@@ -1136,16 +1159,10 @@ async def delete_comment_upload(
                 "this file is being sent to support right now",
                 "try again in a moment; if it has gone, ask support to remove it",
             )
-        removed = repo.remove_local_upload(row["id"], upload_id)
-        if removed is None:
+        if not repo.remove_local_upload(row["id"], upload_id):
             fresh = repo.get_upload(row["id"], upload_id)
-            if fresh and fresh.get("external_attachment_id") and not fresh.get("removed_at"):
-                raise _err(
-                    409,
-                    "already_sent",
-                    "this file has already been sent to support, so deleting it here would not remove their copy",
-                    "ask support to remove it from the ticket; it then disappears here too",
-                )
+            if fresh and not fresh.get("removed_at"):
+                raise _err(*_ALREADY_SENT)
             raise _err(404, "issue_not_found", "no such upload on this issue")
 
     from src.audit_helpers import log_safe
@@ -1154,8 +1171,14 @@ async def delete_comment_upload(
         user_id=author_id,
         action="issue.comment_upload_delete",
         resource=row["id"],
-        params={"comment_id": str(removed["comment_id"]), "upload_id": upload_id},
+        params={"comment_id": str(upload["comment_id"]), "upload_id": upload_id},
     )
+    # The comment may have been waiting on this very file (backing off, and
+    # still entitled to hold); nothing holds it now, so try it again rather
+    # than leave the words to the next worker tick.
+    from app.services.support_sender import deliver_comment_after_upload
+
+    background.add_task(deliver_comment_after_upload, str(upload["comment_id"]))
     return Response(status_code=204)
 
 
@@ -1228,12 +1251,13 @@ async def get_issue(
     is looking; the route still decides again on the request itself.
     """
     row = _owned_or_admin(repo, issue_id, user)
-    caller, _ = _reporter(user)
     comments = repo.list_comments(row["id"])
     for comment in comments:
-        own = str(comment.get("author_id") or "") == str(caller)
+        own = _is_comment_author(comment, user)
         for upload in comment["uploads"]:
-            upload["deletable"] = own and not upload["sent"] and not upload["removed"]
+            # A removed upload that is still listed was sent (support removed
+            # it), so `sent` alone decides.
+            upload["deletable"] = own and not upload["sent"]
     return {**row, "comments": comments}
 
 
