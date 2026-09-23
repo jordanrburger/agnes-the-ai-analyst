@@ -499,8 +499,23 @@ def backfill_estimate(
     }
 
 
-def _clustering_availability() -> tuple[dict | None, str | None]:
+def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | None, str | None]:
     """(config, unavailable_reason). Six gates, six distinct messages.
+
+    ``needs_embedder`` mirrors ``app/worker/kinds_session_topics.py::_gate``'s
+    parameter of the same name, deliberately and by the same name: an
+    endpoint must not be stricter than the job it enqueues. A fit reads
+    vectors that are already stored and never calls the embedder, so
+    ``run_fit`` gates on ``clustering_available()`` alone (FIX 8) — and
+    ``/topics/refit``, which does nothing but enqueue that job, has to gate
+    the same way. Reusing the read-side gate made the manual refit
+    unavailable on exactly the instance that needs it most: an embedder
+    degrades, every automatic ``session-topics-assign`` tick then raises at
+    its own embedder gate and can no longer job-chain the fit, so the button
+    is the only remaining way to refresh a stale run over a corpus of
+    perfectly good stored vectors — and it answered ``skipped`` (Devin
+    review PR #2746). Reads keep the strict gate: the page SHOULD say the
+    embedder is degraded, because for assignment it genuinely is.
 
     Nesting matters: ``get_session_analysis_config()`` is only consulted
     when ``get_session_analysis_clustering_config()`` itself came back
@@ -542,11 +557,14 @@ def _clustering_availability() -> tuple[dict | None, str | None]:
     # in-process global is invisible here, in the api process. This reads
     # the marker the assign job persisted into jobs.error, which is the only
     # channel that crosses the process boundary.
-    degraded = last_degradation_from_jobs()
-    if degraded is not None:
-        return None, (f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover")
-    if not embedding_capability():
-        return None, "clustering requires the agnes[embeddings] extra's embedding model (the -rich image)"
+    if needs_embedder:
+        degraded = last_degradation_from_jobs()
+        if degraded is not None:
+            return None, (
+                f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
+            )
+        if not embedding_capability():
+            return None, "clustering requires the agnes[embeddings] extra's embedding model (the -rich image)"
     if not clustering_available():
         return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency (the -rich image)"
     return cfg, None
@@ -666,7 +684,9 @@ def refit_topics(_user: dict = Depends(require_admin)) -> dict:
     as the sibling ``/run`` endpoint above already relies on for
     ``session_analysis.run``.
     """
-    _cfg, reason = _clustering_availability()
+    # needs_embedder=False, matching `run_fit`'s own `_gate(needs_embedder=
+    # False)`: this enqueues a job that clusters ALREADY-STORED vectors.
+    _cfg, reason = _clustering_availability(needs_embedder=False)
     if reason is not None:
         return {"status": "skipped", "reason": reason}
 

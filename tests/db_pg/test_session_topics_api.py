@@ -236,6 +236,82 @@ def test_refit_skips_rather_than_enqueues_when_unavailable(client, tokens, monke
     assert called["enqueue"] is False
 
 
+def test_refit_still_enqueues_while_the_embedder_is_degraded(client, tokens, monkeypatch):
+    """A fit clusters stored vectors, so a dead embedder must not block it.
+
+    This is the surface half of FIX 8. `run_fit` gates on
+    `_gate(needs_embedder=False)` precisely so a refit survives a degraded
+    worker — but the endpoint that enqueues it reused the read-side gate and
+    answered `skipped`, making the dividend unreachable. It matters most
+    exactly here: once the embedder degrades, every automatic
+    `session-topics-assign` tick raises at its own embedder gate and can no
+    longer job-chain the fit, so this button is the only way left to refresh
+    a stale run (Devin review PR #2746).
+    """
+    import app.api.admin_session_analysis as api
+
+    seen = {}
+
+    class _Jobs:
+        def enqueue(self, kind, payload, idempotency_key=None):
+            seen.update(kind=kind, key=idempotency_key)
+            return "job-1"
+
+    monkeypatch.setattr(api, "jobs_repo", lambda: _Jobs())
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
+    monkeypatch.setattr(
+        api,
+        "last_degradation_from_jobs",
+        lambda: {"reason": "embedder_degraded", "at": "2026-09-16T12:00:00+00:00"},
+    )
+    # The embedder is gone in both senses a degraded worker presents: the
+    # persisted marker above, and the capability probe the marker causes to
+    # start returning False. Neither is a fit's business.
+    monkeypatch.setattr(api, "embedding_capability", lambda: False)
+    monkeypatch.setattr(api, "clustering_available", lambda: True)
+
+    r = client.post("/api/admin/session-analysis/topics/refit", headers=_h(tokens["admin_token"]))
+
+    assert r.status_code == 200
+    assert r.json() == {"status": "enqueued", "reason": None}
+    assert seen["kind"] == "session-topics-fit"
+
+    # ...and the READ still says the embedder is degraded, because for
+    # assignment it genuinely is. Relaxing the refit gate must not quietly
+    # relax the page's honesty about the instance's state.
+    body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
+    assert body["available"] is False
+    assert "restart" in body["reason"].lower()
+
+
+def test_refit_still_skips_without_scikit_learn(client, tokens, monkeypatch):
+    """The one dependency a fit DOES need. Without it the job would only skip,
+    so enqueueing would report success for work that cannot happen."""
+    import app.api.admin_session_analysis as api
+
+    called = {"enqueue": False}
+
+    class _Jobs:
+        def enqueue(self, *a, **k):
+            called["enqueue"] = True
+            return "job-1"
+
+    monkeypatch.setattr(api, "jobs_repo", lambda: _Jobs())
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "clustering_available", lambda: False)
+
+    r = client.post("/api/admin/session-analysis/topics/refit", headers=_h(tokens["admin_token"]))
+
+    assert r.status_code == 200
+    assert r.json()["status"] == "skipped"
+    assert "scikit-learn" in r.json()["reason"]
+    assert called["enqueue"] is False
+
+
 def test_refit_requires_admin(client, tokens):
     r = client.post(
         "/api/admin/session-analysis/topics/refit",
