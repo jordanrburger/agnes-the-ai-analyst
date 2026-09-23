@@ -57,7 +57,7 @@ file is admin-uploaded but still untrusted.
 
 ### 2. Client: code move
 
-The inline IIFE moves to `static/js/session_transcript.js` (the template keeps
+The inline IIFE moves to `app/web/static/js/session_transcript.js` (the template keeps
 only the shell, CSS in `{% block head_extra %}`, and the script tag). Pure helpers
 are exported on a namespace object so the node behaviour tests can load the
 file directly: `buildCards`, `buildTurns`, `classifyContent`, `parseCsv`,
@@ -178,7 +178,7 @@ reveal their target's run if it is hidden.
   - `duration_ms` is ignored when it isn't a number
   - `turn_costs` for a two-turn fixture, and for an unpriceable model
 - `tests/test_session_transcript_grouping_behavior.py` (node):
-  - repointed to `static/js/session_transcript.js`, existing `buildCards`
+  - repointed to `app/web/static/js/session_transcript.js`, existing `buildCards`
     cases kept
   - new cases for `buildTurns` (turn 0, tool results don't start turns),
     `computeWaterfall` (timed and sequence modes, the `duration_ms`
