@@ -738,5 +738,6 @@ def test_the_checklist_speaks_in_the_products_words_too():
     assert 'href: NAMED ? "/marketplace" : "/library"' in js
     assert "Put knowledge in your stack" not in js
     meta = _without_comments(js.split("const STEP_META = {", 1)[1].split("\n};", 1)[0])
-    copy = meta.replace("explored_stack", "").replace("stack_setup_done", "")
+    # Column names and the tour step KEY are identifiers, not copy.
+    copy = meta.replace("explored_stack", "").replace("stack_setup_done", "").replace('step: "in-stack"', "")
     assert not re.search(r"\bstack\b", copy, re.IGNORECASE), "checklist copy still says 'stack'"
