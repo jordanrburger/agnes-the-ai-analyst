@@ -1,0 +1,3 @@
+### Added
+- Web pages can now be served as a React single-page application. `web/spa-routes.json` is the server-owned list of which paths React owns; each one renders a shell that keeps the existing page chrome and hands the bundle a bootstrap payload (user, CSRF token, instance name, route list). No page is flipped yet — the list ships with the pilot route still on Jinja — and a page whose bundle is missing shows a visible notice rather than failing.
+- Every page that moves to React keeps its Jinja rendering at `/_legacy<path>`, so the two can be compared side by side. `/admin/knowledge-digests` is the first, now also reachable at `/_legacy/admin/knowledge-digests` (admin-only, as before).
