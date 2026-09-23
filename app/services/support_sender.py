@@ -935,11 +935,17 @@ def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
         # A refusal the TRACKER returned is guarded on its ticket, like the
         # id above; one from this instance (`attempted=False`: no request was
         # made, e.g. the bytes are gone) stands whatever ticket is current.
-        repo.mark_upload_external_error(
+        if not repo.mark_upload_external_error(
             str(upload["id"]),
             error=result.permanent_error,
             issue_key=upload.get("issue_key") if result.attempted else None,
-        )
+        ):
+            # Refused by a ticket the report no longer points at: no verdict
+            # on this file, and the comment must not post under that ticket.
+            logger.warning(
+                "support upload %s was refused by a ticket the report no longer points at; left queued", upload["id"]
+            )
+            return SendResult(attempted=False), attempts
     elif result.attempted:
         # Nothing-was-sent (`attempted=False`) is not counted, for the reason
         # `_deliver_report` gives: backing off on a configuration gap pushes

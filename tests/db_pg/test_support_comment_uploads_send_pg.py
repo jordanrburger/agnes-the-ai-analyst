@@ -1012,3 +1012,29 @@ class TestAnUnlinkMidFlight:
         wire.sender.send_pending_uploads()
 
         assert _uploads(comment["id"])[0]["external_error"] == "the file is no longer stored"
+
+
+def test_a_refusal_the_guard_rejects_defers_the_comment(state_backend, seeded_app_both, configured, monkeypatch):
+    """The inline pass: a file refused by a ticket the report has just been
+    unlinked from is not a verdict on this delivery, so the comment must not
+    go on to post under that stale ticket either."""
+    _pg_only(state_backend)
+    wire = _Wire(monkeypatch)
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _filed(c, tok)
+    monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+    comment = _comment(c, tok, row["id"], expect=1)
+    _upload(c, tok, row["id"], comment["id"])
+    _make_uploads_due()
+    wire.order.clear()
+
+    def _refused_after_unlink(upload):
+        _repo().clear_external_link(row["id"])
+        _repo().mark_external_filed(row["id"], external_key="SUP-8")
+        return wire.sender.SendResult(permanent_error="404 unknown_issue from support intake")
+
+    monkeypatch.setattr(wire.sender, "post_comment_attachment", _refused_after_unlink)
+    assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+
+    assert wire.comments() == [], "no comment posted under the unlinked ticket"
+    assert _uploads(comment["id"])[0]["external_error"] is None
