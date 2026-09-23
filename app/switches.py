@@ -211,9 +211,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The unattended ANALYST onboarding layer: all four guided coach-mark "
-            "tours (the welcome walkthrough on /chat, the /agents and Connect cards, "
-            "the skill-builder mark) and the analyst checklist card in the rail foot, "
+            "The unattended ANALYST onboarding layer: the three guided coach-mark "
+            "tours (the welcome walkthrough on /chat, the /agents and Connect cards) "
+            "and the analyst checklist card in the rail foot, "
             "with its popover, its replay control and the profile menu's 'Start over "
             "onboarding' entry. The ADMIN setup chain is a different card and is not "
             "affected — an operator silencing the walkthrough keeps their own "

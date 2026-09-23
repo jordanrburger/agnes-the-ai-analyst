@@ -3657,6 +3657,9 @@
     const explains = !!(visEl && visEl.hasAttribute('data-share-info'));
     const visibility = row.dataset.visibility || 'private';
     const access = document.createElement(editable || explains ? 'button' : 'span');
+    // The welcome tour's Share step rings this control in card view (the
+    // row's `data-share` badge is hidden there) — see tour.js `share`.
+    if (editable) access.setAttribute('data-card-share', '1');
     access.className = 'fbar-card__access'
       + (editable ? ' fbar-card__access--editable' : ' fbar-card__access--fixed');
     if (access.tagName === 'BUTTON') access.type = 'button';

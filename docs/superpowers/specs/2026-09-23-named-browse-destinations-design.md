@@ -394,6 +394,28 @@ decision), and a "recent sessions" table (the record card already lists
 every session). Leaderboard rows gained podium ranks, initials and the team
 under the name; the table runs edge to edge in its card.
 
+**Welcome tour (revised 2026-09-23, round 4).** `tour.js` reads
+`window._agNamedDestinations` (stamped by `_app_scripts.html`) once at load.
+Under the switch the Library card is replaced by two cards, Marketplace and
+Data packages, ringing those rail rows from /chat — a first-time reader's
+Library is empty (it holds only what they upload), so a card about it taught
+nothing, and those two rows hold what a newcomer came for (decided by the
+product owner, 2026-09-23, over the alternative of keeping one reworded
+Library card). The Add card has a switch-on variant (build lives in
+Marketplace), the in-stack card uses the product's words ("Add to my agents",
+"Agents use it") in both states and drops the required-items line under the
+switch, the Share step also anchors on a card's editable sharing control
+(`data-card-share`) so card view no longer loses it, and the final card says
+"Take {brand} to your tools" like the rail. The one-card skill-builder tour
+was removed (nothing linked to its `?spotlight=` entry). Open: the three
+/library cards (add to agents, + Add, share) still follow, and on an empty
+Library two of them skip themselves — whether "add to your agents" should be
+taught on Data packages instead is the next question for the owner.
+Not touched here, pre-existing: a first visit to `/` lands on
+`/how-it-works#connect`, which marks the `use_anywhere` checklist step, and
+the tour auto-launches only for a reader with NO step done — so it never
+fires unattended for a real newcomer. Needs its own decision.
+
 **Ledes (revised).** Each destination's one-line description uses the
 prototype's voice — "Your next insight starts here.", "Good knowledge gets
 better shared." — before saying plainly what the page holds.

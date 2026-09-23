@@ -496,6 +496,21 @@ class TestFlatRailLayout:
         assert chats is not None and "rail-i--collapsed-only" in chats
 
 
+class TestTourSwitchStamp:
+    """The welcome tour describes a different Library under the switch, and
+    tour.js learns which from one flag `_app_scripts.html` stamps."""
+
+    def test_switch_on_stamps_true(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+        text = _get(seeded_app, "/library").text
+        assert "window._agNamedDestinations = true;" in text
+
+    def test_switch_off_stamps_false(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        text = _get(seeded_app, "/library").text
+        assert "window._agNamedDestinations = false;" in text
+
+
 @pytest.mark.usefixtures("_named_on")
 class TestAuditFollowUps:
     """Findings from the hands-on UX audit, pinned so they stay fixed."""

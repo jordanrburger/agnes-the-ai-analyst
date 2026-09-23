@@ -40,7 +40,24 @@
   real URL (`?view=`), and the three self-stats reads take an optional `days`
   filter. No panel shows anyone else's prompt text under any switch state.
 
+### Changed
+
+- **Welcome tour follows the redesign.** The newcomer walkthrough's cards read
+  the switch: under it, the Library card (a first-time reader's Library is
+  empty) gives way to a Marketplace card and a Data packages card, ringing the
+  rail rows that hold what a newcomer came for, and the Add card no longer
+  claims the Library menu builds skills — that is Marketplace's "+ Build". In both states
+  the tour now uses the product's own words — "Add to my agents", "Agents use
+  it", "Take Agnes to your tools" — instead of "stack" and labels that no
+  longer exist. The one-card skill-builder tour is removed: nothing linked to
+  it any more, so it could never launch.
+
 ### Fixed
+
+- **The tour's Share step vanished in card view.** It looked for the sharing
+  badge on table rows, which the card view hides, so under the switch (card
+  view by default) the step was silently dropped. Cards' editable sharing
+  control is now an anchor too.
 
 - **Dark mode kept the retired detail-page layout.** The shared resource-detail
   layout, the paper component skin and the trust markers were scoped to the

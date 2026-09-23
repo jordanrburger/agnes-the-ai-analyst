@@ -23,6 +23,8 @@ What this protects:
 import re
 from pathlib import Path
 
+import pytest
+
 TOUR_JS = Path("app/web/static/js/tour.js")
 ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
 CHAT_HTML = Path("app/web/templates/chat.html")
@@ -46,23 +48,28 @@ def _welcome_block() -> str:
     return body.split("\n  ],", 1)[0]
 
 
-def _steps() -> list[dict]:
-    """Each step as {page, selector, title, centered} — parsed off the source.
+def _steps(named: bool = False) -> list[dict]:
+    """The welcome steps AS THE BROWSER WOULD SEE THEM for one switch state:
+    tour.js evaluated under node with `window._agNamedDestinations` stamped,
+    the way `_app_scripts.html` stamps it. Two states, because the sequence
+    differs — under the named-destinations switch the Library card gives way
+    to a Marketplace card and a Data packages card."""
+    import json
+    import shutil
+    import subprocess
 
-    Deliberately a regex over the literal rather than a JS parse: the point is
-    to pin the authored sequence, and anything that makes this unparseable is
-    itself a change worth failing on.
-    """
-    out = []
-    for chunk in _welcome_block().split("\n    {\n")[1:]:
-        step = {}
-        for key in ("page", "selector", "title"):
-            m = re.search(rf"^      {key}: '(.*?)',$", chunk, re.MULTILINE)
-            if m:
-                step[key] = m.group(1)
-        step["centered"] = "centered: true" in chunk
-        out.append(step)
-    return out
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is required to evaluate tour.js")
+    flag = "{_agNamedDestinations: true}" if named else "{}"
+    script = (
+        f"globalThis.window = {flag}; "
+        f"const m = await import('file://{TOUR_JS.resolve()}'); "
+        "console.log(JSON.stringify(m.TOURS.welcome.map(s => ({key: s.key, page: s.page, "
+        "selector: s.selector || '', title: s.title, centered: !!s.centered}))))"
+    )
+    out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout.strip().splitlines()[-1])
 
 
 # --- Step sequence -------------------------------------------------------
@@ -71,9 +78,10 @@ def _steps() -> list[dict]:
 def test_the_tour_opens_on_the_chat_composer():
     """The landing surface for a newcomer is /chat, and the composer is the
     only thing on it that matters — so it is step 0, not a nav tour."""
-    first = _steps()[0]
-    assert first["page"] == "/chat"
-    assert first["selector"] == ".cloud-chat-composer, #chat-input"
+    for named in (False, True):
+        first = _steps(named)[0]
+        assert first["page"] == "/chat"
+        assert first["selector"] == ".cloud-chat-composer, #chat-input"
 
 
 def test_step_pages_walk_chat_then_library():
@@ -84,6 +92,10 @@ def test_step_pages_walk_chat_then_library():
     they didn't ask for mid-walkthrough."""
     pages = [s["page"] for s in _steps()]
     assert pages == ["/chat", "/chat", "/library", "/library", "/library", "/library"]
+    # Under the named-destinations switch the one Library card is two cards,
+    # Marketplace then Data packages, both still taught from /chat.
+    pages_on = [s["page"] for s in _steps(named=True)]
+    assert pages_on == ["/chat", "/chat", "/chat", "/library", "/library", "/library", "/library"]
 
 
 def test_the_concepts_the_tour_has_to_teach_are_present():
@@ -95,15 +107,25 @@ def test_the_concepts_the_tour_has_to_teach_are_present():
     assert "[data-add-to-stack]" in selectors[2]  # in stack
     assert "#lib-new-btn" in selectors[3]  # upload / build
     assert "[data-share]" in selectors[4]  # share
+    # Switch on: a first-time reader's Library is empty, so the cards point
+    # at the rows that hold what they came for — Marketplace and Data
+    # packages — and the rest of the walk is unchanged.
+    on = {s["key"]: s.get("selector", "") for s in _steps(named=True)}
+    assert on["marketplace"] == "#nav-marketplace"
+    assert on["data-packages"] == "#nav-data-packages"
+    assert "library" not in on
+    assert "[data-add-to-stack]" in on["in-stack"] and "#lib-new-btn" in on["add"] and "[data-share]" in on["share"]
 
 
 def test_every_step_has_a_stable_key():
     """Other modules address steps by NAME — the checklist opens the card that
     teaches its own row via tourIndexOf(id, key). A step without a key can't be
     addressed, and a duplicate key silently sends two rows to one card."""
-    keys = re.findall(r"^      key: '(.*?)',$", _welcome_block(), re.MULTILINE)
+    keys = [s["key"] for s in _steps()]
     assert keys == ["ask", "library", "in-stack", "add", "share", "done"]
-    assert len(set(keys)) == len(keys)
+    keys_on = [s["key"] for s in _steps(named=True)]
+    assert keys_on == ["ask", "marketplace", "data-packages", "in-stack", "add", "share", "done"]
+    assert len(set(keys)) == len(keys) and len(set(keys_on)) == len(keys_on)
     assert "export function tourIndexOf(id, key)" in _js()
 
 
@@ -625,3 +647,74 @@ def test_the_panel_re_reads_progress_before_it_is_shown():
     assert "async function refreshJourney()" in js
     rail = Path("app/web/static/js/rail_history.js").read_text(encoding="utf-8")
     assert 'new CustomEvent("agnes:journey-refresh")' in rail
+
+
+# --- The tour follows the named-destinations switch ------------------------
+
+
+def _without_comments(block: str) -> str:
+    return "\n".join(line for line in block.splitlines() if not line.strip().startswith("//"))
+
+
+def test_the_first_knowledge_cards_follow_the_switch():
+    """Under `named_browse_destinations` a first-time reader's Library is empty
+    (it holds only what they upload), so the Library card teaches nothing —
+    it gives way to a Marketplace card and a Data packages card, ringing the
+    rail rows that hold what they came for. Off, the Library is the one place
+    everything lives, and its card reads exactly as before. The Add card also
+    stops claiming the Library menu builds skills under the switch — that is
+    Marketplace's "+ Build". All keyed off ONE flag the page stamps."""
+    js = _js()
+    assert "const NAMED = typeof window !== 'undefined' && window._agNamedDestinations === true;" in js
+    on = {s["key"]: s for s in _steps(named=True)}
+    assert on["marketplace"]["title"].startswith("Marketplace")
+    assert on["data-packages"]["title"].startswith("Data packages")
+    off = {s["key"]: s for s in _steps()}
+    assert off["library"]["title"] == "Everything I can read lives in your Library"
+    add = _welcome_block().split("      key: 'add',", 1)[1].split("\n    },", 1)[0]
+    assert "built from Marketplace, under + Build" in add
+    assert "The same menu is where you build a skill" in add
+    stamp = Path("app/web/templates/_app_scripts.html").read_text(encoding="utf-8")
+    assert "window._agNamedDestinations = {{ (named_browse_destinations | default(false)) | tojson }};" in stamp
+
+
+def test_the_tour_uses_the_products_words_not_stack():
+    """The controls say "Add to my agents" and "Agents use it"; "stack" left
+    the UI, so it leaves the tour too — every card, both switch states."""
+    copy = _without_comments(_welcome_block() + _agents_block())
+    strings = re.findall(r"'((?:[^'\\]|\\.)*)'", copy)
+    prose = [s for s in strings if " " in s and not s.startswith(("[", "#", ".", "/"))]
+    assert prose
+    offenders = [s for s in prose if re.search(r"\bstack\b", s, re.IGNORECASE)]
+    assert not offenders, offenders
+    assert '"Add to my agents"' in copy
+    assert '"Agents use it"' in copy
+    assert "In stack only" not in copy
+
+
+def test_the_share_step_also_rings_a_cards_sharing_control():
+    """Destination pages open in card view, which hides the table rows and their
+    `data-share` badge — the step was silently dropped there. The card's
+    editable sharing control carries `data-card-share` and the chain tries it
+    second, after the row, before the read-only explainer badge."""
+    share = _welcome_block().split("      key: 'share',", 1)[1].split("\n    },", 1)[0]
+    assert share.split("selector: '", 1)[1].split("'", 1)[0] == "[data-share], [data-card-share], [data-share-info]"
+    lib = Path("app/web/templates/library.html").read_text(encoding="utf-8")
+    assert "if (editable) access.setAttribute('data-card-share', '1');" in lib
+
+
+def test_the_closing_card_names_the_rail_row_as_the_rail_does():
+    """The rail row is "Take {brand} to your tools" (and so is the checklist
+    row); the card and its button said "my tools", a label nobody could find."""
+    js = _js()
+    assert "to your tools" in js
+    assert "to my tools" not in js
+
+
+def test_the_skill_builder_card_is_gone():
+    """Nothing linked to `/skills?spotlight=new-skill` any more (the Marketplace
+    deep-links with `?type=`), so the one-card tour could never launch."""
+    js = _js()
+    assert "'skill-builder':" not in js
+    assert "spotlight=new-skill" not in js
+    assert "maybeSpotlightNew" not in Path("app/web/templates/skills.html").read_text(encoding="utf-8")

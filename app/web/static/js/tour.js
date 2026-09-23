@@ -28,12 +28,22 @@
 
 // ── Tour definitions ────────────────────────────────────────────────────────
 
+// Which rail the walkthrough is describing. Under the `named_browse_destinations`
+// switch (stamped as `window._agNamedDestinations` by _app_scripts.html) the
+// Library holds only files, agent outputs and collections — skills, plugins,
+// data packages and memory have their own rail rows — so the two cards that
+// describe the Library and its Add menu say different things. Read once at
+// module load; the stamp runs before the lazy import. `typeof window` so the
+// pure-function tests can evaluate this module outside a browser.
+const NAMED = typeof window !== 'undefined' && window._agNamedDestinations === true;
+
 export const TOURS = {
   // The newcomer walkthrough. It follows the path a first-time user actually
   // takes rather than the old surface-by-surface tour of /stack + /catalog
   // (both retired from the rail): they land on a fresh chat, so the FIRST
   // thing shown is the composer — asking is the product — and only then the
-  // Library, what "in stack" means, and how to add and share their own things.
+  // Library, what adding something to your agents means, and how to add and
+  // share their own things.
   welcome: [
     // Step 0: /chat — the composer. The scrim is pointer-events:none, so the
     // spotlighted input stays fully typeable while this step is up; that's the
@@ -55,8 +65,39 @@ export const TOURS = {
         'Type / to run a skill, or + to attach a file.',
       ],
     },
-    // Step 1: /chat — the Library nav item, introduced from the chat page so
-    // the concept lands before we navigate anywhere.
+    // Step 1: /chat — where the knowledge lives, introduced from the chat page
+    // so the concept lands before we navigate anywhere. Two cards under the
+    // named-destinations switch, one without:
+    //
+    //   • Switch ON: a first-time reader's Library is EMPTY (it holds only what
+    //     they upload), so a card about it teaches nothing. The rows that hold
+    //     what they came for are Marketplace (skills, plugins, agent templates)
+    //     and Data packages (governed data) — one card each, ringing the rail
+    //     row, in rail order.
+    //   • Switch OFF: the Library is the one place everything lives, so the one
+    //     Library card stays as it was.
+    ...(NAMED ? [
+    {
+      key: 'marketplace',
+      page: '/chat',
+      selector: '#nav-marketplace',
+      title: 'Marketplace: new abilities for your agents',
+      desc: 'Skills, plugins and agent templates your organization has verified, plus what colleagues share. Browse, then add what you need — your agents can use it from your very next question.',
+      points: [
+        '"Verified" means your organization has checked it.',
+      ],
+    },
+    {
+      key: 'data-packages',
+      page: '/chat',
+      selector: '#nav-data-packages',
+      title: 'Data packages: the data I can query',
+      desc: 'Governed data your admin set up, plus ready-made analyses on it. Add a package to your agents and I answer from it — and always show where a number came from.',
+      points: [
+        'Packages your admin marked required are already on for you.',
+      ],
+    },
+    ] : [
     {
       key: 'library',
       page: '/chat',
@@ -70,11 +111,12 @@ export const TOURS = {
         'Anything you add is private to you until you choose to share it.',
       ],
     },
-    // Step 2: /library — the "in stack" concept, the one idea that decides
+    ]),
+    // Step 2: /library — "add it to your agents", the one idea that decides
     // whether an answer can use a thing.
     //
-    // Anchored on a ROW'S OWN "Add" control, with the "In stack only" filter
-    // ringed alongside it (`extraSpotlight`). Getting to that took two fixes:
+    // Anchored on a ROW'S OWN "Add to my agents" control, with the "Agents use
+    // it" filter ringed alongside it (`extraSpotlight`). Getting to that took two fixes:
     //
     //   1. The filter used to lead the selector chain, which made this the one
     //      step pointing at the wrong KIND of control — the toggle FILTERS the
@@ -100,15 +142,22 @@ export const TOURS = {
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
       // Only if no group turns out to have an Add control at all — a Library
       // where everything is already in-stack has nothing left to add, and the
-      // "In stack only" toggle is then the honest thing to point at.
+      // "Agents use it" toggle is then the honest thing to point at.
       fallbackSelector: '#lib-stack-toggle, [data-stack-badge]',
       extraSpotlight: ['#lib-stack-toggle'],
-      title: 'Put it in your stack and I can use it',
-      desc: 'Your Library is everything available to you. Your stack is the smaller set your chat agent actually draws on — that\'s what keeps answers fast and on topic. Click Add on a row and it joins your stack.',
+      // The product's own words, not the model's: the control says "Add to my
+      // agents" and the filter "Agents use it", so the card says the same.
+      // "Stack" left the UI and it leaves the tour with it.
+      title: 'Add it to your agents and I can use it',
+      desc: NAMED
+        ? 'Your Library holds what you have. Your agents draw only on the part you add — that is what keeps answers fast and on topic. Click "Add to my agents" on a file or collection and it joins.'
+        : 'Your Library is everything available to you. Your agents draw only on the part you add — that is what keeps answers fast and on topic. Click "Add to my agents" on a row and it joins.',
       points: [
         'It counts from your very next question — no reload, no waiting.',
-        'The "In stack only" button above filters the list down to what I\'m using right now.',
-        'Items your admin marked required are always on and can\'t be removed.',
+        'Once something is added, the "Agents use it" filter above shows just that.',
+        // Required items are data packages; under the switch they have their
+        // own page, so the line would describe rows that are not here.
+        ...(NAMED ? [] : ['Items your admin marked required are always on and can\'t be removed.']),
       ],
     },
     // Step 3: /library — bringing your own knowledge in. Spotlights the
@@ -127,25 +176,33 @@ export const TOURS = {
       page: '/library',
       selector: '#lib-new-btn',
       title: 'Bring your own knowledge in',
-      desc: 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. The same menu is where you build a skill, a plugin or an agent template.',
+      desc: NAMED
+        ? 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. Skills, plugins and agent templates are built from Marketplace, under + Build.'
+        : 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. The same menu is where you build a skill, a plugin or an agent template.',
       points: [
         'PDF, Markdown, CSV, Excel, and more.',
-        'It lands in your Library, and you decide whether it goes in your stack.',
+        'It lands in your Library, and you decide whether your agents use it.',
       ],
     },
     // Step 4: /library — sharing. The badge lives on a ROW, and the Library
     // ships every group collapsed on a first visit, so the step opens whichever
     // group holds a sharing badge (`revealHost`). Skipped when no group has one
     // — an empty Library has nothing to share yet, and nothing to point at.
+    //
+    // `[data-card-share]` is the same control on a CARD: the destination pages
+    // open in card view, where the table rows (and their `data-share` badges)
+    // are hidden, so without it this step vanished for everyone under the
+    // named-destinations switch. Row first, card second, then the read-only
+    // explainer badge.
     {
       key: 'share',
       page: '/library',
-      selector: '[data-share], [data-share-info]',
+      selector: '[data-share], [data-card-share], [data-share-info]',
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
       title: 'Share what turns out to be useful',
-      desc: 'Every row shows who can see it. Click the sharing badge to open something up to a group — or your whole workspace — so colleagues, and their agents, can use it too.',
+      desc: 'Every item shows who can see it. Click the sharing badge to open something up to a group — or your whole workspace — so colleagues, and their agents, can use it too.',
       points: [
-        'Shared items show up in your teammates\' Library, ready for their stack.',
+        'Shared items show up in your teammates\' Library, ready for their agents.',
       ],
     },
     // Step 5: final centered step — no anchor
@@ -155,7 +212,7 @@ export const TOURS = {
       centered: true,
       finalChoice: true,
       title: 'That\'s the tour',
-      desc: `Ask questions, add what's missing, share what works. Want the same company knowledge in Claude Code, Cursor, and VS Code? Use Take ${brandShort()} to my tools below.`,
+      desc: `Ask questions, add what's missing, share what works. Want the same company knowledge in Claude Code, Cursor, and VS Code? Use Take ${brandShort()} to your tools below.`,
       points: [],
     },
   ],
@@ -195,7 +252,7 @@ export const TOURS = {
       // longer scrolls its own tail out of sight, which for a card the reader
       // gets exactly once means the explanation simply doesn't arrive.
       title: 'Agents are assistants you define',
-      desc: 'The chat in the sidebar reaches everything in your stack. An agent is narrower: one role, only the knowledge it should see, only the skills it may use.',
+      desc: 'The chat in the sidebar reaches everything you have added for your agents. An agent is narrower: one role, only the knowledge it should see, only the skills it may use.',
       points: [
         'Never more than your own permissions.',
       ],
@@ -227,28 +284,6 @@ export const TOURS = {
       // connector URL, then follow the instructions for your tool" — a bullet
       // repeating it would cost the one line that made the card overflow.
       points: [],
-    },
-  ],
-
-  // Single-step coach-mark for authors arriving from the Marketplace's
-  // "Submit a skill or plugin" CTA (/skills?spotlight=new-skill). One step →
-  // the popover renders in its solo form (no dots, no "I'll explore on my
-  // own", primary reads "Got it").
-  'skill-builder': [
-    {
-      page: '/skills',
-      // Anchors on the TYPE cards — the first decision on the page. It
-      // briefly anchored on the name field instead; that broke because the
-      // name field does not exist in the DOM until a type is chosen. The
-      // cards are present whenever the type is not yet answered, which is
-      // every entry this tour is launched from.
-      selector: '[data-sk-type], [data-sec="identity"]',
-      title: 'Start here',
-      desc: 'Describe what you want in the conversation on the left and it fills this form in — or write the form yourself. Nothing is shared until you press Save to Library.',
-      points: [
-        'Choose who can use it: just you, or everyone in the organization.',
-        'Save to Library and it appears in your Library, ready to share.',
-      ],
     },
   ],
 };
@@ -347,7 +382,7 @@ function getPending() {
 //     left the checklist ticking a step the user had not done, two rows below
 //     one they had (see STEP_KEYS in chat_onboarding.js for the ordering half
 //     of that same bug);
-//   • `use_anywhere`: the final step OFFERS "Take Agnes to my tools" but finishing
+//   • `use_anywhere`: the final step OFFERS "Take Agnes to your tools" but finishing
 //     the tour is not the same as having connected one. The button itself marks
 //     it — see markUseAnywhereDone.
 async function markTourStepsDone() {
@@ -361,7 +396,7 @@ async function markTourStepsDone() {
 }
 
 // Mark the "Take Agnes to your tools" step — fired when the final step's
-// "Take Agnes to my tools" button navigates to the connect section.
+// "Take Agnes to your tools" button navigates to the connect section.
 async function markUseAnywhereDone() {
   try {
     // keepalive: the one call site fires this immediately before a full-page
@@ -1025,7 +1060,7 @@ function _buildPopover(step, index, total) {
   actions.className = 'tour-actions';
 
   if (step.finalChoice) {
-    // Final step: Back · Finish onboarding · Take Agnes to my tools
+    // Final step: Back · Finish onboarding · Take Agnes to your tools
     const backBtn = document.createElement('button');
     backBtn.type = 'button';
     backBtn.className = 'tour-btn tour-btn-back';
@@ -1051,7 +1086,7 @@ function _buildPopover(step, index, total) {
     // of the tour; everywhere else the same route is labelled "Take {brand} to
     // your tools". Same phrase, same direction — only the pronoun follows the
     // voice of the surface it sits on.
-    connectBtn.textContent = `Take ${brandShort()} to my tools`;
+    connectBtn.textContent = `Take ${brandShort()} to your tools`;
     connectBtn.addEventListener('click', () => {
       markSeen(_active ? _active.id : 'welcome');
       // Navigating to the connect section is exactly what the journey panel's
