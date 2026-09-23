@@ -849,7 +849,8 @@
   {% endif %}
   {% for value, label in cadence_choices %}{% set _ = _cadence_options.append({'value': value, 'label': label}) %}{% endfor %}
   <div class="pd-form-row">
-    {{ ds.drawer_select(id='pd-data-cadence', label='Refresh at most', selected=_cadence, options=_cadence_options) }}
+    {{ ds.drawer_select(id='pd-data-cadence', label='Refresh at most', selected=_cadence, options=_cadence_options,
+                         hint='The shortest gap between two data refreshes: readers opening the artifact more often reuse the last result, so a busy artifact never hammers the warehouse.') }}
     {{ ds.button('Save data settings', variant='primary', size='sm', id='pd-data-save') }}
     {{ ds.button('Refresh now', variant='secondary', size='sm', id='pd-data-refresh') }}
   </div>
