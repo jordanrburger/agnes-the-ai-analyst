@@ -1,6 +1,6 @@
 """Every template / JS / CSS file under app/web is named by something else.
 
-The 2026-09-23 liveness census found nine orphaned web files that survived
+The 2026-09-23 liveness census found three orphaned web files that survived
 for months because nothing enforced reachability. This guard is the coarse
 version of the census method: a file is "reachable" when its basename
 appears in at least one OTHER file of the corpus (Python under app/, src/,
@@ -39,7 +39,15 @@ CORPUS_GLOBS = (
 SKIP_PARTS = frozenset({"vendor", "spa"})
 
 # relative-to-app/web path -> where the name is built dynamically
-DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {}
+_CONNECT_GUIDE_SITE = "app/web/agent_registry.py::_guide_if_exists builds f'_connect/{agent_id}.html'"
+DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {
+    "templates/_connect/chatgpt.html": _CONNECT_GUIDE_SITE,
+    "templates/_connect/claude-ai.html": _CONNECT_GUIDE_SITE,
+    "templates/_connect/claude-code.html": _CONNECT_GUIDE_SITE,
+    "templates/_connect/claude-desktop.html": _CONNECT_GUIDE_SITE,
+    "templates/_connect/cursor.html": _CONNECT_GUIDE_SITE,
+    "templates/_connect/vscode-copilot.html": _CONNECT_GUIDE_SITE,
+}
 
 
 def _files(globs: tuple[tuple[Path, str], ...]) -> list[Path]:

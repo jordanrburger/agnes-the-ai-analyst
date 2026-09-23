@@ -1,0 +1,37 @@
+{# /how-it-works#connect — Claude Code connector steps. Rendered inside the
+   registry-driven tab loop (app/web/agent_registry.py: connect_guide). #}
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Add the server</h3>
+            <p class="aic-sub-desc">Requires the Claude Code CLI installed, signed in to your Claude account. Run this once in a terminal — the <span class="aic-code">--scope user</span> flag makes it available in every folder.</p>
+            <div class="aic-term">
+              <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cc-cmd">{{ ico.icon('doc', 13) }} Copy</button></div>
+              <pre class="aic-term-body" id="cc-cmd">claude mcp add --scope user --transport http agnes <span class="aic-term-url">{{ server_url }}/api/mcp/http</span></pre>
+            </div>
+            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>The server only appears after restarting Claude Code — not in the session you run the command in.</span></div>
+          </div>
+        </div>
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Authenticate</h3>
+            <p class="aic-sub-desc">After adding the server, restart Claude Code and complete sign-in.</p>
+            <ol class="aic-checklist">
+              <li>Fully quit and relaunch Claude Code.</li>
+              <li>Run <span class="aic-code">/mcp</span> in Claude Code.</li>
+              <li>Choose <strong>agnes</strong> and select <strong>Authenticate</strong>.</li>
+              <li>Approve access in your browser after signing in to {{ instance_brand }}.</li>
+            </ol>
+            <div class="aic-callout">{{ ico.icon('link', 16) }}<span>One setup covers both your terminal and the Claude Code app — they share config.</span></div>
+          </div>
+        </div>
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Verify connection</h3>
+            <p class="aic-sub-desc">Once you've authenticated, try asking your assistant:</p>
+            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
+            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
+          </div>
+        </div>
