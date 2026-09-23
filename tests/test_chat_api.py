@@ -1850,23 +1850,42 @@ def test_builder_lookup_answers_an_array(api_client: TestClient, logged_in_user)
     assert r.json() == []
 
 
-def test_a_restored_builder_turn_shows_what_the_owner_typed(tmp_path):
-    """The page appends a directive to what it SENDS on the opening turn, so
-    the stored message carries it. A restore must not read it back to the
-    owner as their own sentence — the strip is pinned here because the
-    template is where it lives and a template has no test of its own."""
-    from pathlib import Path
+def test_a_restored_builder_turn_shows_what_the_owner_typed():
+    """The page appends to what it SENDS — the opening directive, the
+    hand-edit note, the resumed-conversation relay — so the stored message
+    carries more than the owner's sentence. A restore must not read that back
+    to them as their own words; the relay can carry the whole configuration
+    (Devin Review, #2736). Pinned here because a template has no test of its
+    own: the helper's rule is reimplemented and checked against the markers
+    the page itself declares.
+    """
     import re
+    from pathlib import Path
 
     page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
         encoding="utf-8"
     )
-    m = re.search(r"text\.replace\(/(.+?)/, ''\)", page)
-    assert m, "restoreConversation must strip the appended directive"
-    pattern = re.compile(m.group(1).replace("\\n", "\n"))
+    helper = page[page.index("function ownWords(text) {") :][:700]
+    assert "text.indexOf(mark)" in helper, "cut at the marker, not a regex — values carry parentheses"
+    assert "cut === -1 || i < cut" in helper, "the FIRST marker wins; a turn can carry two"
+
+    marks = ["\n\n(Builder:"]
+    for const in ("HAND_EDIT_NOTE", "RESUMED_NOTE"):
+        m = re.search(const + r" = '([^']+)'", page)
+        assert m, f"{const} must be a literal the strip can build on"
+        assert const in helper, f"{const} must be one of the markers"
+        marks.append("\n\n(" + m.group(1))
+
+    def own_words(text: str) -> str:
+        hits = [i for i in (text.find(k) for k in marks) if i != -1]
+        return (text if not hits else text[: min(hits)]).strip()
+
     typed = "Potřebuji agenta na denní pozdrav"
-    stored = typed + "\n\n(Builder: call agent_builder_propose before you reply.)"
-    assert pattern.sub("", stored) == typed
-    # ...and a message that merely mentions the word is left alone.
-    plain = "Jak Builder: funguje?"
-    assert pattern.sub("", plain) == plain
+    assert own_words(typed + marks[0] + " call the tool first.)") == typed
+    # A relay whose values carry parentheses of their own, and a turn carrying
+    # both a note and the directive.
+    assert own_words(typed + marks[1] + ': role → "Answers (finance) questions")' + marks[0] + " …)") == typed
+    assert own_words(typed + marks[2] + ': tone → "friendly")') == typed
+    # ...and a message that merely mentions the words is left alone.
+    plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
+    assert own_words(plain) == plain

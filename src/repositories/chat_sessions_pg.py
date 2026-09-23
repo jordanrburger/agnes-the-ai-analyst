@@ -528,6 +528,14 @@ class ChatSessionPgRepository:
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE last_message_at IS NOT NULL "
+                        # A builder conversation is left out here for the
+                        # same two reasons as in `list_completed_between`
+                        # (it is someone configuring Agnes, not talking
+                        # about their data) and as the system identity
+                        # below (it must not occupy the capped page and
+                        # starve an older analyst session out of every
+                        # sweep). Devin Review, #2736.
+                        "AND profile IS NULL "
                         "AND lower(user_email) <> ALL(:system_emails) "
                         "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email "
                         "AND u.kind = :system_kind) "

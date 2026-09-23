@@ -1697,6 +1697,22 @@
     return text.trim();
   }
 
+  /* What the owner actually typed. The page appends to what it SENDS — the
+     hand-edit note, the resumed-conversation relay, the opening directive —
+     so the stored row holds more than their sentence, and a restore read it
+     back to them as their own (Devin Review, #2736; the relay can carry the
+     whole configuration). Cut at the FIRST marker rather than matched with a
+     regex: a note's values contain parentheses of their own, and a turn can
+     carry two of these at once. */
+  function ownWords(text) {
+    var cut = -1;
+    ['\n\n(Builder:', '\n\n(' + HAND_EDIT_NOTE, '\n\n(' + RESUMED_NOTE].forEach(function (mark) {
+      var i = text.indexOf(mark);
+      if (i !== -1 && (cut === -1 || i < cut)) cut = i;
+    });
+    return (cut === -1 ? text : text.slice(0, cut)).trim();
+  }
+
   /* Whether a restore may still land. The composer stays live while the two
      fetches below run, and `adopt` closes whatever socket it finds — so an
      owner quick enough to send first would have their turn silently moved
@@ -1745,7 +1761,7 @@
                the owner as their own sentence. Matched on shape rather than
                on the constant, so this holds whatever the opening directive
                happens to say. */
-            if (m.role === 'user') text = text.replace(/\n\n\(Builder:[^)]*\)\s*$/, '');
+            if (m.role === 'user') text = ownWords(text);
             if (m.role === 'assistant') text = readerProse(text);
             /* Only what a reader wrote or read. A tool call carries no prose
                of its own, and the patch it proposed is already in the

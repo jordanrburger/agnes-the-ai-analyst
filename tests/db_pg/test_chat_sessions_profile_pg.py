@@ -199,3 +199,25 @@ def test_the_corpus_export_skips_every_builder_resumable_or_not(repo):
     rows = repo.list_completed_between(now - timedelta(hours=1), now + timedelta(hours=1))
 
     assert [r["id"] for r in rows] == [plain.id]
+
+
+def test_the_legacy_export_sweep_skips_builders_too(repo):
+    """`list_recently_active` feeds the file-based session processors, and
+    left builders in while `list_completed_between` left them out. Same two
+    reasons apply: it is not a conversation about the owner's data, and its
+    page is CAPPED — a burst of builder sessions would starve older analyst
+    ones out of every sweep (Devin Review, #2736)."""
+    now = datetime.now(UTC)
+    plain = _plain(repo)
+    builder = _builder(repo)
+    with repo._engine.begin() as conn:
+        for sid in (plain.id, builder.id):
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET last_message_at = :t WHERE id = :id"),
+                {"t": now - timedelta(minutes=1), "id": sid},
+            )
+
+    ids = [s.id for s in repo.list_recently_active(limit=50)]
+
+    assert plain.id in ids
+    assert builder.id not in ids

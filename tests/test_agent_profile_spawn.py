@@ -1093,3 +1093,77 @@ def test_create_session_shares_the_profile_in_the_kv(spawn_env):
     )
     raw = coordination().kv_get(mgr._PROFILE_KV_PREFIX + s.id)
     assert raw and json.loads(raw) == {"profile": "agent-builder", "context": "ctx-1"}
+
+
+def test_spawn_live_falls_back_to_the_row_when_nothing_is_cached(spawn_env):
+    """The persisted marker outlives both caches.
+
+    `_session_profiles` is process-local and the shared entry has a 24h TTL
+    that teardown also deletes — while a builder conversation is resumable
+    for as long as it exists (migration 0144). A respawn after either was
+    gone came back as a plain analyst chat wearing the builder's name: no
+    persona, and nothing saying which draft it was configuring (Devin
+    Review, #2736).
+    """
+    import asyncio
+    import dataclasses
+
+    mgr, repo = spawn_env
+
+    async def _run():
+        handle = _fake_handle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        # The marker is Postgres-only (A3), and this fixture's repo is the
+        # frozen DuckDB one — so the row a PG backend would hand back is
+        # built here. What is under test is the manager's fallback, not the
+        # backend that stores it.
+        s = dataclasses.replace(
+            repo.create_session(user_email="u1@x.com", surface=_surface_web()),
+            profile="data-package-builder",
+        )
+        # Neither cache knows this session — the row is all that is left.
+        mgr._session_profiles.pop(s.id, None)
+        mgr._session_profile_contexts.pop(s.id, None)
+        live = await mgr._spawn_live(s)
+        try:
+            claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
+            assert claude_md.startswith("# Data Package Builder"), (
+                "a respawn must keep the persona the row names"
+            )
+        finally:
+            await mgr.kill(s.id, reason="test_done")
+            handle.emit_eof()
+
+    asyncio.run(_run())
+
+
+def test_a_rebuilt_context_never_takes_the_session_down(spawn_env):
+    """The context is derived state, rebuilt from `profile_subject_id` at
+    respawn rather than stored — so it can fail (a deleted agent, a repo
+    hiccup). Failing means the persona alone, which is what the session had
+    before the rebuild existed; it must never raise into the spawn."""
+    import asyncio
+    import dataclasses
+
+    mgr, repo = spawn_env
+
+    async def _run():
+        handle = _fake_handle()
+        mgr._provider.spawn = AsyncMock(return_value=handle)
+        s = dataclasses.replace(
+            repo.create_session(user_email="u1@x.com", surface=_surface_web()),
+            profile="agent-builder",
+            profile_subject_id="an-agent-that-is-gone",
+        )
+        mgr._session_profiles.pop(s.id, None)
+        mgr._session_profile_contexts.pop(s.id, None)
+        live = await mgr._spawn_live(s)
+        try:
+            claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
+            assert claude_md.startswith("# Agent builder")
+            assert "## Session context" not in claude_md
+        finally:
+            await mgr.kill(s.id, reason="test_done")
+            handle.emit_eof()
+
+    asyncio.run(_run())
