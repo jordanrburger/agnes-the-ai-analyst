@@ -393,7 +393,15 @@ def _run_data_refresh(payload: dict) -> dict | None:
     result: dict = {}
     ok = _run_sync(payload.get("tables"), payload.get("source"), result_sink=result)
     if ok is False:
-        raise RuntimeError("data-refresh sync failed — see server logs and sync_state for per-table errors")
+        # A failed job keeps no `result`, so carry the run's tally in the
+        # error text — it is what /admin/sync shows in the failure banner.
+        errors = result.get("errors") or []
+        failed_names = ", ".join(sorted(str(e.get("table")) for e in errors if e.get("table"))) or "see server logs"
+        raise RuntimeError(
+            f"data-refresh sync failed — {len(result.get('synced_tables') or [])} refreshed, "
+            f"{len(result.get('skipped_unchanged') or [])} unchanged upstream (skipped), "
+            f"{len(errors)} failed: {failed_names}; per-table detail in sync_state"
+        )
     if ok:
         # `ok is True` here (the `False` branch above already raised) — a
         # real sync just completed in THIS call, so the extracts tree is
