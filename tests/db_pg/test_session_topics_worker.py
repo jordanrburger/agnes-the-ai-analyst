@@ -555,3 +555,45 @@ def test_degradation_marker_survives_the_retry_window(pg_app):
         assert (got is not None) is expected, f"status={status!r} should {'report' if expected else 'clear'} degradation"
         with get_engine().begin() as conn:
             conn.execute(sa_text("DELETE FROM jobs WHERE id=:i"), {"i": job_id})
+
+
+def test_a_facet_losing_its_text_loses_its_topic_membership_too(
+    pg_app, clustering_on, fake_embedder, seed_facets
+):
+    """Retracting an embedding must retract the assignment with it.
+
+    Topic sizes are counted LIVE from assignment rows, so an embedding
+    deleted without its assignment leaves an excluded conversation still
+    inflating its topic until an unrelated age or drift trigger forces a
+    refit (Devin review PR #2746).
+    """
+    from src.repositories import session_facets_repo, session_topics_repo
+
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+    worker.run_assign({})
+    worker.run_fit({})
+
+    repo = session_topics_repo()
+    run_id = repo.active_run()["id"]
+    before = repo.drift_for(run_id)["total"]
+    assert before == 3
+
+    # t2's next extraction produces neither a label nor a summary.
+    session_facets_repo().upsert(
+        {
+            "source": "chat",
+            "thread_id": "t2",
+            "extracted_at": NOW,
+            "model": "test",
+            "prompt_version": 1,
+            "task_label": None,
+            "task_summary": None,
+            "conversation_end": NOW,
+        }
+    )
+    worker.run_assign({})
+
+    assert repo.drift_for(run_id)["total"] == before - 1, (
+        "a conversation with no clusterable text must lose its topic membership, "
+        "not just its embedding"
+    )

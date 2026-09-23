@@ -14,7 +14,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Engine, func, select, update
+import sqlalchemy as sa
+from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.models.session_facets import SessionFacet
@@ -166,6 +167,28 @@ class SessionTopicsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
         return len(rows)
+
+    def delete_assignments_for(self, keys: list[tuple[str, str]]) -> int:
+        """Drop every run's assignments for these conversations.
+
+        Called when a conversation's facet text becomes empty and its
+        embedding is retracted: without this the conversation keeps its
+        membership, and because topic sizes are now counted LIVE from
+        assignment rows, an excluded conversation would still inflate its
+        topic until some unrelated age or drift trigger forced a refit.
+
+        Across every run, not just the active one — a superseded run's
+        membership is history, but a conversation that is no longer
+        clusterable was never validly in it either.
+        """
+        if not keys:
+            return 0
+        a = SessionTopicAssignment
+        stmt = delete(a.__table__).where(
+            sa.tuple_(a.source, a.thread_id).in_([(s, t) for s, t in keys])
+        )
+        with self._engine.begin() as conn:
+            return int(conn.execute(stmt).rowcount or 0)
 
     def topics_for(self, run_id: str) -> list[dict[str, Any]]:
         """Every column, ``centroid`` included — the FIT-CONSUMING shape.

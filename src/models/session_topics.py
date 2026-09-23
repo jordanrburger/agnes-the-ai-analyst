@@ -69,8 +69,8 @@ class SessionFacetEmbedding(Base):
     text_sha256: Mapped[str] = mapped_column(String, nullable=False)
     embedding_version: Mapped[int] = mapped_column(Integer, nullable=False)
     #: The model that produced ``embedding`` (``src.ingest.embeddings.
-    #: embedding_model_name()``), added in ``0140_session_facet_embeddings_
-    #: model`` (Devin review, PR #2746 / FIX 1). ``AGNES_EMBED_MODEL`` lets an
+    #: embedding_model_name()``), added in ``0141_facet_embedding_model``
+    #: (Devin review, PR #2746 / FIX 1). ``AGNES_EMBED_MODEL`` lets an
     #: operator switch models independently of ``embedding_version``, so the
     #: cache identity needs this third field or a model switch would silently
     #: keep serving old-model rows as hits. Nullable: a row written before

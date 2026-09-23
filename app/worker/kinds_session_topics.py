@@ -278,6 +278,11 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
 
     if orphaned:
         embeddings.delete_many(orphaned)
+        # ...and their topic membership with them. Topic sizes are counted
+        # LIVE from assignment rows, so an embedding retracted without its
+        # assignment would leave an excluded conversation inflating its topic
+        # until some unrelated age or drift trigger forced a refit.
+        session_topics_repo().delete_assignments_for(orphaned)
 
     if not pending:
         return 0

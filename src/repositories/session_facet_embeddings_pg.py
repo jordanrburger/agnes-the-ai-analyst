@@ -170,7 +170,12 @@ class SessionFacetEmbeddingsPgRepository:
                 (
                     (SessionFacetEmbedding.source.is_(None))
                     | (SessionFacetEmbedding.embedding_version != embedding_version)
-                    | (SessionFacetEmbedding.embedding_model != embedding_model)
+                    # is_distinct_from, NOT `!=`: migration 0141 adds this column
+                    # nullable and leaves every pre-existing row NULL because its
+                    # producer is unknown. In SQL `NULL != 'x'` is NULL, not true, so
+                    # a `!=` predicate drops exactly the rows that most need
+                    # re-embedding — the backlog reads as empty while they are stale.
+                    | (SessionFacetEmbedding.embedding_model.is_distinct_from(embedding_model))
                 )
                 & has_text
             )
