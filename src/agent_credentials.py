@@ -10,7 +10,10 @@ share so they cannot drift:
 - :func:`agent_mcp_credential` — the read the MCP forward path uses, which
   treats "this instance runs the frozen DuckDB app-state backend" as "no
   agent credential" rather than an error (no agent credential can exist
-  there, and the pre-existing credential chain must keep working).
+  there, and the pre-existing credential chain must keep working);
+- :func:`agent_git_hosts` / :func:`repo_allowed` — what the git broker (§D)
+  and the ticket minters (native manager, ``/api/kai/tickets``) share, so
+  "this agent may reach git" means one thing on every side.
 """
 
 from __future__ import annotations
@@ -85,3 +88,64 @@ def agent_mcp_credential(agent_id: str | None, source_id: str | None) -> str | N
             exc_info=True,
         )
         return None
+
+
+def agent_git_hosts(agent_id: str | None) -> list[str]:
+    """Git host aliases the agent holds a credential for, sorted.
+
+    Tolerant like :func:`agent_mcp_credential`: an empty list on a DuckDB
+    app-state instance and (logged) on any read failure. Callers use it to
+    decide whether to mint a ``git`` broker ticket at all — "no git" is the
+    safe answer when the vault cannot be read; the broker route itself reads
+    the credential again, strictly, on every request.
+    """
+    if not agent_id:
+        return []
+    from src.repositories import RequiresPostgresBackend, agent_credentials_repo
+
+    try:
+        rows = agent_credentials_repo().list_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        return []
+    except Exception:
+        logger.warning("agent git credential listing failed for agent %s — treating as none", agent_id, exc_info=True)
+        return []
+    return sorted(
+        {str(r.get("ref")) for r in rows if r.get("kind") == BINDING_GIT and r.get("ref") in GIT_CREDENTIAL_HOSTS}
+    )
+
+
+def agent_has_git_credential(agent_id: object) -> bool:
+    """Whether a sandbox running ``agent_id`` gets the git broker at all.
+
+    The one condition every side keys off (§D): the native manager's ``git``
+    ticket and ``AGNES_GIT_BROKER`` env, ``/api/kai/tickets``' ``git`` key and
+    the engine claim's ``sandbox_profile.git``. A non-string id — no agent,
+    or a test double's attribute — is simply "no".
+    """
+    if not isinstance(agent_id, str) or not agent_id:
+        return False
+    return bool(agent_git_hosts(agent_id))
+
+
+def repo_allowed(allowed_repos: Any, owner: str, repo: str) -> bool:
+    """Whether ``owner/repo`` matches one entry of a binding's ``allowed_repos``.
+
+    The grammar (``_REPO_PATTERN_RE``) admits exactly two shapes — a literal
+    ``owner/repo`` and a whole-owner ``owner/*`` — so matching is those two
+    comparisons, case-insensitive like GitHub's own names. This is the
+    spec's fnmatch semantics restricted to its only legal pattern, without
+    handing fnmatch a string whose ``[``/``?`` could widen it.
+    """
+    if not isinstance(allowed_repos, list) or not owner or not repo:
+        return False
+    want_owner, want_repo = owner.lower(), repo.lower()
+    for entry in allowed_repos:
+        if not isinstance(entry, str) or "/" not in entry:
+            continue
+        p_owner, p_repo = entry.strip().lower().split("/", 1)
+        if p_owner != want_owner:
+            continue
+        if p_repo == "*" or p_repo == want_repo:
+            return True
+    return False

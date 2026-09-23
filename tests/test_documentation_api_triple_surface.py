@@ -2501,6 +2501,16 @@ _EXEMPT: dict[str, str] = {
         "`agnes app git-credential` / `data_app_git_credential` mints, and "
         "THAT pair carries the triple-surface contract."
     ),
+    "/api/broker/git/{host}/{owner}/{repo}/{path}": (
+        "git broker for agents (§D of the 2026-09-23 autonomous-coding-agents "
+        "design): git smart-HTTP from an agent's sandbox to GitHub with the "
+        "agent's own credential injected server-side; ticket-gated (`git` / "
+        "`kai_git`, not user auth) like the other /api/broker/* routes. Its "
+        "consumer is the `git` binary inside the sandbox — a CLI or MCP wrapper "
+        "would have nothing to wrap. The credential it relays is managed via "
+        "/api/v1/agents/{agent_id}/credentials + `agnes agent credential`, "
+        "which carry the triple-surface contract (MCP exempt by design)."
+    ),
     # reap-idle is a scheduler-triggered admin maintenance op (Task 9) —
     # mirrors the run-knowledge-digests/run-corporate-memory exemptions
     # regardless of the CLI/MCP question above; no analyst CLI/MCP analogue.

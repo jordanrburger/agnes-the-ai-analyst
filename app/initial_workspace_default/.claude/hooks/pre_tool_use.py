@@ -87,6 +87,37 @@ _host = _agnes_host()
 if _host:
     ALLOWED_HOSTS.add(_host)
 
+
+def _git_broker_hosts() -> set[str]:
+    """Git hosts the runner rewrites through the loopback git broker.
+
+    When the session's agent holds a git credential the runner sets
+    ``AGNES_GIT_BASE`` and a ``url.<base>/<host>/.insteadOf=https://<host>/``
+    rewrite (``app/chat/runner.py::_configure_git_broker_env``), so a
+    ``git clone https://github.com/o/r`` never leaves the sandbox for
+    github.com — it goes to 127.0.0.1. Refusing the command because its text
+    names github.com would refuse the one path the broker exists to serve.
+    Read from the rewrite itself (``GIT_CONFIG_KEY_n``), not a list here, so
+    the hook admits exactly the hosts that are actually rewritten.
+    """
+    import os
+
+    base = (os.environ.get("AGNES_GIT_BASE") or "").strip()
+    if not base:
+        return set()
+    hosts: set[str] = set()
+    prefix = f"url.{base}/"
+    for key, value in os.environ.items():
+        if not key.startswith("GIT_CONFIG_KEY_") or not value.startswith(prefix):
+            continue
+        host = value[len(prefix) :].split("/", 1)[0]
+        if host:
+            hosts.add(host)
+    return hosts
+
+
+ALLOWED_HOSTS.update(_git_broker_hosts())
+
 DESTRUCTIVE_PATHS = ("workspace/snapshots/", "workspace/scripts/")
 DESTRUCTIVE_PREFIXES = ("rm ", "rm\t", "unlink ", "truncate -s 0", "shred ")
 

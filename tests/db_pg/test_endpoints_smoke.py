@@ -3189,6 +3189,11 @@ KNOWN_UNTESTED = {
     # Behaviourally covered in tests/test_broker_data_apps_git.py.
     "GET /api/broker/data-apps.git/{slug}/{path}",
     "POST /api/broker/data-apps.git/{slug}/{path}",
+    # Git broker for agents (§D) — same ticket-authed, wire-protocol shape as
+    # the data-apps git transport above, upstream is GitHub. Behaviourally
+    # covered in tests/test_broker_git.py (fake smart-HTTP upstream).
+    "GET /api/broker/git/{host}/{owner}/{repo}/{path}",
+    "POST /api/broker/git/{host}/{owner}/{repo}/{path}",
     # Embedded kai-agent turn engine host wiring — same shape as the broker
     # routes above: /tickets, /mcp and /workspace are credential/ticket-authed
     # internal engine routes, and /sessions mints a credential as a side

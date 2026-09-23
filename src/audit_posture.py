@@ -397,6 +397,10 @@ POSTURE: dict[str, str] = {
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",
     "POST /api/broker/data-apps": "broker_admin_route_rejected",
     "POST /api/broker/data-apps.git/{slug}/{path:path}": "broker_data_apps_git_rejected",
+    # Git broker for agents (§D). The handler writes its own row
+    # (`agent.git.fetch` for upload-pack, `agent.git.push` for receive-pack,
+    # incl. refusals); the middleware never can — a ticket is no user auth.
+    "POST /api/broker/git/{host}/{owner}/{repo}/{path:path}": "agent.git.push",
     "POST /api/broker/otlp/v1/{signal}": "broker_ticket_scope_mismatch",
     # -- app.api.cache_warmup --------------------------------------------------
     "POST /api/admin/cache-warmup/run": "cache_warmup.run",
@@ -1142,6 +1146,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/metadata-cache/status": "exempt:noise",
     # -- app.api.broker --
     "GET /api/broker/data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
+    "GET /api/broker/git/{host}/{owner}/{repo}/{path:path}": "agent.git.fetch",
     # -- app.api.cache_warmup --
     "GET /api/admin/cache-warmup/status": "exempt:noise",
     "GET /api/admin/cache-warmup/stream": "exempt:noise",

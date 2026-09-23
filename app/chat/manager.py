@@ -203,6 +203,18 @@ def _msg_claim_key(chat_id: str, client_msg_id: str) -> str:
     return f"chat-msg-claim:{chat_id}:{client_msg_id}"
 
 
+def _agent_uses_git_broker(agent_id: object) -> bool:
+    """Whether a native sandbox for ``agent_id`` gets the git broker leg (§D).
+
+    ``src.agent_credentials.agent_has_git_credential`` — tolerant by
+    construction (a DuckDB-backed or failed vault read is "no") — imported
+    lazily so this module stays importable without the vault.
+    """
+    from src.agent_credentials import agent_has_git_credential
+
+    return agent_has_git_credential(agent_id)
+
+
 async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     """Claim the right to PERSIST one submit. ``True`` = go ahead (#1973).
 
@@ -3915,6 +3927,11 @@ class ChatManager:
             exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
             env.update(_exec_policy.runner_env_overrides(exec_profile))
             sandbox_template = (exec_profile or {}).get("sandbox_template")
+            # Git broker (§D): tells the runner to route `https://github.com/`
+            # through its relay's `/git` leg. Carries no credential — the
+            # ticket arrives in the `ticket_push` frame, the token never.
+            if await asyncio.to_thread(_agent_uses_git_broker, agent_id):
+                env["AGNES_GIT_BROKER"] = "1"
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
@@ -4071,7 +4088,18 @@ class ChatManager:
         # own _feature_gate() when the feature is off, so an unused ticket
         # never reaches a live route.
         data_apps = ticket_repo().mint(live.chat_id, "data_apps")
-        payload = json.dumps({"type": "ticket_push", "main": main, "mcp": mcp, "data_apps": data_apps}) + "\n"
+        frame = {"type": "ticket_push", "main": main, "mcp": mcp, "data_apps": data_apps}
+        # Git broker (§D of the 2026-09-23 autonomous-coding-agents design):
+        # a `git` ticket exists only for a session whose agent holds a git
+        # credential — every other sandbox's relay has no `/git` leg to open.
+        # The key is omitted (not "") otherwise so the frame is unchanged for
+        # every session that predates the feature.
+        agent_id = None
+        with contextlib.suppress(Exception):
+            agent_id = getattr(await asyncio.to_thread(self._repo.get_session, live.chat_id), "agent_id", None)
+        if await asyncio.to_thread(_agent_uses_git_broker, agent_id):
+            frame["git"] = ticket_repo().mint(live.chat_id, "git")
+        payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
             live.handle.stdin.write(payload.encode("utf-8"))
             await live.handle.stdin.drain()
