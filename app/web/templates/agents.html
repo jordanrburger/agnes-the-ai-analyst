@@ -1544,7 +1544,7 @@
         profile_context: { agent_id: a.id, config: agentPayload(a), plugin_candidates: pluginCandidates() }
       };
     },
-    onAssistant: function (raw) { return engineReply(raw); },
+    onAssistant: function (raw) { turnAnswered = true; return engineReply(raw); },
     /* The tool the profile tells the model to use. Its argument IS the
        patch; it goes through the same server-side sanitizer as a trailer
        (engine-reply with `patch`), and the panel fills while the model is
@@ -1554,6 +1554,12 @@
       if (!/agent_builder_propose$/i.test(String(frame.tool || ''))) return;
       var args = frame.args || {};
       if (!args.patch || typeof args.patch !== 'object') return;
+      // A proposal reaches the panel on its own, ahead of the reply — so a
+      // turn that dies afterwards has still changed what the owner is
+      // looking at, and must not be told otherwise (Devin Review). The flag
+      // is set where the patch LANDS, not here: this frame is only the
+      // model's intent, and the sanitize round trip can still refuse it,
+      // fail, or find every field owned by the owner.
       engineReplyPatch(args.patch);
     },
     onUpdate: function () {
@@ -1563,6 +1569,22 @@
       if (convBusy && !be.busy && !be.question && !be.approval) {
         convBusy = false;
         if (be.err) convErr = be.err;
+        /* A turn can also end having reported NOTHING — no reply, no error.
+           Seen twice on a live instance whose memory ran out: the kernel
+           killed the sandbox mid-turn, the socket closed, and "Thinking…"
+           simply vanished, leaving a page that looked idle and an owner with
+           no way to tell a dead turn from a slow one. The service reports
+           what it knows; when it knows nothing, saying so is the honest
+           answer. */
+        else if (!turnAnswered) {
+          convErr = 'That turn ended without an answer — the assistant stopped before it replied. ' + (
+            turnProposed
+              /* It proposed before it died, and that patch is already merged
+                 into the panel: "nothing was changed" would contradict what
+                 the owner can see. Saving is still their click. */
+              ? 'What it proposed is in the configuration, unsaved — keep it, or try again.'
+              : 'Nothing was changed; try again.');
+        }
       }
       renderConvPane();
     },
@@ -1571,6 +1593,8 @@
   var engineTransport = true;   // false after a fallback; the one-shot turn takes over
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
+  var turnAnswered = false;     // did THIS turn report anything at all (see onUpdate)
+  var turnProposed = false;     // ...and did it reach the panel before it did
   var convResumed = false;      // this conversation came back from the server (see handEditNote)
   var lastSentCfg = null;       // the draft as the session last saw it (hand-edit note)
   var handKept = {};            // hand-edited fields the session could not be shown in full → owner's on the next merge
@@ -1660,7 +1684,7 @@
         .then(function (body) {
           if (current() !== a) return;
           convEngine = body.engine || null;
-          mergePatch(a, body.patch || {}, sent);
+          if (mergePatch(a, body.patch || {}, sent)) turnProposed = true;
         });
     }).catch(function (err) {
       console.error('agents: proposed patch could not be read', err);
@@ -2110,7 +2134,7 @@
      changed since this turn went out (`sent` is the draft as dispatched).
      Writing over it took their caret and, for Instructions, their words. */
   function mergePatch(a, patch, sent) {
-    if (!Object.keys(patch).length) return;
+    if (!Object.keys(patch).length) return false;
     touched = {};
     var kept = [];
     EDITABLE.forEach(function (k) {
@@ -2135,9 +2159,14 @@
       sent[k] = deepCopy(patch[k]);
     });
     convKept = kept;
+    var applied = Object.keys(touched).length > 0;
     touch();
     renderCfgPane();
     syncPreview();
+    // Whether anything of the model's actually reached the draft — a patch
+    // whose every field the owner was holding changes nothing, and must not
+    // be reported as though it had.
+    return applied;
   }
 
   /* One builder turn. The reply is inserted as TEXT (see .ag-msg-text) — the
@@ -2152,6 +2181,27 @@
      remembers its own transcript, so the page has to say what changed since
      the last message — visibly, in the message, so the owner can see that
      the assistant saw it. Values are clipped; the panel holds the whole. */
+  /* Sent with the opening turn, never shown: the transcript keeps the
+     owner's own words.
+
+     The persona says all of this already, and on the opening turn the model
+     did not act on it. Measured on the live engine, twice: asked for "an
+     agent that writes hi to me every day" it called `agent_list`, `whoami`,
+     `agent_runs` and Bash, found an unrelated draft of the owner's, and
+     answered with directions to the Agents page plus a mermaid diagram —
+     `agent_builder_propose` never called, the panel still empty. With this
+     line appended it called the tool first and replied in the two sentences
+     the persona asks for. The difference is placement, not content: a
+     builder session carries ~230 tools whose descriptions all argue for
+     themselves, and the last thing in the prompt outweighs a line in
+     CLAUDE.md. Opening turn only — by the second the conversation is already
+     about the panel, and a directive on every turn would push the model to
+     propose on a turn that was only a question. */
+  var OPENING_DIRECTIVE = '\n\n(Builder: this is the owner describing the agent you are configuring — ' +
+    'the one in Session context, not any other. Call agent_builder_propose with everything you can ' +
+    'infer BEFORE you reply, then say in two sentences what you set and what is still open. ' +
+    'Never answer with where to click.)';
+
   var HAND_EDIT_NOTE = 'Edited by hand since your last reply';
   /* The lead-in for the FIRST turn of a resumed conversation. That session
      was told the draft when it was created and has heard nothing since — the
@@ -2199,12 +2249,15 @@
   function sendEngineTurn(text) {
     var a = current(); if (!a || convBusy) return;
     var note = handEditNote(a);
+    // Read BEFORE the push below, which is what stops this being the
+    // opening turn.
+    var directive = startersApply() ? OPENING_DIRECTIVE : '';
     conv.push({ role: 'user', text: text });
-    convBusy = true; convErr = null; convDraft = '';
+    convBusy = true; convErr = null; convDraft = ''; turnAnswered = false; turnProposed = false;
     turnSent = deepCopy(agentPayload(a));
     if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
-    builderEngine.send(text + note).catch(function (err) {
+    builderEngine.send(text + note + directive).catch(function (err) {
       /* The owner moved to another agent while this send was still
          connecting: the service cancelled it, and the pane state now belongs
          to the new agent — nothing here is ours to change. */
@@ -2458,6 +2511,10 @@
          with kind `stopped`; the catch hands the message back like any
          other failure. */
       if (t.getAttribute('data-ag-stop') === 'create' && engineTransport && convBusy) {
+        // A turn the owner ended is accounted for, whether or not the engine
+        // gets a last word in — the "ended without an answer" notice below is
+        // for a turn that stopped on its own.
+        turnAnswered = true;
         builderEngine.cancel();
         return;
       }
