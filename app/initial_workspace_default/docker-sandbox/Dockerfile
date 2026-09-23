@@ -69,8 +69,15 @@ LABEL agnes.chat-sandbox.contract="6"
 # in or the workflow can never run. `--no-install-recommends` keeps out the
 # GUI/help-browser/Java deps, same as the main app image's own LibreOffice
 # install (Dockerfile, for the unrelated ingest document converter).
+# fonts-liberation rides along with them: without it, `--no-install-recommends`
+# leaves only DejaVu/OpenSymbol, so LibreOffice substitutes a font for
+# python-pptx's default Calibri theme on every conversion. Substituted glyphs
+# have different widths, so the preview can wrap or overflow differently than
+# the delivered deck actually will in Office — defeating the review it exists
+# for. `fonts-liberation` is metric-compatible with Calibri/Cambria/Arial, same
+# reason the main app image installs it for its own LibreOffice conversion.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq libreoffice-impress poppler-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq libreoffice-impress poppler-utils fonts-liberation \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*

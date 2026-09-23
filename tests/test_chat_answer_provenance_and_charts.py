@@ -609,6 +609,14 @@ def test_the_sandbox_image_carries_slide_rendering_tools():
         f"{DOCKER_SANDBOX} must install poppler-utils: `pdftoppm` rasterizes the converted "
         "PDF to PNG so the agent can look at its own slides (TEAG-26)"
     )
+    assert re.search(r"apt-get install[^\n]*\bfonts-liberation\b", body), (
+        f"{DOCKER_SANDBOX} must install fonts-liberation: without it "
+        "--no-install-recommends leaves only DejaVu/OpenSymbol, so LibreOffice substitutes "
+        "a font for python-pptx's default Calibri theme on every conversion. Substituted "
+        "glyphs have different widths, so the preview can wrap or overflow differently than "
+        "the delivered deck actually will in Office, defeating the review it exists for "
+        "(Devin review on PR #2740)"
+    )
 
 
 def test_the_workspace_prompt_teaches_the_slide_render_review_workflow():
@@ -650,6 +658,22 @@ def test_a_laptop_workspace_is_not_taught_the_slide_workflow():
         "the slide render-review workflow is sandbox-only — a laptop workspace has neither "
         "libreoffice-impress nor poppler-utils installed"
     )
+
+
+def test_the_slide_workflow_clears_the_preview_directory_first():
+    """Devin review on PR #2740: `pdftoppm` overwrites each page number it
+    renders but never deletes one, so reviewing a shorter deck after a longer
+    one in the same scratch directory leaves the old deck's trailing slides
+    behind — the agent can mistake a stale PNG for current output and edit the
+    wrong thing. The fix has to run before the FIRST convert of a session too,
+    not just repeats, so it must precede the `soffice` line, not merely follow
+    it."""
+    for md in (_prose(WORKSPACE_CLAUDE_MD), _collapse_ws(_rendered_server_default_claude_md(is_sandbox=True))):
+        assert re.search(r"rm -rf /tmp/slide-preview.*?soffice --headless", md, re.DOTALL), (
+            "the Slides section must clear (or recreate) the scratch preview directory "
+            "before every soffice conversion, or a shorter re-render can leave stale slide "
+            "PNGs from a longer previous deck for the agent to mistakenly review"
+        )
 
 
 def test_the_slide_wording_does_not_drift():
