@@ -2083,6 +2083,13 @@ def register_all_kinds() -> None:
             # a DuckDB-backed instance, so registering unconditionally is safe.
             name="next-action-mining",
             handler=_run_next_action_mining,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
             # design 2026-09-16: conversation-topic clustering, assign half.
             # Registered UNCONDITIONALLY, same no-op posture as session-facets
             # above — both this and session-topics-fit below (see

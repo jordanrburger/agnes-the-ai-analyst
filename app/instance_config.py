@@ -3132,7 +3132,7 @@ _DRIFT_THRESHOLD_LO = 0.01
 _DRIFT_THRESHOLD_HI = 1.0
 
 
-def get_session_analysis_clustering_config() -> Optional[dict]:
+def get_session_analysis_clustering_config() -> dict | None:
     """Resolved ``session_analysis.clustering`` block, or ``None`` when off.
 
     Returns ``None`` — not a dict carrying ``enabled: False`` — so every
