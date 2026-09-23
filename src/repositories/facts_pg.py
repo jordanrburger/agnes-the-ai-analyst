@@ -51,13 +51,14 @@ import secrets
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import date, datetime
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import urlsplit
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src import url_safety
 from src.ingest.member_identity import is_reserved_member_stable_id
 
 logger = logging.getLogger(__name__)
@@ -257,10 +258,10 @@ _COLLECTION_STATS_LOCK_CLASS_ID = 0x53544154  # "STAT" packed as an int32
 # stats` itself already has; such a caller must invalidate explicitly via
 # `FactsPgRepository.invalidate_corpus_facts_cache`.
 _corpus_facts_version_lock = threading.Lock()
-_corpus_facts_version: Dict[str, int] = {}
+_corpus_facts_version: dict[str, int] = {}
 
 
-def _bump_corpus_facts_version(*corpus_ids: Optional[str]) -> None:
+def _bump_corpus_facts_version(*corpus_ids: str | None) -> None:
     with _corpus_facts_version_lock:
         for cid in corpus_ids:
             if cid:
@@ -300,7 +301,7 @@ class FactsQueryTimeout(RuntimeError):
 
     reason = "facts_search_timeout"
 
-    def __init__(self, message: str, *, reason: Optional[str] = None) -> None:
+    def __init__(self, message: str, *, reason: str | None = None) -> None:
         super().__init__(message)
         if reason:
             self.reason = reason
@@ -387,7 +388,7 @@ class IngestBatchTooLarge(RuntimeError):
     exceeded. ``detail`` is the itemized reason the REST layer serializes
     on a `413`."""
 
-    def __init__(self, detail: Dict[str, Any]) -> None:
+    def __init__(self, detail: dict[str, Any]) -> None:
         self.detail = detail
         super().__init__(str(detail))
 
@@ -408,7 +409,7 @@ class IngestUnresolvedDocIds(RuntimeError):
     already resolves (§7.2) — the whole batch is rejected, itemized.
     Translated to a `400`."""
 
-    def __init__(self, unresolved: List[str]) -> None:
+    def __init__(self, unresolved: list[str]) -> None:
         self.unresolved = unresolved
         super().__init__(f"unresolved doc_ids: {unresolved}")
 
@@ -426,7 +427,7 @@ class IngestReservedStableId(RuntimeError):
     in a different, trusted document. Translated to a `400`, whole batch
     rejected (no partial write), the offending stable_ids itemized."""
 
-    def __init__(self, stable_ids: List[str]) -> None:
+    def __init__(self, stable_ids: list[str]) -> None:
         self.stable_ids = stable_ids
         super().__init__(f"reserved stable_ids in documents[]: {stable_ids}")
 
@@ -496,7 +497,7 @@ def _warn_collection_stats_unavailable_once() -> None:
         )
 
 
-def _readable_ids(caller) -> Optional[frozenset]:
+def _readable_ids(caller) -> frozenset | None:
     """The caller's readable-collection set. ``None`` = admin (no filter).
 
     Delegates entirely to :func:`app.auth.access.accessible_collection_ids`
@@ -511,7 +512,7 @@ def _readable_ids(caller) -> Optional[frozenset]:
     return frozenset(ids)
 
 
-def _audience_context(caller, readable: Optional[frozenset]) -> Tuple[List[str], List[str]]:
+def _audience_context(caller, readable: frozenset | None) -> tuple[list[str], list[str]]:
     """The two audience-selector bind lists every non-admin read threads
     alongside ``:readable`` into :meth:`FactsPgRepository._visibility_predicate`
     (2026-08-30 sharepoint-acl-mirroring plan, Task 10; spec §4.2-§4.4):
@@ -548,7 +549,7 @@ def _audience_context(caller, readable: Optional[frozenset]) -> Tuple[List[str],
     return tiered_hidden, audience_pairs
 
 
-def _class_rank_map() -> Dict[str, Dict[str, int]]:
+def _class_rank_map() -> dict[str, dict[str, int]]:
     """``{corpus_id: {class_name: rank}}``, rank 0 = most privileged — the
     per-corpus privilege order :func:`src.audience_classes.audience_class_map`
     already carries (wizard-persisted, most-privileged first), reshaped for
@@ -574,7 +575,7 @@ _UNTAGGED_RANK = 10**9
 _UNKNOWN_CLASS_RANK = _UNTAGGED_RANK - 1
 
 
-def _pick_most_privileged(rows: List[Any], class_rank: Dict[str, Dict[str, int]]) -> List[Any]:
+def _pick_most_privileged(rows: list[Any], class_rank: dict[str, dict[str, int]]) -> list[Any]:
     """Among CLAIM rows (each a mapping carrying at least ``fact_id``,
     ``edge_id``, ``corpus_file_id``, ``corpus_id`` and ``audience`` — a
     fixed field absent from the row's own subject reads as ``None``, so a
@@ -600,10 +601,10 @@ def _pick_most_privileged(rows: List[Any], class_rank: Dict[str, Dict[str, int]]
             return _UNTAGGED_RANK
         return class_rank.get(row.get("corpus_id"), {}).get(audience, _UNKNOWN_CLASS_RANK)
 
-    def _key(row: Any) -> Tuple[Any, Any, Any]:
+    def _key(row: Any) -> tuple[Any, Any, Any]:
         return (row.get("fact_id"), row.get("edge_id"), row.get("corpus_file_id"))
 
-    best_rank: Dict[Tuple[Any, Any, Any], int] = {}
+    best_rank: dict[tuple[Any, Any, Any], int] = {}
     for row in rows:
         key = _key(row)
         rank = _rank(row)
@@ -612,7 +613,7 @@ def _pick_most_privileged(rows: List[Any], class_rank: Dict[str, Dict[str, int]]
     return [row for row in rows if _rank(row) == best_rank[_key(row)]]
 
 
-def _add_path_component_candidates(candidates: Set[str], value: str) -> None:
+def _add_path_component_candidates(candidates: set[str], value: str) -> None:
     """Decompose ``value`` (a stored ``path`` OR a stored ``filename`` — see
     ``_identity_candidates``) into whole-unit candidates and add them to
     ``candidates`` in place: the string itself; every single whole
@@ -634,7 +635,7 @@ def _add_path_component_candidates(candidates: Set[str], value: str) -> None:
                     candidates.add("/".join(parts[i : j - 1] + [last[:dot]]))
 
 
-def _identity_candidates(filename: Optional[str], path: Optional[str]) -> Set[str]:
+def _identity_candidates(filename: str | None, path: str | None) -> set[str]:
     """Whole-unit identity-evidence candidates for the verbatim gate (spec
     §8, P0 review finding). A quote counts as identity-grounded evidence
     only when it EQUALS one of these — never merely CONTAINS one as a
@@ -655,7 +656,7 @@ def _identity_candidates(filename: Optional[str], path: Optional[str]) -> Set[st
     ending at the final segment also gets an extension-stripped variant. No
     normalization anywhere: matches the chunk-text comparison exactly (an
     NFC/NFD quote fails identically on both sides)."""
-    candidates: Set[str] = set()
+    candidates: set[str] = set()
     if filename:
         _add_path_component_candidates(candidates, filename)
     if path:
@@ -775,7 +776,7 @@ def _levenshtein_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
-def _duplicate_candidate_reason(slug_a: str, slug_b: str) -> Optional[str]:
+def _duplicate_candidate_reason(slug_a: str, slug_b: str) -> str | None:
     """A short, human-readable reason two SAME-TYPE natural-key slugs
     (the part after ``type:``) might denote one real-world entity under
     different names — ``None`` when neither narrow, deterministic check
@@ -844,7 +845,7 @@ class FactsPgRepository:
         self._engine = engine
 
     @contextlib.contextmanager
-    def _write_conn(self, conn: Optional[Connection] = None) -> Iterator[Connection]:
+    def _write_conn(self, conn: Connection | None = None) -> Iterator[Connection]:
         """Yield a connection for one or more write statements.
 
         When ``conn`` is given, the caller already owns an open transaction
@@ -874,9 +875,9 @@ class FactsPgRepository:
         self,
         *,
         type: str,
-        natural_key: Optional[str] = None,
-        corpus_id: Optional[str] = None,
-        conn: Optional[Connection] = None,
+        natural_key: str | None = None,
+        corpus_id: str | None = None,
+        conn: Connection | None = None,
     ) -> str:
         """``corpus_id`` is OPTIONAL provenance for the inline alias
         (security hardening, see :meth:`add_alias_source`): the corpus whose
@@ -910,7 +911,7 @@ class FactsPgRepository:
                     )
         return fact_id
 
-    def add_alias(self, *, fact_id: str, type: str, natural_key: str, corpus_id: Optional[str] = None) -> None:
+    def add_alias(self, *, fact_id: str, type: str, natural_key: str, corpus_id: str | None = None) -> None:
         """``corpus_id`` is OPTIONAL provenance (security hardening, see
         :meth:`add_alias_source`) — pass it when the caller knows which
         corpus's evidence backs this exact alias string. Omitting it is
@@ -933,9 +934,7 @@ class FactsPgRepository:
                     {"type": type, "nk": natural_key, "corpus_id": corpus_id},
                 )
 
-    def add_alias_source(
-        self, *, type: str, natural_key: str, corpus_id: str, conn: Optional[Connection] = None
-    ) -> None:
+    def add_alias_source(self, *, type: str, natural_key: str, corpus_id: str, conn: Connection | None = None) -> None:
         """Record that ``corpus_id``'s evidence contributed to minting/
         reinforcing the alias ``(type, natural_key)`` (security hardening —
         module docstring's alias-visibility rule, spec §5 extended to
@@ -962,7 +961,7 @@ class FactsPgRepository:
                 {"type": type, "nk": natural_key, "corpus_id": corpus_id},
             )
 
-    def create_edge(self, *, src: str, type: str, dst: str, conn: Optional[Connection] = None) -> str:
+    def create_edge(self, *, src: str, type: str, dst: str, conn: Connection | None = None) -> str:
         """``conn`` — see :meth:`_write_conn`: pass an already-open
         transaction to fold this edge's creation into a larger atomic
         write (``ingest_batch``'s per-edge transaction, which also writes
@@ -1003,17 +1002,17 @@ class FactsPgRepository:
     def add_claim(
         self,
         *,
-        fact_id: Optional[str] = None,
-        edge_id: Optional[str] = None,
+        fact_id: str | None = None,
+        edge_id: str | None = None,
         corpus_file_id: str,
         corpus_id: str,
         file_sha256: str,
         quote: str,
-        attrs: Optional[dict] = None,
-        document_date: Optional[date] = None,
-        audience: Optional[str] = None,
-        conn: Optional[Connection] = None,
-    ) -> Optional[str]:
+        attrs: dict | None = None,
+        document_date: date | None = None,
+        audience: str | None = None,
+        conn: Connection | None = None,
+    ) -> str | None:
         """Insert a claim; ``ON CONFLICT ... DO NOTHING`` on the (subject,
         corpus_file_id, quote_hash) functional unique index makes a replay
         (spec §7.2's union-mode idempotency) a true no-op. Returns the new
@@ -1058,7 +1057,7 @@ class FactsPgRepository:
             ":id, :fact_id, :edge_id, :corpus_file_id, :corpus_id, :file_sha256, "
             "CAST(:attrs AS JSONB), :quote, :quote_hash, :document_date"
         )
-        params: Dict[str, Any] = {
+        params: dict[str, Any] = {
             "id": claim_id,
             "fact_id": fact_id,
             "edge_id": edge_id,
@@ -1149,8 +1148,8 @@ class FactsPgRepository:
         self,
         conn: Connection,
         *,
-        fact_id: Optional[str],
-        edge_id: Optional[str],
+        fact_id: str | None,
+        edge_id: str | None,
         corpus_id: str,
         corpus_file_id: str,
         new_claim_id: str,
@@ -1191,8 +1190,8 @@ class FactsPgRepository:
         self,
         conn: Connection,
         *,
-        fact_id: Optional[str],
-        edge_id: Optional[str],
+        fact_id: str | None,
+        edge_id: str | None,
         corpus_id: str,
         corpus_file_id: str,
         new_claim_id: str,
@@ -1340,9 +1339,9 @@ class FactsPgRepository:
         subject — so every decrement below is unconditional on `deleted_
         rows`, never re-derived by rescanning `claims`.
         """
-        fact_claims_removed: Dict[Tuple[str, str], int] = defaultdict(int)
-        edge_claims_removed: Dict[Tuple[str, str], int] = defaultdict(int)
-        corpus_claims_removed: Dict[str, int] = defaultdict(int)
+        fact_claims_removed: dict[tuple[str, str], int] = defaultdict(int)
+        edge_claims_removed: dict[tuple[str, str], int] = defaultdict(int)
+        corpus_claims_removed: dict[str, int] = defaultdict(int)
 
         for row in deleted_rows:
             corpus_id = row["corpus_id"]
@@ -1352,8 +1351,8 @@ class FactsPgRepository:
             if row["edge_id"] is not None:
                 edge_claims_removed[(corpus_id, row["edge_id"])] += 1
 
-        facts_removed_per_corpus: Dict[str, int] = defaultdict(int)
-        edges_removed_per_corpus: Dict[str, int] = defaultdict(int)
+        facts_removed_per_corpus: dict[str, int] = defaultdict(int)
+        edges_removed_per_corpus: dict[str, int] = defaultdict(int)
 
         for (corpus_id, fact_id), removed in fact_claims_removed.items():
             remaining = conn.execute(
@@ -1445,7 +1444,7 @@ class FactsPgRepository:
                     sa.text("DELETE FROM fact_collection_stats WHERE corpus_id = :corpus_id"), {"corpus_id": corpus_id}
                 )
 
-    def collection_stats_consistency_check(self, corpus_id: str) -> Dict[str, Any]:
+    def collection_stats_consistency_check(self, corpus_id: str) -> dict[str, Any]:
         """Read-only drift check: recompute one collection's stats straight
         from `claims` (the same ground-truth query `_rebuild_one_collection_
         stats` writes) and diff it against the currently MAINTAINED
@@ -1558,7 +1557,7 @@ class FactsPgRepository:
         }
         return {"consistent": maintained == computed, "maintained": maintained, "computed": computed}
 
-    def rebuild_collection_stats(self, corpus_ids: Optional[List[str]] = None) -> Dict[str, int]:
+    def rebuild_collection_stats(self, corpus_ids: list[str] | None = None) -> dict[str, int]:
         """Recompute `fact_collection_membership`/`edge_collection_membership`/
         `fact_collection_stats` from `claims` — the ground truth for "what is
         currently evidenced", as opposed to the incremental counters
@@ -1743,7 +1742,7 @@ class FactsPgRepository:
         return len(deleted_rows)
 
     def reassign_file_corpus(
-        self, corpus_file_id: str, target_corpus_id: str, *, expected_corpus_id: Optional[str] = None
+        self, corpus_file_id: str, target_corpus_id: str, *, expected_corpus_id: str | None = None
     ) -> int:
         """Repoint one file's claims at the collection it now lives in; return
         the count.
@@ -1777,7 +1776,7 @@ class FactsPgRepository:
                 .all()
             )
             sql = "UPDATE claims SET corpus_id = :target WHERE corpus_file_id = :file_id"
-            params: Dict[str, Any] = {"target": target_corpus_id, "file_id": corpus_file_id}
+            params: dict[str, Any] = {"target": target_corpus_id, "file_id": corpus_file_id}
             if expected_corpus_id is not None:
                 sql += " AND corpus_id = :expected"
                 params["expected"] = expected_corpus_id
@@ -1840,7 +1839,7 @@ class FactsPgRepository:
         # Gap #78 follow-up: same reasoning as `upsert_correction` above.
         _clear_all_corpus_facts_versions()
 
-    def list_wrong_corrections(self) -> List[Dict[str, Any]]:
+    def list_wrong_corrections(self) -> list[dict[str, Any]]:
         """The producer export (spec §7.4): every ``wrong`` subject with its
         ``natural_keys`` snapshot, so a re-extraction pass can prune them
         before re-asserting claims. Corrections are enforced at read time
@@ -1955,10 +1954,10 @@ class FactsPgRepository:
         subject_id: str,
         is_admin: bool,
         all_evidence: bool,
-        readable: Optional[frozenset] = None,
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
-    ) -> Dict[str, bool]:
+        readable: frozenset | None = None,
+        tiered_hidden: list[str] | None = None,
+        audience_pairs: list[str] | None = None,
+    ) -> dict[str, bool]:
         """One query, reused by every single-subject visibility check
         (``neighbors`` node expansion, ``claims``) — same shape and cost
         whether ``subject_id`` exists or not, so a nonexistent id and a
@@ -2015,7 +2014,7 @@ class FactsPgRepository:
             "        AND co.verdict = 'revealed') AS revealed, "
             f"({has_claim_visibility}) AS has_claim_visibility"
         )
-        params: Dict[str, Any] = {"kind": subject_kind, "subject_id": subject_id}
+        params: dict[str, Any] = {"kind": subject_kind, "subject_id": subject_id}
         if not is_admin:
             params["readable"] = list(readable) if readable else []
             params["tiered_hidden"] = tiered_hidden or []
@@ -2024,7 +2023,7 @@ class FactsPgRepository:
         assert row is not None
         return dict(row)
 
-    def _is_visible(self, status: Dict[str, bool]) -> bool:
+    def _is_visible(self, status: dict[str, bool]) -> bool:
         if status["withheld"]:
             return False
         return bool(status["revealed"] or status["has_claim_visibility"])
@@ -2045,13 +2044,13 @@ class FactsPgRepository:
         ``is_admin`` is False."""
         vis = self._visibility_predicate("rc.corpus_id", is_admin)
         relevant = (
-            "(SELECT rc0.corpus_id, rc0.audience FROM claims rc0 WHERE rc0.fact_id = {expr} "
+            f"(SELECT rc0.corpus_id, rc0.audience FROM claims rc0 WHERE rc0.fact_id = {expr} "
             "UNION ALL "
             "SELECT rc1.corpus_id, rc1.audience FROM claims rc1 JOIN edges e1 ON e1.id = rc1.edge_id "
-            "WHERE (e1.src = {expr} OR e1.dst = {expr}) AND NOT EXISTS ("
+            f"WHERE (e1.src = {expr} OR e1.dst = {expr}) AND NOT EXISTS ("
             "SELECT 1 FROM corrections co1 WHERE co1.subject_kind = 'edge' AND co1.subject_id = e1.id "
             "AND co1.verdict IN ('wrong', 'restricted')))"
-        ).format(expr=expr)
+        )
         if all_evidence:
             has_vis = (
                 f"(EXISTS (SELECT 1 FROM {relevant} rc) AND NOT EXISTS (SELECT 1 FROM {relevant} rc WHERE NOT ({vis})))"
@@ -2070,13 +2069,13 @@ class FactsPgRepository:
         conn,
         *,
         subject_kind: str,
-        ids: List[str],
+        ids: list[str],
         is_admin: bool,
         all_evidence: bool,
-        readable: Optional[frozenset] = None,
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
-    ) -> Dict[str, Dict[str, bool]]:
+        readable: frozenset | None = None,
+        tiered_hidden: list[str] | None = None,
+        audience_pairs: list[str] | None = None,
+    ) -> dict[str, dict[str, bool]]:
         """Batched :meth:`_subject_status` — ONE query for a whole hop's
         worth of endpoints (TCRD-295: ``neighbors()`` used to run the single-
         subject form once per discovered node, two round trips per node on a
@@ -2129,7 +2128,7 @@ class FactsPgRepository:
             f"({has_claim_visibility}) AS has_claim_visibility "
             "FROM ids i"
         )
-        params: Dict[str, Any] = {"kind": subject_kind, "ids": list(ids)}
+        params: dict[str, Any] = {"kind": subject_kind, "ids": list(ids)}
         if not is_admin:
             params["readable"] = list(readable) if readable else []
             params["tiered_hidden"] = tiered_hidden or []
@@ -2236,13 +2235,13 @@ class FactsPgRepository:
         conn,
         *,
         kind: str,
-        ids_with_revealed: List[tuple],
+        ids_with_revealed: list[tuple],
         is_admin: bool,
-        readable: Optional[frozenset],
+        readable: frozenset | None,
         with_aliases: bool,
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
-    ) -> Dict[str, Dict[str, Any]]:
+        tiered_hidden: list[str] | None = None,
+        audience_pairs: list[str] | None = None,
+    ) -> dict[str, dict[str, Any]]:
         """Own-claims-only attrs/aliases/claim_count projection for an
         EXACT, already-determined set of subject ids — never a visibility
         gate itself (the caller has already decided which ids to project;
@@ -2284,13 +2283,13 @@ class FactsPgRepository:
             LEFT JOIN subject_attrs satt ON satt.subject_id = t.subject_id
             """
         )
-        params: Dict[str, Any] = {"ids": ids, "revealed": revealed_flags}
+        params: dict[str, Any] = {"ids": ids, "revealed": revealed_flags}
         if not is_admin:
             params["readable"] = list(readable) if readable else []
             params["tiered_hidden"] = tiered_hidden or []
             params["audience_pairs"] = audience_pairs or []
         rows = conn.execute(sql, params).mappings().all()
-        out: Dict[str, Dict[str, Any]] = {}
+        out: dict[str, dict[str, Any]] = {}
         for r in rows:
             out[r["subject_id"]] = {
                 "aliases": (_decode_jsonb(r["aliases"]) or []) if with_aliases else [],
@@ -2307,12 +2306,12 @@ class FactsPgRepository:
         self,
         caller,
         *,
-        type: Optional[str] = None,
-        filters: Optional[Dict[str, Any]] = None,
-        q: Optional[str] = None,
+        type: str | None = None,
+        filters: dict[str, Any] | None = None,
+        q: str | None = None,
         limit: int = MAX_SEARCH_LIMIT,
         include_claims: int = 0,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Type/filter search over visible FACT subjects (spec §5). A
         subject's EXISTENCE gate is the endpoint-evidence union (module
         docstring): its own claims OR the claims of a non-withheld incident
@@ -2434,7 +2433,7 @@ class FactsPgRepository:
         q_norm = q_clean.casefold().replace(" ", "-") if q_clean else None
 
         filter_clauses = []
-        params: Dict[str, Any] = {"type": type, "limit_plus_one": limit + 1}
+        params: dict[str, Any] = {"type": type, "limit_plus_one": limit + 1}
         if not is_admin:
             params["readable"] = list(readable)
             params["tiered_hidden"] = tiered_hidden
@@ -2612,7 +2611,7 @@ class FactsPgRepository:
                 rows = [r for r in raw_rows if r["subject_id"] is not None]
                 limit_applied = len(rows) > limit
                 rows = rows[:limit]
-                inline: Dict[str, List[Dict[str, Any]]] = {}
+                inline: dict[str, list[dict[str, Any]]] = {}
                 claims_truncated = False
                 if include_claims > 0:
                     inline, claims_truncated = self._inline_claims(
@@ -2634,7 +2633,7 @@ class FactsPgRepository:
         for r in rows:
             claim_count = int(r["claim_count"])
             is_revealed = bool(r["is_revealed"])
-            subject: Dict[str, Any] = {
+            subject: dict[str, Any] = {
                 "id": r["subject_id"],
                 "type": r["subject_type"],
                 "aliases": _decode_jsonb(r["aliases"]) or [],
@@ -2646,7 +2645,7 @@ class FactsPgRepository:
             if include_claims > 0 and r["subject_id"] in inline:
                 subject["claims"] = inline[r["subject_id"]]
             subjects.append(subject)
-        result: Dict[str, Any] = {"subjects": subjects, "limit_applied": limit_applied}
+        result: dict[str, Any] = {"subjects": subjects, "limit_applied": limit_applied}
         if q_norm is not None and n_candidates > candidate_cap:
             # Additive, same convention as `collections_search`/knowledge
             # search: present only when true, so the default shape is
@@ -2665,12 +2664,12 @@ class FactsPgRepository:
         caller,
         subject_id: str,
         *,
-        edge_types: Optional[List[str]] = None,
+        edge_types: list[str] | None = None,
         depth: int = 1,
         fanout: int = MAX_NEIGHBORS_FANOUT,
         limit: int = MAX_NEIGHBORS_RESULT,
         include_claims: int = 0,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Bounded traversal from one visible subject (spec §5 rule 3, §12).
 
         Per hop the discovered endpoints are checked in ONE batched status
@@ -2727,15 +2726,15 @@ class FactsPgRepository:
             if root_row is None:
                 raise FactNotFound(subject_id)
 
-            nodes: Dict[str, Dict[str, Any]] = {
+            nodes: dict[str, dict[str, Any]] = {
                 subject_id: {"id": root_row["id"], "type": root_row["type"], "revealed": bool(root_status["revealed"])}
             }
-            edges_out: List[Dict[str, Any]] = []
+            edges_out: list[dict[str, Any]] = []
             edges_seen: set = set()
-            edges_revealed: Dict[str, bool] = {}
+            edges_revealed: dict[str, bool] = {}
             visited = {subject_id}
             frontier = {subject_id}
-            truncated: Dict[str, bool] = {"depth": False, "fanout": False, "result": False}
+            truncated: dict[str, bool] = {"depth": False, "fanout": False, "result": False}
 
             vis = self._visibility_predicate("c.corpus_id", is_admin)
             edge_types_clause = "AND e.type = ANY(:edge_types)" if edge_types else ""
@@ -2774,9 +2773,9 @@ class FactsPgRepository:
 
                 # Phase 1 — this hop's edge pages, one per frontier node
                 # (fanout is per node, so the query stays per node).
-                hop_rows: List[Tuple[str, List[Any]]] = []
+                hop_rows: list[tuple[str, list[Any]]] = []
                 for node_id in sorted(frontier):
-                    params: Dict[str, Any] = {"node_id": node_id, "fanout_plus_one": fanout + 1}
+                    params: dict[str, Any] = {"node_id": node_id, "fanout_plus_one": fanout + 1}
                     if not is_admin:
                         params["readable"] = list(readable)
                         params["tiered_hidden"] = tiered_hidden
@@ -2792,7 +2791,7 @@ class FactsPgRepository:
 
                 # Phase 2 — ONE status query + ONE type lookup for every
                 # endpoint this hop could admit (the batched N+1 fix).
-                candidate_ids: List[str] = []
+                candidate_ids: list[str] = []
                 for node_id, edge_rows in hop_rows:
                     for erow in edge_rows:
                         other_id = erow["dst"] if erow["src"] == node_id else erow["src"]
@@ -2808,7 +2807,7 @@ class FactsPgRepository:
                     tiered_hidden=tiered_hidden,
                     audience_pairs=audience_pairs,
                 )
-                types: Dict[str, str] = {}
+                types: dict[str, str] = {}
                 if candidate_ids:
                     budget.arm(conn)
                     types = {
@@ -2886,7 +2885,7 @@ class FactsPgRepository:
                         LIMIT 1
                         """
                     )
-                    check_params: Dict[str, Any] = {"ids": list(frontier)}
+                    check_params: dict[str, Any] = {"ids": list(frontier)}
                     if edges_seen:
                         check_params["seen"] = list(edges_seen)
                     if not is_admin:
@@ -2924,7 +2923,7 @@ class FactsPgRepository:
                 tiered_hidden=tiered_hidden,
                 audience_pairs=audience_pairs,
             )
-            inline: Dict[str, List[Dict[str, Any]]] = {}
+            inline: dict[str, list[dict[str, Any]]] = {}
             if include_claims > 0:
                 inline, truncated["claims"] = self._inline_claims(
                     conn,
@@ -2967,7 +2966,7 @@ class FactsPgRepository:
     # claims
     # ------------------------------------------------------------------
 
-    def claims(self, caller, subject_id: str, *, limit: int = MAX_CLAIMS_LIMIT) -> Dict[str, Any]:
+    def claims(self, caller, subject_id: str, *, limit: int = MAX_CLAIMS_LIMIT) -> dict[str, Any]:
         """List a subject's OWN claims, newest first, capped at ``limit``
         (``MAX_CLAIMS_LIMIT`` ceiling). The visibility GATE (below, via
         `_subject_status`) uses the endpoint-evidence union for a fact
@@ -3044,7 +3043,7 @@ class FactsPgRepository:
                 LIMIT :fetch_cap
                 """
             )
-            params: Dict[str, Any] = {"subject_id": subject_id, "fetch_cap": _CLAIMS_FETCH_CAP}
+            params: dict[str, Any] = {"subject_id": subject_id, "fetch_cap": _CLAIMS_FETCH_CAP}
             if not is_admin and not is_revealed:
                 params["readable"] = list(readable)
                 params["tiered_hidden"] = tiered_hidden
@@ -3069,10 +3068,10 @@ class FactsPgRepository:
         r: Any,
         *,
         is_admin: bool,
-        readable: Optional[frozenset],
+        readable: frozenset | None,
         is_revealed: bool,
-        quote_max: Optional[int] = None,
-    ) -> Dict[str, Any]:
+        quote_max: int | None = None,
+    ) -> dict[str, Any]:
         """The wire shape of ONE claim, shared by :meth:`claims` and the
         inline path (:meth:`_inline_claims`) so the two can never drift. A
         `revealed` correction reveals the FACT, not the geography of its
@@ -3082,7 +3081,7 @@ class FactsPgRepository:
         suppressed. ``quote_max`` (inline path only) caps the quote's length
         and marks the cut with ``quote_truncated``."""
         claim_readable = is_admin or r["corpus_id"] in readable
-        document: Optional[Dict[str, Any]]
+        document: dict[str, Any] | None
         if claim_readable or not is_revealed:
             document = {"name": r["filename"], "path": r["path"]}
             if r.get("source_url"):
@@ -3090,7 +3089,7 @@ class FactsPgRepository:
         else:
             document = None
         quote = "" if is_revealed else (r["quote"] or "")
-        out: Dict[str, Any] = {
+        out: dict[str, Any] = {
             "id": r["id"],
             "corpus_id": r["corpus_id"],
             "corpus_file_id": r["corpus_file_id"],
@@ -3109,13 +3108,13 @@ class FactsPgRepository:
         conn,
         *,
         kind: str,
-        ids_with_revealed: List[Tuple[str, bool]],
+        ids_with_revealed: list[tuple[str, bool]],
         k: int,
         is_admin: bool,
-        readable: Optional[frozenset],
-        tiered_hidden: List[str],
-        audience_pairs: List[str],
-    ) -> Tuple[Dict[str, List[Dict[str, Any]]], bool]:
+        readable: frozenset | None,
+        tiered_hidden: list[str],
+        audience_pairs: list[str],
+    ) -> tuple[dict[str, list[dict[str, Any]]], bool]:
         """Bounded inline evidence (TCRD-295): for an EXACT, already-visible
         set of subjects (the caller has decided who is listed — this is never
         a visibility gate), the k NEWEST claims each, in one query. Returns
@@ -3164,7 +3163,7 @@ class FactsPgRepository:
             SELECT * FROM ranked WHERE rn <= :window ORDER BY subject_id, rn
             """
         )
-        params: Dict[str, Any] = {
+        params: dict[str, Any] = {
             "ids": [i for i, _r in ids_with_revealed],
             "revealed": [bool(r) for _i, r in ids_with_revealed],
             "window": _INLINE_CLAIMS_WINDOW,
@@ -3175,12 +3174,12 @@ class FactsPgRepository:
             params["audience_pairs"] = audience_pairs or []
         rows = conn.execute(sql, params).mappings().all()
 
-        by_subject: Dict[str, List[Any]] = {}
+        by_subject: dict[str, list[Any]] = {}
         for r in rows:
             by_subject.setdefault(r["subject_id"], []).append(r)
         class_rank = _class_rank_map() if not is_admin else {}
 
-        out: Dict[str, List[Dict[str, Any]]] = {}
+        out: dict[str, list[dict[str, Any]]] = {}
         total = 0
         truncated = False
         for subject_id, revealed in ids_with_revealed:
@@ -3212,15 +3211,15 @@ class FactsPgRepository:
         caller,
         *,
         edge_type: str,
-        src_type: Optional[str] = None,
-        dst_type: Optional[str] = None,
-        src_id: Optional[str] = None,
-        dst_id: Optional[str] = None,
+        src_type: str | None = None,
+        dst_type: str | None = None,
+        src_id: str | None = None,
+        dst_id: str | None = None,
         limit: int = MAX_EDGES_LIMIT,
-        extend_edge_type: Optional[str] = None,
+        extend_edge_type: str | None = None,
         extend_from: str = "dst",
         include_claims: int = 0,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Every visible edge of ONE type, with both endpoints carried as
         full subjects — the relationship-shaped read the five primitives
         lacked (TCRD-295). "Which X relate to which Y" was one
@@ -3301,7 +3300,7 @@ class FactsPgRepository:
 
             # Both endpoints of every listed edge are visible (gated in SQL
             # above); collect them in first-seen order for a stable response.
-            node_types: Dict[str, str] = {}
+            node_types: dict[str, str] = {}
             for r in rows:
                 node_types.setdefault(r["src"], r["src_type"])
                 node_types.setdefault(r["dst"], r["dst_type"])
@@ -3333,7 +3332,7 @@ class FactsPgRepository:
             edge_proj = self._project_subjects(
                 conn, kind="edge", ids_with_revealed=edges_with_revealed, with_aliases=False, **proj_gate
             )
-            inline: Dict[str, List[Dict[str, Any]]] = {}
+            inline: dict[str, list[dict[str, Any]]] = {}
             if include_claims > 0:
                 inline, truncated["claims"] = self._inline_claims(
                     conn, kind="edge", ids_with_revealed=edges_with_revealed, k=include_claims, **proj_gate
@@ -3356,7 +3355,7 @@ class FactsPgRepository:
             )
         edges_out = []
         for r in rows:
-            e: Dict[str, Any] = {
+            e: dict[str, Any] = {
                 "id": r["id"],
                 "src": r["src"],
                 "dst": r["dst"],
@@ -3376,15 +3375,15 @@ class FactsPgRepository:
         limit: int,
         is_admin: bool,
         all_evidence: bool,
-        readable: Optional[frozenset],
-        tiered_hidden: List[str],
-        audience_pairs: List[str],
-        src_type: Optional[str] = None,
-        dst_type: Optional[str] = None,
-        src_ids: Optional[List[str]] = None,
-        dst_ids: Optional[List[str]] = None,
-        anchor_ids: Optional[List[str]] = None,
-    ) -> Tuple[List[Any], bool]:
+        readable: frozenset | None,
+        tiered_hidden: list[str],
+        audience_pairs: list[str],
+        src_type: str | None = None,
+        dst_type: str | None = None,
+        src_ids: list[str] | None = None,
+        dst_ids: list[str] | None = None,
+        anchor_ids: list[str] | None = None,
+    ) -> tuple[list[Any], bool]:
         """One page of visible edges of ``edge_type`` (see :meth:`edges` for
         the gate). ``anchor_ids`` matches EITHER endpoint — the extension
         hop follows a relationship in whichever direction it is stored.
@@ -3394,7 +3393,7 @@ class FactsPgRepository:
         src_ok = self._fact_visible_sql("e.src", is_admin=is_admin, all_evidence=all_evidence)
         dst_ok = self._fact_visible_sql("e.dst", is_admin=is_admin, all_evidence=all_evidence)
         clauses = ["e.type = :edge_type"]
-        params: Dict[str, Any] = {"edge_type": edge_type, "limit_plus_one": limit + 1}
+        params: dict[str, Any] = {"edge_type": edge_type, "limit_plus_one": limit + 1}
         if src_type:
             clauses.append("fs.type = :src_type")
             params["src_type"] = src_type
@@ -3433,7 +3432,7 @@ class FactsPgRepository:
         rows = conn.execute(sql, params).mappings().all()
         return rows[:limit], len(rows) > limit
 
-    def _subject_kind(self, conn, subject_id: str) -> Optional[str]:
+    def _subject_kind(self, conn, subject_id: str) -> str | None:
         row = conn.execute(sa.text("SELECT 1 FROM facts WHERE id = :id"), {"id": subject_id}).first()
         if row is not None:
             return "fact"
@@ -3613,7 +3612,7 @@ class FactsPgRepository:
             """
         )
 
-    def count_visible_facts_by_type(self, caller) -> Dict[str, int]:
+    def count_visible_facts_by_type(self, caller) -> dict[str, int]:
         """Caller-scoped ``{type: count}`` over every visible fact — the
         Library type map's live counts (spec §13.2 "Library"), where each
         type is a way in to the graph.
@@ -3635,7 +3634,7 @@ class FactsPgRepository:
         all_evidence = _visibility_mode() == "all_evidence"
         tiered_hidden, audience_pairs = _audience_context(caller, readable)
         cte = self._visible_facts_for_corpus_cte(is_admin, all_evidence, all_collections=True)
-        params: Dict[str, Any] = (
+        params: dict[str, Any] = (
             {}
             if is_admin
             else {"readable": list(readable), "tiered_hidden": tiered_hidden, "audience_pairs": audience_pairs}
@@ -3649,7 +3648,7 @@ class FactsPgRepository:
             rows = conn.execute(sql, params).mappings().all()
         return {r["type"]: int(r["n"]) for r in rows}
 
-    def count_visible_edges_by_type(self, caller) -> Dict[str, int]:
+    def count_visible_edges_by_type(self, caller) -> dict[str, int]:
         """Caller-scoped ``{type: count}`` over every visible EDGE — the
         edge-type discovery row `fact_type_map` grew alongside its existing
         node-type counts (spec §12), so an agent can learn a valid
@@ -3669,7 +3668,7 @@ class FactsPgRepository:
         is_admin = readable is None
         tiered_hidden, audience_pairs = _audience_context(caller, readable)
         cte = self._visible_edges_for_corpus_cte(is_admin, all_collections=True)
-        params: Dict[str, Any] = (
+        params: dict[str, Any] = (
             {}
             if is_admin
             else {"readable": list(readable), "tiered_hidden": tiered_hidden, "audience_pairs": audience_pairs}
@@ -3708,7 +3707,7 @@ class FactsPgRepository:
             rows = conn.execute(sql, params).mappings().all()
         return {r["type"]: int(r["n"]) for r in rows}
 
-    def facet_values(self, caller, *, types: List[str], limit_per_type: int = 50) -> Dict[str, List[Dict[str, Any]]]:
+    def facet_values(self, caller, *, types: list[str], limit_per_type: int = 50) -> dict[str, list[dict[str, Any]]]:
         """Filterable entity values per type, with how many DOCUMENTS each
         one is evidenced by — the Library's entity facets (spec §13.2
         "Library", TCRD-250 piece 4).
@@ -3748,7 +3747,7 @@ class FactsPgRepository:
         alias_readable = self._alias_readable_sql(
             revealed_expr="fa.fact_id IN (SELECT subject_id FROM revealed_ids)", is_admin=is_admin
         )
-        params: Dict[str, Any] = {"types": list(types)}
+        params: dict[str, Any] = {"types": list(types)}
         if not is_admin:
             params["readable"] = list(readable)
             params["tiered_hidden"] = tiered_hidden
@@ -3781,7 +3780,7 @@ class FactsPgRepository:
             ORDER BY f.type, COUNT(DISTINCT rc.corpus_file_id) DESC, v.subject_id
             """
         )
-        out: Dict[str, List[Dict[str, Any]]] = {t: [] for t in types}
+        out: dict[str, list[dict[str, Any]]] = {t: [] for t in types}
         with self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
                 bucket = out.setdefault(r["type"], [])
@@ -3797,8 +3796,8 @@ class FactsPgRepository:
         return out
 
     def facet_values_for_collections(
-        self, caller, corpus_ids: List[str], *, types: List[str]
-    ) -> Dict[str, Dict[str, List[str]]]:
+        self, caller, corpus_ids: list[str], *, types: list[str]
+    ) -> dict[str, dict[str, list[str]]]:
         """``{corpus_id: {type: [label, ...]}}`` — what each collection is
         ABOUT, for the Library's entity facets (spec §13.2 "Library",
         TCRD-250 piece 4).
@@ -3835,7 +3834,7 @@ class FactsPgRepository:
         alias_readable = self._alias_readable_sql(
             revealed_expr="fa.fact_id IN (SELECT subject_id FROM revealed_ids)", is_admin=is_admin
         )
-        params: Dict[str, Any] = {"types": list(types), "corpus_ids": list(corpus_ids)}
+        params: dict[str, Any] = {"types": list(types), "corpus_ids": list(corpus_ids)}
         # `readable is not None` rather than `not is_admin`: the two are the
         # same condition by construction (``is_admin = readable is None``
         # above), and spelling it this way lets a type checker see that the
@@ -3870,7 +3869,7 @@ class FactsPgRepository:
             ORDER BY rc.corpus_id, f.type, COALESCE(l.label, rc.fact_id)
             """
         )
-        out: Dict[str, Dict[str, List[str]]] = {}
+        out: dict[str, dict[str, list[str]]] = {}
         with self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
                 out.setdefault(r["corpus_id"], {}).setdefault(r["type"], []).append(r["label"])
@@ -3954,12 +3953,12 @@ class FactsPgRepository:
 
     def facet_top_values_for_collections(
         self,
-        corpus_ids: Optional[List[str]],
+        corpus_ids: list[str] | None,
         *,
-        types: List[str],
+        types: list[str],
         limit_per_type: int = 25,
-        q: Optional[str] = None,
-    ) -> Dict[str, List[Dict[str, Any]]]:
+        q: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
         """``{type: [{fact_id, label, document_count}, ...]}``, top
         ``limit_per_type`` per type by document count — the Library's entity
         FACET MENU vocabulary (spec §13.2), bounded IN SQL rather than
@@ -4023,7 +4022,7 @@ class FactsPgRepository:
         """
         if not types:
             return {}
-        params: Dict[str, Any] = {"types": list(types), "limit_per_type": limit_per_type}
+        params: dict[str, Any] = {"types": list(types), "limit_per_type": limit_per_type}
         corpus_filter = ""
         membership_filter = ""
         if corpus_ids is not None:
@@ -4066,7 +4065,7 @@ class FactsPgRepository:
             {self._facet_top_values_sql(q_present=bool(q_norm), label_where=label_where)}
             """
         )
-        out: Dict[str, List[Dict[str, Any]]] = {t: [] for t in types}
+        out: dict[str, list[dict[str, Any]]] = {t: [] for t in types}
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_AGGREGATE_STATEMENT_TIMEOUT_MS}"))
             for r in conn.execute(sql, params).mappings():
@@ -4076,8 +4075,8 @@ class FactsPgRepository:
         return out
 
     def facet_membership_for_collections(
-        self, corpus_ids: List[str], fact_ids: List[str]
-    ) -> Dict[str, Dict[str, List[str]]]:
+        self, corpus_ids: list[str], fact_ids: list[str]
+    ) -> dict[str, dict[str, list[str]]]:
         """``{corpus_id: {type: [label, ...]}}`` restricted to the given
         ``fact_ids`` — the per-ROW counterpart to
         :meth:`facet_top_values_for_collections`: a row only needs to
@@ -4105,7 +4104,7 @@ class FactsPgRepository:
             WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids)
             """
         )
-        out: Dict[str, Dict[str, List[str]]] = {}
+        out: dict[str, dict[str, list[str]]] = {}
         with self._engine.connect() as conn:
             for r in conn.execute(sql, {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids)}).mappings():
                 out.setdefault(r["corpus_id"], {}).setdefault(r["type"], []).append(r["label"])
@@ -4124,7 +4123,7 @@ class FactsPgRepository:
         would still see only `revealed` subjects, if any."""
         return self.count_visible_facts_for_collections(caller, [corpus_id]).get(corpus_id, 0)
 
-    def count_visible_facts_for_collections(self, caller, corpus_ids: List[str]) -> Dict[str, int]:
+    def count_visible_facts_for_collections(self, caller, corpus_ids: list[str]) -> dict[str, int]:
         """Batch form of :meth:`count_visible_facts_for_collection` — same
         per-collection numbers, but the caller's readable set is resolved
         **once** for the whole batch.
@@ -4146,14 +4145,14 @@ class FactsPgRepository:
         is_admin = readable is None
         all_evidence = _visibility_mode() == "all_evidence"
         tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        base: Dict[str, Any] = (
+        base: dict[str, Any] = (
             {}
             if is_admin
             else {"readable": list(readable), "tiered_hidden": tiered_hidden, "audience_pairs": audience_pairs}
         )
         sql = sa.text(f"WITH {self._visible_facts_for_corpus_cte(is_admin, all_evidence)} SELECT COUNT(*) FROM visible")
 
-        out: Dict[str, int] = {}
+        out: dict[str, int] = {}
         if not corpus_ids:
             return out
         with self._engine.connect() as conn:
@@ -4265,7 +4264,7 @@ class FactsPgRepository:
             """
         )
 
-    def count_visible_edges_for_collections(self, caller, corpus_ids: List[str]) -> Dict[str, int]:
+    def count_visible_edges_for_collections(self, caller, corpus_ids: list[str]) -> dict[str, int]:
         """Caller-scoped edge count per collection — added alongside
         :meth:`count_visible_facts_for_collections` for the source card's
         pipeline-strip "edges" number (spec §13.2); there was no edge
@@ -4274,14 +4273,14 @@ class FactsPgRepository:
         readable = _readable_ids(caller)
         is_admin = readable is None
         tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        base: Dict[str, Any] = (
+        base: dict[str, Any] = (
             {}
             if is_admin
             else {"readable": list(readable), "tiered_hidden": tiered_hidden, "audience_pairs": audience_pairs}
         )
         sql = sa.text(f"WITH {self._visible_edges_for_corpus_cte(is_admin)} SELECT COUNT(*) FROM edge_visible")
 
-        out: Dict[str, int] = {}
+        out: dict[str, int] = {}
         if not corpus_ids:
             return out
         with self._engine.connect() as conn:
@@ -4290,7 +4289,7 @@ class FactsPgRepository:
                 out[corpus_id] = int(row[0]) if row else 0
         return out
 
-    def approximate_counts_for_collections(self, corpus_ids: List[str]) -> Dict[str, Dict[str, int]]:
+    def approximate_counts_for_collections(self, corpus_ids: list[str]) -> dict[str, dict[str, int]]:
         """``{corpus_id: {"facts": n, "edges": m}}`` for every given corpus,
         in ONE statement — an APPROXIMATE, unfiltered sibling of
         :meth:`count_visible_facts_for_collections`/`count_visible_edges_
@@ -4335,7 +4334,7 @@ class FactsPgRepository:
         the original query, unconditionally, whenever `fact_collection_
         stats` is still empty — see `rebuild_collection_stats`'s docstring.
         """
-        out: Dict[str, Dict[str, int]] = {}
+        out: dict[str, dict[str, int]] = {}
         if not corpus_ids:
             return out
         sql = sa.text(
@@ -4363,7 +4362,7 @@ class FactsPgRepository:
             out[r["corpus_id"]] = {"facts": int(r["facts"]), "edges": int(r["edges"])}
         return out
 
-    def claims_count_by_file(self, file_ids: List[str]) -> Dict[str, int]:
+    def claims_count_by_file(self, file_ids: list[str]) -> dict[str, int]:
         """``{corpus_file_id: count}`` for every id in ``file_ids`` that has
         AT LEAST ONE claim — an id with zero claims is simply absent (never
         a zero-valued entry), so a caller reads ``.get(file_id, 0)``.
@@ -4376,7 +4375,7 @@ class FactsPgRepository:
         extraction ran but nothing landed" cannot answer that from the
         ledger alone and must ask the fact graph directly.
         """
-        out: Dict[str, int] = {}
+        out: dict[str, int] = {}
         if not file_ids:
             return out
         with self._engine.connect() as conn:
@@ -4412,7 +4411,7 @@ class FactsPgRepository:
         same way a write made THROUGH this repository already does."""
         _bump_corpus_facts_version(corpus_id)
 
-    def _maintained_type_counts_for_collection(self, conn: Connection, corpus_id: str) -> Optional[Dict[str, int]]:
+    def _maintained_type_counts_for_collection(self, conn: Connection, corpus_id: str) -> dict[str, int] | None:
         """Read `fact_collection_type_counts` for ONE collection under the
         caller's own open transaction — TCRD-296 gap #81's per-type
         companion to `fact_collection_stats`, maintained by the SAME three
@@ -4448,7 +4447,7 @@ class FactsPgRepository:
         )
         return {r["type"]: int(r["count"]) for r in rows}
 
-    def collection_facts_summary(self, caller, corpus_id: str, *, limit: int = 20, offset: int = 0) -> Dict[str, Any]:
+    def collection_facts_summary(self, caller, corpus_id: str, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
         """Caller-scoped facts section for one collection's detail page
         (spec §13.2 "Collection detail"): fact count by type, a paged list of
         facts evidenced by ``corpus_id`` (display name from the first
@@ -4527,7 +4526,7 @@ class FactsPgRepository:
         is_admin = readable is None
         all_evidence = _visibility_mode() == "all_evidence"
         tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        vis_params: Dict[str, Any] = {"corpus_id": corpus_id}
+        vis_params: dict[str, Any] = {"corpus_id": corpus_id}
         if not is_admin:
             vis_params["readable"] = list(readable)
             vis_params["tiered_hidden"] = tiered_hidden
@@ -4649,8 +4648,8 @@ class FactsPgRepository:
             revealed_by_id = {r["subject_id"]: bool(r["is_revealed"]) for r in page_rows}
             type_by_id = {r["subject_id"]: r["type"] for r in page_rows}
 
-            facts_out: List[Dict[str, Any]] = []
-            review_items: List[Dict[str, Any]] = []
+            facts_out: list[dict[str, Any]] = []
+            review_items: list[dict[str, Any]] = []
 
             if page_ids:
                 # Same alias-visibility rule as search()/neighbors() (security
@@ -4671,7 +4670,7 @@ class FactsPgRepository:
                     ORDER BY fa.fact_id, fa.natural_key
                     """
                 )
-                alias_params: Dict[str, Any] = {
+                alias_params: dict[str, Any] = {
                     "ids": page_ids,
                     "revealed_page_ids": [fid for fid, rev in revealed_by_id.items() if rev],
                 }
@@ -4679,7 +4678,7 @@ class FactsPgRepository:
                     alias_params["readable"] = list(readable)
                 budget.arm(conn)
                 alias_rows = conn.execute(alias_sql, alias_params).mappings().all()
-                display_name: Dict[str, str] = {}
+                display_name: dict[str, str] = {}
                 for r in alias_rows:
                     display_name.setdefault(r["fact_id"], r["natural_key"])
 
@@ -4697,7 +4696,7 @@ class FactsPgRepository:
                     WHERE c.fact_id = ANY(:ids) AND (c.fact_id = ANY(:revealed_ids) OR ({claim_vis}))
                     """
                 )
-                claims_params: Dict[str, Any] = {"ids": page_ids, "revealed_ids": revealed_ids}
+                claims_params: dict[str, Any] = {"ids": page_ids, "revealed_ids": revealed_ids}
                 if not is_admin:
                     claims_params["readable"] = list(readable)
                     claims_params["tiered_hidden"] = tiered_hidden
@@ -4705,9 +4704,9 @@ class FactsPgRepository:
                 budget.arm(conn)
                 claim_rows = conn.execute(claims_sql, claims_params).mappings().all()
 
-                claim_count: Dict[str, int] = {}
+                claim_count: dict[str, int] = {}
                 # subject_id -> attr key -> value's json key -> {"value", "docs": {(name, date), ...}}
-                attr_values: Dict[str, Dict[str, Dict[str, Dict[str, Any]]]] = {}
+                attr_values: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
                 for r in claim_rows:
                     fid = r["fact_id"]
                     claim_count[fid] = claim_count.get(fid, 0) + 1
@@ -4796,13 +4795,13 @@ class FactsPgRepository:
         self,
         conn,
         *,
-        edge_rows: List[Mapping[str, Any]],
+        edge_rows: list[Mapping[str, Any]],
         is_admin: bool,
         all_evidence: bool,
-        readable: Optional[frozenset],
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
-    ) -> List[Dict[str, Any]]:
+        readable: frozenset | None,
+        tiered_hidden: list[str] | None = None,
+        audience_pairs: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """`possible_duplicate_of` edges touching a fact evidenced by the
         caller's collection — spec §7.2's entity-resolution review items,
         surfaced as rows with both subjects named rather than a detached
@@ -4818,7 +4817,7 @@ class FactsPgRepository:
         candidate query as one of its CTEs, so this method only does the
         per-edge visibility walk below — never a second, redundant
         derivation of the same candidate set)."""
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for erow in edge_rows:
             eid, src, dst = erow["id"], erow["src"], erow["dst"]
             edge_status = self._subject_status(
@@ -4873,13 +4872,13 @@ class FactsPgRepository:
         self,
         conn,
         *,
-        candidates: List[Mapping[str, Any]],
+        candidates: list[Mapping[str, Any]],
         is_admin: bool,
         all_evidence: bool,
-        readable: Optional[frozenset],
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
-    ) -> List[Dict[str, Any]]:
+        readable: frozenset | None,
+        tiered_hidden: list[str] | None = None,
+        audience_pairs: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """Functionally single-valued edges (spec §7.3) whose src fact is
         evidenced by the caller's collection: >1 distinct dst, each carrying
         its OWN independently-visible claim (the exact discipline
@@ -4902,7 +4901,7 @@ class FactsPgRepository:
         ``candidates`` list (no `facts.single_valued_edges` configured, or
         none evidenced here) is simply a no-op loop, same result as the old
         early ``if not types: return []``."""
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for cand in candidates:
             src, etype = cand["src"], cand["type"]
             src_status = self._subject_status(
@@ -4923,7 +4922,7 @@ class FactsPgRepository:
                 .mappings()
                 .all()
             )
-            visible_dsts: Dict[str, bool] = {}
+            visible_dsts: dict[str, bool] = {}
             for erow in edge_rows:
                 eid, dst = erow["id"], erow["dst"]
                 edge_status = self._subject_status(
@@ -4969,8 +4968,8 @@ class FactsPgRepository:
         return out
 
     def _subject_label(
-        self, conn, fact_id: str, *, is_admin: bool, readable: Optional[frozenset], revealed: bool = False
-    ) -> Dict[str, Any]:
+        self, conn, fact_id: str, *, is_admin: bool, readable: frozenset | None, revealed: bool = False
+    ) -> dict[str, Any]:
         """Same alias-visibility rule as ``search()``/``neighbors()``
         (security hardening): a subject already confirmed visible to this
         caller still only shows an alias whose OWN provenance corpus the
@@ -4979,7 +4978,7 @@ class FactsPgRepository:
         as an admin-only-visible alias everywhere else in this module."""
         row = conn.execute(sa.text("SELECT id, type FROM facts WHERE id = :id"), {"id": fact_id}).mappings().first()
         alias_readable = self._alias_readable_sql(revealed_expr=":revealed", is_admin=is_admin)
-        alias_params: Dict[str, Any] = {"id": fact_id, "revealed": revealed}
+        alias_params: dict[str, Any] = {"id": fact_id, "revealed": revealed}
         if not is_admin:
             alias_params["readable"] = list(readable) if readable else []
         alias_row = (
@@ -5004,7 +5003,7 @@ class FactsPgRepository:
     # orphan sweep (spec §6) — deletes zero-claim subjects, counts them.
     # ------------------------------------------------------------------
 
-    def sweep_orphans(self, *, grace_seconds: int = _ORPHAN_SWEEP_GRACE_S) -> Dict[str, Any]:
+    def sweep_orphans(self, *, grace_seconds: int = _ORPHAN_SWEEP_GRACE_S) -> dict[str, Any]:
         """Delete every orphaned subject (fact or edge); return
         ``{"deleted": <int>, "skipped": <bool>}`` (spec §6, refined per the
         module docstring's "Endpoint evidence": an edge anchors its
@@ -5150,7 +5149,7 @@ class FactsPgRepository:
 
     def _reattach_correction(
         self, conn, *, subject_kind: str, subject_id: str, natural_key_probe: Any
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """A subject deleted (all claims cascaded away) and later re-created
         under a NEW surrogate id re-attaches any orphaned correction whose
         snapshot overlaps this subject's natural key (spec §3: "a legal
@@ -5197,8 +5196,8 @@ class FactsPgRepository:
         }
 
     def _propose_duplicate_candidates(
-        self, conn, *, new_facts: List[Tuple[str, str, str]], already_proposed: set
-    ) -> List[Dict[str, Any]]:
+        self, conn, *, new_facts: list[tuple[str, str, str]], already_proposed: set
+    ) -> list[dict[str, Any]]:
         """For each ``(node_id, fact_id, type)`` in ``new_facts`` — a fact
         THIS `ingest_batch` call just minted (``_resolve_alias``'s
         ``created=True`` path, which fires exactly once per fact's
@@ -5223,11 +5222,11 @@ class FactsPgRepository:
         find the other)."""
         if not new_facts:
             return []
-        by_type: Dict[str, List[Tuple[str, str]]] = {}
+        by_type: dict[str, list[tuple[str, str]]] = {}
         for node_id, fact_id, type_ in new_facts:
             by_type.setdefault(type_, []).append((node_id, fact_id))
 
-        proposed: List[Dict[str, Any]] = []
+        proposed: list[dict[str, Any]] = []
         for type_, entries in by_type.items():
             pool = (
                 conn.execute(
@@ -5238,7 +5237,7 @@ class FactsPgRepository:
             )
             for node_id, fact_id in entries:
                 slug = node_id.split(":", 1)[1] if ":" in node_id else node_id
-                matches: List[Tuple[str, str, str]] = []  # (other_node_id, other_fact_id, reason)
+                matches: list[tuple[str, str, str]] = []  # (other_node_id, other_fact_id, reason)
                 for row in pool:
                     other_key, other_fact_id = row["natural_key"], row["fact_id"]
                     if other_fact_id == fact_id:
@@ -5267,7 +5266,7 @@ class FactsPgRepository:
                     )
         return proposed
 
-    def _resolve_alias(self, conn, node_id: str, declared_type: Optional[str]) -> Dict[str, Any]:
+    def _resolve_alias(self, conn, node_id: str, declared_type: str | None) -> dict[str, Any]:
         """Resolve a producer node id ``<type>:<slug>`` to a fact_id via
         ``fact_aliases`` (spec §7.2): unknown -> new subject + alias (with
         correction re-attachment, above); a TYPE disagreement against an
@@ -5332,13 +5331,13 @@ class FactsPgRepository:
     def ingest_batch(
         self,
         *,
-        documents: Optional[List[Dict[str, Any]]] = None,
-        full_documents: Optional[List[str]] = None,
-        nodes: Optional[List[Dict[str, Any]]] = None,
-        edges: Optional[List[Dict[str, Any]]] = None,
+        documents: list[dict[str, Any]] | None = None,
+        full_documents: list[str] | None = None,
+        nodes: list[dict[str, Any]] | None = None,
+        edges: list[dict[str, Any]] | None = None,
         orphan_sweep_grace_seconds: int = _ORPHAN_SWEEP_GRACE_S,
         run_orphan_sweep: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """``orphan_sweep_grace_seconds`` — passed straight through to the
         end-of-batch :meth:`sweep_orphans` call (see its docstring's
         "Concurrency" section); no production caller overrides this, it
@@ -5389,7 +5388,7 @@ class FactsPgRepository:
         if _reserved_stable_ids:
             raise IngestReservedStableId(_reserved_stable_ids)
 
-        per_doc_claims: Dict[str, int] = {}
+        per_doc_claims: dict[str, int] = {}
         for node in nodes:
             for ev in node.get("evidence") or []:
                 doc_id = ev.get("doc_id")
@@ -5429,8 +5428,8 @@ class FactsPgRepository:
         # (corpus_id, doc_id), never plain doc_id, so a duplicate declared
         # under a second corpus in this same batch never silently overwrites
         # the first's resolution.
-        doc_id_resolution: Dict[Tuple[str, str], str] = {}
-        doc_declared_pairs: Set[Tuple[str, str]] = set()  # {(corpus_id, doc_id)} this batch's documents[] touched
+        doc_id_resolution: dict[tuple[str, str], str] = {}
+        doc_declared_pairs: set[tuple[str, str]] = set()  # {(corpus_id, doc_id)} this batch's documents[] touched
         # RBAC review follow-up (P1): every corpus a `documents[]` entry
         # NAMED, regardless of whether that entry actually resolved to a
         # corpus_file_id. `doc_declared_pairs` alone under-counts this on a
@@ -5441,19 +5440,19 @@ class FactsPgRepository:
         # "documents[] omitted" to `_resolve_doc` and fall through to its
         # unrestricted tier-3 scan. `declared_corpus_ids` is the batch's
         # true declared scope: the gate for tier 3 below.
-        declared_corpus_ids: Set[str] = set()
+        declared_corpus_ids: set[str] = set()
         # doc_id -> this batch's own declared `modified` date. Keyed by
         # doc_id, NOT corpus_file_id (P2 review finding) — see the write
         # site below for why a file_id key silently drops the date on a
         # TCRD-241 duplicate-copy override.
-        doc_dates: Dict[str, date] = {}
+        doc_dates: dict[str, date] = {}
         # O7 follow-up: a `source_url` the validator dropped — itemized so a
         # non-zero count on the run report tells the operator "your producer
         # is sending urls Agnes won't store" instead of a citation silently
         # never getting a link. Only appended when the producer actually
         # SENT a value (see `_validate_source_url`'s reason contract) — an
         # absent `source_url` is the normal case, never counted here.
-        source_urls_rejected: List[Dict[str, Any]] = []
+        source_urls_rejected: list[dict[str, Any]] = []
         with self._engine.connect() as doc_conn:
             for raw_doc in documents:
                 doc = {k: v for k, v in raw_doc.items() if not k.startswith("_")}
@@ -5533,7 +5532,7 @@ class FactsPgRepository:
                         # dated claim over the new undated one.
                         doc_dates[doc_id] = parsed
 
-        def _copies_for(corpus_id: str, doc_id: str, conn) -> List[Dict[str, Any]]:
+        def _copies_for(corpus_id: str, doc_id: str, conn) -> list[dict[str, Any]]:
             """Every ``corpus_files`` row anchored to ``(corpus_id, doc_id)``
             via ``corpus_file_sources`` — indexed copies first, then
             ``corpus_file_id`` as a deterministic tiebreak. More than one row
@@ -5574,7 +5573,7 @@ class FactsPgRepository:
         # legitimately declares the SAME doc_id under two different corpora,
         # pick deterministically (smallest corpus_id) rather than whichever
         # happened to sort last.
-        doc_id_to_corpus: Dict[str, str] = {}
+        doc_id_to_corpus: dict[str, str] = {}
         for corpus_id, doc_id in doc_declared_pairs:
             if doc_id not in doc_id_to_corpus or corpus_id < doc_id_to_corpus[doc_id]:
                 doc_id_to_corpus[doc_id] = corpus_id
@@ -5589,9 +5588,9 @@ class FactsPgRepository:
         # RBAC review (PR #1736, TCRD-241 follow-up): a doc_id that resolves
         # ONLY by escaping every corpus THIS batch's `documents[]` declared
         # is rejected, never written — see the ladder docstring below.
-        ambiguous_doc_ids: Set[str] = set()
+        ambiguous_doc_ids: set[str] = set()
 
-        def _resolve_doc(doc_id: Optional[str], conn) -> Optional[str]:
+        def _resolve_doc(doc_id: str | None, conn) -> str | None:
             """Corpus-scoped, deterministic doc_id -> corpus_file_id
             resolution (TCRD-241). Ladder:
 
@@ -5710,7 +5709,7 @@ class FactsPgRepository:
         # stale claim stranded on a NON-preferred duplicate copy (e.g. left
         # over from before indexed-preference picked a different winner)
         # never survives a replace either (TCRD-241).
-        replaced_file_ids: Set[str] = set()
+        replaced_file_ids: set[str] = set()
         if full_documents:
             with self._engine.connect() as conn:
                 for d in full_documents:
@@ -5753,21 +5752,21 @@ class FactsPgRepository:
                 )
                 self._decrement_collection_stats_for_deleted_claims(conn, deleted_rows)
 
-        file_row_cache: Dict[str, Optional[dict]] = {}
+        file_row_cache: dict[str, dict | None] = {}
 
-        def _file_row(file_id: str) -> Optional[dict]:
+        def _file_row(file_id: str) -> dict | None:
             if file_id not in file_row_cache:
                 file_row_cache[file_id] = cf_repo.get(file_id)
             return file_row_cache[file_id]
 
-        chunk_cache: Dict[str, List[str]] = {}
+        chunk_cache: dict[str, list[str]] = {}
 
-        def _chunk_texts(file_id: str) -> List[str]:
+        def _chunk_texts(file_id: str) -> list[str]:
             if file_id not in chunk_cache:
                 chunk_cache[file_id] = [c["text"] for c in chunks_repo.list_for_file(file_id) if c.get("text")]
             return chunk_cache[file_id]
 
-        joined_cache: Dict[str, str] = {}
+        joined_cache: dict[str, str] = {}
 
         def _joined_text(file_id: str) -> str:
             """The document rebuilt from its chunks, ONCE per file per batch.
@@ -5794,7 +5793,7 @@ class FactsPgRepository:
         # zero claims (an ingest-time rejection, or — see
         # `resolved_file_by_doc` below — a TCRD-241 duplicate copy whose
         # claims all landed on a SIBLING file).
-        claims_written_by_doc: Dict[str, int] = {}
+        claims_written_by_doc: dict[str, int] = {}
         # doc_id -> the `corpus_file_id` its evidence actually resolved to
         # THIS call (set the moment `_resolve_doc` succeeds, regardless of
         # whether that particular evidence item went on to be written or
@@ -5804,13 +5803,13 @@ class FactsPgRepository:
         # caller keying its own ledger on doc_id can compare this against
         # the file_id IT declared for that doc_id and tell "my claims are
         # here" from "my claims are on my duplicate sibling instead".
-        resolved_file_by_doc: Dict[str, str] = {}
+        resolved_file_by_doc: dict[str, str] = {}
         claims_accepted_via_identity = 0
-        claims_rejected: List[Dict[str, Any]] = []
-        deferred: List[Dict[str, Any]] = []
+        claims_rejected: list[dict[str, Any]] = []
+        deferred: list[dict[str, Any]] = []
         subjects_created = 0
-        review_items: List[Dict[str, Any]] = []
-        corrections_active: List[Dict[str, Any]] = []
+        review_items: list[dict[str, Any]] = []
+        corrections_active: list[dict[str, Any]] = []
         touched_fact_ids: set = set()
         touched_edge_pairs: set = set()
         # Edges skipped because `create_edge` hit `EdgeEndpointMissing` — an
@@ -5824,18 +5823,18 @@ class FactsPgRepository:
         # fed to `_propose_duplicate_candidates` once the node loop below
         # is done resolving. `duplicate_pairs_proposed` is the unordered-
         # pair dedupe set that spans both directions within this one call.
-        newly_created_facts: List[Tuple[str, str, str]] = []
+        newly_created_facts: list[tuple[str, str, str]] = []
         duplicate_pairs_proposed: set = set()
 
         def _write_evidence(
             *,
             kind: str,
             subject_id: str,
-            evidence: List[Dict[str, Any]],
+            evidence: list[dict[str, Any]],
             row_ref: str,
             conn: Connection,
-            row_attrs: Optional[Dict[str, Any]] = None,
-            alias_targets: Optional[List[Tuple[str, str]]] = None,
+            row_attrs: dict[str, Any] | None = None,
+            alias_targets: list[tuple[str, str]] | None = None,
         ) -> None:
             """``alias_targets`` — ``[(type, natural_key), ...]`` — names
             the alias(es) THIS evidence is establishing/reinforcing:
@@ -6000,14 +5999,14 @@ class FactsPgRepository:
                         touched_fact_ids.add(subject_id)
 
         # ---- nodes: alias resolution + evidence.
-        node_fact_ids: Dict[str, str] = {}
+        node_fact_ids: dict[str, str] = {}
         # Parallel to `node_fact_ids` — the alias's own `type` (spec §3:
         # denormalized onto `fact_aliases`, not always the node id's own
         # `<type>:` prefix, since a producer-declared `type` can override
         # it in `_resolve_alias`). `_endpoint()`'s already-resolved-this-
         # batch fast path below needs it for `alias_targets`, same as the
         # freshly-resolved path already gets from `_resolve_alias`.
-        node_types: Dict[str, str] = {}
+        node_types: dict[str, str] = {}
         for idx, node in enumerate(nodes):
             node_id = node.get("id")
             row_ref = f"nodes[{idx}]"
@@ -6048,7 +6047,7 @@ class FactsPgRepository:
         # `possible_duplicate_of` is the one edge type exempt from
         # requiring evidence (§7.0) -- accepted and surfaced as a review
         # item (§7.2) regardless of whether it carries any.
-        def _endpoint(node_id: str, conn) -> Dict[str, Any]:
+        def _endpoint(node_id: str, conn) -> dict[str, Any]:
             if node_id in node_fact_ids:
                 return {
                     "fact_id": node_fact_ids[node_id],
@@ -6199,7 +6198,7 @@ class FactsPgRepository:
                     .mappings()
                     .all()
                 )
-            dsts_by_pair: Dict[tuple, set] = {}
+            dsts_by_pair: dict[tuple, set] = {}
             for r in sv_rows:
                 pair = (r["src"], r["type"])
                 if pair in touched_edge_pairs:
@@ -6320,7 +6319,7 @@ class FactsPgRepository:
     # caller invokes these directly.
     # ------------------------------------------------------------------
 
-    def merge_facts(self, *, canonical_id: str, merged_id: str, merged_by: str) -> Dict[str, Any]:
+    def merge_facts(self, *, canonical_id: str, merged_id: str, merged_by: str) -> dict[str, Any]:
         """Merge ``merged_id`` INTO ``canonical_id``: repoint every alias
         and claim, delete the now-empty ``merged_id`` row, audit-log the
         action. Both facts must share a ``type`` (entity-resolution repair,
@@ -6444,7 +6443,7 @@ class FactsPgRepository:
         )
         return snapshot
 
-    def split_fact(self, *, canonical_id: str, snapshot: Dict[str, Any], split_by: str) -> str:
+    def split_fact(self, *, canonical_id: str, snapshot: dict[str, Any], split_by: str) -> str:
         """Reverse a prior :meth:`merge_facts` using its returned
         ``snapshot``: mint a NEW fact of the canonical's type, repoint the
         snapshotted aliases + claims back onto it, and RE-CREATE any claims
@@ -6478,7 +6477,7 @@ class FactsPgRepository:
             # corpus a moved-back or re-created claim touches needs a stats
             # recompute (`canonical_id` loses these claims, `new_id` gains
             # them).
-            affected_corpus_ids: Set[str] = {dup["corpus_id"] for dup in duplicate_claims}
+            affected_corpus_ids: set[str] = {dup["corpus_id"] for dup in duplicate_claims}
             if claim_ids:
                 moved_corpus_ids = (
                     conn.execute(
@@ -6542,7 +6541,7 @@ class FactsPgRepository:
 _MAX_SOURCE_URL_LEN = 2048
 
 
-def _validate_source_url(value: Any) -> Tuple[Optional[str], Optional[str]]:
+def _validate_source_url(value: Any) -> tuple[str | None, str | None]:
     """Best-effort validation of a producer-supplied ``source_url`` (spec
     §8, O7). Returns ``(validated_url, rejection_reason)`` — same
     tolerant-input contract as :func:`_parse_document_date`: an invalid
@@ -6563,20 +6562,19 @@ def _validate_source_url(value: Any) -> Tuple[Optional[str], Optional[str]]:
     s = str(value).strip()
     if not s:
         return None, None
-    if len(s) > _MAX_SOURCE_URL_LEN:
-        return None, "too_long"
-    try:
-        parsed = urlsplit(s)
-    except ValueError:
-        return None, "unparseable"
-    if parsed.scheme.lower() != "https":
-        return None, "not_https"
-    if not parsed.netloc:
-        return None, "no_host"
-    return s, None
+    result = url_safety.classify(s, url_safety.SOURCE_CITATION, max_length=_MAX_SOURCE_URL_LEN)
+    if result.ok:
+        return result.value, None
+    reason = {
+        url_safety.UrlReason.TOO_LONG: "too_long",
+        url_safety.UrlReason.UNPARSEABLE: "unparseable",
+        url_safety.UrlReason.BAD_SCHEME: "not_https",
+        url_safety.UrlReason.NO_HOST: "no_host",
+    }[result.reason]
+    return None, reason
 
 
-def _parse_document_date(value: Any) -> Optional[date]:
+def _parse_document_date(value: Any) -> date | None:
     """Best-effort parse of a producer-supplied date/datetime string (spec
     §10: Graph's ``lastModifiedDateTime``, ISO-8601) into a plain
     :class:`datetime.date`. Returns ``None`` for anything unparseable —
