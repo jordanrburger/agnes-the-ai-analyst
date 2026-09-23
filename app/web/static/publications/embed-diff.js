@@ -1,0 +1,186 @@
+/* The "what changed" highlight of the compare modal's side-by-side preview.
+ *
+ * WHERE THIS RUNS. Appended by the reader host to a version EMBED
+ * (/p/{s}/v/{n}/embed?vs={other}) after the last byte of the author's HTML,
+ * inside the document's sandboxed opaque origin. It calls no API, reads no
+ * cookie, stores nothing, and builds its nodes with createElement/textContent
+ * -- nothing here parses markup.
+ *
+ * WHAT IT DOES. The server compared the two versions block by block
+ * (src/artifacts/visual_diff.py) and listed, in the JSON island
+ * #agnes-embed-diff, the texts of THIS version's blocks that the other one
+ * does not have. This script finds those blocks in the rendered page and
+ * tints them: green on the newer side, red on the older. A small pill
+ * bottom-right counts them and steps between them.
+ *
+ * normalize() MUST stay identical to src/artifacts/visual_diff.py::normalize,
+ * and the block tag list to BLOCK_TAGS there: the server computes the keys,
+ * this matches them against the DOM text.
+ *
+ * It runs twice -- on DOMContentLoaded and again after 1200 ms -- because
+ * some artifacts render their text from data with their own scripts. It never
+ * throws: a highlight is a hint, never a reason for the preview to break.
+ *
+ * Colours use the var(--x, fallback) form (the raw-hex design guard).
+ */
+(function () {
+  "use strict";
+
+  var BLOCKS = "h1,h2,h3,h4,h5,h6,p,li,td,th,pre,blockquote,figcaption,dt,dd";
+  var MAX_KEY = 200;
+  var MARK = "agnes-diff-mark";
+
+  var CSS =
+    ".agnes-diff-mark-new { background: rgba(34,197,94,.18) !important;" +
+    " box-shadow: inset 3px 0 0 var(--agnes-diff-new, #16a34a) !important; }\n" +
+    ".agnes-diff-mark-old { background: rgba(239,68,68,.14) !important;" +
+    " box-shadow: inset 3px 0 0 var(--agnes-diff-old, #dc2626) !important; }\n" +
+    ".agnes-diff-focus { outline: 2px solid var(--agnes-diff-focus, #2563eb) !important; outline-offset: 2px; }\n" +
+    ".agnes-diff-pill { position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483000;" +
+    " display: flex; align-items: center; gap: .35rem; padding: .3rem .6rem; border-radius: 999px;" +
+    " border: 1px solid var(--agnes-diff-line, #d8e0ea); background: var(--agnes-diff-panel, #ffffff);" +
+    " color: var(--agnes-diff-ink, #1f2a37); box-shadow: 0 2px 10px rgba(13,22,34,.18);" +
+    " font: 500 12px/1.3 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; }\n" +
+    ".agnes-diff-pill button { all: unset; cursor: pointer; padding: 0 .3rem; border-radius: 4px; font-size: 13px; }\n" +
+    ".agnes-diff-pill button:hover { background: rgba(13,22,34,.08); }\n";
+
+  function normalize(text) {
+    return String(text || "")
+      .replace(/[​‌‍⁠﻿]/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^ | $/g, "");
+  }
+
+  function truncate(text) {
+    // Code points, like Python slicing -- not UTF-16 units.
+    var chars = Array.from ? Array.from(text) : text.split("");
+    return chars.length > MAX_KEY ? chars.slice(0, MAX_KEY).join("") : text;
+  }
+
+  function readIsland() {
+    var node = document.getElementById("agnes-embed-diff");
+    if (!node) return null;
+    var data = JSON.parse(node.textContent || "{}");
+    var keys = {};
+    var list = data.keys || [];
+    for (var i = 0; i < list.length; i++) keys[list[i]] = true;
+    return { side: data.side === "old" ? "old" : "new", keys: keys };
+  }
+
+  var state = { diff: null, marked: [], index: -1, pill: null, label: null, nav: [] };
+
+  function ensureStyle() {
+    if (document.getElementById("agnes-diff-style")) return;
+    var style = document.createElement("style");
+    style.id = "agnes-diff-style";
+    style.textContent = CSS;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function isOurs(el) {
+    return state.pill && state.pill.contains(el);
+  }
+
+  function mark() {
+    var cls = MARK + "-" + state.diff.side;
+    var nodes = document.querySelectorAll(BLOCKS);
+    var marked = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (isOurs(el)) continue;
+      var key = truncate(normalize(el.textContent));
+      if (key && state.diff.keys[key]) {
+        el.classList.add(cls);
+        // Count only the outermost marked block: a <p> inside a marked <li>
+        // is the same change, not a second one.
+        var outer = true;
+        for (var j = 0; j < marked.length; j++) {
+          if (marked[j].contains(el)) {
+            outer = false;
+            break;
+          }
+        }
+        if (outer) marked.push(el);
+      }
+    }
+    state.marked = marked;
+  }
+
+  function focusAt(i) {
+    if (!state.marked.length) return;
+    state.index = (i + state.marked.length) % state.marked.length;
+    var el = state.marked[state.index];
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.add("agnes-diff-focus");
+    setTimeout(function () {
+      el.classList.remove("agnes-diff-focus");
+    }, 1200);
+  }
+
+  function button(text, title, onClick) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text;
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    b.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      try {
+        onClick();
+      } catch (e) {
+        /* never throw into the author's page */
+      }
+    });
+    return b;
+  }
+
+  function renderPill() {
+    if (!state.pill) {
+      state.pill = document.createElement("div");
+      state.pill.className = "agnes-diff-pill";
+      state.pill.setAttribute("role", "status");
+      state.label = document.createElement("span");
+      state.pill.appendChild(state.label);
+      state.nav = [
+        button("↑", "Previous change", function () {
+          focusAt(state.index < 0 ? state.marked.length - 1 : state.index - 1);
+        }),
+        button("↓", "Next change", function () {
+          focusAt(state.index + 1);
+        }),
+      ];
+      state.pill.appendChild(state.nav[0]);
+      state.pill.appendChild(state.nav[1]);
+      (document.body || document.documentElement).appendChild(state.pill);
+    }
+    var n = state.marked.length;
+    state.label.textContent =
+      n === 0
+        ? "Text unchanged — charts and live data are not compared"
+        : n + (n === 1 ? " change" : " changes");
+    for (var i = 0; i < state.nav.length; i++) state.nav[i].style.display = n ? "" : "none";
+  }
+
+  function run() {
+    try {
+      if (!state.diff) state.diff = readIsland();
+      if (!state.diff) return;
+      ensureStyle();
+      mark();
+      renderPill();
+    } catch (e) {
+      /* never throw into the author's page */
+    }
+  }
+
+  function start() {
+    run();
+    setTimeout(run, 1200);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();

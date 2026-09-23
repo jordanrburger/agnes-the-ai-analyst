@@ -341,3 +341,90 @@ def test_embed_gate_script_is_allowlisted(reader_client):
     response = reader_client.get("/_static/embed-gate.js")
     assert response.status_code == 200
     assert "postMessage" in response.text
+
+
+# ---------------------------------------------------------------------------
+# side-by-side highlight (``?vs=``)
+# ---------------------------------------------------------------------------
+
+_V1 = b"<html><head></head><body><h1>Report</h1><p>Old finding.</p><p>Same.</p></body></html>"
+_V2 = b"<html><head></head><body><h1>Report</h1><p>New finding.</p><p>Same.</p></body></html>"
+
+
+@pytest.fixture
+def two_versions(reader_state, monkeypatch):
+    from tests.artifacts.reader_fixtures import make_version
+
+    reader_state["repo"].versions.append(make_version(2))
+    docs = {1: _V1, 2: _V2}
+
+    def _read_html(publication_id, number=None):
+        yield docs[int(number)]
+
+    monkeypatch.setattr(reader_state["service"], "read_html", _read_html, raising=False)
+    return reader_state
+
+
+def _island(body: str) -> dict:
+    import json
+    import re
+
+    match = re.search(r'<script type="application/json" id="agnes-embed-diff">(.*?)</script>', body, re.DOTALL)
+    assert match, body
+    return json.loads(match.group(1))
+
+
+def test_embed_vs_marks_the_newer_side(reader_client, two_versions):
+    response = reader_client.get(f"/p/{SHARE}/v/2/embed?vs=1")
+    assert response.status_code == 200
+    body = response.text
+    island = _island(body)
+    assert island == {"side": "new", "keys": ["New finding."]}
+    # Author text can never close the island or open a comment in it.
+    raw = body.split('id="agnes-embed-diff">', 1)[1].split("</script>", 1)[0]
+    assert "<" not in raw
+    assert '<script src="/_static/embed-diff.js"></script>' in body
+    # Injected AFTER the author's bytes, like every other appended tag.
+    assert body.index("</html>") < body.index('id="agnes-embed-diff"')
+    # The frame and content headers are those of any embed.
+    csp = response.headers["content-security-policy"]
+    assert "connect-src 'none'" in csp
+    assert "allow-same-origin" not in csp
+
+
+def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatch):
+    docs = {1: _V1, 2: b"<p>a &lt;/script&gt;&lt;!-- b</p>"}
+    monkeypatch.setattr(
+        two_versions["service"], "read_html", lambda publication_id, number=None: iter([docs[int(number)]])
+    )
+    body = reader_client.get(f"/p/{SHARE}/v/2/embed?vs=1").text
+    raw = body.split('id="agnes-embed-diff">', 1)[1].split("</script>", 1)[0]
+    assert "<" not in raw
+    assert _island(body)["keys"] == ["a </script><!-- b"]
+
+
+def test_embed_vs_marks_the_older_side(reader_client, two_versions):
+    island = _island(reader_client.get(f"/p/{SHARE}/v/1/embed?vs=2").text)
+    assert island == {"side": "old", "keys": ["Old finding."]}
+
+
+@pytest.mark.parametrize("vs", ["", "abc", "1", "0", "99"])
+def test_embed_vs_ignored_when_unusable(reader_client, two_versions, vs):
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed?vs={vs}")
+    assert response.status_code == 200
+    assert "agnes-embed-diff" not in response.text
+    assert "embed-diff.js" not in response.text
+
+
+def test_embed_vs_ignores_a_version_the_reader_may_not_see(reader_client, two_versions):
+    two_versions["repo"].versions[1]["state"] = "proposed"
+    two_versions["repo"].versions[1]["author_user_id"] = "someone-else"
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed?vs=2")
+    assert response.status_code == 200
+    assert "agnes-embed-diff" not in response.text
+
+
+def test_embed_diff_script_is_allowlisted(reader_client):
+    response = reader_client.get("/_static/embed-diff.js")
+    assert response.status_code == 200
+    assert "agnes-embed-diff" in response.text

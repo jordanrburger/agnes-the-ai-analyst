@@ -530,14 +530,19 @@
           codes = {};
         }
         if (seq !== frameSeq) return;
-        [["from", pair[0]], ["to", pair[1]]].forEach(function (p) {
+        [["from", pair[0], pair[1]], ["to", pair[1], pair[0]]].forEach(function (p) {
           const frame = frames[p[0]];
           if (!frame) return;
           const code = codes[String(p[1])];
           // Without a code the frame falls back to the reader's own session
           // (a same-site deployment) and, failing that, the gate page.
+          // `vs` names the other side: the reader host then highlights the
+          // blocks of text that differ (green on the newer, red on the older).
+          const params = [];
+          if (code) params.push("c=" + encodeURIComponent(code));
+          if (String(p[2]) !== String(p[1])) params.push("vs=" + encodeURIComponent(p[2]));
           let src = readerUrl + "/v/" + encodeURIComponent(p[1]) + "/embed";
-          if (code) src += "?c=" + encodeURIComponent(code);
+          if (params.length) src += "?" + params.join("&");
           frame.setAttribute("src", src);
         });
       }

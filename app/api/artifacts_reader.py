@@ -117,6 +117,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "agnes-artifact.js": ("publications/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "gate.js": ("publications/gate.js", "application/javascript; charset=utf-8"),
     "embed-gate.js": ("publications/embed-gate.js", "application/javascript; charset=utf-8"),
+    "embed-diff.js": ("publications/embed-diff.js", "application/javascript; charset=utf-8"),
     "review.css": ("publications/review.css", "text/css; charset=utf-8"),
     "menu.css": ("publications/menu.css", "text/css; charset=utf-8"),
 }
@@ -1332,7 +1333,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def version_embed(request: Request, share_id: str, number: int, c: str = "") -> Response:
+def version_embed(request: Request, share_id: str, number: int, c: str = "", vs: str = "") -> Response:
     """One version as a read-only preview the MAIN Agnes origin may frame.
 
     The compare modal's "Side by side" tab (``/artifacts/{id}``) renders two
@@ -1352,6 +1353,13 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "") -> 
     not send ``pub_session`` into a frame whose top-level page is another
     site. See :func:`_embed_code_context`. Without ``c`` the reader's own
     session decides, as before.
+
+    ``?vs=<n>`` names the version this one is shown NEXT TO. When the same
+    reader may see that version too, the blocks of text that differ are
+    listed in an appended JSON island and ``/_static/embed-diff.js`` marks
+    them in the rendered page (:func:`_embed_diff_tail`). Anything else about
+    ``vs`` -- garbage, the same number, a version the reader may not see --
+    is ignored, never an error: the highlight is a hint, the preview is not.
     """
     if c:
         ctx = _embed_code_context(request, share_id, number, c)
@@ -1363,10 +1371,70 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "") -> 
     parent = main_origin()
     stream = _service().read_html(ctx.publication_id, number)
     body = _with_head_snippet(stream, _ai_snippet(ctx, number))
+    diff_tail = _embed_diff_tail(ctx, number, vs)
+    if diff_tail:
+        body = _chain(body, diff_tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))
     apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent), parent_origin=parent)
     return response
+
+
+#: Documents above this size are previewed without a highlight: a block diff
+#: of two multi-megabyte pages is not worth holding both in memory for.
+_EMBED_DIFF_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _read_for_diff(ctx: ReaderContext, number: int) -> str | None:
+    """One version's stored HTML as text, or ``None`` if too big / missing."""
+    iterator = _service().read_html(ctx.publication_id, number)
+    buffered = b""
+    try:
+        for chunk in iterator:
+            buffered += chunk
+            if len(buffered) > _EMBED_DIFF_MAX_BYTES:
+                return None
+    except KeyError:
+        return None
+    finally:
+        close = getattr(iterator, "close", None)
+        if callable(close):
+            close()
+    return buffered.decode("utf-8", errors="replace")
+
+
+def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
+    """The changed-blocks island + highlighter tag for a side-by-side embed.
+
+    The other version is loaded only if THIS reader may see it (the same
+    proposal rule as the embed itself), so ``vs`` cannot be used to learn
+    anything about a draft the reader has no access to. ``side`` is
+    ``"new"`` for the later of the two versions, ``"old"`` for the earlier.
+    The JSON escapes every ``<`` so author text can never close the island.
+    """
+    from src.artifacts.visual_diff import changed_keys
+
+    try:
+        other = int(vs)
+    except (TypeError, ValueError):
+        return None
+    if other == number or other < 1:
+        return None
+    try:
+        _require_version_visibility(ctx, other)
+    except NotFound:
+        return None
+    this_html = _read_for_diff(ctx, number)
+    other_html = _read_for_diff(ctx, other)
+    if this_html is None or other_html is None:
+        return None
+    payload = json.dumps({"side": "new" if number > other else "old", "keys": changed_keys(this_html, other_html)})
+    payload = payload.replace("<", "\\u003c")
+    return (
+        '\n<script type="application/json" id="agnes-embed-diff">'
+        + payload
+        + '</script>\n<script src="/_static/embed-diff.js"></script>'
+    ).encode("utf-8")
 
 
 def _embed_code_context(request: Request, share_id: str, number: int, code: str) -> ReaderContext | None:

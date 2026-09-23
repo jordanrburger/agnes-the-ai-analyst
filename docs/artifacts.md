@@ -549,6 +549,14 @@ Audited as `artifact.webhook.test`.
   artifact still needs its unlock (or manage level) — the code proves who
   is asking, not the password. Without a code the embed behaves as before:
   the reader-host session if the browser sends one, else the gate.
+  Each frame also carries `&vs=<the other version>`: when the viewer may see
+  that version too, the reader host compares the two block by block
+  (headings, paragraphs, list items, table cells — `src/artifacts/visual_diff.py`)
+  and appends a JSON list of the changed blocks plus `/_static/embed-diff.js`,
+  which tints them in the rendered page — green on the newer side, red on
+  the older — and adds a pill that counts them and steps between them.
+  Charts, images and data rendered at runtime are not compared (the pill
+  says so when no text changed); a `vs` the viewer may not see is ignored.
   *Local stack:* the bundled e2e stack serves the reader host through Caddy
   with `tls internal` (a self-signed certificate — see
   `tests/e2e/publications/Caddyfile`), so the frames stay blank until the

@@ -1,0 +1,132 @@
+"""Block-level text comparison for the rendered side-by-side version preview.
+
+The compare modal shows two versions of an artifact as live, rendered pages.
+Readers could not tell what changed between them, so the embed route asks this
+module which text blocks of one version do not appear (in order) in the other,
+and a small reader-host script highlights those blocks in the rendered page.
+
+Deliberately coarse and dependency-free: a "block" is the normalized text of a
+block element (headings, paragraphs, list items, table cells, ...), compared
+with :mod:`difflib`. Charts, images and data rendered at runtime from queries
+are not compared -- the pill in the preview says so.
+
+The normalization here MUST stay identical to ``normalize`` in
+``app/web/static/publications/embed-diff.js``: the server computes the keys,
+the browser matches them against the DOM text.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+from html.parser import HTMLParser
+
+__all__ = ["BLOCK_TAGS", "block_texts", "changed_keys", "normalize"]
+
+#: Elements whose text makes up one comparable block.
+BLOCK_TAGS = frozenset(
+    {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "td", "th", "pre", "blockquote", "figcaption", "dt", "dd"}
+)
+#: Elements whose content is never text a reader sees.
+_SKIP_TAGS = frozenset({"script", "style", "template"})
+#: Upper bound on blocks per document -- keeps SequenceMatcher cheap.
+MAX_BLOCKS = 500
+#: Upper bound on one key's length -- keeps the injected island small.
+MAX_KEY_CHARS = 200
+
+_ZERO_WIDTH = re.compile("[\u200b‌‍⁠﻿]")
+_WHITESPACE = re.compile(r"\s+")
+
+
+def normalize(text: str) -> str:
+    """Remove zero-width chars, collapse whitespace, strip."""
+    return _WHITESPACE.sub(" ", _ZERO_WIDTH.sub("", text)).strip()
+
+
+class _BlockCollector(HTMLParser):
+    """Collect the text of block elements.
+
+    Nested blocks (a ``<p>`` inside an ``<li>``, a list inside a list item)
+    each contribute their own text; the outer block keeps the text that sits
+    directly in it plus everything nested -- the same thing ``textContent``
+    gives the browser, which is what the client matches against.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[str] = []
+        self._stack: list[list[str]] = []  # one text buffer per open block
+        self._tags: list[str] = []  # tag name per open block
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _SKIP_TAGS:
+            self._skip_depth += 1
+        elif tag in BLOCK_TAGS and not self._skip_depth:
+            self._stack.append([])
+            self._tags.append(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _SKIP_TAGS:
+            if self._skip_depth:
+                self._skip_depth -= 1
+            return
+        if tag not in BLOCK_TAGS or self._skip_depth or tag not in self._tags:
+            return
+        # Close every block opened after the matching start tag (implicitly
+        # closed <p>/<li> in sloppy HTML), innermost first.
+        while self._tags:
+            open_tag = self._tags.pop()
+            self._finish(self._stack.pop())
+            if open_tag == tag:
+                break
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth:
+            return
+        for buf in self._stack:
+            buf.append(data)
+
+    def _finish(self, buf: list[str]) -> None:
+        text = normalize("".join(buf))
+        if text:
+            self.blocks.append(text)
+
+    def close(self) -> None:
+        super().close()
+        while self._stack:
+            self._tags.pop()
+            self._finish(self._stack.pop())
+
+
+def block_texts(html: str) -> list[str]:
+    """Return the normalized, non-empty texts of the block elements of ``html``."""
+    parser = _BlockCollector()
+    try:
+        parser.feed(html or "")
+        parser.close()
+    except Exception:  # noqa: BLE001 -- a highlight is best-effort, never a failure
+        return parser.blocks[:MAX_BLOCKS]
+    return parser.blocks[:MAX_BLOCKS]
+
+
+def changed_keys(this_html: str, other_html: str) -> list[str]:
+    """Blocks of THIS document that are inserted or replaced relative to OTHER.
+
+    Keys are truncated to :data:`MAX_KEY_CHARS`; the client compares the same
+    prefix. Duplicates are kept once, order preserved.
+    """
+    this_blocks = block_texts(this_html)
+    other_blocks = block_texts(other_html)
+    matcher = difflib.SequenceMatcher(a=other_blocks, b=this_blocks, autojunk=False)
+    keys: list[str] = []
+    seen: set[str] = set()
+    for op, _a1, _a2, b1, b2 in matcher.get_opcodes():
+        if op not in ("insert", "replace"):
+            continue
+        for block in this_blocks[b1:b2]:
+            key = block[:MAX_KEY_CHARS]
+            if key not in seen:
+                seen.add(key)
+                keys.append(key)
+    return keys
