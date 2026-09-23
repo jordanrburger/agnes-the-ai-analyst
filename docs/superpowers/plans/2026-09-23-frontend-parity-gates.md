@@ -38,7 +38,7 @@
 | `web/gates/serve.sh` | Create. `start`/`stop`/`url` for the dev-mode `uvicorn` the gates run against; waits on `/api/health`. |
 | `web/gates/lib/manifest.ts` | Create. Loads `pages.json` and (optionally) `spa-routes.json`; typed accessors. |
 | `web/gates/lib/render.ts` | Create. `installClock` (once per page — Playwright installs a clock only once), `applyMasks` (parity only: hidden regions leave the accessibility tree), `preparePage` (both), `settle`, `capture` (full-page PNG buffer), `assertLanded`. |
-| `web/gates/lib/compare.ts` | Create. `comparePng` with size padding; returns `diffRatio` and the diff PNG. |
+| `web/gates/lib/compare.ts` | Create. `comparePng` with size padding and two modes — `'exact'` (every RGBA delta counts; selftest) and `'perceptual'` (pixelmatch's anti-alias filter and colour threshold; legacy); returns `diffRatio` and the diff PNG. |
 | `web/gates/parity.spec.ts` | Create. Selftest mode (every page vs itself) and legacy mode (`<path>` vs `/_legacy<path>` for `spa: true` routes). |
 | `web/gates/lib/allowlist.ts` | Create. Allowlist load/save, key derivation, stale-entry detection, record mode. |
 | `web/gates/a11y.spec.ts` | Create. axe-core WCAG 2.1 AA per page + allowlist scope test. |
@@ -583,7 +583,7 @@ git commit -m "chore(web): frontend gate package, Playwright rendering contract,
 
 **Interfaces:**
 - Consumes: `web/gates/pages.json` (Task 1 shape); `web/spa-routes.json` **if present** — `{ "routes": [ { "path": string, "spa": boolean, … } ] }`; only `path` and `spa` are read here. The SPA plan creates the file and the `/_legacy<path>` mirror.
-- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `installClock(page, entry, manifest)` (idempotent per page: Playwright installs a clock only once), `applyMasks(page, entry, manifest)` (idempotent; parity only — never before axe), `preparePage(page, entry, manifest)` (both), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertLanded(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry, manifest)` (calls `installClock` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
+- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `installClock(page, entry, manifest)` (idempotent per page: Playwright installs a clock only once), `applyMasks(page, entry, manifest)` (idempotent; parity only — never before axe), `preparePage(page, entry, manifest)` (both), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertLanded(page)`, `comparePng(a: Buffer, b: Buffer, mode: CompareMode = 'perceptual'): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }` with `type CompareMode = 'exact' | 'perceptual'`, `runSeed(page, entry, manifest)` (calls `installClock` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
 
 - [ ] **Step 1: Write the manifest loader**
 
@@ -768,6 +768,21 @@ export interface CompareResult {
   sizeMismatch: boolean;
 }
 
+/**
+ * `'exact'` counts every pixel whose RGBA differs at all (`threshold: 0`, anti-aliased
+ * pixels included) — the selftest's mode, because two renders of one page must be
+ * byte-identical and pixelmatch's perceptual filters would otherwise hide a one-pixel
+ * text-edge change behind a diffRatio of 0. `'perceptual'` keeps pixelmatch's defaults
+ * (`threshold: 0.1`, anti-aliasing ignored) for the React-vs-Jinja comparison, where
+ * sub-pixel rendering noise between two different DOMs is tolerated by `maxDiffRatio`.
+ */
+export type CompareMode = 'exact' | 'perceptual';
+
+const PIXELMATCH_OPTIONS: Record<CompareMode, { threshold: number; includeAA: boolean }> = {
+  exact: { threshold: 0, includeAA: true },
+  perceptual: { threshold: 0.1, includeAA: false },
+};
+
 const PAD = { r: 255, g: 0, b: 255, a: 255 }; // magenta: "this side had no pixels here"
 
 function padTo(src: PNG, width: number, height: number): PNG {
@@ -791,7 +806,7 @@ function padTo(src: PNG, width: number, height: number): PNG {
 }
 
 /** Pixel diff of two PNG buffers. Different sizes are padded so the delta is visible, never hidden. */
-export function comparePng(a: Buffer, b: Buffer): CompareResult {
+export function comparePng(a: Buffer, b: Buffer, mode: CompareMode = 'perceptual'): CompareResult {
   const pa = PNG.sync.read(a);
   const pb = PNG.sync.read(b);
   const width = Math.max(pa.width, pb.width);
@@ -800,7 +815,7 @@ export function comparePng(a: Buffer, b: Buffer): CompareResult {
   const A = padTo(pa, width, height);
   const B = padTo(pb, width, height);
   const diff = new PNG({ width, height });
-  const differing = pixelmatch(A.data, B.data, diff.data, width, height, { threshold: 0.1, includeAA: false });
+  const differing = pixelmatch(A.data, B.data, diff.data, width, height, PIXELMATCH_OPTIONS[mode]);
   return { diffRatio: differing / (width * height), diff: PNG.sync.write(diff), width, height, sizeMismatch };
 }
 ```
@@ -812,6 +827,7 @@ export function comparePng(a: Buffer, b: Buffer): CompareResult {
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
+import { PNG } from 'pngjs';
 import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest';
 import { legacyEntryOf, renderOnce, runSeed } from './lib/render';
 import { comparePng } from './lib/compare';
@@ -837,12 +853,30 @@ test.describe('parity: compare pipeline', () => {
     const result = comparePng(a, b);
     expect(result.diffRatio).toBeGreaterThan(0.005);
   });
+
+  test('exact mode counts a one-pixel colour change that perceptual mode filters', () => {
+    // A 4×4 opaque grey square; one pixel nudged by a delta below pixelmatch's 0.1 threshold.
+    const make = (nudge: number): Buffer => {
+      const png = new PNG({ width: 4, height: 4 });
+      png.data.fill(128);
+      for (let i = 3; i < png.data.length; i += 4) png.data[i] = 255;
+      png.data[0] = 128 + nudge;
+      return PNG.sync.write(png);
+    };
+    const a = make(0);
+    const b = make(2);
+    expect(comparePng(a, b, 'perceptual').diffRatio).toBe(0);
+    expect(comparePng(a, b, 'exact').diffRatio).toBe(1 / 16);
+    expect(comparePng(a, a, 'exact').diffRatio).toBe(0);
+  });
 });
 
 /**
  * The selftest never reads `maxDiffRatio`: 0.001 of a 1280×800 capture is ~1,024
  * pixels, enough for a timestamp to slip through and make the legacy comparison
  * flaky later. Two renders of one page are identical or a live element is masked.
+ * It also compares in `'exact'` mode — a zero limit on pixelmatch's perceptual count
+ * would still let a one-pixel text-edge change through as ratio 0.
  */
 const SELFTEST_MAX_DIFF_RATIO = 0;
 
@@ -853,7 +887,7 @@ test.describe('parity: selftest (each page against itself)', () => {
       await runSeed(page, entry, manifest);
       const first = await renderOnce(page, entry.path, entry, manifest);
       const second = await renderOnce(page, entry.path, entry, manifest);
-      const result = comparePng(first, second);
+      const result = comparePng(first, second, 'exact');
       const slug = `selftest-${slugForPath(entry.path)}`;
       if (result.diffRatio > SELFTEST_MAX_DIFF_RATIO || result.sizeMismatch) {
         const where = saveTriplet(slug, first, second, result.diff);
@@ -891,7 +925,7 @@ Run:
 ```bash
 source .venv/bin/activate && pnpm --dir web typecheck && web/gates/serve.sh start && (cd web && pnpm gates:parity; echo "exit=$?") ; web/gates/serve.sh stop
 ```
-Expected on the first run: the compare-pipeline test passes; most selftests pass with ratio 0; a handful fail (the selftest tolerates no unmasked pixel — `maxDiffRatio` is not consulted). For each failure open `web/gates/output/diffs/selftest-<slug>.diff.png` and classify:
+Expected on the first run: the compare-pipeline tests pass; most selftests pass with ratio 0; a handful fail (the selftest compares in `'exact'` mode and tolerates no unmasked pixel — `maxDiffRatio` is not consulted). For each failure open `web/gates/output/diffs/selftest-<slug>.diff.png` and classify:
 
 | What differs | Fix in `web/gates/pages.json` |
 |---|---|
@@ -1304,7 +1338,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Gate | File | What it proves |
 |---|---|---|
 | Page manifest | `scripts/list_web_routes.py`, `tests/test_web_pages_manifest.py` | `web/gates/pages.json` lists every parameter-free GET HTML route under `app/web`. A new page is gated the day it lands or the test fails. |
-| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport — zero unmasked pixels, `maxDiffRatio` is not consulted. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
+| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport — `'exact'` compare mode, zero unmasked pixels, `maxDiffRatio` is not consulted. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
 | Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json`, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. |
@@ -1341,7 +1375,7 @@ regeneration, dead pages are dropped.
 
 | Field | Meaning |
 |---|---|
-| `maxDiffRatio` | Fraction of differing pixels tolerated by the *legacy* comparison only (default `0.001`). Raising it needs a `reason`. The selftest ignores it and tolerates zero unmasked pixels — two renders of one page are supposed to be identical. |
+| `maxDiffRatio` | Fraction of differing pixels tolerated by the *legacy* comparison only (default `0.001`, perceptual compare: pixelmatch `threshold: 0.1`, anti-aliasing ignored). Raising it needs a `reason`. The selftest ignores it, compares in `'exact'` mode and tolerates zero unmasked pixels — two renders of one page are supposed to be identical. |
 | `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
