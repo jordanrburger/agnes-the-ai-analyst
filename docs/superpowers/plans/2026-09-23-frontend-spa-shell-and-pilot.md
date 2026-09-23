@@ -261,10 +261,13 @@ def _files(globs: tuple[tuple[Path, str], ...]) -> list[Path]:
 
 
 # Per language, the comment syntax to drop before matching. Line-start ``//``
-# and ``#`` only, so ``https://`` URLs and CSS ``#id`` selectors survive.
+# and ``#`` only, so ``https://`` URLs and CSS ``#id`` selectors survive. The
+# ``.js`` line-comment branch uses ``[^\n]*`` rather than ``.*``: ``re.DOTALL``
+# is needed for the block-comment branch, and under it ``.*`` would run from
+# the first ``//`` to the end of the file and erase every reference after it.
 _COMMENT_PATTERNS: dict[str, re.Pattern[str]] = {
     ".py": re.compile(r"(?m:^[ \t]*#.*$)"),
-    ".js": re.compile(r"/\*.*?\*/|(?m:^[ \t]*//.*$)", re.DOTALL),
+    ".js": re.compile(r"/\*.*?\*/|(?m:^[ \t]*//[^\n]*$)", re.DOTALL),
     ".css": re.compile(r"/\*.*?\*/", re.DOTALL),
     ".html": re.compile(r"<!--.*?-->|\{#.*?#\}", re.DOTALL),
 }
@@ -318,6 +321,14 @@ def test_a_name_that_appears_only_in_a_comment_is_not_a_reference(name: str, tex
 def test_comment_stripping_keeps_urls_and_css_ids() -> None:
     assert "x.js" in _strip_comments(Path("a.js"), "fetch('https://example.com/x.js')\n")
     assert "#metric-modal" in _strip_comments(Path("a.css"), "#metric-modal { display: none; }\n")
+
+
+def test_a_js_line_comment_strips_only_its_own_line() -> None:
+    # ``re.DOTALL`` is on for the block-comment branch; the line-comment branch
+    # must still stop at the newline, or one ``//`` hides the rest of the file.
+    kept = _strip_comments(Path("a.js"), "// setup\nimport './live.js';\n/* x */\nfetch('/static/js/other.js');\n")
+    assert "live.js" in kept
+    assert "other.js" in kept
 ```
 
 - [ ] **Step 4: Run the guard and the two edited tests**
@@ -363,11 +374,13 @@ git commit -m "chore(web): prune nine orphaned web assets and guard reachability
 
 - [ ] **Step 1: Add the models**
 
-In `app/api/knowledge_digests.py`, change the typing import and add a datetime import:
+In `app/api/knowledge_digests.py`, change the typing import, add a datetime import, and add `Field` to the existing pydantic import (`from pydantic import BaseModel, field_validator` at :33):
 
 ```python
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
+
+from pydantic import BaseModel, Field, field_validator
 ```
 
 Below `UpdateKnowledgeDigestRequest` (after :100's class), add:
@@ -380,7 +393,7 @@ class KnowledgeDigestDetail(BaseModel):
     slug: str
     title: str
     instructions: str
-    source_corpus_ids: List[str] = []
+    source_corpus_ids: List[str] = Field(default_factory=list)
     output_md: Optional[str] = None
     source_fingerprint: Optional[str] = None
     generated_at: Optional[str] = None

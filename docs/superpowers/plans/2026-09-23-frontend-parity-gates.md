@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Users notice nothing.** The gates compare, they never restyle. A parity finding is fixed in the page, never by raising `maxDiffRatio` without a `reason` string in `web/gates/pages.json`.
+- **Users notice nothing.** The gates compare, they never restyle. A parity finding is fixed in the page, never by raising `maxDiffRatio` without a `reason` string in `web/gates/pages.json`. `maxDiffRatio` governs only the legacy (React-vs-Jinja) comparison; the selftest tolerates **zero** unmasked pixels — two renders of one page must be identical, and a live element is masked, never tolerated.
 - **Shrink-only allowlists.** Every entry in `web/gates/a11y-allowlist.json` must still match a live violation, or the gate fails and names the stale entry. A page that gains `skip` sheds its allowlist entries in the same change — a skipped page is never audited, so nothing can prove them live; they are re-recorded when the skip is lifted. A `skip` or `masks` entry in `pages.json` carries a `reason`.
 - **Deterministic rendering contract:** viewport 1280×800, `deviceScaleFactor: 1`, `reducedMotion: 'reduce'`, `colorScheme: 'light'`, `locale: 'en-US'`, `timezoneId: 'UTC'`, page clock installed at `2026-01-01T12:00:00Z`, screenshots with `animations: 'disabled'`, `caret: 'hide'`.
 - **Authentication is `LOCAL_DEV_MODE=1`.** The dev user is seeded as an admin at startup (`app/main.py`, `SEED_ADMIN_EMAIL` or the dev email); no cookie minting, no `gcloud`, no Docker. The server runs from `.venv/bin/uvicorn` locally and from the CI-installed `uvicorn` on PATH.
@@ -601,6 +601,7 @@ export const OUTPUT_DIR = resolve(WEB_DIR, 'gates', 'output');
 
 export interface PageEntry {
   path: string;
+  /** Tolerance for the LEGACY comparison only. The selftest uses SELFTEST_MAX_DIFF_RATIO (0). */
   maxDiffRatio: number;
   masks: string[];
   skip?: string;
@@ -838,6 +839,13 @@ test.describe('parity: compare pipeline', () => {
   });
 });
 
+/**
+ * The selftest never reads `maxDiffRatio`: 0.001 of a 1280×800 capture is ~1,024
+ * pixels, enough for a timestamp to slip through and make the legacy comparison
+ * flaky later. Two renders of one page are identical or a live element is masked.
+ */
+const SELFTEST_MAX_DIFF_RATIO = 0;
+
 test.describe('parity: selftest (each page against itself)', () => {
   for (const entry of manifest.pages) {
     test(`${entry.path} renders deterministically`, async ({ page }) => {
@@ -847,10 +855,10 @@ test.describe('parity: selftest (each page against itself)', () => {
       const second = await renderOnce(page, entry.path, entry, manifest);
       const result = comparePng(first, second);
       const slug = `selftest-${slugForPath(entry.path)}`;
-      if (result.diffRatio > entry.maxDiffRatio || result.sizeMismatch) {
+      if (result.diffRatio > SELFTEST_MAX_DIFF_RATIO || result.sizeMismatch) {
         const where = saveTriplet(slug, first, second, result.diff);
         expect(result.sizeMismatch, `${entry.path}: page size differs between two renders — see ${where}`).toBe(false);
-        expect(result.diffRatio, `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${entry.maxDiffRatio}) — see ${where}; add a 'masks' entry with a 'reason' for a live element, never a blanket tolerance`).toBeLessThanOrEqual(entry.maxDiffRatio);
+        expect(result.diffRatio, `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${SELFTEST_MAX_DIFF_RATIO}) — see ${where}; add a 'masks' entry with a 'reason' for the live element; maxDiffRatio applies only to the legacy comparison`).toBeLessThanOrEqual(SELFTEST_MAX_DIFF_RATIO);
       }
     });
   }
@@ -883,7 +891,7 @@ Run:
 ```bash
 source .venv/bin/activate && pnpm --dir web typecheck && web/gates/serve.sh start && (cd web && pnpm gates:parity; echo "exit=$?") ; web/gates/serve.sh stop
 ```
-Expected on the first run: the compare-pipeline test passes; most selftests pass with ratio 0; a handful fail. For each failure open `web/gates/output/diffs/selftest-<slug>.diff.png` and classify:
+Expected on the first run: the compare-pipeline test passes; most selftests pass with ratio 0; a handful fail (the selftest tolerates no unmasked pixel — `maxDiffRatio` is not consulted). For each failure open `web/gates/output/diffs/selftest-<slug>.diff.png` and classify:
 
 | What differs | Fix in `web/gates/pages.json` |
 |---|---|
@@ -894,7 +902,7 @@ Expected on the first run: the compare-pipeline test passes; most selftests pass
 | A page that cannot render without data or an external service in dev mode | `"skip": "<why, and what would unblock it>"` |
 | A legacy alias such as `/activity-center` or `/admin/usage` is not in the manifest | expected — a redirect-only route (no `response_class`, 308 to the renamed page) is not a page; its target is gated under its own name. Never add the alias by hand |
 
-Never raise `maxDiffRatio` to make a selftest pass: two renders of the same page are supposed to be identical; a residual difference is a live element, and the mask names it.
+`maxDiffRatio` cannot make a selftest pass — the selftest's tolerance is a fixed `SELFTEST_MAX_DIFF_RATIO = 0` and the field is read only by the legacy comparison. Two renders of the same page are supposed to be identical; a residual difference is a live element, and the mask names it.
 
 Re-run until green. Then run the manifest test again — it enforces that each mask/skip carries a reason:
 ```bash
@@ -1296,7 +1304,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Gate | File | What it proves |
 |---|---|---|
 | Page manifest | `scripts/list_web_routes.py`, `tests/test_web_pages_manifest.py` | `web/gates/pages.json` lists every parameter-free GET HTML route under `app/web`. A new page is gated the day it lands or the test fails. |
-| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
+| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport — zero unmasked pixels, `maxDiffRatio` is not consulted. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
 | Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json`, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. |
@@ -1333,7 +1341,7 @@ regeneration, dead pages are dropped.
 
 | Field | Meaning |
 |---|---|
-| `maxDiffRatio` | Fraction of differing pixels tolerated (default `0.001`). Raising it needs a `reason`. Never raise it to make the *selftest* pass — two renders of one page are supposed to be identical. |
+| `maxDiffRatio` | Fraction of differing pixels tolerated by the *legacy* comparison only (default `0.001`). Raising it needs a `reason`. The selftest ignores it and tolerates zero unmasked pixels — two renders of one page are supposed to be identical. |
 | `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
