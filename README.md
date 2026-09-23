@@ -117,7 +117,7 @@ The auto-sync set per analyst is the intersection of:
 1. Tables with `query_mode IN ('local', 'materialized')` — these have parquets on disk and end up in the manifest
 2. Tables that belong to a **data package** granted to one of the analyst's groups (`resource_grants(group, 'data_package', <package-id>)`, see [`docs/RBAC.md`](docs/RBAC.md)). A direct per-table grant (`ResourceType.TABLE`) still controls who may *query* a table server-side, but no longer puts it in anyone's manifest.
 
-To enroll a new table for auto-sync, register it (or update its `query_mode`), add it to a data package (`agnes admin data-package add-table`) and grant the package to the relevant groups in `/admin/access` (`agnes admin grant create <group> data_package <package-id>`). With `features.stack_auto_membership` on (the default) every granted package is in the analyst's stack immediately; new analysts get the same set on their next `agnes pull`.
+To enroll a new table for auto-sync, register it (or update its `query_mode`), add it to a data package (`agnes admin data-package add-table`) and grant the package to the relevant groups as **required** in `/admin/access` (`agnes admin grant create <group> data_package <package-id> --requirement required`). Required packages are always downloaded; an `available` grant (the default) puts the package in the stack — queryable server-side — but its tables are only pulled locally once the analyst subscribes with `agnes stack add data_package <package-id>`. New analysts get the same required set on their next `agnes pull`.
 
 For BigQuery, register a `query_mode='materialized'` table with a SQL body:
 

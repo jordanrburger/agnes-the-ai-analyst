@@ -17,8 +17,9 @@ There are two separate mechanisms, and they do not feed each other:
 There is no `agnes scripts …` or `agnes auth telegram-link` CLI command.
 
 ## Notification script contract (Telegram bot path)
-A notification script prints one JSON object; `title` and `message` become the
-notification, `image_path` (optional) is attached as a photo:
+A notification script prints one JSON object. `notify` must be `true` or the bot
+reports "notify=false (no alert)" and sends nothing; `title` and `message` become
+the notification, `image_path` (optional) is attached as a photo:
 ```python
 # sales_alert.py — runs as the owning user on the server
 import duckdb, json
@@ -27,11 +28,12 @@ conn = duckdb.connect("/data/analytics/server.duckdb", read_only=True)
 revenue = conn.execute(
     "SELECT sum(amount) FROM orders WHERE order_date = current_date"
 ).fetchone()[0]
-print(json.dumps({"title": "Sales alert", "message": f"Today's revenue: ${revenue:,.2f}"}))
+print(json.dumps({"notify": True, "title": "Sales alert", "message": f"Today's revenue: ${revenue:,.2f}"}))
 ```
-Scripts live under the instance's notifications directory (`config.NOTIFICATIONS_DIR`,
-`${DATA_DIR}/notifications` by default) and are triggered from the bot's
-buttons; `/start` links the account, `/status` shows the link.
+Scripts live in the owning user's `~/user/notifications/` directory on the
+server (the `notify-scripts` helper lists and runs them as that user) and are
+triggered from the bot's buttons; `/start` links the account, `/status` lists
+the user's scripts with their run buttons.
 
 ## Linking channels
 - **Telegram**: send `/start` to the bot to get a one-time code, then enter it on
