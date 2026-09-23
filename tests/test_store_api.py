@@ -1546,6 +1546,22 @@ class TestStoreSecurityFixes:
         assert u.status_code == 400
         assert u.json()["detail"] == "invalid_video_url"
 
+    def test_video_url_with_no_real_host_rejected(self, web_client):
+        """#2664: before migrating onto the shared ``src.url_safety``
+        mechanics, this validator checked ``parsed.netloc`` — truthy for an
+        authority that names no real host at all (userinfo/port only) — the
+        same #2549 class of hole already fixed in
+        ``src/data_apps/external_url.py``. Now shares that fix."""
+        _, cookies = _create_user(web_client, "f1e@x.com")
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip("vid5"), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC, "video_url": "https://user:pw@/x"},
+            cookies=cookies,
+        )
+        assert r.status_code == 400
+        assert r.json()["detail"] == "invalid_video_url"
+
     def test_zip_bomb_uncompressed_size_rejected(self, tmp_path):
         """F2 — _safe_zip_extract must refuse when the sum of declared
         file_size across infolist() exceeds MAX_ZIP_UNCOMPRESSED, BEFORE
