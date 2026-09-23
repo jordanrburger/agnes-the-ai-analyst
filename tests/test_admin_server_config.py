@@ -770,6 +770,7 @@ class TestPostServerConfigAuditLog:
         monkeypatch.setenv("SMTP_PASSWORD", "hunter2-cleartext-secret")
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         from pathlib import Path as _Path
+
         import config.loader as _loader_mod
 
         monkeypatch.setattr(_loader_mod, "CONFIG_DIR", _Path(static_dir))
@@ -834,6 +835,7 @@ class TestPostServerConfigAuditLog:
         # env-var override above doesn't propagate. Patch the module
         # attribute directly so the static base resolves to our fixture.
         from pathlib import Path as _Path
+
         import config.loader as _loader_mod
 
         monkeypatch.setattr(_loader_mod, "CONFIG_DIR", _Path(static_dir))
@@ -852,7 +854,7 @@ class TestPostServerConfigAuditLog:
         assert resp.status_code == 200, resp.text
 
         # Now use the SAME function the rest of the app uses.
-        from app.instance_config import load_instance_config, get_value
+        from app.instance_config import get_value, load_instance_config
 
         reset_cache()  # make sure we're reading fresh post-save
         cfg = load_instance_config()
@@ -986,6 +988,179 @@ class TestPostServerConfigAuditLog:
         assert row is not None
         params = json.loads(row[0]) if isinstance(row[0], str) else row[0]
         assert "server" in params["danger_sections"]
+
+
+class TestDangerFields:
+    """Field-level companion to the section-level danger zone.
+
+    `instance` is mostly harmless branding config an admin edits routinely
+    (name, subtitle, theme, ...), so it's NOT in `_DANGER_SECTIONS` — but
+    `logo_svg` / `custom_scripts` / `support` render raw via Jinja `| safe`
+    into every page that shows them (`logo_svg` and `support` reach the
+    pre-auth /login page, live, no restart). These tests pin the field-level
+    gate: it must fire on an actual change to one of the three leaves, and
+    must NOT fire on an unrelated instance-section save — even though the
+    editor always resends every leaf of the section it's saving, including
+    an unset field's rendered-blank default (empty string / empty array).
+    """
+
+    def test_get_exposes_danger_fields(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.get("/api/admin/server-config", headers=_auth(token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["danger_fields"] == {"instance": ["logo_svg", "custom_scripts", "support"]}
+
+    def test_post_harmless_instance_field_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
+        """A plain rename must not cost a danger-zone confirmation — this is
+        the whole reason the gate is field-level rather than
+        `_DANGER_SECTIONS`-wide."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "Renamed", "subtitle": "New sub"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+    def test_post_unset_field_resent_as_blank_default_accepted(self, seeded_app, tmp_path, monkeypatch):
+        """The real editor resends EVERY leaf of the section it's saving,
+        including a never-set `support`/`custom_scripts` as their rendered
+        blank default (`""` / `[]`). That must not read as "introduced a
+        dangerous value" just because it differs from `None` — this is the
+        exact false-positive a presence-only (or bare-inequality) check
+        would produce, caught live against a real instance-config save."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "Renamed", "support": "", "custom_scripts": []}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+    def test_post_new_logo_svg_without_confirmation_rejected(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_svg": "<svg><script>alert(1)</script></svg>"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "instance.logo_svg" in resp.json()["detail"]
+
+    def test_post_new_logo_svg_with_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={
+                "sections": {"instance": {"logo_svg": "<svg><script>alert(1)</script></svg>"}},
+                "confirm_danger": True,
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+    def test_post_resending_unchanged_logo_svg_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
+        """A save that resends the CURRENTLY-STORED logo_svg value verbatim
+        (the editor's own behavior when only some other field changed) must
+        not trip the gate a second time — only an actual value change
+        should."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(
+            yaml.dump({"instance": {"logo_svg": "<svg>existing</svg>"}}),
+        )
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "Renamed", "logo_svg": "<svg>existing</svg>"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+    def test_post_clearing_logo_svg_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
+        """Clearing a dangerous field back out removes risk rather than
+        adding it, so it isn't gated."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(
+            yaml.dump({"instance": {"logo_svg": "<svg>existing</svg>"}}),
+        )
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_svg": ""}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+    def test_post_new_custom_scripts_without_confirmation_rejected(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={
+                "sections": {
+                    "instance": {
+                        "custom_scripts": [
+                            {"name": "x", "enabled": True, "placement": "body_end", "html": "<script>1</script>"}
+                        ]
+                    }
+                }
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "instance.custom_scripts" in resp.json()["detail"]
+
+    def test_danger_field_save_records_danger_fields_in_audit_log(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={
+                "sections": {"instance": {"logo_svg": "<svg>x</svg>"}},
+                "confirm_danger": True,
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            row = conn.execute(
+                "SELECT params FROM audit_log WHERE action = 'instance_config.update' ORDER BY timestamp DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            conn.close()
+        assert row is not None
+        params = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+        assert "instance.logo_svg" in params["danger_fields"]
+        # Not in danger_sections — `instance` itself is not gated.
+        assert params["danger_sections"] == []
 
 
 class TestRedactionHelpers:
@@ -1393,7 +1568,7 @@ class TestSectionMetadataHasNoPhantomSections:
                 if depth == 0:
                     break
             i += 1
-        return set(re.findall(r"^\s{2}(\w+):", tpl[m.end() : i], re.M))
+        return set(re.findall(r"^\s{2}(\w+):", tpl[m.end() : i], re.MULTILINE))
 
     @staticmethod
     def _section_group_names(tpl):

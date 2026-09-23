@@ -1355,6 +1355,72 @@ _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
 # the right warning copy.
 _DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
 
+# Field-level danger: a section that is mostly harmless branding/config but
+# carries a few leaves whose blast radius rivals auth/server. `instance.
+# logo_svg` / `instance.custom_scripts` / `instance.support` all render with
+# Jinja's `| safe` — raw, unescaped HTML/JS — into pages every visitor sees
+# (`_components.html`'s brand slot, `base.html`'s head/body injection points,
+# the /home welcome hero). `logo_svg` and `support` reach the pre-auth
+# /login page, live, with no restart — the least-friction, widest-reach
+# write surface in this whole editor. The rest of `instance` (name,
+# subtitle, theme, favicon, ...) is plain text an admin edits routinely, so
+# gating the WHOLE section the way auth/server are gated would put a
+# confirmation dialog in front of a harmless rename. Keyed off the specific
+# leaves instead, and enforced by VALUE CHANGE (see
+# `_danger_fields_touched`), not mere presence in the patch — the editor
+# always resends every leaf of the section it's saving, so a presence check
+# alone would trip on every future save of an instance that has ever had a
+# custom logo.
+_DANGER_FIELDS: dict[str, tuple[str, ...]] = {
+    "instance": ("logo_svg", "custom_scripts", "support"),
+}
+
+
+def _is_meaningfully_set(value: Any) -> bool:
+    """False for "nothing here" — ``None``, ``""``, ``[]``, ``{}``.
+
+    The editor resends every leaf of the section it's saving, including an
+    unset field's rendered-blank default (an empty string for a text input,
+    an empty array for a never-populated `custom_scripts` list) — so
+    ``None -> ""`` is not a value change an operator introduced, it's the
+    field being sent at all. Only a save that puts a real, non-empty payload
+    in one of these leaves is the thing worth a confirmation click; clearing
+    one back out removes risk rather than adding it, so that isn't flagged
+    either.
+    """
+    return value not in (None, "", [], {})
+
+
+def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -> list[str]:
+    """Dotted ``section.field`` paths from ``_DANGER_FIELDS`` whose patch
+    value is a real, non-empty payload that differs from what's currently
+    stored.
+
+    A field absent from the patch was never "touched" — its section wasn't
+    necessarily even part of this save in a way that reaches this field. A
+    field present but unchanged, or resent at its blank default (see
+    ``_is_meaningfully_set``), is not "touched" either — only a save that
+    actually introduces or changes a non-empty dangerous payload should
+    cost the operator a confirmation click.
+    """
+    touched: list[str] = []
+    for section, fields in _DANGER_FIELDS.items():
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        current_section = current.get(section)
+        if not isinstance(current_section, dict):
+            current_section = {}
+        for field in fields:
+            if field not in patch:
+                continue
+            new_value = patch[field]
+            if not _is_meaningfully_set(new_value):
+                continue
+            if new_value != current_section.get(field):
+                touched.append(f"{section}.{field}")
+    return touched
+
 
 # --- Honest restart_required ------------------------------------------------
 #
@@ -4315,6 +4381,7 @@ async def get_server_config(
         "sections": sections,
         "editable_sections": list(_EDITABLE_SECTIONS),
         "danger_sections": list(_DANGER_SECTIONS),
+        "danger_fields": {section: list(fields) for section, fields in _DANGER_FIELDS.items()},
         "secret_key_patterns": list(_SECRET_KEY_PATTERNS),
         # Known-but-optional fields per section so the UI can render
         # placeholders for fields the operator hasn't set yet (Phase J).
@@ -4490,10 +4557,23 @@ async def update_server_config(
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
     # explicitly so they can't fat-finger a hostname change.
     danger_touched = sorted(set(request.sections.keys()) & set(_DANGER_SECTIONS))
-    if danger_touched and not request.confirm_danger:
+    # Field-level companion check — only reads the current overlay when the
+    # patch actually names a section that HAS a danger field, so a save
+    # that never touches `instance` pays no extra cost.
+    danger_fields = (
+        _danger_fields_touched(_load_current_instance_yaml(), request.sections)
+        if set(request.sections.keys()) & set(_DANGER_FIELDS)
+        else []
+    )
+    if (danger_touched or danger_fields) and not request.confirm_danger:
+        parts = []
+        if danger_touched:
+            parts.append(f"section(s) {', '.join(danger_touched)}")
+        if danger_fields:
+            parts.append(f"field(s) {', '.join(danger_fields)}")
         raise HTTPException(
             status_code=400,
-            detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
+            detail=f"{' and '.join(parts)} require confirm_danger=true",
         )
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
@@ -4638,6 +4718,7 @@ async def update_server_config(
         params={
             "sections": sorted(request.sections.keys()),
             "danger_sections": danger_touched,
+            "danger_fields": danger_fields,
             "diff": diff,
             "diff_count": len(diff),
         },

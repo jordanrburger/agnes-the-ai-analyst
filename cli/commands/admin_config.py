@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import typer
 import yaml
@@ -112,7 +112,7 @@ def _diff(before: dict, after: dict, path: str = "") -> list[dict[str, Any]]:
 
 @admin_config_app.command("export")
 def export_config(
-    out: Optional[Path] = typer.Option(None, "--out", help="Write to this file instead of stdout"),
+    out: Path | None = typer.Option(None, "--out", help="Write to this file instead of stdout"),
     as_json: bool = typer.Option(False, "--json", help="Emit JSON instead of YAML"),
 ) -> None:
     """Export the current server-config overlay as clean, reviewable YAML.
@@ -218,6 +218,15 @@ def apply_config(
     editable_sections = set(meta.get("editable_sections", []))
     secret_patterns = [p.lower() for p in meta.get("secret_key_patterns", [])]
     danger_sections = set(meta.get("danger_sections", []))
+    # Field-level companion to danger_sections — a handful of leaves (e.g.
+    # instance.logo_svg) cost a confirmation on their own without dragging
+    # their whole (mostly harmless) section into the danger zone. Server is
+    # still the actual gate (a missing --confirm-danger 400s regardless of
+    # what this prints); this is purely so `apply`'s own summary names what
+    # actually tripped it, the same way it does for a whole danger section.
+    danger_field_paths = {
+        f"{section}.{field}" for section, fields in meta.get("danger_fields", {}).items() for field in fields
+    }
 
     unknown_sections = sorted(set(raw.keys()) - editable_sections)
     if unknown_sections:
@@ -264,6 +273,7 @@ def apply_config(
         return
 
     touched_danger = sorted(set(sections.keys()) & danger_sections)
+    touched_danger_fields = sorted(row["path"] for row in diff_rows if row["path"] in danger_field_paths)
     payload: dict[str, Any] = {
         "sections": sections,
         "confirm_danger": confirm_danger,
@@ -276,5 +286,7 @@ def apply_config(
     typer.echo(f"Applied {len(sections)} section(s): {', '.join(sorted(sections))}")
     if touched_danger:
         typer.echo(f"Danger-zone section(s) touched: {', '.join(touched_danger)}")
+    if touched_danger_fields:
+        typer.echo(f"Danger-zone field(s) touched: {', '.join(touched_danger_fields)}")
     if body.get("restart_required"):
         typer.echo("Restart required for at least one section to take effect.")
