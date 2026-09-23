@@ -305,12 +305,16 @@
            read-out for everyone else (same rule as the Library table). #}
         {%- set _link = 'Public link' if p.visibility == 'public' else 'Signed-in' -%}
         {%- set _link_hint = 'anyone with the URL can open it' if p.visibility == 'public' else 'only people signed in to this instance can open it' -%}
-        {%- set _share_hint = {'private': 'not shared with any group', 'workspace': 'shared with everyone on this instance'}.get(p.share_visibility)
+        {#- An instance-visible artifact open to everyone signed in reaches the
+            whole instance whatever its group grants say, so the chip must not
+            read "Private" for it. -#}
+        {%- set _sv = 'workspace' if (p.visibility == 'instance' and p.instance_audience == 'everyone') else p.share_visibility -%}
+        {%- set _share_hint = {'private': 'not shared with any group', 'workspace': 'shared with everyone on this instance'}.get(_sv)
               or ('shared with ' ~ p.share_group_count ~ (' group' if p.share_group_count == 1 else ' groups')) -%}
         <td class="art-reach-cell" data-label="Reach">
           <span class="art-reach{{ ' art-reach--public' if p.visibility == 'public' }}" title="{{ _link }}: {{ _link_hint }}; {{ _share_hint }}">
             <span class="art-reach__link">{{ _link }}</span><span class="art-reach__sep" aria-hidden="true">·</span>
-            {{- detail.visibility_chip(p.share_visibility,
+            {{- detail.visibility_chip(_sv,
                  share={'type': 'publication', 'id': p.id, 'title': p.title,
                         'note': 'Groups here can read this Artifact; give one Contribute or Manage for more.'}
                         if p.can_share else None) -}}

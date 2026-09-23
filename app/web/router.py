@@ -14617,7 +14617,13 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             # Who can see it, and with what level — the rail's Sharing block.
             # Read for everybody, not just the owner: a contributor arriving
             # from a link is exactly who wonders "who else has this?".
-            "share_visibility": visibility_for("publication", pub["id"]),
+            # Instance-visible + open to everyone signed in reaches the whole
+            # instance whatever the group grants say — never show "Private".
+            "share_visibility": (
+                "workspace"
+                if pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone"
+                else visibility_for("publication", pub["id"])
+            ),
             "shared_with": _publication_shared_with(svc.repo, pub["id"]),
             "data_settings": data_settings,
             "backing_accounts": backing_accounts,
