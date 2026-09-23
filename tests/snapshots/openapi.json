@@ -56950,6 +56950,26 @@
             }
           },
           {
+            "description": "Only events in the last N days",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events in the last N days",
+              "title": "Days"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -57028,6 +57048,26 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only sessions started in the last N days",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only sessions started in the last N days",
+              "title": "Days"
             }
           },
           {
@@ -57131,6 +57171,26 @@
                 }
               ],
               "title": "Cursor Id"
+            }
+          },
+          {
+            "description": "Only events in the last N days",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events in the last N days",
+              "title": "Days"
             }
           },
           {
