@@ -656,6 +656,14 @@
         </div>
     </section>
     {% endif %}{# /not named_browse_destinations — the list itself #}
+    {% elif named_browse_destinations and can_agent_profiles %}
+    {# No chat grant, flat layout: zone 1 still has to hold Agents, which the
+       classic layout keeps in zone 2 ungated. Without this the row vanished
+       for every reader without chat access — an instance rolling chat out
+       group by group would lose Agents for everyone not yet granted. #}
+    <div class="rail-nav rail-nav-top">
+        {{ _agents_row }}
+    </div>
     {% endif %}{# /can_chat — end of zone 1 #}
 
     {# ── Zone 2 (bottom): browse destinations, then Admin behind a divider ──
@@ -663,7 +671,10 @@
        the thing you do on arrival — they sit at the foot of the rail so the
        chat zone owns the top and the two zones stay put while the conversation
        list between them scrolls. #}
-    <div class="rail-nav rail-nav-bottom">
+    {# `rail-nav-bottom--first`: nothing rendered above this zone (no chat
+       grant and no agent profiles), so the flat layout's divider on top of
+       it would be a rule under nothing. #}
+    <div class="rail-nav rail-nav-bottom{% if named_browse_destinations and not can_chat and not can_agent_profiles %} rail-nav-bottom--first{% endif %}">
         {# Marketplace, Data Packages and Memory — NAMED destinations, each
            its own page, drawn AHEAD of Library (design doc §3.1) — the
            opposite order from the `rail_library_bands` rows below, which sit
@@ -1326,7 +1337,7 @@
                    menu, not the nav column. The rail redesign shipped without
                    it, leaving /me/connections URL-only under `rail`. #}
                 <a class="app-user-menu-item {% if _path.startswith('/me/connections') %}is-active{% endif %}" role="menuitem" href="/me/connections">My connections</a>
-                <a class="app-user-menu-item {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">My activity</a>
+                <a class="app-user-menu-item {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">Activity center</a>
                 {# News — same #1159 reasoning as the topnav dropdown: /news
                    needs a NON-admin entry point on every chrome, and the rail
                    has no other one (the /home "What's new" strip and the

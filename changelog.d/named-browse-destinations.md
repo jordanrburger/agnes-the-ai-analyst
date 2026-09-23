@@ -55,6 +55,14 @@
 
 ### Fixed
 
+- **The welcome tour never started for a real newcomer.** Its "is this a
+  newcomer" check counted every checklist step, including "Take Agnes to
+  your tools", which is marked by merely landing on How it works — where a
+  first visit to `/` lands. The gate now ignores that one landing-earned step,
+  so the unattended tour fires on a new account's first visit to chat.
+- **Under the named-destinations rail, a reader without a chat grant lost the
+  Agents row** and saw a stray divider at the top of the rail; Agents now has
+  its own zone there and the divider only draws under something.
 - **The tour's Share step vanished in card view.** It looked for the sharing
   badge on table rows, which the card view hides, so under the switch (card
   view by default) the step was silently dropped. Cards' editable sharing

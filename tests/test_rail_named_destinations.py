@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -130,8 +131,13 @@ class TestRailRowsOn:
         _enable_chat(seeded_app, monkeypatch)
         rail = _rail(_get(seeded_app, "/library").text)
         # Flat order: Chats · Agents · [divider] Marketplace … Library · [divider] Activity center.
-        order = [rail.index('id="nav-chats"'), rail.index('id="nav-agents"'), rail.index('id="nav-marketplace"'),
-                 rail.index('id="nav-artefacts"'), rail.index('id="nav-activity"')]
+        order = [
+            rail.index('id="nav-chats"'),
+            rail.index('id="nav-agents"'),
+            rail.index('id="nav-marketplace"'),
+            rail.index('id="nav-artefacts"'),
+            rail.index('id="nav-activity"'),
+        ]
         assert order == sorted(order), order
         top = rail.split('class="rail-nav rail-nav-bottom"', 1)[0]
         assert 'id="nav-agents"' in top, "Agents belongs with New chat and Chats under the flat layout"
@@ -419,7 +425,10 @@ class TestSectionsAreActuallyNarrowed:
         # `data-own`) so the cross-tab notice works, and each tab is still a
         # real URL.
         strip = verified_text.split('id="lib-tabs"', 1)[1].split("</div>", 1)[0]
-        assert 'data-url-param="tab"' in verified_text.split('id="lib-tabs"', 1)[0][-200:] or 'data-url-param="tab"' in verified_text
+        assert (
+            'data-url-param="tab"' in verified_text.split('id="lib-tabs"', 1)[0][-200:]
+            or 'data-url-param="tab"' in verified_text
+        )
         assert 'href="/marketplace?tab=verified"' in strip and 'data-own="verified"' in strip
         assert 'href="/marketplace?tab=community"' in strip and 'data-own="community"' in strip
         assert 'id="lib-crosstab"' in verified_text
@@ -475,11 +484,11 @@ class TestFlatRailLayout:
         from pathlib import Path
 
         css = Path("app/web/static/css/rail.css").read_text()
-        flat_bottom = css.split('.rail.rail-flat .rail-nav-bottom {', 1)[1].split("}", 1)[0]
+        flat_bottom = css.split(".rail.rail-flat .rail-nav-bottom {", 1)[1].split("}", 1)[0]
         assert "border-top: 1px solid var(--ds-border)" in flat_bottom
         # Admin follows Activity center as a row of the same group: no divider
         # of its own, no bottom pinning (the foot keeps that).
-        flat_admin = css.split('.rail.rail-flat .rail-admin {', 1)[1].split("}", 1)[0]
+        flat_admin = css.split(".rail.rail-flat .rail-admin {", 1)[1].split("}", 1)[0]
         assert "border-top: 0" in flat_admin
         assert "margin-top: auto" not in flat_admin
 
@@ -494,6 +503,38 @@ class TestFlatRailLayout:
         assert 'class="rail-history-all"' in rail
         chats = _row(rail, "nav-chats")
         assert chats is not None and "rail-i--collapsed-only" in chats
+
+
+@pytest.mark.usefixtures("_named_on")
+class TestFlatRailWithoutChat:
+    """A reader without a chat grant (chat is default-deny) must still get the
+    Agents row under the flat layout, and no divider drawn under nothing.
+    Found on a Postgres preview where the admin had no grant yet."""
+
+    def test_agents_row_renders_without_a_chat_grant(self, seeded_app):
+        text = _get(seeded_app, "/library").text  # seeded_app has no chat grant
+        assert 'id="nav-agents"' in text
+        assert "rail-nav-bottom--first" not in text  # Agents opened zone 1, so the divider has something above it
+
+    def test_no_orphan_divider_when_nothing_renders_above(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
+        text = _get(seeded_app, "/library").text
+        assert 'id="nav-agents"' not in text
+        assert "rail-nav-bottom--first" in text
+        css = Path("app/web/static/css/rail.css").read_text(encoding="utf-8")
+        assert ".rail.rail-flat .rail-nav-bottom.rail-nav-bottom--first" in css
+
+    def test_recipes_anchor_exists_for_the_section_redirect(self):
+        # `/library?section=recipe` → `/data-packages#recipes`; the fragment needs a target.
+        lib = Path("app/web/templates/library.html").read_text(encoding="utf-8")
+        assert "{% if sec.key == 'recipe' %} id=\"recipes\"{% endif %}" in lib
+
+    def test_data_packages_empty_state_speaks_to_the_admin(self):
+        from app.web.browse_destinations import DATA_PACKAGES
+
+        assert DATA_PACKAGES.empty_body_admin.startswith("You are the admin here")
+        assert DATA_PACKAGES.empty_actions[0]["href"] == "/admin/data-sources"
+        assert DATA_PACKAGES.empty_actions[0]["admin_only"] is True
 
 
 class TestTourSwitchStamp:

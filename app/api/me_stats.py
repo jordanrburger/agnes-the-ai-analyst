@@ -34,14 +34,12 @@ import logging
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.services import usage_stats
-
 from src.repositories import (
     audit_repo,
     session_processor_state_repo,
@@ -75,7 +73,7 @@ def _uploaded_sessions_dir(user_id: str) -> Path:
     return data_dir / "user_sessions" / user_id
 
 
-def _since(days: Optional[int]) -> Optional[datetime]:
+def _since(days: int | None) -> datetime | None:
     """`?days=N` → the UTC cutoff, or None for the unbounded (legacy) read.
 
     The Activity center applies ONE period to every block on the page, so its
@@ -91,7 +89,7 @@ def _since(days: Optional[int]) -> Optional[datetime]:
     return datetime.now(UTC) - timedelta(days=days)
 
 
-def _on_or_after(value, since: Optional[datetime]) -> bool:
+def _on_or_after(value, since: datetime | None) -> bool:
     """True when a row's timestamp (datetime or ISO text) is inside the window."""
     if since is None:
         return True
@@ -113,7 +111,7 @@ def _on_or_after(value, since: Optional[datetime]) -> bool:
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    days: Optional[int] = Query(None, ge=1, le=365, description="Only sessions started in the last N days"),
+    days: int | None = Query(None, ge=1, le=365, description="Only sessions started in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -321,9 +319,9 @@ def get_tokens(
 @router.get("/queries")
 def list_self_queries(
     limit: int = Query(50, ge=1, le=200),
-    cursor_ts: Optional[datetime] = None,
-    cursor_id: Optional[str] = None,
-    days: Optional[int] = Query(None, ge=1, le=365, description="Only events in the last N days"),
+    cursor_ts: datetime | None = None,
+    cursor_id: str | None = None,
+    days: int | None = Query(None, ge=1, le=365, description="Only events in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -354,9 +352,9 @@ def list_self_queries(
 @router.get("/sync")
 def list_self_sync_activity(
     limit: int = Query(50, ge=1, le=200),
-    cursor_ts: Optional[datetime] = None,
-    cursor_id: Optional[str] = None,
-    days: Optional[int] = Query(None, ge=1, le=365, description="Only events in the last N days"),
+    cursor_ts: datetime | None = None,
+    cursor_id: str | None = None,
+    days: int | None = Query(None, ge=1, le=365, description="Only events in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -379,9 +377,7 @@ def list_self_sync_activity(
     )
     # Filter to this user — query_actions doesn't take user_id.
     since = _since(days)
-    user_rows = [
-        r for r in actions_seen if r.get("user_id") == user["id"] and _on_or_after(r.get("timestamp"), since)
-    ]
+    user_rows = [r for r in actions_seen if r.get("user_id") == user["id"] and _on_or_after(r.get("timestamp"), since)]
 
     row = users_repo().get_by_id(user["id"])
     last_pull_at = row.get("last_pull_at") if row else None

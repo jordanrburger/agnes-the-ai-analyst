@@ -25,7 +25,7 @@
  *   removes the card-inside-card nesting entirely. Roughly 150px of vertical
  *   space comes back above the fold.
  *
- * Every selector carries `html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"])` on purpose, twice over:
+ * Every selector carries `html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"]))` on purpose, twice over:
  *
  *   1. The redesign is opt-in. Default (blue/topnav) instances load this
  *      sheet inert and render exactly as they did — see the guard in
@@ -44,7 +44,7 @@
 /* ── Page rhythm ──────────────────────────────────────────────────────
    One spacing scale for the whole page, on an 8pt grid, declared once so
    the header, the columns and the sections cannot drift apart. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail {
     --rdet-gap-section: 40px;   /* between content sections */
     --rdet-gap-block: 24px;     /* between blocks inside a section */
     --rdet-gap-row: 8px;
@@ -59,7 +59,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    Quiet by default, and it commits to the resource accent on hover — the
    one place the accent marks a control, because "back to Skills" IS the
    resource. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-back {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-back {
     gap: 4px;
     margin-bottom: 20px;
     font-size: 12.5px;
@@ -69,7 +69,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: color var(--rdet-motion), transform var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-back:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-back:hover {
     color: var(--kind);
     transform: translateX(-2px);
 }
@@ -83,8 +83,8 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    one header language for utility pages and showcase pages alike was the
    point of the exercise, so the scaffold's two-variant split collapses
    here rather than being carried forward. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero--compact {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero--compact {
     display: block;
     padding: 0 0 24px;
     margin-bottom: 32px;
@@ -131,9 +131,9 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    the type badge, the section glyphs. That is what the reference set
    (Linear, Vercel, Stripe) actually does — those headers are flat, and the
    colour is in the marks, not behind them. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero .detail-hero__deco { display: none; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero .detail-hero__deco { display: none; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__bar {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__bar {
     gap: 16px;
     align-items: flex-start;
 }
@@ -145,7 +145,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    be felt rather than seen, which is the point — it reads as a physical
    chip on the page instead of a coloured rectangle. 48px, down from the
    slab's 60px white-on-colour panel. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero .detail-hero__icon {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero .detail-hero__icon {
     width: 48px;
     height: 48px;
     border-radius: 13px;
@@ -159,19 +159,19 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: transform var(--rdet-motion), box-shadow var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero .detail-hero__icon:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero .detail-hero__icon:hover {
     box-shadow:
         inset 0 1px 0 color-mix(in srgb, white 70%, transparent),
         0 2px 8px color-mix(in srgb, var(--kind) 16%, transparent);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero .detail-hero__icon svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero .detail-hero__icon svg {
     width: 24px;
     height: 24px;
 }
 
 /* A curator screenshot stays a framed thumbnail, just calmer. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero .detail-hero__icon--cover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero .detail-hero__icon--cover {
     width: 108px;
     height: 62px;
     border-radius: 12px;
@@ -180,12 +180,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* Title — the biggest thing on the page, and the tight negative tracking
    the paper theme uses on headlines. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__title-row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__title-row {
     gap: 10px;
     margin-top: 1px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__title-row h1 {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__title-row h1 {
     font-size: 30px;
     font-weight: 650;
     line-height: 1.18;
@@ -196,7 +196,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* Type badge — what kind of resource this is, in its own colour. The
    text is the accent ink on the accent tint, so it is never colour-only:
    the word is always there for anyone who can't see the hue. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-type {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-type {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -214,12 +214,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     white-space: nowrap;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-type svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-type svg {
     width: 12px;
     height: 12px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-badge {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-badge {
     height: 22px;
     padding: 0 9px;
     font-size: 10.5px;
@@ -228,13 +228,13 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* Curated ships as a hardcoded amber pair in the scaffold; route it
    through the theme's own warn vocabulary. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-badge--curated {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-badge--curated {
     background: var(--ds-accent-warn-bg);
     border: 1px solid var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__desc {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__desc {
     margin-top: 10px;
     max-width: var(--rdet-read);
     color: var(--ds-text-secondary);
@@ -242,13 +242,13 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     line-height: 1.6;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__owner {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__owner {
     margin-top: 8px;
     color: var(--ds-text-muted);
     font-size: 13px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__owner strong {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__owner strong {
     color: var(--ds-text-secondary);
     font-weight: 600;
 }
@@ -256,12 +256,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* Tags — neutral, not accent-tinted. The type badge already carries the
    resource colour beside the title; repeating it on every tag turns the
    header into a colour field and costs the badge its meaning. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__tags {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__tags {
     gap: 6px;
     margin-top: 14px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-tag {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-tag {
     padding: 3px 9px;
     background: var(--ds-surface-dim);
     border: 1px solid var(--ds-border-light);
@@ -272,15 +272,15 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: border-color var(--rdet-motion), color var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) a.detail-tag:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) a.detail-tag:hover {
     border-color: color-mix(in srgb, var(--kind) 40%, transparent);
     color: var(--kind);
 }
 
 /* Metadata row — small, muted, dot-separated facts. Deliberately the
    quietest line in the header: it is what you check, not what you read. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__meta,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-meta {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__meta,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -290,16 +290,16 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     font-size: 12.5px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__meta > span,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-meta > span {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__meta > span,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-meta > span {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     white-space: nowrap;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__meta svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-meta svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__meta svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-meta svg {
     width: 14px;
     height: 14px;
     color: var(--ds-text-disabled);
@@ -310,7 +310,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    white-on-colour for the slab; on the canvas they revert to the design
    system's own variants, and the secondary ones go quiet so the primary
    action is unmistakable. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions {
     gap: 8px;
     padding-top: 2px;
     /* The marketplace pages stack their action area into a COLUMN so the
@@ -325,51 +325,51 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     flex-wrap: wrap;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions > .stack-hint,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions > .helper {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions > .stack-hint,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions > .helper {
     flex-basis: 100%;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .detail-ask {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask {
     border-radius: var(--ds-radius-btn);
     transition: background var(--rdet-motion), border-color var(--rdet-motion),
                 color var(--rdet-motion), box-shadow var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-primary,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn.primary,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-install {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-primary,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn.primary,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-install {
     background: var(--ds-primary);
     border: 1px solid var(--ds-primary);
     color: var(--ds-text-inverse);
     box-shadow: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-primary:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn.primary:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-install:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-primary:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn.primary:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-install:hover {
     background: var(--ds-primary-dark);
     border-color: var(--ds-primary-dark);
     color: var(--ds-text-inverse);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-secondary,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-danger,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-required {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-danger,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-required {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-secondary:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary:hover {
     border-color: var(--ds-text-muted);
     color: var(--ds-text-primary);
 }
 
 /* Destructive actions commit to danger on hover, not on load — the
    colour arrives with the intent. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-danger:hover:not([disabled]) {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-danger:hover:not([disabled]) {
     background: var(--ds-accent-danger-bg);
     border-color: var(--ds-accent-danger-line);
     color: var(--ds-accent-danger-ink);
@@ -381,31 +381,31 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    assistant's colour: same voice, and the header keeps one filled CTA.
    When it is the ONLY action (`:only-child`) it may fill, because then
    it is the page's primary action. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .detail-ask {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask {
     background: var(--ds-assistant-soft);
     border: 1px solid color-mix(in srgb, var(--ds-assistant) 34%, transparent);
     color: var(--ds-assistant-dark);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .detail-ask:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:hover {
     background: color-mix(in srgb, var(--ds-assistant) 18%, var(--ds-surface));
     border-color: color-mix(in srgb, var(--ds-assistant) 55%, transparent);
     color: var(--ds-assistant-dark);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .detail-ask:only-child {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:only-child {
     background: var(--ds-assistant);
     border-color: var(--ds-assistant);
     color: var(--ds-text-inverse);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .detail-ask:only-child:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:only-child:hover {
     background: var(--ds-assistant-dark);
     border-color: var(--ds-assistant-dark);
     color: var(--ds-text-inverse);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-edit-icon {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-edit-icon {
     width: 34px;
     height: 34px;
     border-radius: var(--ds-radius-pill);
@@ -415,7 +415,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: border-color var(--rdet-motion), color var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-edit-icon:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-edit-icon:hover {
     background: var(--ds-surface);
     border-color: var(--ds-text-muted);
     color: var(--ds-text-primary);
@@ -426,12 +426,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    <details>/<summary> so it opens with no JavaScript and closes on Esc
    for free; `.detail-menu` is `position: relative` and the panel is
    absolutely placed, so it never reflows the header when it opens. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu {
     position: relative;
     flex: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu > summary {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -446,21 +446,21 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: border-color var(--rdet-motion), color var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu > summary::-webkit-details-marker { display: none; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu > summary::marker { content: ""; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary::-webkit-details-marker { display: none; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary::marker { content: ""; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu > summary:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu[open] > summary {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu[open] > summary {
     border-color: var(--ds-text-muted);
     color: var(--ds-text-primary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu > summary svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary svg {
     width: 16px;
     height: 16px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__panel {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__panel {
     position: absolute;
     z-index: 40;
     top: calc(100% + 6px);
@@ -479,7 +479,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     to   { opacity: 1; transform: none; }
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__item {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -497,29 +497,29 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: background var(--rdet-motion), color var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__item svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item svg {
     width: 15px;
     height: 15px;
     flex: none;
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__item:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item:hover {
     background: var(--ds-surface-dim);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__item--danger { color: var(--ds-accent-danger-ink); }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__item--danger svg { color: var(--ds-accent-danger-ink); }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__item--danger:hover { background: var(--ds-accent-danger-bg); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger { color: var(--ds-accent-danger-ink); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger svg { color: var(--ds-accent-danger-ink); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger:hover { background: var(--ds-accent-danger-bg); }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__item[disabled],
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__item[aria-disabled="true"] {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item[disabled],
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item[aria-disabled="true"] {
     color: var(--ds-text-disabled);
     cursor: default;
     pointer-events: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__sep {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__sep {
     height: 1px;
     margin: 5px 4px;
     background: var(--ds-border-light);
@@ -539,43 +539,43 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    declarations needs an answer here. This block is that answer, and
    nothing more: the same ink hierarchy the macro-driven pages get.
 
-   `html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .x` (0,0,3,1) out-specifies the
+   `html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .x` (0,0,3,1) out-specifies the
    pages' own `.item-detail .x` (0,0,2,0), so no `!important` is needed
    even though their <style> blocks load after this sheet. */
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .hero-tagline,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .tagline {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-tagline,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .tagline {
     max-width: var(--rdet-read);
     color: var(--ds-text-secondary);
     font-size: 15px;
     line-height: 1.6;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .meta-row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .meta-row {
     color: var(--ds-text-muted);
     font-size: 12.5px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .meta-row strong { color: var(--ds-text-secondary); }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .meta-row a { color: var(--ds-text-link); }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .meta-row .dot { color: var(--ds-text-disabled); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .meta-row strong { color: var(--ds-text-secondary); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .meta-row a { color: var(--ds-text-link); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .meta-row .dot { color: var(--ds-text-disabled); }
 
 /* Pills — neutral chips, matching `.detail-tag` on the macro-driven
    pages, so a skill's metadata row reads the same as a data package's. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .pill {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill {
     background: var(--ds-surface-dim);
     border: 1px solid var(--ds-border-light);
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill.cat,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .pill.cat {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.cat,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.cat {
     background: var(--ds-surface-dim);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill.muted,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .pill.muted {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.muted,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.muted {
     background: none;
     border-color: transparent;
     color: var(--ds-text-muted);
@@ -584,7 +584,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* `.pill.type` IS this page's resource-type badge (Skill / Agent), so it
    gets the `.detail-type` treatment rather than a neutral chip — the one
    place in the header where the resource colour appears as a fill. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill.type {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.type {
     background: var(--kind-soft);
     border: 1px solid color-mix(in srgb, var(--kind) 20%, transparent);
     color: var(--kind);
@@ -596,22 +596,22 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    Route them through the theme's own vocabularies — and note the violet
    `#EDE9FE`/`#6D28D9` pair is now exactly the SKILL resource colour, which
    would make "Flea" look like a type badge. It becomes neutral. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill.curated,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .pill.curated {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.curated,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.curated {
     background: var(--ds-accent-warn-bg);
     border-color: var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill.flea,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .pill.flea {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.flea,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.flea {
     background: var(--ds-surface-dim);
     border-color: var(--ds-border);
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .hero-telemetry,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .hero-telemetry {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .hero-telemetry {
     color: var(--ds-text-muted);
 }
 
@@ -619,54 +619,54 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    light header they wash out, so they take the status vocabulary's inks —
    the segments keep their meaning (live / busy / installed) and gain
    contrast. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .hero-telemetry .seg-active > svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .hero-telemetry .seg-active > svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry .seg-active > svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .hero-telemetry .seg-active > svg {
     color: var(--ds-accent-success-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .hero-telemetry .seg-calls > svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .hero-telemetry .seg-calls > svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .hero-telemetry .seg-installed > svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .hero-telemetry .seg-installed > svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry .seg-calls > svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .hero-telemetry .seg-calls > svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry .seg-installed > svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .hero-telemetry .seg-installed > svg {
     color: var(--ds-accent-warn-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .hero-telemetry .trend-up,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .hero-telemetry .trend-up {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry .trend-up,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .hero-telemetry .trend-up {
     color: var(--ds-accent-success-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .hero-telemetry .trend-down,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .hero-telemetry .trend-down {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry .trend-down,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .hero-telemetry .trend-down {
     color: var(--ds-accent-danger-ink);
 }
 
 /* Header actions — one filled CTA (Add to my stack / Install), everything
    else a quiet outlined control that only commits to colour on hover. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .btn,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .btn-remove,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .btn-install {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn-remove,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install {
     border-radius: var(--ds-radius-btn);
     border: 1px solid var(--ds-border);
     background: var(--ds-surface);
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .btn:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn:hover {
     background: var(--ds-surface);
     border-color: var(--ds-text-muted);
     color: var(--ds-text-primary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .btn.primary,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .btn-install {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn.primary,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install {
     background: var(--ds-primary);
     border-color: var(--ds-primary);
     color: var(--ds-text-inverse);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .btn.primary:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .btn-install:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn.primary:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install:hover {
     background: var(--ds-primary-dark);
     border-color: var(--ds-primary-dark);
     color: var(--ds-text-inverse);
@@ -674,22 +674,22 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* The plugin page's own two spellings of the same pair — a Cowork export
    beside Add/Remove, both authored as white glass. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .btn-cowork,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .btn-remove {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-cowork,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-remove {
     border-radius: var(--ds-radius-btn);
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .btn-cowork:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-cowork:hover {
     background: var(--ds-surface);
     border-color: var(--ds-text-muted);
     color: var(--ds-text-primary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .btn-remove:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .btn-remove:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn-remove:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-remove:hover {
     background: var(--ds-accent-danger-bg);
     border-color: var(--ds-accent-danger-line);
     color: var(--ds-accent-danger-ink);
@@ -697,12 +697,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* "✓ In stack" — deliberately inline text on both pages, not a control, so
    it takes muted ink rather than the chip treatment `.detail-status` gets. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .status-pill,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .status-pill {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .status-pill,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .status-pill {
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .status-pill.is-system {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .status-pill.is-system {
     color: var(--ds-accent-warn-ink);
 }
 
@@ -710,8 +710,8 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    the gradient. It becomes an ordinary tinted note in the info vocabulary:
    it appears the moment you install something and tells you the next step,
    which is exactly what that vocabulary is for. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .stack-hint,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .stack-hint {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .stack-hint,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .stack-hint {
     background: var(--ds-accent-info-bg);
     border: 1px solid color-mix(in srgb, var(--ds-accent-info-line) 34%, transparent);
     -webkit-backdrop-filter: none;
@@ -720,28 +720,28 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-accent-info-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .stack-hint .title,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .stack-hint .title {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .stack-hint .title,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .stack-hint .title {
     color: var(--ds-accent-info-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .stack-hint .dismiss,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .stack-hint .dismiss {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .stack-hint .dismiss,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .stack-hint .dismiss {
     border-color: color-mix(in srgb, var(--ds-accent-info-line) 40%, transparent);
     color: var(--ds-accent-info-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .stack-hint .dismiss:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .stack-hint .dismiss:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .stack-hint .dismiss:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .stack-hint .dismiss:hover {
     background: color-mix(in srgb, var(--ds-accent-info-line) 14%, transparent);
     color: var(--ds-accent-info-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .helper {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .helper {
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__actions .helper strong {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .helper strong {
     color: var(--ds-text-secondary);
 }
 
@@ -751,8 +751,8 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    the left, facts on the right — which is the same main/rail division the
    macro-driven pages get from `.detail-cols`. It only needs the hairline
    and the breathing room. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__panel .detail-section__title,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .detail-hero__panel .detail-section__title {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__panel .detail-section__title,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .detail-hero__panel .detail-section__title {
     font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.07em;
@@ -760,13 +760,13 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .detail-hero__panel .detail-section__title svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .plugin-detail .detail-hero__panel .detail-section__title svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__panel .detail-section__title svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .detail-hero__panel .detail-section__title svg {
     width: 13px;
     height: 13px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .lead {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .lead {
     max-width: var(--rdet-read);
     font-size: 15px;
     line-height: 1.7;
@@ -777,21 +777,21 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    Main content + a sticky right rail. The rail is `align-self: start` so
    `position: sticky` has a shorter-than-row box to stick inside — without
    it a grid item stretches to full row height and never sticks. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--rdet-aside-w);
     gap: 48px;
     align-items: start;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-main {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-main {
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: var(--rdet-gap-section);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-aside {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-aside {
     position: sticky;
     /* The other half of the header's `z-index: 2` — see the comment there. The
        rail stays above the page and below the header, so a popover opened in
@@ -816,11 +816,11 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* One column below the breakpoint, rail after content, sticky off — a
    sidebar that follows you on a phone is just a stuck block. */
 @media (max-width: 1080px) {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols {
         grid-template-columns: 1fr;
         gap: var(--rdet-gap-section);
     }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-aside {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-aside {
         position: static;
         max-height: none;
         overflow: visible;
@@ -833,7 +833,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    removes the card-inside-card nesting — a table, an accordion or a
    nested panel inside a section now sits on the page rather than in a box
    inside a box. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section {
     padding: 0;
     margin: 0;
     background: none;
@@ -851,7 +851,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section:hover {
     transform: none;
     box-shadow: none;
     border-color: transparent;
@@ -860,8 +860,8 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* Sections stack with whitespace when they are direct siblings (a page
    that has not moved to `.detail-cols` yet), and with the flex gap when
    they are inside the main column. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail > .detail-section { margin-bottom: var(--rdet-gap-section); }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-main > .detail-section { margin-bottom: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail > .detail-section { margin-bottom: var(--rdet-gap-section); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-main > .detail-section { margin-bottom: 0; }
 
 /* Separator between sections: a hairline above the heading, on every
    section but the first in its column. `--ds-border`, not the lighter
@@ -869,17 +869,17 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    paper canvas the light token measures ~1.02:1 against the page and does
    no work at all, so the "soft separator" was in practice no separator.
    This is the one line on the page that has to be seen to group. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-main > .detail-section + .detail-section,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail > .detail-section + .detail-section {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-main > .detail-section + .detail-section,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail > .detail-section + .detail-section {
     padding-top: var(--rdet-gap-section);
     border-top: 1px solid var(--ds-border);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side + .detail-side {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side + .detail-side {
     border-top-color: var(--ds-border);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section__title {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section__title {
     align-items: center;
     gap: 8px;
     margin: 0 0 var(--rdet-gap-block);
@@ -892,7 +892,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* Section glyph — the resource accent again, at the size of a bullet.
    It ties a section to its resource without another badge. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section__title svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section__title svg {
     width: 17px;
     height: 17px;
     color: var(--kind);
@@ -900,7 +900,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* An optional one-line note under a section heading, for the sentence
    that would otherwise be crammed into the heading itself. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section__note {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section__note {
     margin: -16px 0 var(--rdet-gap-block);
     max-width: var(--rdet-read);
     color: var(--ds-text-muted);
@@ -908,14 +908,14 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     line-height: 1.6;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-prose {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-prose {
     max-width: var(--rdet-read);
     font-size: 15px;
     line-height: 1.7;
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-divider {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-divider {
     margin: var(--rdet-gap-block) 0;
     border-top-color: var(--ds-border-light);
 }
@@ -923,7 +923,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* The scaffold's nested hero panel has nothing left to nest inside — the
    header is no longer a box. It becomes plain content in the flow, which
    is what the "What it is" copy inside it always was. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__panel {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__panel {
     margin-top: 28px;
     padding: 0;
     background: none;
@@ -935,7 +935,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: inherit;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__panel-split > .side {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__panel-split > .side {
     border-left: 1px solid var(--ds-border-light);
 }
 
@@ -943,30 +943,30 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    Two columns of short verdicts. The check side takes the resource
    accent (it is the affirmative reading of this resource); the skip side
    stays muted, because "avoid when" is a caveat, not an error. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-use-skip {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-use-skip {
     gap: 40px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-use-skip h3 {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-use-skip h3 {
     margin-bottom: 12px;
     font-size: 11px;
     letter-spacing: 0.07em;
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-use-skip li {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-use-skip li {
     font-size: 14px;
     line-height: 1.6;
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-use-skip .use h3 svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-use-skip .use li svg { color: var(--kind); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-use-skip .use h3 svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-use-skip .use li svg { color: var(--kind); }
 
 /* ── Stat blocks ──────────────────────────────────────────────────────
    Numbers that answer "how big is this?" at a glance. No boxes: the
    number's own weight is the container, and a hairline separates them. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-stats {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-stats {
     display: flex;
     flex-wrap: wrap;
     gap: 0;
@@ -975,19 +975,19 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     list-style: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-stat {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-stat {
     flex: 1 1 128px;
     min-width: 0;
     padding: 0 20px;
     border-left: 1px solid var(--ds-border-light);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-stat:first-child {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-stat:first-child {
     padding-left: 0;
     border-left: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-stat__value {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-stat__value {
     display: block;
     font-size: 26px;
     font-weight: 650;
@@ -997,7 +997,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     font-variant-numeric: tabular-nums;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-stat__label {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-stat__label {
     display: block;
     margin-top: 5px;
     font-size: 11.5px;
@@ -1011,23 +1011,23 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    Same no-box treatment as the content sections, one size down. The
    heading is an uppercase eyebrow rather than a title, so the rail never
    competes with the main column for the reader's attention. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side { min-width: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side { min-width: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side + .detail-side {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side + .detail-side {
     padding-top: 24px;
     border-top: 1px solid var(--ds-border-light);
 }
 
 /* Prose in the rail reads at rail scale and takes the full column — the
    68ch measure the main column uses is wider than the rail itself. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__prose {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__prose {
     max-width: none;
     font-size: 13px;
     line-height: 1.65;
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__title {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__title {
     display: flex;
     align-items: center;
     gap: 7px;
@@ -1039,7 +1039,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__title svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__title svg {
     width: 13px;
     height: 13px;
     color: var(--kind);
@@ -1048,13 +1048,13 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* Key/value rows — the sidebar's workhorse. Label above value on the
    rail (there is no room for two columns at 296px), and the scaffold's
    own `.detail-rows` two-column form is kept for main-column use. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__rows {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__rows {
     display: flex;
     flex-direction: column;
     gap: 12px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__row {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
@@ -1063,7 +1063,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     font-size: 13px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__key {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__key {
     flex: none;
     /* The scaffold's baseline reserves a 150px label column — a two-column
        measure meant for the main content. In a 296px rail that left the value
@@ -1074,7 +1074,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__val {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__val {
     min-width: 0;
     text-align: right;
     color: var(--ds-text-primary);
@@ -1082,15 +1082,15 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     overflow-wrap: anywhere;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__val a { color: var(--ds-text-link); text-decoration: none; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__val a:hover { text-decoration: underline; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__val a { color: var(--ds-text-link); text-decoration: none; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__val a:hover { text-decoration: underline; }
 
 /* A row whose value needs its own line (a long path, a description). */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__row--stacked {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__row--stacked {
     display: block;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__row--stacked .detail-side__val {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__row--stacked .detail-side__val {
     display: block;
     margin-top: 4px;
     text-align: left;
@@ -1107,14 +1107,14 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    Mapped here rather than rewritten in JS — the alternative is editing
    several hundred lines of template strings across two files to change
    `<dt>` to `<span class="detail-side__key">`, which buys nothing. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__dl {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__dl {
     display: flex;
     flex-direction: column;
     gap: 9px;
     margin: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__dl .row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__dl .row {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
@@ -1123,13 +1123,13 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     font-size: 12.75px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__dl dt {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__dl dt {
     flex: none;
     min-width: 0;
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__dl dd {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__dl dd {
     min-width: 0;
     margin: 0;
     text-align: right;
@@ -1139,18 +1139,18 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     overflow-wrap: anywhere;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__dl dd a { color: var(--ds-text-link); text-decoration: none; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__dl dd a:hover { text-decoration: underline; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__dl dd a { color: var(--ds-text-link); text-decoration: none; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__dl dd a:hover { text-decoration: underline; }
 
 /* Owner — avatar + name, the one place in the rail that gets a face. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-owner {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-owner {
     display: flex;
     align-items: center;
     gap: 10px;
     min-width: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-owner__avatar {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-owner__avatar {
     flex: none;
     display: grid;
     place-items: center;
@@ -1165,7 +1165,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     text-transform: uppercase;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-owner__name {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-owner__name {
     min-width: 0;
     font-size: 13.5px;
     font-weight: 600;
@@ -1175,7 +1175,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     white-space: nowrap;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-owner__sub {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-owner__sub {
     display: block;
     margin-top: 1px;
     font-size: 12px;
@@ -1185,24 +1185,24 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* Sidebar actions — full-width, stacked, and quiet. The header owns the
    one prominent action; these are the follow-ups. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__actions {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__actions {
     display: flex;
     flex-direction: column;
     gap: 8px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__actions .btn {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__actions .btn {
     width: 100%;
     justify-content: center;
     border-radius: 10px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__actions--spaced { margin-top: 14px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__actions--spaced { margin-top: 14px; }
 
 /* The sentence under a rail block's chip — what the status actually means
    for the reader. Muted, because the chip is the answer and this is the
    footnote. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__note {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__note {
     margin: 10px 0 0;
     font-size: 12.5px;
     line-height: 1.6;
@@ -1216,7 +1216,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    carries the tone to the status dot only: the words stay in the page's own ink
    so they are as readable as anything else, and the colour is confined to the
    6px mark — decoration on top of a state that is always spelled out. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel {
     --panel-ink: var(--ds-text-muted);
     display: flex;
     flex-direction: column;
@@ -1228,25 +1228,25 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     border: 1px solid var(--ds-border-light);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel--ok {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel--ok {
     --panel-ink: var(--ds-accent-success-ink);
     background: var(--ds-accent-success-bg);
     border-color: color-mix(in srgb, var(--ds-accent-success-line) 45%, transparent);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel--warn {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel--warn {
     --panel-ink: var(--ds-accent-warn-ink);
     background: var(--ds-accent-warn-bg);
     border-color: color-mix(in srgb, var(--ds-accent-warn-line) 45%, transparent);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel--danger {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel--danger {
     --panel-ink: var(--ds-accent-danger-ink);
     background: var(--ds-accent-danger-bg);
     border-color: color-mix(in srgb, var(--ds-accent-danger-line) 45%, transparent);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel--info {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel--info {
     --panel-ink: var(--ds-accent-info-ink);
     background: var(--ds-accent-info-bg);
     border-color: color-mix(in srgb, var(--ds-accent-info-line) 40%, transparent);
@@ -1254,7 +1254,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* The chip loses its own fill and rim: the panel is already the surface, and a
    pill inside a tinted box is two nested containers saying one thing. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel .detail-status {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-status {
     height: auto;
     padding: 0;
     background: none;
@@ -1264,22 +1264,22 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     font-weight: 650;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel .detail-status::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-status::before {
     background: var(--panel-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel .detail-side__note {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-side__note {
     margin: 0;
     color: var(--ds-text-secondary);
 }
 
 /* Inline code needs to lift off a tinted panel, not off the page. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__panel .detail-side__note code {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-side__note code {
     background: color-mix(in srgb, var(--ds-surface) 72%, transparent);
     border: 1px solid var(--ds-border-light);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-side__note code {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__note code {
     padding: 1px 5px;
     border-radius: 5px;
     background: var(--ds-surface-dim);
@@ -1292,7 +1292,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    One badge vocabulary for every status on every detail page, routed
    through the design system's status accents. Never colour-only: each
    state carries its own word. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-status {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -1307,7 +1307,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     white-space: nowrap;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-status::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status::before {
     content: "";
     width: 6px;
     height: 6px;
@@ -1315,25 +1315,25 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     background: currentColor;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-status--ok {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--ok {
     background: var(--ds-accent-success-bg);
     border-color: var(--ds-accent-success-line);
     color: var(--ds-accent-success-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-status--warn {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--warn {
     background: var(--ds-accent-warn-bg);
     border-color: var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-status--danger {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--danger {
     background: var(--ds-accent-danger-bg);
     border-color: var(--ds-accent-danger-line);
     color: var(--ds-accent-danger-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-status--info {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--info {
     background: var(--ds-accent-info-bg);
     border-color: color-mix(in srgb, var(--ds-accent-info-line) 40%, transparent);
     color: var(--ds-accent-info-ink);
@@ -1343,14 +1343,14 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    A rail of dots on a hairline. The dot is the resource accent, hollow
    for past entries and filled for the most recent one, so "where are we
    now" is answerable without reading a date. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline {
     position: relative;
     margin: 0;
     padding: 0 0 0 22px;
     list-style: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline::before {
     content: "";
     position: absolute;
     top: 6px;
@@ -1360,14 +1360,14 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     background: var(--ds-border);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline__item {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__item {
     position: relative;
     padding-bottom: 22px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline__item:last-child { padding-bottom: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__item:last-child { padding-bottom: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline__item::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__item::before {
     content: "";
     position: absolute;
     top: 5px;
@@ -1379,32 +1379,32 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     border: 1.5px solid var(--ds-border);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline__item--current::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__item--current::before {
     background: var(--kind);
     border-color: var(--kind);
     box-shadow: 0 0 0 3px var(--kind-soft);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline__head {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__head {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
     gap: 4px 8px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline__title {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__title {
     font-size: 13.5px;
     font-weight: 600;
     color: var(--ds-text-primary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline__when {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__when {
     font-size: 12px;
     color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-timeline__body {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-timeline__body {
     margin: 3px 0 0;
     max-width: var(--rdet-read);
     font-size: 13px;
@@ -1416,7 +1416,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    Cross-links to other resources, each carrying its OWN resource colour
    (the macro sets `--kind` per row) — so the list reads as a map of the
    product rather than a list of links. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related {
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -1425,7 +1425,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     list-style: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related__link {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__link {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -1437,9 +1437,9 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: background var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related__link:hover { background: var(--ds-surface-dim); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__link:hover { background: var(--ds-surface-dim); }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related__glyph {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__glyph {
     flex: none;
     display: grid;
     place-items: center;
@@ -1450,11 +1450,11 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--kind);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related__glyph svg { width: 15px; height: 15px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__glyph svg { width: 15px; height: 15px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related__text { min-width: 0; flex: 1; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__text { min-width: 0; flex: 1; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related__name {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__name {
     display: block;
     font-size: 13.5px;
     font-weight: 500;
@@ -1464,7 +1464,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     white-space: nowrap;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related__kind {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__kind {
     display: block;
     margin-top: 1px;
     font-size: 11.5px;
@@ -1472,23 +1472,23 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     font-weight: 600;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-related__link:hover .detail-related__name { color: var(--kind); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__link:hover .detail-related__name { color: var(--kind); }
 
 /* ── Tables & lists ───────────────────────────────────────────────────
    The detail pages carry `.ds-table`, page-local tables, and the
    scaffold's `.detail-rows`. All three land on the same rhythm: roomy
    rows, hairline separators, no outer frame, a wash on hover, and a
    whole row that is clickable when it has somewhere to go. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table {
     border: 0;
     border-radius: 0;
     box-shadow: none;
     background: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table th,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table th {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table th,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table th {
     padding: 0 12px 10px;
     background: none;
     border-bottom: 1px solid var(--ds-border);
@@ -1499,83 +1499,83 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     text-transform: uppercase;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table td,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table td {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table td,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table td {
     padding: 13px 12px;
     border-bottom: 1px solid var(--ds-border-light);
     font-size: 13.5px;
     vertical-align: middle;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table th:first-child,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table td:first-child,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table th:first-child,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table td:first-child { padding-left: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table th:first-child,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table td:first-child,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table th:first-child,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table td:first-child { padding-left: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table th:last-child,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table td:last-child,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table th:last-child,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table td:last-child { padding-right: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table th:last-child,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table td:last-child,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table th:last-child,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table td:last-child { padding-right: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table tbody tr,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table tbody tr {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table tbody tr,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table tbody tr {
     transition: background var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table tbody tr:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table tbody tr:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table tbody tr:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table tbody tr:hover {
     background: var(--ds-surface-dim);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols .ds-table tbody tr:last-child td,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section .ds-table tbody tr:last-child td {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table tbody tr:last-child td,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table tbody tr:last-child td {
     border-bottom: 0;
 }
 
 /* A row that navigates. The whole row takes the click (the macro puts
    `data-row-href` on the `<tr>`); the first cell still holds a real
    anchor, so keyboard, middle-click and "open in new tab" keep working. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cols tr[data-row-href],
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-section tr[data-row-href] { cursor: pointer; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols tr[data-row-href],
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section tr[data-row-href] { cursor: pointer; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) tr[data-row-href]:hover .detail-cell__name { color: var(--kind); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) tr[data-row-href]:hover .detail-cell__name { color: var(--kind); }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cell__name {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cell__name {
     font-weight: 600;
     color: var(--ds-text-primary);
     text-decoration: none;
     transition: color var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cell__sub {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cell__sub {
     display: block;
     margin-top: 2px;
     font-size: 12px;
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-cell__mono {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cell__mono {
     font-family: var(--ds-font-mono);
     font-size: 12.5px;
     color: var(--ds-text-secondary);
 }
 
 /* Definition rows in the main column. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-row {
     gap: 20px;
     padding: 13px 0;
     border-bottom-color: var(--ds-border-light);
     font-size: 14px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-row__key {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-row__key {
     min-width: 168px;
     color: var(--ds-text-muted);
 }
 
 /* A plain, borderless list of rows — files, endpoints, prompts. Same
    rhythm as the tables, without the table. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-list {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list {
     display: flex;
     flex-direction: column;
     margin: 0;
@@ -1583,7 +1583,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     list-style: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-list__item {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -1594,10 +1594,10 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: background var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-list__item:last-child { border-bottom: 0; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-list__item:hover { background: var(--ds-surface-dim); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item:last-child { border-bottom: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item:hover { background: var(--ds-surface-dim); }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-list__glyph {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__glyph {
     flex: none;
     display: grid;
     place-items: center;
@@ -1608,8 +1608,8 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--kind);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-list__glyph svg { width: 16px; height: 16px; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-list__body { flex: 1; min-width: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__glyph svg { width: 16px; height: 16px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__body { flex: 1; min-width: 0; }
 
 /* ══════════════════════════════════════════════════════════════════════
    Data-package page — the tables accordion
@@ -1622,7 +1622,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    text. So: a quiet card per row, one radius, a real chevron instead of the
    `▸` text glyph, and the accent arriving on hover and while open. */
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row {
     margin: 0;
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
@@ -1630,14 +1630,14 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: border-color var(--rdet-motion), box-shadow var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row + .pkg-table-row { margin-top: 10px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row + .pkg-table-row { margin-top: 10px; }
 
 /* Hover is the product's ONE card hover: the border holds and a soft shadow
    lifts the card (the Agents page's `.ag-card` does exactly this). An accent
    rim on hover would make a table row look like it had changed state, and the
    accent is reserved for things that carry meaning — glyphs, badges, status. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row[open] {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row[open] {
     border-color: var(--ds-border);
     box-shadow: var(--ds-shadow-md);
 }
@@ -1646,7 +1646,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    summary as well greyed the row's own surface, which on a page whose every
    other card stays white read as "this row is disabled" rather than "this row
    is under the pointer". One card, one hover signal. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row > summary {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row > summary {
     align-items: flex-start;
     gap: 11px;
     padding: 13px 14px;
@@ -1655,7 +1655,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     background: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row > summary:focus-visible {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row > summary:focus-visible {
     outline: 2px solid var(--kind);
     outline-offset: -2px;
 }
@@ -1665,7 +1665,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    glyph tile beside it rather than to the text, so the row's three leading
    marks (chevron, tile, name) sit on one line however many lines of
    description follow. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row > summary::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row > summary::before {
     content: "";
     flex: none;
     width: 6px;
@@ -1677,14 +1677,14 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: transform var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row[open] > summary::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row[open] > summary::before {
     transform: rotate(45deg);
 }
 
 /* Table tile at row scale — a plain tinted square, no rim. At 30px a border
    drawn in the accent doubles the glyph's own outline and reads as a second,
    heavier icon; the tint alone is enough to hold the shape. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__glyph {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__glyph {
     flex: none;
     display: grid;
     place-items: center;
@@ -1696,12 +1696,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--kind);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__glyph svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__glyph svg {
     width: 16px;
     height: 16px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__text {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__text {
     flex: 1;
     min-width: 0;
     display: flex;
@@ -1712,14 +1712,14 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     padding-top: 5px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__head {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__head {
     display: flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__name {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__name {
     font-family: var(--ds-font-mono);
     font-size: 13.5px;
     font-weight: 600;
@@ -1734,7 +1734,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* The name is a link to the table's own page, and it tints when the pointer is
    on THE LINK — not when it is anywhere in the row. Row-wide, the tint made a
    link look armed while the click would actually have opened the accordion. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__name:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__name:hover {
     color: var(--kind);
     text-decoration: underline;
     text-underline-offset: 2px;
@@ -1742,7 +1742,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* The description gets the full row width on its own line, and two lines of
    it — it is the only part of a row that says what the table is FOR. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__desc {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__desc {
     display: block;
     flex: none;
     max-width: 76ch;
@@ -1753,7 +1753,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     overflow: visible;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__meta {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__meta {
     flex: none;
     display: flex;
     align-items: baseline;
@@ -1769,7 +1769,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* Size right-aligns in its own fixed column so the numbers stack into a
    readable column down the list instead of floating after each date. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__size {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__size {
     display: inline-block;
     min-width: 56px;
     text-align: right;
@@ -1780,7 +1780,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    the Skill colour and the blue is a step from the brand, so a storage
    detail was wearing two meanings it does not have. All three go neutral:
    the WORD is the information, and a mode is not a category. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .qm-badge {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .qm-badge {
     padding: 2px 7px;
     border-radius: var(--ds-radius-pill);
     background: var(--ds-surface-dim);
@@ -1794,7 +1794,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* `remote` is the one mode with a cost consequence — the data is not on the
    laptop — so it alone carries a tint, in the info vocabulary rather than a
    resource hue. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .qm-badge.qm-remote {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .qm-badge.qm-remote {
     background: var(--ds-accent-info-bg);
     border-color: color-mix(in srgb, var(--ds-accent-info-line) 34%, transparent);
     color: var(--ds-accent-info-ink);
@@ -1806,12 +1806,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    bare run of blocks left open: which row does this belong to, and where does
    it stop. The dashed rule the scaffold drew is gone; the panel's own top edge
    is the separator. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-detail {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-detail {
     padding: 0 14px 14px;
     border-top: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel {
     padding: 15px 18px;
     background: var(--ds-surface-dim);
     border: 1px solid var(--ds-border-light);
@@ -1822,32 +1822,32 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    it on the right, divided by one rule. They are independent — neither is a
    continuation of the other — so stacking them made the questions look like a
    fifth definition-list entry. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel--split {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel--split {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel--split > .pkg-table-panel__ask {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel--split > .pkg-table-panel__ask {
     margin-left: 22px;
     padding-left: 22px;
     border-left: 1px solid var(--ds-border);
 }
 
 /* A caveat qualifies both columns, so it spans them. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel__notes,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel__empty {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__notes,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__empty {
     grid-column: 1 / -1;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel__empty {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__empty {
     padding: 0;
     font-size: 13px;
     font-style: normal;
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-detail dl {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-detail dl {
     /* Narrower than the full-width version: the labels are short and the
        column now lives in half a panel. */
     grid-template-columns: 104px minmax(0, 1fr);
@@ -1858,10 +1858,10 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* One column below the split's comfortable width — at half of a 640px panel
    the questions wrap to three lines each and stop being scannable. */
 @media (max-width: 860px) {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel--split {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel--split {
         grid-template-columns: minmax(0, 1fr);
     }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel--split > .pkg-table-panel__ask {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel--split > .pkg-table-panel__ask {
         margin: 16px 0 0;
         padding: 16px 0 0;
         border-left: 0;
@@ -1872,21 +1872,21 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* Narrow: the numbers move under the row's text rather than squeezing the
    name into an ellipsis. */
 @media (max-width: 620px) {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row > summary {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row > summary {
         flex-wrap: wrap;
     }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__meta {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__meta {
         width: 100%;
         padding: 2px 0 0 41px;
         gap: 14px;
     }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-row__size {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__size {
         min-width: 0;
         text-align: left;
     }
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-detail dt {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-detail dt {
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.05em;
@@ -1894,7 +1894,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-detail dd {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-detail dd {
     font-size: 13.5px;
     color: var(--ds-text-secondary);
 }
@@ -1904,15 +1904,15 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    number wrong" is the single thing on the page worth an amber signal. */
 /* The notes strip carries its own separation from the columns above it, so the
    first gotcha inside it does not need to add its own. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel__notes {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__notes {
     margin-top: 15px;
     padding-top: 14px;
     border-top: 1px solid var(--ds-border);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-table-panel__notes > .pkg-gotcha:first-child { margin-top: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__notes > .pkg-gotcha:first-child { margin-top: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-gotcha {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-gotcha {
     margin: 10px 0 0;
     padding: 0 0 0 12px;
     border-radius: 0;
@@ -1923,7 +1923,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-gotcha[data-gotcha="key"] {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-gotcha[data-gotcha="key"] {
     padding: 10px 14px;
     border-radius: 10px;
     border-left: 2px solid var(--ds-accent-warn-ink);
@@ -1931,7 +1931,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-accent-warn-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-gotcha__label {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-gotcha__label {
     display: block;
     margin: 0 0 3px;
     font-size: 10px;
@@ -1941,9 +1941,9 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* Inside the panel the questions head their own column, so the eyebrow sits at
    the top of it — level with GRAIN across the rule. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-questions { margin-top: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions { margin-top: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-questions__label {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions__label {
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.05em;
@@ -1956,7 +1956,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    about the table; a surface per question makes them individually addressable
    at a glance. The dot survives as the marker, drawn rather than listed, so no
    list-style indent fights the card's padding. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-questions-list {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -1965,7 +1965,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     list-style: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-questions-list li {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions-list li {
     position: relative;
     padding: 8px 12px 8px 25px;
     background: var(--ds-surface);
@@ -1976,7 +1976,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .pkg-questions-list li::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions-list li::before {
     content: "";
     position: absolute;
     top: 15px;
@@ -1993,7 +1993,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    filled header band, a visible rule under the head, roomier rows, and a
    wash on hover so a long column list stays trackable across three
    columns. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns th {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th {
     padding: 0 12px 10px;
     background: none;
     border-bottom: 1px solid var(--ds-border);
@@ -2001,29 +2001,29 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     letter-spacing: 0.06em;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns td {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td {
     padding: 11px 12px;
     border-bottom: 1px solid var(--ds-border-light);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns th:first-child,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns td:first-child { padding-left: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th:first-child,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td:first-child { padding-left: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns th:last-child,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns td:last-child { padding-right: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th:last-child,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td:last-child { padding-right: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns tbody tr {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns tbody tr {
     transition: background var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns tbody tr:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns tbody tr:hover {
     background: var(--ds-surface-dim);
 }
 
 /* The column name is the row's subject — mono, primary ink, no chip. The
    `code` element inherits a filled box from the global stylesheet, which
    at 10 rows turned the first column into a stack of grey pills. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns code {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns code {
     padding: 0;
     background: none;
     border: 0;
@@ -2033,7 +2033,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* "not null" / "nullable" is a constraint, not a status — it stays the
    quietest thing in the row. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .td-columns .td-null {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns .td-null {
     font-size: 11.5px;
     color: var(--ds-text-muted);
 }
@@ -2052,7 +2052,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    you are actually dragging onto it, and the files become the same
    borderless row rhythm as every other list on a detail page. */
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .drop {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .drop {
     padding: 32px 24px;
     background: var(--ds-surface);
     border: 1.5px dashed var(--ds-border);
@@ -2062,15 +2062,15 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* The accent arrives with the intent — hover and the active drag state,
    not at rest. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .drop:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .drop.is-drag {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .drop:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .drop.is-drag {
     background: color-mix(in srgb, var(--kind) 5%, var(--ds-surface));
     border-color: color-mix(in srgb, var(--kind) 55%, transparent);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .drop svg { width: 26px; height: 26px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .drop svg { width: 26px; height: 26px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .file {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file {
     padding: 12px 10px;
     margin: 0 -10px;
     background: none;
@@ -2081,15 +2081,15 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: background var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .files > .file:last-child { border-bottom: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .files > .file:last-child { border-bottom: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .file:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file:hover {
     background: var(--ds-surface-dim);
     border-color: var(--ds-border-light);
     box-shadow: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .file__icon {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file__icon {
     background: var(--kind-soft);
     border-radius: 9px;
 }
@@ -2102,7 +2102,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    two marketplace pages use for their inline "✓ In stack" text, which is
    deliberately not a control and must not become a chip. Both live inside
    `.detail`, so a bare `.detail .status-pill` would have caught both. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .file .status-pill {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file .status-pill {
     height: 22px;
     padding: 0 9px;
     border-radius: var(--ds-radius-pill);
@@ -2113,19 +2113,19 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     font-weight: 600;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .file .status-pill.ok {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file .status-pill.ok {
     background: var(--ds-accent-success-bg);
     border-color: var(--ds-accent-success-line);
     color: var(--ds-accent-success-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .file .status-pill.warn {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file .status-pill.warn {
     background: var(--ds-accent-warn-bg);
     border-color: var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail .file .status-pill.blocked {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file .status-pill.blocked {
     background: var(--ds-accent-danger-bg);
     border-color: var(--ds-accent-danger-line);
     color: var(--ds-accent-danger-ink);
@@ -2140,9 +2140,9 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    learned on the home screen that a row shaped like this hands its prompt to
    Agnes, and nothing about arriving on a data package should make them learn
    it again. Hover is the shared card hover — shadow, no colour shift. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-questions { gap: 8px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-questions { gap: 8px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question {
     gap: 11px;
     padding: 11px 14px;
     border-radius: 10px;
@@ -2151,18 +2151,18 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: box-shadow var(--rdet-motion), border-color var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question:hover {
     background: var(--ds-surface);
     border-color: var(--ds-border);
     box-shadow: var(--ds-shadow-md);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question:focus-visible {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question:focus-visible {
     outline: var(--ds-focus-outline);
     outline-offset: var(--ds-focus-outline-offset);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question__icon {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__icon {
     width: 28px;
     height: 28px;
     border-radius: 8px;
@@ -2173,9 +2173,9 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* A hair larger than the chat page's 15px: `spark` is a filled star that only
    fills the middle of its viewBox, so at 15px it reads lighter than the outline
    glyphs the chat rows use. Same optical weight, different path. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question__icon svg { width: 16px; height: 16px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__icon svg { width: 16px; height: 16px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question__title {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__title {
     font-size: 13.5px;
     font-weight: 550;
     line-height: 1.35;
@@ -2183,24 +2183,24 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-primary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question__cta {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__cta {
     font-size: 13px;
     font-weight: 600;
     color: var(--ds-primary-dark);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question__cta svg { width: 14px; height: 14px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__cta svg { width: 14px; height: 14px; }
 
 /* Narrow: the CTA label goes, the arrow stays — the row still says "this
    leads somewhere" without pushing the prompt into a third line. */
 @media (max-width: 560px) {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-question__cta { font-size: 0; gap: 0; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-question__cta { font-size: 0; gap: 0; }
 }
 
 /* ── Empty states ─────────────────────────────────────────────────────
    A section with nothing in it says so in one muted line, with the
    resource glyph above it. No box — an empty box is worse than none. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-empty {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-empty {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -2211,7 +2211,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     line-height: 1.6;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-empty__glyph {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-empty__glyph {
     display: grid;
     place-items: center;
     width: 36px;
@@ -2222,51 +2222,51 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     opacity: 0.75;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-empty__glyph svg { width: 18px; height: 18px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-empty__glyph svg { width: 18px; height: 18px; }
 
 /* ── Motion ───────────────────────────────────────────────────────────
    One soft entrance for the page, and hover transitions everywhere else.
    Both under 200ms, both gone entirely when the reader asks for less. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-main > .detail-section,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-aside {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-main > .detail-section,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-aside {
     animation: rdet-rise var(--ds-motion-med, .24s) var(--ds-ease-enter, ease) both;
 }
 
 /* Staggered, but only just — the last section starts 90ms after the
    header, so the page settles rather than performing. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-main > .detail-section:nth-child(1) { animation-delay: .03s; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-main > .detail-section:nth-child(2) { animation-delay: .06s; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-main > .detail-section:nth-child(n+3) { animation-delay: .09s; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-aside { animation-delay: .06s; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-main > .detail-section:nth-child(1) { animation-delay: .03s; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-main > .detail-section:nth-child(2) { animation-delay: .06s; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-main > .detail-section:nth-child(n+3) { animation-delay: .09s; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-aside { animation-delay: .06s; }
 
 @keyframes rdet-rise {
     from { opacity: 0; transform: translateY(6px); }
     to   { opacity: 1; transform: none; }
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero .detail-hero__icon:hover { transform: translateY(-1px); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero .detail-hero__icon:hover { transform: translateY(-1px); }
 
 @media (prefers-reduced-motion: reduce) {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero,
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-main > .detail-section,
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-aside,
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu__panel {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-main > .detail-section,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-aside,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__panel {
         animation: none;
         opacity: 1;
         transform: none;
     }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-back:hover,
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-questions a:hover,
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero .detail-hero__icon:hover { transform: none; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-back:hover,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-questions a:hover,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero .detail-hero__icon:hover { transform: none; }
 }
 
 /* ── Print ────────────────────────────────────────────────────────────
    The rail's stickiness and the texture are screen affordances. */
 @media print {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-aside { position: static; max-height: none; }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__deco,
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-menu { display: none; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-aside { position: static; max-height: none; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__deco,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu { display: none; }
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -2294,7 +2294,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    is a design decision per surface rather than a global reflow of nine
    pages. Every selector stays paper-scoped, like the rest of this sheet. */
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels {
     /* The page's whole spacing and shape vocabulary, declared once. */
     --rdp-radius: 14px;          /* panels */
     --rdp-radius-inner: 10px;    /* surfaces nested inside a panel */
@@ -2319,23 +2319,23 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    panel heading below it. Full-bleed, the header's marks aligned with the
    panels' borders instead of their content, which left nothing on the page
    sharing a left edge with anything else. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-back {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-back {
     padding-left: 24px;
     margin-bottom: 16px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero {
     padding: 0 24px;
     margin-bottom: 22px;
     border-bottom: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__bar {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__bar {
     gap: 14px;
     align-items: flex-start;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero .detail-hero__icon {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero .detail-hero__icon {
     width: 44px;
     height: 44px;
     border-radius: 12px;
@@ -2344,47 +2344,47 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     box-shadow: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero .detail-hero__icon svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero .detail-hero__icon svg {
     width: 22px;
     height: 22px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero .detail-hero__icon:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero .detail-hero__icon:hover {
     transform: none;
     box-shadow: none;
 }
 
 /* Title row — badges centred on the title's optical centre, one pill
    height between all of them so the row has a single baseline. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__title-row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row {
     gap: 8px;
     margin-top: 0;
     row-gap: 6px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__title-row h1 {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row h1 {
     font-size: 27px;
     font-weight: 650;
     line-height: 1.2;
     letter-spacing: -0.024em;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-type,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-badge,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__title-row .ds-trust {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-type,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-badge,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row .ds-trust {
     height: 20px;
     padding: 0 8px;
     font-size: 10px;
     letter-spacing: 0.05em;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-type svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__title-row .ds-trust svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-type svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row .ds-trust svg {
     width: 11px;
     height: 11px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__desc {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__desc {
     margin-top: 9px;
     max-width: 62ch;
     font-size: 14.5px;
@@ -2396,14 +2396,14 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    icon size, one gap. Previously the primary came from the design system
    (9px radius), Ask Agnes from its own rule, and the overflow trigger was
    a 34px circle — three radii in a row of three controls. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__actions {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__actions {
     gap: 8px;
     padding-top: 3px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__actions .btn,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__actions .detail-ask,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__actions .detail-menu > summary {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__actions .btn,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__actions .detail-ask,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__actions .detail-menu > summary {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2417,20 +2417,20 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     white-space: nowrap;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__actions .btn svg,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__actions .detail-ask svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__actions .btn svg,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__actions .detail-ask svg {
     width: 15px;
     height: 15px;
 }
 
 /* The overflow trigger is the same control with no label, so it is square
    at the shared height rather than a circle at its own size. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__actions .detail-menu > summary {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__actions .detail-menu > summary {
     width: var(--rdp-control-h);
     padding: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__actions .detail-menu > summary svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__actions .detail-menu > summary svg {
     width: 15px;
     height: 15px;
 }
@@ -2440,12 +2440,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    two columns read as two pages; the rail at 296px minus its padding left
    values wrapping. Panels supply the separation now, so the gutter only
    has to be a gutter. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-cols {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-cols {
     grid-template-columns: minmax(0, 1fr) var(--rdp-rail-w);
     gap: var(--rdp-col-gap);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-main {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-main {
     gap: var(--rdp-gap);
 }
 
@@ -2455,8 +2455,8 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    so they are declared together and can never drift apart. No shadow at
    rest: a page of six shadowed cards reads as a dashboard, and none of
    these panels is interactive. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-main > .detail-section,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-aside {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-main > .detail-section,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-aside {
     padding: var(--rdp-pad);
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
@@ -2467,17 +2467,17 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* The editorial layout separated sections with a rule above the heading.
    Panels separate themselves; the rule would be a second separator drawn
    inside the first. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-main > .detail-section + .detail-section {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-main > .detail-section + .detail-section {
     padding-top: 22px;
     border-top: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-main > .detail-section:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-main > .detail-section:hover {
     box-shadow: none;
     border-color: var(--ds-border);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-aside {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-aside {
     top: 20px;
     gap: var(--rdp-block);
     max-height: calc(100vh - 40px);
@@ -2485,7 +2485,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* Panel heading — one step down from the old 19px, because a panel's own
    edge already announces "new section" and the heading no longer has to. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-section__title {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-section__title {
     gap: 8px;
     margin: 0 0 16px;
     font-size: 16px;
@@ -2493,7 +2493,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     letter-spacing: -0.012em;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-section__title svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-section__title svg {
     width: 16px;
     height: 16px;
 }
@@ -2503,12 +2503,12 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    between-block rules go, the eyebrows shrink so they label without
    competing, and the facts sit on a tight two-column grid with nothing
    drawn between them. Whitespace does the grouping. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side + .detail-side {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side + .detail-side {
     padding-top: 0;
     border-top: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__title {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__title {
     gap: 6px;
     margin: 0 0 10px;
     font-size: 10px;
@@ -2517,65 +2517,65 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__title svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__title svg {
     width: 12px;
     height: 12px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__rows {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__rows {
     gap: 9px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__row {
     font-size: 12.75px;
     padding: 0;
     border: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__key { min-width: 0; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__key { min-width: 0; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__val {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__val {
     font-weight: 550;
     font-variant-numeric: tabular-nums;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__prose {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__prose {
     font-size: 12.75px;
     line-height: 1.6;
 }
 
 /* Availability keeps its tinted callout — it is the one state on the page a
    reader can act on — but slimmer, and on the panel's inner radius. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__panel {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__panel {
     gap: 5px;
     padding: 10px 12px;
     border-radius: var(--rdp-radius-inner);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__panel .detail-status {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__panel .detail-status {
     font-size: 12.5px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-side__panel .detail-side__note {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-side__panel .detail-side__note {
     font-size: 12px;
     line-height: 1.55;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-owner__avatar {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-owner__avatar {
     width: 28px;
     height: 28px;
     border: 0;
     font-size: 11px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-owner__name { font-size: 12.75px; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-owner__sub { font-size: 11.5px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-owner__name { font-size: 12.75px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-owner__sub { font-size: 11.5px; }
 
 /* ── Best for / Avoid when, inside a panel ────────────────────────────
    The 40px column gap was tuned for a full-bleed section; inside a panel it
    pushes the two lists to the edges. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-use-skip { gap: 28px; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-use-skip li { font-size: 13.5px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-use-skip { gap: 28px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-use-skip li { font-size: 13.5px; }
 
 /* ── Object rows, inside a panel ──────────────────────────────────────
    `detail.objects()` — the shared "what is inside this" list. Deliberately
@@ -2587,7 +2587,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    That is the point of the component. Before it, "the tables in a package"
    was a list and "the skills in a plugin" was a grid of photo cards, so two
    pages answered the same question in two visual languages. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-object {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object {
     gap: 12px;
     padding: 10px 12px;
     margin: 0 -12px;
@@ -2596,20 +2596,20 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     transition: background var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-object:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object:hover {
     background: color-mix(in srgb, var(--ds-surface-dim) 62%, var(--ds-surface));
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-object__glyph {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__glyph {
     width: 28px;
     height: 28px;
     border-radius: var(--rdp-radius-tile);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-object__glyph svg { width: 15px; height: 15px; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-object__name { font-size: 13.25px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__glyph svg { width: 15px; height: 15px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__name { font-size: 13.25px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-object__desc {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__desc {
     font-size: 12.75px;
     line-height: 1.5;
     color: var(--ds-text-secondary);
@@ -2617,7 +2617,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* On the name's line, not the row's middle — a two-line row would otherwise
    float its numbers between the name and the description. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-object__meta {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-object__meta {
     padding-top: 6px;
     font-size: 12px;
 }
@@ -2626,7 +2626,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    eyebrow, not a second card heading, so one panel can hold several groups
    without reading as several boxes. The group itself gives up its card —
    a card inside a panel is the nesting this variant removes. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .substruct {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .substruct {
     background: none;
     border: 0;
     border-radius: 0;
@@ -2635,9 +2635,9 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     margin: 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .substruct + .substruct { margin-top: 18px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .substruct + .substruct { margin-top: 18px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .substruct > .head {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .substruct > .head {
     padding-bottom: 0;
     border-bottom: 0;
     display: flex;
@@ -2647,7 +2647,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     margin: 0 0 6px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .substruct > .head h3 {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .substruct > .head h3 {
     margin: 0;
     font-size: 10px;
     font-weight: 700;
@@ -2656,7 +2656,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     color: var(--ds-text-muted);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .substruct > .head .count {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .substruct > .head .count {
     font-size: 11.5px;
     color: var(--ds-text-muted);
 }
@@ -2667,7 +2667,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    row: the glyph tile anchors the left edge, the name sets the baseline, and
    the numbers land in a fixed right-hand column. Density comes from losing
    the borders and the 10px inter-card gaps. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row {
     margin: 0;
     background: none;
     border: 0;
@@ -2675,10 +2675,10 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     box-shadow: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row + .pkg-table-row { margin-top: 2px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row + .pkg-table-row { margin-top: 2px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row:hover,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row[open] {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row:hover,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row[open] {
     border: 0;
     box-shadow: none;
 }
@@ -2686,7 +2686,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* Negative margin so the row's own hit area reaches the panel's padding
    edge, which is what makes a borderless list feel like rows rather than
    floating text. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row > summary {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row > summary {
     gap: 12px;
     padding: 11px 12px;
     margin: 0 -12px;
@@ -2700,38 +2700,38 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    pointer identically. This is not the flat grey a bordered card used to take:
    there the fill covered a framed object and read as "disabled", where here it
    is what tells a borderless row apart from the text around it. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row > summary:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row > summary:hover {
     background: color-mix(in srgb, var(--ds-surface-dim) 62%, var(--ds-surface));
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row > summary::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row > summary::before {
     margin: 10px 0 0 0;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row[open] > summary::before,
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row > summary:hover::before {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row[open] > summary::before,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row > summary:hover::before {
     border-color: var(--ds-text-secondary);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row__glyph {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__glyph {
     width: 28px;
     height: 28px;
     border-radius: var(--rdp-radius-tile);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row__glyph svg {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__glyph svg {
     width: 15px;
     height: 15px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row__text {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__text {
     gap: 2px;
     padding-top: 4px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row__name { font-size: 13px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__name { font-size: 13px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row__desc {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__desc {
     max-width: 68ch;
     font-size: 12.75px;
     line-height: 1.5;
@@ -2739,13 +2739,13 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 
 /* The numbers are a column, not a suffix: one tabular size, fixed widths,
    right-aligned, so three rows of metadata scan vertically. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row__meta {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__meta {
     gap: 20px;
     padding-top: 6px;
     font-size: 11.75px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row__size {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__size {
     min-width: 52px;
 }
 
@@ -2757,32 +2757,32 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* 60px is not a round number, it is a measured one: chevron + gap + 28px tile
    + gap, i.e. exactly where the table's NAME starts. The documentation begins
    on the same line as the thing it documents. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-detail {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail {
     padding: 0 0 6px 60px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-panel {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-panel {
     padding: 14px 16px;
     background: color-mix(in srgb, var(--ds-surface-dim) 62%, var(--ds-surface));
     border: 0;
     border-radius: var(--rdp-radius-inner);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-panel--split > .pkg-table-panel__ask {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-panel--split > .pkg-table-panel__ask {
     margin-left: 20px;
     padding-left: 20px;
     border-left: 1px solid var(--ds-border);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-detail dl {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail dl {
     grid-template-columns: 96px minmax(0, 1fr);
     gap: 8px 12px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-detail dt { font-size: 10px; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-detail dd { font-size: 12.75px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail dt { font-size: 10px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail dd { font-size: 12.75px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-questions-list li {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-questions-list li {
     padding: 7px 11px;
     padding-left: 23px;
     background: var(--ds-surface);
@@ -2791,22 +2791,22 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     font-size: 12.5px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-questions-list li::before { top: 14px; left: 11px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-questions-list li::before { top: 14px; left: 11px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-panel__notes {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-panel__notes {
     margin-top: 13px;
     padding-top: 12px;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-gotcha { font-size: 12.75px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-gotcha { font-size: 12.75px; }
 
 /* ── Suggested questions, inside a panel ──────────────────────────────
    Borderless rows — which is what they are on the chat home too, so inside
    a panel the component matches its origin exactly rather than approximating
    it with a card. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-questions { gap: 2px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-questions { gap: 2px; }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-question {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question {
     padding: 9px 12px;
     margin: 0 -12px;
     background: none;
@@ -2815,27 +2815,27 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     box-shadow: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-question:hover {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question:hover {
     background: color-mix(in srgb, var(--ds-surface-dim) 62%, var(--ds-surface));
     border: 0;
     box-shadow: none;
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-question__icon {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__icon {
     width: 26px;
     height: 26px;
     border-radius: var(--rdp-radius-tile);
 }
 
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-question__icon svg { width: 14px; height: 14px; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-question__title { font-size: 13px; }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-question__cta { font-size: 12.5px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__icon svg { width: 14px; height: 14px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__title { font-size: 13px; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-question__cta { font-size: 12.5px; }
 
 /* ── Narrow ───────────────────────────────────────────────────────────
    The rail becomes the last panel in a single column. Panel padding tightens
    on a phone, where 24px of it on both sides is a quarter of the screen. */
 @media (max-width: 1080px) {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-cols {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-cols {
         grid-template-columns: 1fr;
         gap: var(--rdp-gap);
     }
@@ -2846,7 +2846,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
    `border-left` further down the sheet and at higher specificity, so without
    this the stacked columns would carry both. */
 @media (max-width: 860px) {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-panel--split > .pkg-table-panel__ask {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-panel--split > .pkg-table-panel__ask {
         margin: 14px 0 0;
         padding: 14px 0 0;
         border-left: 0;
@@ -2856,20 +2856,20 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 @media (max-width: 620px) {
     /* Same measured indent as the expanded body: the numbers drop below the
        row and line up under the name, not under the chevron. */
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-row__meta {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__meta {
         padding: 3px 0 0 60px;
         gap: 14px;
     }
 }
 
 @media (max-width: 560px) {
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels {
         --rdp-pad: 18px 16px;
     }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-back,
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero { padding-left: 16px; padding-right: 16px; }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .detail-hero__title-row h1 { font-size: 23px; }
-    html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail--panels .pkg-table-detail { padding-left: 0; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-back,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero { padding-left: 16px; padding-right: 16px; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row h1 { font-size: 23px; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail { padding-left: 0; }
 }
 
 /* ── The governance cluster (macros/_detail.html :: manage) ─────────────
@@ -2888,7 +2888,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
  * unchanged. Values are `--ds-*` only, so a future theme inherits it by
  * adding its own scoped block rather than by overriding this one.
  */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-manage__head {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__head {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -2896,7 +2896,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 /* The chip names WHOSE authority this is. It carries the word rather than a
  * colour, because "admin" is not a severity and the semantic palette is
  * spoken for. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-manage__key {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__key {
     font-size: 10px;
     letter-spacing: 0.11em;
     text-transform: uppercase;
@@ -2908,7 +2908,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     background: var(--ds-surface-dim);
     flex: 0 0 auto;
 }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-manage__ttl {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__ttl {
     font-size: 12.5px;
     font-weight: 500;
     color: var(--ds-text-secondary);
@@ -2916,7 +2916,7 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
     text-transform: none;
     min-width: 0;
 }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-manage__body {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__body {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -2924,17 +2924,17 @@ html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .
 }
 /* Destructive actions keep the cluster's quiet weight and say so in ink
  * only — a filled red button in a rail would outrank the hero. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-manage__danger {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__danger {
     color: var(--ds-accent-danger-ink);
     border-color: var(--ds-accent-danger-line);
 }
 /* The single door out to the admin surface, last and on its own line: it
  * LEAVES the page, which every action above it does not. */
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-manage__door {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__door {
     display: inline-block;
     margin-top: 10px;
     font-size: 13px;
     color: var(--ds-primary-dark);
     text-decoration: none;
 }
-html:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-manage__door:hover { text-decoration: underline; }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-manage__door:hover { text-decoration: underline; }

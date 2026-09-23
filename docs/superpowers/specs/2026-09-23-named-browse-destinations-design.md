@@ -303,7 +303,7 @@ Switch on: sections `files` and `data_app` only — files you upload, outputs
 your agents generate, collections, and hosted apps. The Knowledge /
 Capabilities tabs disappear here because both remaining sections are
 Knowledge; a two-tab strip with one populated tab is a stray control. The
-"+ Add" menu keeps upload / collection / build entries; "Install from the
+"+ Add" menu keeps the upload entry (and "Publish external apps" for admins with data apps on); build moved to Marketplace's "+ Build" (decided in the audit round); "Install from the
 marketplace" and "Add shared data" become links to the destinations.
 
 Switch off: unchanged.
@@ -323,7 +323,7 @@ access to:
 - **Your activity** strip: active days in the period, sessions, distinct
   tools, distinct data packages, with the milestone row (5/10/20 active
   days). Source: `/api/me/stats/sessions` and `/queries`; one new
-  `GET /api/me/stats/summary?days=` endpoint to avoid three client-side
+  server-rendered strip (no new endpoint — see `app/services/activity_summary.py`; the design first proposed a `GET /api/me/stats/summary?days=` read) to avoid three client-side
   passes.
 - **Your prompts**: counts only (prompts, prompted sessions, prompts per
   session). No prompt history panel — the Chats list already is the reader's
@@ -335,7 +335,7 @@ access to:
   (`instance.activity_leaderboard`, `AGNES_ACTIVITY_LEADERBOARD`). Teams are
   the instance's non-system `user_groups`. Names shown are display names;
   the payload carries no prompt text, no session titles, no per-session
-  rows for other people. Served by `GET /api/activity/community?days=`,
+  rows for other people. Server-rendered from `build_activity_leaderboard` (the design first proposed `GET /api/activity/community?days=`),
   gated on the switch (404 when off) and on `get_current_user`.
 - **Governance**: nothing on this page shows another person's prompt text
   under any switch state. The reader's own prompt *counts* are operational
@@ -431,7 +431,7 @@ better shared." — before saying plainly what the page holds.
 | `/library?section=data_package` | Library, band opened | 302 → `/data-packages` |
 | `/library?section=recipe` | Library, band opened | 302 → `/data-packages#recipes` |
 | `/library?section=memory_domain` | Library, band opened | 302 → `/memory` |
-| `/library?section=skill|plugin|agent` | Library, band opened | 302 → `/marketplace?section=…` |
+| `/library?section=skill|plugin|agent` | Library, band opened | 302 → `/marketplace` (clean — the three sections are the whole page, so a `?section=` would only scroll) |
 | `/library?scope=available` | Library, "Not added yet" | 302 → `/marketplace` |
 | `/library?section=files|data_app`, `?stack=in_stack` | Library | Library |
 | `/marketplace` | 302 → Library | renders |

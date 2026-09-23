@@ -92,7 +92,7 @@ export const TOURS = {
       page: '/chat',
       selector: '#nav-data-packages',
       title: 'Data packages: the data I can query',
-      desc: 'Governed data your admin set up, plus ready-made analyses on it. Add a package to your agents and I answer from it — and always show where a number came from.',
+      desc: 'Governed data your admin set up, plus ready-to-run recipes on it. Add a package to your agents and I answer from it — and always show where a number came from.',
       points: [
         'Packages your admin marked required are already on for you.',
       ],

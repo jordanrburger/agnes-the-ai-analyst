@@ -1287,7 +1287,11 @@ async function maybeHandleAddCommand(text) {
     // page's "Agents use it" toggle arrives pressed on that deep link and
     // reads the same StackResolver.browse() rows. Under the switch the data
     // packages and memory this adds live on /data-packages.
-    `Added **${escapeHtml(target.name || target.id)}** for your agents ✓ — it's live now, and listed under [Agents use it](${NAMED ? "/data-packages" : "/library"}?stack=in_stack).`,
+    `Added **${escapeHtml(target.name || target.id)}** for your agents ✓ — it's live now, and listed under [Agents use it](${
+      // Read the flag here rather than via the module-level `NAMED`: a guard
+      // lifts this function into a bare node harness where that const is absent.
+      typeof window !== "undefined" && window._agNamedDestinations === true ? "/data-packages" : "/library"
+    }?stack=in_stack).`,
   );
   return true;
 }

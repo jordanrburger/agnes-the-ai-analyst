@@ -56,7 +56,7 @@ class Destination:
     #: member copy says "ask an admin", which is the wrong sentence for the
     #: one reader who IS the admin.
     empty_body_admin: str = ""
-    empty_actions: tuple[dict[str, str], ...] = ()
+    empty_actions: tuple[dict[str, str | bool], ...] = ()
     #: Tab keys this destination's OWN strip renders (e.g. ``("verified",
     #: "community")``) — real URLs (`?tab=<key>`), not the shared Knowledge/
     #: Capabilities segmented control. Empty means no tab strip at all.
@@ -112,6 +112,8 @@ DATA_PACKAGES = Destination(
     lede="Your next insight starts here. Governed data you can query, plus ready-made analyses on it, all in one place.",
     empty_title="No data packages yet",
     empty_body="Governed tables and the recipes that run on them reach you through a grant — an admin shares one with a group you're in.",
+    empty_body_admin="You are the admin here: connect a data source, then create a data package and grant it to a group. Recipes — ready-made analyses on that data — join it on this page.",
+    empty_actions=({"href": "/admin/data-sources", "label": "Connect a source", "admin_only": True},),
     add_menu=("source", "package"),
     add_label="+ New",
     show_definitions=True,
