@@ -56,7 +56,7 @@
       $("art-try-prompt").textContent = d.tryPrompt || "";
       var docs = $("art-try-docs");
       docs.setAttribute("href", d.tryDocs || "#");
-      docs.textContent = "Docs: " + (d.tryDocsLabel || "Artifacts");
+      docs.textContent = "Guide: " + (d.tryDocsLabel || "Artifacts");
       var guideWrap = $("art-try-guide-wrap");
       if (d.tryGuide) {
         var guide = $("art-try-guide");

@@ -909,7 +909,7 @@ def test_empty_view_shows_the_full_landing_instead_of_the_table(web_client, owne
     for skill in ("artifact-publisher", "artifact-live-data", "artifact-collaboration"):
         assert f"Using the Agnes {skill} skill" in text
     assert (
-        'data-try-docs="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/artifacts.md#feedback"' in text
+        'data-try-docs="/marketplace/curated/agnes-builtin/artifact-publisher/skill/artifact-collaboration"' in text
     )
     # No empty table, no search bar over nothing; the one dialog and its script.
     assert 'id="publications-table"' not in text
