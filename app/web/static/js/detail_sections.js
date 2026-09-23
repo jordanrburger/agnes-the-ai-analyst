@@ -19,7 +19,11 @@
  *     fills calls `AgnesDetailSections.paginate(parent)` after rendering,
  *     which produces the identical markup.
  *
- * Exposes window.AgnesDetailSections = { paginate, setStatus, expand }.
+ *   [data-sections-all="open"|"closed"]
+ *     A button that opens or folds every collapsible section at once
+ *     (`setAll`), storing each section's choice as a manual click does.
+ *
+ * Exposes window.AgnesDetailSections = { paginate, setStatus, expand, setAll }.
  */
 (function () {
   "use strict";
@@ -55,6 +59,15 @@
     if (slot) slot.textContent = text || "";
   }
 
+  /** Open (`collapsed=false`) or fold every collapsible section on the
+   *  page at once, remembering each one exactly as a manual click would. */
+  function setAll(collapsed) {
+    document.querySelectorAll("[data-collapse-key]").forEach(function (section) {
+      setCollapsed(section, collapsed);
+      writePref(section.dataset.collapseKey, collapsed ? "closed" : "open");
+    });
+  }
+
   function initSections() {
     document.querySelectorAll("[data-collapse-key]").forEach(function (section) {
       const key = section.dataset.collapseKey;
@@ -62,10 +75,14 @@
       if (pref === "open" || pref === "closed") setCollapsed(section, pref === "closed");
       const btn = section.querySelector("[data-section-toggle]");
       if (!btn) return;
-      btn.addEventListener("click", function () {
+      btn.addEventListener("click", function (e) {
         const collapse = !section.classList.contains("is-collapsed");
         setCollapsed(section, collapse);
         writePref(key, collapse ? "closed" : "open");
+        // A mouse/touch click (`detail` > 0) leaves no focus behind, so no
+        // browser draws a ring round the whole title row; a keyboard
+        // activation (`detail` 0) keeps focus and its :focus-visible ring.
+        if (e.detail > 0) btn.blur();
       });
     });
   }
@@ -167,6 +184,12 @@
     refreshPager(pager);
   }
 
+  // "Expand all" / "Collapse all" (`[data-sections-all="open"|"closed"]`).
+  document.addEventListener("click", function (e) {
+    const btn = e.target.closest && e.target.closest("[data-sections-all]");
+    if (btn) setAll(btn.dataset.sectionsAll === "closed");
+  });
+
   document.addEventListener("click", function (e) {
     const btn = e.target.closest && e.target.closest("[data-pager-more], [data-pager-all]");
     if (!btn) return;
@@ -194,5 +217,5 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
 
-  window.AgnesDetailSections = { paginate: paginate, setStatus: setStatus, expand: expand };
+  window.AgnesDetailSections = { paginate: paginate, setStatus: setStatus, expand: expand, setAll: setAll };
 })();

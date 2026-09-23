@@ -398,6 +398,7 @@
           <div class="art-meta">
             {% if p.status == 'final' %}<span class="badge badge--success">final</span>
             {% elif p.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
+            {% if p.can_restore %}<button type="button" class="btn btn-secondary btn-sm art-restore" data-restore-artifact="{{ p.id }}" data-restore-title="{{ p.title }}">Restore</button>{% endif %}
             {% else %}<span class="badge">draft</span>{% endif %}
             {% if p.data_mode and p.data_mode != 'none' %}<span class="badge badge--info" title="Refreshes its data from the warehouse">live data</span>{% endif %}
             {#- Watching is for someone else's artifact — on your own you made the

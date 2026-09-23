@@ -1624,6 +1624,11 @@
           const rows = body.data || [];
           if (sendBox) sendBox.hidden = !body.may_comment;
           document.querySelectorAll("[data-pd-comment-invite]").forEach(function (n) { n.hidden = !body.may_comment; });
+          document.querySelectorAll("[data-pd-comment-closed]").forEach(function (n) { n.hidden = !!body.may_comment; });
+          // `scope: "own"` — comments are not visible to everyone and the
+          // caller is not an Editor: say so, and do not claim "from everyone".
+          document.querySelectorAll("[data-pd-comment-scope-own]").forEach(function (n) { n.hidden = body.scope !== "own"; });
+          document.querySelectorAll("[data-pd-comment-scope-all]").forEach(function (n) { n.hidden = body.scope === "own"; });
           if (countsEl) {
             const c = body.counts;
             countsEl.textContent = c ? (c.open + " open · " + c.addressed + " addressed · " + c.dismissed + " dismissed") : "";
