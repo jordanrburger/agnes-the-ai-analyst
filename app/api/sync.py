@@ -1227,6 +1227,112 @@ def _keboola_extract_surface(registry_rows: list) -> list:
     return [r for r in registry_rows if _is_keboola_row(r) and (r.get("query_mode") or "local") in ("local", "remote")]
 
 
+def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
+    """Remove from ``table_configs`` (in place) every due Keboola ``local``
+    row whose Storage table has not changed since its parquet was extracted,
+    and return one skip record per removed row.
+
+    The cadence sweep's cost used to be "every due table, downloaded again",
+    so an operator wanting fresh data had to place the ``sync_schedule``
+    after their Keboola flow and hope. With this check a sweep asks Storage
+    first — one bucket listing per connection per tick — and downloads only
+    what moved, which is what makes a short schedule affordable. The rule
+    and its fail-open cases live in ``connectors.keboola.change_detection``;
+    this is the plumbing: resolve each connection's credential, read the
+    extract's ``_meta.extracted_at``, and exclude rows whose last sync
+    errored (their parquet may be stale or missing whatever Storage says).
+
+    Only the bare sweep calls this. A ``tables=[...]`` trigger is an operator
+    saying "sync these now" and bypasses it, the same way it bypasses
+    ``filter_due_tables``. ``remote`` rows have nothing to download and
+    ``materialized`` rows never reach the extractor, so both pass through
+    untouched. Removing a row here leaves the pass scoped, so the extractor
+    runs with ``merge=True`` and the skipped rows keep their ``_meta`` row,
+    inner view and parquet exactly as a not-due sibling does.
+
+    Never raises: any failure logs and returns ``[]`` with the list intact.
+    """
+    from app.switches import switch_value
+
+    try:
+        if not switch_value("keboola_skip_unchanged"):
+            return []
+    except Exception:
+        logger.exception("keboola change detection: switch lookup failed — extracting every due table")
+        return []
+
+    candidates = [
+        tc
+        for tc in table_configs
+        if _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local" and tc.get("bucket")
+    ]
+    if not candidates:
+        return []
+
+    try:
+        from connectors.keboola.change_detection import (
+            fetch_upstream_change_times,
+            local_data_present,
+            read_extracted_at,
+            select_unchanged,
+        )
+        from connectors.keboola.extract_init import group_keboola_rows_by_connection
+        from connectors.keboola.storage_api import KeboolaStorageClient
+
+        extract_dir = Path(_get_data_dir()) / "extracts" / "keboola"
+        extracted_at = read_extracted_at(extract_dir / "extract.duckdb")
+        if not extracted_at:
+            return []
+
+        failed_names: set[str] = set()
+        for tc in candidates:
+            state = fetch_sync_state_row_for_registry_row(tc, state_repo.get_table_state)
+            if state and state.get("status") == "error" and tc.get("name"):
+                failed_names.add(tc["name"])
+
+        skipped: list[dict] = []
+        for conn_id, group in group_keboola_rows_by_connection(candidates).items():
+            try:
+                url, token = _resolve_keboola_credentials(conn_id)
+            except _KeboolaCredentialError:
+                # The extractor dispatch below reports this per table; here it
+                # only means nothing in the group can be proven unchanged.
+                continue
+            client = KeboolaStorageClient(url=url, token=token)
+            upstream = fetch_upstream_change_times(client.list_tables, [tc["bucket"] for tc in group])
+            skipped.extend(
+                select_unchanged(
+                    group,
+                    upstream,
+                    extracted_at,
+                    failed_names,
+                    data_present=lambda name: local_data_present(extract_dir, name),
+                )
+            )
+    except Exception:
+        logger.exception("keboola change detection failed — extracting every due table")
+        return []
+
+    if skipped:
+        skipped_names = {s["table"] for s in skipped}
+        # Match on the same predicate that made a row a candidate, not on the
+        # name alone — a foreign local row that happens to share a name must
+        # stay in the pass.
+        table_configs[:] = [
+            tc
+            for tc in table_configs
+            if not (
+                _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local" and tc.get("name") in skipped_names
+            )
+        ]
+        logger.info(
+            "Keboola extract: %d due table(s) unchanged upstream since their last extraction — skipped: %s",
+            len(skipped),
+            ", ".join(sorted(skipped_names)),
+        )
+    return skipped
+
+
 def _pass_covers_surface(table_configs: list, surface_rows: list) -> bool:
     """Does this pass carry every row in ``surface_rows``?
 
@@ -1346,6 +1452,14 @@ def _run_sync(
     # before returning (see the `except Exception` around the call).
     mat_summary_result: dict | None = None
 
+    # Due Keboola local rows the bare sweep left out because Storage reported
+    # nothing newer than their parquet (`_drop_unchanged_keboola_rows`).
+    # Surfaced via `result_sink["skipped_unchanged"]` so the job result says
+    # the sweep ran and found nothing to download, rather than looking like a
+    # tick where nothing was due.
+    skipped_unchanged: list[dict] = []
+    any_local_due = False
+
     try:
         from app.instance_config import get_data_source_type
         from src.db import get_system_db
@@ -1441,6 +1555,12 @@ def _run_sync(
             # no schedule pass through unchanged (opt-in feature).
             state_repo = sync_state_repo()
             table_configs = filter_due_tables(table_configs, state_repo)
+            # Custom connectors run whenever any local row is DUE — decided
+            # before the change check below, or an instance whose Keboola
+            # tables sit unchanged for days would never run them.
+            any_local_due = any((tc.get("query_mode") or "local") == "local" for tc in table_configs)
+            # Due is not the same as changed: ask Storage before downloading.
+            skipped_unchanged = _drop_unchanged_keboola_rows(table_configs, state_repo)
 
         if not table_configs:
             # Auto-discover tables on first sync when registry is empty.
@@ -1513,7 +1633,9 @@ def _run_sync(
         # launch every mounted custom connector for nothing. The gate is
         # explicitly "any LOCAL row", per the comment at this block's other
         # use below — never widen it back to "any row".
-        run_custom_connectors = any((tc.get("query_mode") or "local") == "local" for tc in table_configs)
+        run_custom_connectors = any_local_due or any(
+            (tc.get("query_mode") or "local") == "local" for tc in table_configs
+        )
         if not run_extractor_subprocess:
             logger.info(
                 "No local-mode tables to sync for source_type=%s "
@@ -1933,6 +2055,7 @@ def _run_sync(
             result_sink["materialized"] = mat_summary_result
             result_sink["errors"] = list(collected_errors)
             result_sink["synced_tables"] = sorted(synced_table_names)
+            result_sink["skipped_unchanged"] = list(skipped_unchanged)
         _sync_lock.release()
 
 

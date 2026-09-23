@@ -1,0 +1,14 @@
+### Changed
+- **The scheduled Keboola sync downloads only the tables that changed upstream.**
+  Before extracting a due `query_mode='local'` table, the cadence sweep asks
+  Storage (one `GET /buckets/{id}/tables` per bucket) and skips the download
+  when neither `lastImportDate` nor `lastChangeDate` is newer than the table's
+  own `_meta.extracted_at`; skipped tables keep their parquet and views and are
+  listed in the job result as `skipped_unchanged`. A short `sync_schedule`
+  (`every 5m`) therefore costs a listing, not a download, so a table is fresh
+  within one interval of the flow that loads it instead of the operator guessing
+  when the flow finishes. Every doubt (no extract yet, alias table, listing
+  failed, last sync errored) resolves to extracting, and `POST /api/sync/trigger`
+  with `tables=[...]` always extracts. Switch `keboola_skip_unchanged`
+  (`data_source.keboola.skip_unchanged` / `AGNES_KEBOOLA_SKIP_UNCHANGED`, on by
+  default) restores the old download-everything behaviour when off.

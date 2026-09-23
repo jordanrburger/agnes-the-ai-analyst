@@ -2516,6 +2516,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Validated against private-IP allowlist on save (SSRF guard)."
                     ),
                 },
+                "skip_unchanged": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("data_source", "keboola", "skip_unchanged"), True),
+                    "hint": (
+                        "Scheduled sync checks Storage lastImportDate/lastChangeDate first and "
+                        "skips a due local table whose parquet is already newer. Makes a short "
+                        "sync_schedule (every 5m) cheap. Explicit triggers always extract."
+                    ),
+                },
             },
         },
         "databricks": {

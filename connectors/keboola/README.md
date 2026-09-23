@@ -61,6 +61,38 @@ Created by `_create_meta_table()` (whole-pass rebuild) / `_ensure_meta_table()`
   carrying the four contract columns `alias='kbc'`, `extension='keboola'`,
   `url=<stack_url>`, `token_env='KEBOOLA_STORAGE_TOKEN'`.
 
+## Scheduled sync downloads only what changed
+
+A `local` row is *due* by its `sync_schedule`, but due is not the same as
+changed. Before the bare cadence sweep hands a due row to `run()`, the
+server-side pass (`app/api/sync.py::_drop_unchanged_keboola_rows`) asks
+Storage — one `GET /v2/storage/buckets/{id}/tables` per bucket, never a call
+per table — and drops the row when neither `lastImportDate` nor
+`lastChangeDate` is newer than the row's own `_meta.extracted_at` in
+`extract.duckdb`. The rule lives in
+[`change_detection.py`](change_detection.py) and fails open in every doubtful
+case (no extract yet, parquet gone from `data/`, alias table, listing failed,
+last sync errored, no timestamp, a `where_filters` date placeholder such as
+`{{last_3_months}}` whose window moves with the calendar): the only way to be
+skipped is positive evidence that nothing upstream is newer. A dropped row leaves the pass scoped, so `run()` executes
+with `merge=True` and the skipped table keeps its parquet, `_meta` row and
+view exactly like a not-due sibling. The job result lists them under
+`skipped_unchanged`.
+
+The comparison deliberately uses `_meta.extracted_at`, not
+`sync_state.last_sync`: the orchestrator re-stamps `last_sync` on every
+rebuild for every table still in `_meta`, so it records when the views were
+last rebuilt, not when this table's data was last pulled. `extracted_at` is
+`run()`'s `now`, taken at the start of the run, so an import that lands
+mid-extraction sorts as newer and is pulled again next tick.
+
+The effect is that a short schedule (`every 5m`) costs a listing, not a
+download, and a table is fresh within one interval of the flow that loads
+it. Explicit triggers (`POST /api/sync/trigger` with `tables=[...]`) always
+extract. Switch: `keboola_skip_unchanged` (`data_source.keboola.skip_unchanged`
+/ `AGNES_KEBOOLA_SKIP_UNCHANGED`, default on — see
+[`docs/feature-flags.md`](../../docs/feature-flags.md)).
+
 ## Extension path vs. legacy Storage-API fallback
 
 `_try_attach_extension()` first tries `INSTALL keboola FROM community; LOAD
