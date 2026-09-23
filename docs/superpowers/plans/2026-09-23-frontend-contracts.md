@@ -630,6 +630,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -744,12 +745,39 @@ def test_cache_invalidates_on_mtime_change(tmp_path, monkeypatch):
     path = _write(tmp_path, VALID)
     monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
     assert branding.get_brand().id == "example-brand"
-    import os
-
     _write(tmp_path, dict(VALID, id="example-brand-v2"))
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
     assert branding.get_brand().id == "example-brand-v2"
+
+
+def test_broken_operator_brand_is_validated_once_per_mtime(tmp_path, monkeypatch):
+    path = _write(tmp_path, {"id": "x"})
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    calls: list[Path] = []
+    real_load = branding.load_brand
+
+    def counting_load(p: Path) -> branding.Brand:
+        calls.append(p)
+        return real_load(p)
+
+    monkeypatch.setattr(branding, "load_brand", counting_load)
+    assert branding.get_brand().id == "agnes-paper"
+    assert branding.get_brand().id == "agnes-paper"
+    assert branding.is_operator_brand_active() is False
+    assert calls.count(path) == 1, "a broken brand file is re-read and re-validated per mtime, never per request"
+    assert calls.count(branding.DEFAULT_BRAND_PATH) == 1, "the fallback must not evict the operator entry, or vice versa"
+
+
+def test_fixed_operator_brand_is_picked_up_on_the_next_request(tmp_path, monkeypatch):
+    path = _write(tmp_path, {"id": "x"})
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    assert branding.get_brand().id == "agnes-paper"
+    _write(tmp_path, VALID)
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    assert branding.get_brand().id == "example-brand"
+    assert branding.is_operator_brand_active() is True
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -889,7 +917,12 @@ def is_brand_configured() -> bool:
     return configured_brand_path() is not None
 
 
-_BRAND_CACHE: dict[tuple[str, int], Brand] = {}
+# (path, mtime_ns) -> the loaded brand, or the BrandError that loading raised.
+# Failures are cached on purpose: a broken operator file must cost one read
+# and one validation per mtime, not one per request. Entries expire only when
+# the same path's mtime changes, so a fix is served on the next request, and
+# eviction is per path so the bundled default and the operator file coexist.
+_BRAND_CACHE: dict[tuple[str, int], Brand | BrandError] = {}
 _warned_keys: set[str] = set()
 
 
@@ -901,29 +934,40 @@ def _warn_once(key: str, message: str) -> None:
 
 
 def reset_brand_cache() -> None:
-    """Test hook: forget loaded brands and one-time warnings."""
+    """Test hook: forget loaded brands, cached failures and one-time warnings."""
     _BRAND_CACHE.clear()
     _warned_keys.clear()
 
 
 def _load_cached(path: Path) -> Brand:
+    """Load ``path`` once per (path, mtime); re-raise a cached failure without
+    touching the file again. A missing file is not cached — the ``stat`` that
+    detects it is the whole cost, and it comes back the moment the file does."""
     try:
         mtime_ns = path.stat().st_mtime_ns
     except OSError as exc:
         raise BrandError(f"brand file not found: {path}") from exc
     key = (str(path), mtime_ns)
-    brand = _BRAND_CACHE.get(key)
-    if brand is None:
-        brand = load_brand(path)
-        _BRAND_CACHE.clear()
-        _BRAND_CACHE[key] = brand
-    return brand
+    cached = _BRAND_CACHE.get(key)
+    if cached is None:
+        for stale in [k for k in _BRAND_CACHE if k[0] == key[0]]:
+            del _BRAND_CACHE[stale]
+        try:
+            cached = load_brand(path)
+        except BrandError as exc:
+            cached = exc
+        _BRAND_CACHE[key] = cached
+    if isinstance(cached, BrandError):
+        raise cached
+    return cached
 
 
 def get_brand() -> Brand:
     """The effective brand: the operator's file when configured and valid, else
     the bundled default. A broken operator file is logged once and falls back —
-    a typo in a brand must never take the instance down."""
+    a typo in a brand must never take the instance down — and the failure is
+    cached like a success, so the fallback path costs a ``stat`` per request
+    until the operator saves a fixed file."""
     configured = configured_brand_path()
     if configured is None:
         return _load_cached(DEFAULT_BRAND_PATH)
@@ -949,7 +993,7 @@ def check_brand_contrast(brand: Brand) -> list[str]:  # completed in Task 4
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `.venv/bin/pytest tests/test_branding.py -q`
-Expected: 8 passed.
+Expected: 10 passed.
 
 - [ ] **Step 5: Commit**
 

@@ -205,6 +205,14 @@ services/; templates; static JS/CSS). ``tests/`` is deliberately NOT part of
 the corpus — a test that asserts a file is *absent* must not count as a
 reference (that is exactly how ``metric_modal.js`` survived).
 
+This is a one-way ratchet against NEW orphans, never proof that a file is
+used: a basename match is necessary for a reference, not sufficient — two
+dead files that name each other pass, and so does a name inside a string
+that is never rendered. Deleting a file stays a census decision (grep every
+reference, check the served URL), not something a green run licenses.
+Comment syntax is stripped before matching, so a file mentioned only in a
+comment ("replaced foo.js") does not count as referenced.
+
 Coarse means: a false positive is possible when a filename is built at
 runtime (``f"{kind}_modal.js"``). Register such a file in
 ``DYNAMIC_ASSET_ALLOWLIST`` with the call site that builds the name; do not
@@ -213,6 +221,7 @@ delete it and do not widen the corpus.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -248,9 +257,24 @@ def _files(globs: tuple[tuple[Path, str], ...]) -> list[Path]:
     return sorted(set(out))
 
 
+# Per language, the comment syntax to drop before matching. Line-start ``//``
+# and ``#`` only, so ``https://`` URLs and CSS ``#id`` selectors survive.
+_COMMENT_PATTERNS: dict[str, re.Pattern[str]] = {
+    ".py": re.compile(r"(?m:^[ \t]*#.*$)"),
+    ".js": re.compile(r"/\*.*?\*/|(?m:^[ \t]*//.*$)", re.DOTALL),
+    ".css": re.compile(r"/\*.*?\*/", re.DOTALL),
+    ".html": re.compile(r"<!--.*?-->|\{#.*?#\}", re.DOTALL),
+}
+
+
+def _strip_comments(path: Path, text: str) -> str:
+    pattern = _COMMENT_PATTERNS.get(path.suffix)
+    return pattern.sub("", text) if pattern else text
+
+
 @pytest.fixture(scope="module")
 def corpus_text() -> dict[Path, str]:
-    return {p: p.read_text(encoding="utf-8", errors="replace") for p in _files(CORPUS_GLOBS)}
+    return {p: _strip_comments(p, p.read_text(encoding="utf-8", errors="replace")) for p in _files(CORPUS_GLOBS)}
 
 
 def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> None:
@@ -273,6 +297,24 @@ def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> Non
 def test_allowlist_entries_still_exist() -> None:
     stale = [rel for rel in DYNAMIC_ASSET_ALLOWLIST if not (WEB / rel).exists()]
     assert not stale, f"DYNAMIC_ASSET_ALLOWLIST names files that no longer exist: {stale}"
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.py", "# metric_modal.js used to live here\nx = 1\n"),
+        ("a.js", "// import './metric_modal.js'\n/* metric_modal.js */\nconst a = 1;\n"),
+        ("a.css", "/* was metric_modal.css */\n.a { color: red; }\n"),
+        ("a.html", "<!-- metric_modal.js -->{# metric_modal.js #}<div></div>\n"),
+    ],
+)
+def test_a_name_that_appears_only_in_a_comment_is_not_a_reference(name: str, text: str) -> None:
+    assert "metric_modal" not in _strip_comments(Path(name), text)
+
+
+def test_comment_stripping_keeps_urls_and_css_ids() -> None:
+    assert "x.js" in _strip_comments(Path("a.js"), "fetch('https://example.com/x.js')\n")
+    assert "#metric-modal" in _strip_comments(Path("a.css"), "#metric-modal { display: none; }\n")
 ```
 
 - [ ] **Step 4: Run the guard and the two edited tests**
@@ -282,7 +324,7 @@ source .venv/bin/activate
 .venv/bin/pytest tests/test_web_asset_reachability.py tests/test_catalog_semantics_page.py tests/test_design_system_contract.py -q --tb=short
 ```
 
-Expected: PASS. If the guard flags a file the census did not, that file's name is built dynamically (the census used the same basename method) — add it to `DYNAMIC_ASSET_ALLOWLIST` with the call site; **do not delete it**.
+Expected: PASS. If the guard flags a file the census did not, that file's name is built dynamically (the census used the same basename method) — add it to `DYNAMIC_ASSET_ALLOWLIST` with the call site; **do not delete it**. The reverse does not hold either: a green guard is not a liveness proof and licenses no deletion beyond the nine census files.
 
 - [ ] **Step 5: Changelog fragment**
 

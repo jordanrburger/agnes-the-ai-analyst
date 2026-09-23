@@ -97,6 +97,9 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "list_web_routes.py"
 FIX = "run: .venv/bin/python scripts/list_web_routes.py --write  (then review and commit web/gates/pages.json)"
+# 308 aliases kept for old bookmarks. They have no response_class and render
+# nothing; their targets are gated under their own names.
+REDIRECT_ONLY_ROUTES = ("/activity-center", "/admin/usage")
 
 
 @pytest.fixture(scope="module")
@@ -144,6 +147,14 @@ def test_excluded_prefixes_never_listed(routes_mod, shared_app) -> None:
         assert not path.startswith(routes_mod.EXCLUDED_PREFIXES), path
 
 
+def test_redirect_only_aliases_are_routes_but_not_pages(routes_mod, shared_app) -> None:
+    declared = {getattr(route, "path", None) for route in shared_app.routes}
+    pages = set(routes_mod.html_page_paths(shared_app))
+    for path in REDIRECT_ONLY_ROUTES:
+        assert path in declared, f"{path} no longer exists — drop it from REDIRECT_ONLY_ROUTES"
+        assert path not in pages, f"{path} is a redirect-only alias; screenshot its target, not the 308"
+
+
 def test_merge_keeps_tuning_and_drops_dead_pages(routes_mod) -> None:
     current = {
         "viewport": {"width": 1280, "height": 800},
@@ -181,7 +192,13 @@ Key responsibilities:
 - ``html_page_paths(app)``: every ``APIRoute`` under an ``app.web.*`` module
   that answers GET with an ``HTMLResponse`` and has no path parameter — the
   pages a browser can open by URL alone, which is what a screenshot gate can
-  visit without fixtures.
+  visit without fixtures. Redirect-only compatibility routes — a
+  ``@router.get`` with no ``response_class`` that returns a 308
+  ``RedirectResponse`` to a renamed page (``/activity-center`` →
+  ``/admin/activity``, ``/admin/usage`` → ``/admin/telemetry``) — fall out
+  of that filter on purpose: they render nothing to compare, their targets
+  are in the manifest under their own names, and ``assertLanded`` in
+  ``web/gates/lib/render.ts`` would fail them for landing elsewhere anyway.
 - ``--write``: merge those paths into ``web/gates/pages.json``, keeping each
   surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``reason``,
   ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
@@ -194,6 +211,11 @@ Design constraints:
   ``app.web.*`` too and must be gated the same way.
 - ``/_legacy/`` mirrors are excluded — they are the *reference* side of the
   legacy comparison, not pages of their own.
+- The ``HTMLResponse`` check is the only thing keeping redirect-only aliases
+  out; a route declared ``response_class=HTMLResponse`` that redirects at
+  runtime (a feature switch off, no session) IS listed, and the gate's
+  ``assertLanded`` is what catches that case — so do not "fix" a redirecting
+  page by dropping its ``response_class``.
 - A ``DefaultPlaceholder`` wraps ``response_class`` when the route did not set
   one; unwrap via ``.value`` before the ``issubclass`` check.
 - Same env bootstrap as ``scripts/generate_openapi.py`` so the app builds
@@ -310,7 +332,7 @@ Expected: `wrote N pages to web/gates/pages.json` with N in the tens (the web ro
 - [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_web_pages_manifest.py -q -p no:randomly`
-Expected: 5 passed.
+Expected: 6 passed.
 
 - [ ] **Step 6: Commit**
 
@@ -830,6 +852,7 @@ Expected on the first run: the compare-pipeline test passes; most selftests pass
 | A table that is filled by `fetch` after load and was not there yet | `"waitFor": "<selector of the filled state>"` or `"settleMs": 1000`, with `"reason"` |
 | A page that redirects (`assertLanded` names the target, usually `/`) | a feature switch is off: add its `AGNES_*_ENABLED=1` to `web/gates/serve.sh`; or the page cannot render on this server (Postgres-only, needs an external service): `"skip": "<why, and what would unblock it>"`. Never let the gate audit the redirect target under this route's name |
 | A page that cannot render without data or an external service in dev mode | `"skip": "<why, and what would unblock it>"` |
+| A legacy alias such as `/activity-center` or `/admin/usage` is not in the manifest | expected — a redirect-only route (no `response_class`, 308 to the renamed page) is not a page; its target is gated under its own name. Never add the alias by hand |
 
 Never raise `maxDiffRatio` to make a selftest pass: two renders of the same page are supposed to be identical; a residual difference is a live element, and the mask names it.
 
