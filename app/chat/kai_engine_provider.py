@@ -193,10 +193,8 @@ _PLAN_EXIT_TOOL = "ExitPlanMode"
 
 #: The native gate's cap, read from it rather than copied: both providers
 #: must put the same bound on the same card, and a second literal is how the
-#: two drift apart the next time one of them changes. A plan the card cannot
-#: carry whole is better refused than shown truncated — but this provider
-#: cannot refuse a call the engine already decided to raise, so here it is
-#: only a bound on what crosses the wire.
+#: two drift apart the next time one of them changes. A plan over it is
+#: refused, never shown truncated (`_refuse_oversized_plan`).
 _PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
 
 
@@ -804,6 +802,44 @@ class KaiEngineHandle:
         if answered and answers:
             frame["answers"] = answers
         self.stdout.feed_frame(frame)
+
+    async def _refuse_oversized_plan(self, request_id: str, length: int) -> None:
+        """Deny a plan too long for its card, before any card is raised.
+
+        The engine holds the complete plan the moment it asks, so the only
+        honest options are "show all of it" or "refuse it" — truncating the
+        card while approving the call executes the part nobody was shown. The
+        deny carries the native gate's own words
+        (``runner.plan_too_long_message``), so the model gets the same
+        instruction on either provider: shorten it, or split the work.
+
+        No ``approval_resolved``: no card was drawn, so there is nothing to
+        retire. A failed post is surfaced like any other undelivered
+        decision, because the engine is left parked on the call.
+        """
+        try:
+            token = await self._bearer()
+            resp = await self._client.post(
+                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "toolUseId": request_id,
+                    "approved": False,
+                    "reason": runner.plan_too_long_message(length),
+                },
+            )
+            resp.raise_for_status()
+        except Exception:
+            logger.warning("kai engine handle: could not refuse an over-long plan on %s", self._chat_id, exc_info=True)
+            self.stdout.feed_frame(
+                {
+                    "type": "error",
+                    "kind": "engine_approval_failed",
+                    "message": "The approval decision could not be delivered to the engine.",
+                    "request_id": request_id,
+                    "card_state": "delivery_failed",
+                }
+            )
 
     async def _deny_abandoned_question(self, request_id: str) -> None:
         """Unblock a parked question the turn is walking away from.
@@ -1435,6 +1471,14 @@ class KaiEngineHandle:
                 # session grant rather than unasked.
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow_session", remembered=True))
                 return
+            raw_plan = args.get("plan") if is_plan_exit and isinstance(args, dict) else None
+            if isinstance(raw_plan, str) and len(raw_plan) > _PLAN_MAX_CHARS:
+                # Refused upstream, no card — the native gate's rule. The
+                # engine already holds the WHOLE plan, so a card showing the
+                # part that fit would have the user approve steps they never
+                # saw, released the moment they click (Devin review on #2725).
+                self._spawn_side_task(self._refuse_oversized_plan(tool_call_id, len(raw_plan)))
+                return
             state.pending_approvals.add(tool_call_id)
             # A plan exit carries the plan itself. Clients branch on this
             # FIELD, not on the tool name, so lifting it out of `args` here
@@ -1449,8 +1493,9 @@ class KaiEngineHandle:
             # does not describe the call (Devin review on #2725). The
             # native runner has the same rule by construction — only
             # `_check_plan_exit` ever sets `plan`.
-            plan = args.get("plan") if is_plan_exit and isinstance(args, dict) else None
-            plan = plan[:_PLAN_MAX_CHARS] if isinstance(plan, str) and plan.strip() else ""
+            # Over-length was refused above, so this is the whole plan — what
+            # the card shows is what the engine will run.
+            plan = raw_plan if isinstance(raw_plan, str) and raw_plan.strip() else ""
             # No-args tools send "" (not "{}"): the client only renders the
             # command block when there is something to show. indent=2 keeps
             # the block readable even after the 2000-char truncation.

@@ -3400,6 +3400,59 @@ def test_a_plan_exit_card_carries_the_plan_and_is_never_remembered():
     asyncio.run(_run())
 
 
+def test_an_over_long_plan_is_refused_upstream_and_never_shown_truncated():
+    """The engine holds the WHOLE plan the moment it asks, so a card showing
+    the part that fit would have the user approve steps they never saw,
+    released the moment they click (Devin review on #2725). Same rule as the
+    native gate: no card, a deny upstream, and the model told to shorten it."""
+    from app.chat import runner
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        plan = "# Too long\n\n" + "step\n" * (runner._PLAN_MAX_CHARS // 5 + 10)
+        assert len(plan) > runner._PLAN_MAX_CHARS
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-plan-long",
+                        "toolName": "ExitPlanMode",
+                        "input": {"plan": plan},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-plan-long"},
+                ],
+                "gate": gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-plan-long", "output": "denied"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+
+        for _ in range(100):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.02)
+        assert engine.approvals == [
+            {
+                "toolUseId": "call-plan-long",
+                "approved": False,
+                "reason": runner.plan_too_long_message(len(plan)),
+            }
+        ]
+        gate.set()
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert not [f for f in frames if f.get("type") == "approval_request"], "no card for a plan it cannot show whole"
+
+    asyncio.run(_run())
+
+
 def test_the_engine_provider_bounds_a_plan_with_the_native_cap():
     """Both providers draw the same plan card, so they must put the same
     bound on it. The engine provider used to carry its own copy of the
