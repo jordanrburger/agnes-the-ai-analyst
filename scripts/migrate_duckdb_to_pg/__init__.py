@@ -171,7 +171,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # human annotations on a session (0138) — PG-only with no DuckDB source;
     # keyed by the listing's own session_file, not "id".
     "session_annotations": ["session_file"],
-    # Session-analysis clustering (0139_session_topics). Like session_facets
+    # Session-analysis clustering (0140_session_topics). Like session_facets
     # above, these are keyed on natural pairs/triples rather than "id".
     "session_facet_embeddings": ["source", "thread_id"],
     "session_topics": ["run_id", "topic_id"],

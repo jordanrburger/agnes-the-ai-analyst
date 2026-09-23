@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -549,6 +550,43 @@ def _declared_media_type(raw: str | None) -> str:
     return token if _MEDIA_TYPE_RE.match(token) else "application/octet-stream"
 
 
+#: What a normalized name falls back to when nothing printable is left. The
+#: route never reaches it (a blank name is refused before this runs); a row
+#: written before normalization existed might.
+_FALLBACK_UPLOAD_FILENAME = "attachment"
+
+
+def normalize_upload_filename(raw: str | None) -> str:
+    """The one rule for what a reporter's file is called, everywhere.
+
+    Applied by the upload route before the row is written, so what is stored,
+    what the thread strip shows, what the download is named and what the
+    support tracker receives are one string. The sender applies it again,
+    which changes nothing on a normalized name and repairs a row step 2's
+    route wrote before this rule existed.
+
+    **Replaces, never refuses.** A refusal here costs the reporter their file
+    over a character they may not have typed. Each rule below is aimed at
+    something the tracker's receiver refuses permanently (``invalid_payload``,
+    which leaves the file stranded behind ``external_error``) or builds a
+    header from:
+
+    * ``/`` and ``\\`` become ``_`` — the receiver refuses a path separator.
+    * Every control character (Unicode ``Cc``: NUL, tab, CR, LF, DEL, …)
+      becomes ``_`` — the receiver puts the name in a multipart header and
+      strips only CR and LF itself, so anything else is a header the tracker
+      may reject.
+    * Surrounding whitespace is trimmed, and a name with nothing left becomes
+      ``attachment`` — the receiver refuses a blank one.
+
+    **Length is not this function's rule**: the route refuses a name over 255
+    characters before storing it, far inside the receiver's 1,000, so no row
+    can carry one.
+    """
+    name = "".join("_" if ch in "/\\" or unicodedata.category(ch) == "Cc" else ch for ch in str(raw or "")).strip()
+    return name or _FALLBACK_UPLOAD_FILENAME
+
+
 def upload_dir(issue_id: str) -> Path:
     """Where one report's REPORTER-uploaded comment files live.
 
@@ -893,6 +931,7 @@ async def post_comment_upload(
     issue_id: str,
     comment_id: str,
     request: Request,
+    background: BackgroundTasks,
     filename: str,
     media_type: str | None = None,
     user: dict = Depends(get_current_user),
@@ -955,6 +994,10 @@ async def post_comment_upload(
     name = _clean(filename)
     if not name:
         raise _err(400, "missing_filename", "filename is required")
+    # Normalized BEFORE anything is written, so the row, the strip, the
+    # download and the tracker all carry this one string. See the helper for
+    # the rule and why it replaces rather than refuses.
+    name = normalize_upload_filename(name)
     if len(name) > 255:
         raise _err(400, "filename_too_long", "filename must be under 256 characters")
 
@@ -1022,6 +1065,17 @@ async def post_comment_upload(
         resource=row["id"],
         params={"comment_id": comment_id, "bytes": size},
     )
+
+    # **An upload is what sends its comment.** The comment's own 201 scheduled
+    # a send that deferred — its files were still coming — so without this a
+    # reply carrying a picture would wait a whole worker interval to reach
+    # support. Scheduled for every upload: whether the set is complete is
+    # `_uploads_still_coming`'s question, and every upload but the last is
+    # answered "not yet" by it at the cost of one count. By id, so the send
+    # reads the comment as it is now rather than as this route found it.
+    from app.services.support_sender import deliver_comment_after_upload
+
+    background.add_task(deliver_comment_after_upload, comment_id)
     return upload
 
 

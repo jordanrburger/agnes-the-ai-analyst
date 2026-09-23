@@ -24,7 +24,7 @@ proportion. Note this is NOT the reason ``corpus_chunks.embedding`` uses
 round-trip parity, which a PG-only table has no need of.
 
 Every ``server_default`` below mirrors the literal in
-``migrations/versions/0139_session_topics.py`` exactly —
+``migrations/versions/0140_session_topics.py`` exactly —
 ``compare_server_default=True`` in ``tests/db_pg/test_alembic_roundtrip.py``
 diffs the two, so a client-side-only ``default=`` reads as drift even when
 type and nullability already agree.

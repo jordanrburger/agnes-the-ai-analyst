@@ -7202,6 +7202,11 @@ const _TOOL_LABELS = {
   WebSearch: "Searching the web",
   WebFetch: "Fetching a page",
   TodoWrite: "Planning steps",
+  // Plan mode. ExitPlanMode's own approval card titles itself from the
+  // `plan` field (see renderApprovalRequest); this is for the plain tool
+  // row, which otherwise read "Exitplanmode".
+  EnterPlanMode: "Entering plan mode",
+  ExitPlanMode: "Presenting a plan",
   // Fact graph over Collections (design doc §13.2 "Chat") — the same
   // "raw tool id -> human head" precedent as everything else in this table;
   // `fact_claims` additionally gets a bespoke RESULT preview instead of the
@@ -7276,12 +7281,18 @@ function renderApprovalRequest(frame) {
   head.appendChild(icon);
   const name = document.createElement("span");
   name.className = "cloud-chat-tool-name";
+  // A plan card is told apart by the FIELD, never by the tool name: a
+  // second tool that ever proposes a plan then needs no change here.
+  const planText = typeof frame.plan === "string" ? frame.plan : "";
+  if (planText) wrap.dataset.approvalKind = "plan";
   // Name the tool being approved — the frame carries it ("tool" is the
   // engine provider's nothing-known fallback, not a name worth showing).
   const approvalTool = typeof frame.tool === "string" && frame.tool !== "tool" ? frame.tool : "";
-  name.textContent = approvalTool
-    ? `Approval required · ${_toolLabel(approvalTool, { command: frame.command })}`
-    : "Approval required";
+  name.textContent = planText
+    ? "Approval required · Exit plan mode"
+    : approvalTool
+      ? `Approval required · ${_toolLabel(approvalTool, { command: frame.command })}`
+      : "Approval required";
   name.title = approvalTool;
   head.appendChild(name);
   const summary = document.createElement("span");
@@ -7294,7 +7305,17 @@ function renderApprovalRequest(frame) {
   // used to arrive as "{}" and render as a code block saying nothing.
   let cmdText = typeof frame.command === "string" ? frame.command.trim() : "";
   if (cmdText === "{}") cmdText = "";
-  if (cmdText) {
+  if (planText) {
+    // The whole decision is "is this plan right", so the card shows the
+    // plan and not the one-line `command` preview. Agent-authored Markdown
+    // reaching innerHTML goes through the sanitising renderer — never raw
+    // marked.parse (the security playbook's rule, and the plan is model
+    // output that quotes whatever the model has been reading).
+    const body = document.createElement("div");
+    body.className = "cloud-chat-approval-plan";
+    body.innerHTML = renderMarkdownSafe(planText);
+    wrap.appendChild(body);
+  } else if (cmdText) {
     try {
       // One-line JSON args (older frames replayed from a reconnect) →
       // pretty-printed. Anything unparsable — a shell command from the
@@ -7348,9 +7369,18 @@ function renderApprovalRequest(frame) {
     };
     return b;
   };
-  actions.appendChild(mkBtn("Allow once", "allow", "is-allow"));
-  actions.appendChild(mkBtn("Allow for session", "allow_session", "is-allow"));
-  actions.appendChild(mkBtn("Deny", "deny", "is-deny"));
+  if (planText) {
+    // No "allow for session" for a plan: the next plan is a different
+    // plan, and the runner does not remember one either (it sends no
+    // session key), so offering the button would promise something that
+    // does not happen.
+    actions.appendChild(mkBtn("Approve plan", "allow", "is-allow"));
+    actions.appendChild(mkBtn("Deny", "deny", "is-deny"));
+  } else {
+    actions.appendChild(mkBtn("Allow once", "allow", "is-allow"));
+    actions.appendChild(mkBtn("Allow for session", "allow_session", "is-allow"));
+    actions.appendChild(mkBtn("Deny", "deny", "is-deny"));
+  }
   wrap.appendChild(actions);
 
   // An approval card is not a tool card — it ends the run above it.
@@ -7380,12 +7410,22 @@ function resolveApprovalCard(frame) {
     : null;
   if (!el) return;
   el.classList.remove("is-running");
-  const labels = {
-    allow: "Allowed once",
-    allow_session: "Allowed for session",
-    deny: "Denied",
-    timeout: "Timed out",
-  };
+  // The resolution frame carries no `plan`, so the card remembers what it
+  // was — set when it was drawn.
+  const labels =
+    el.dataset.approvalKind === "plan"
+      ? {
+          allow: "Plan approved",
+          allow_session: "Plan approved",
+          deny: "Plan denied",
+          timeout: "Timed out",
+        }
+      : {
+          allow: "Allowed once",
+          allow_session: "Allowed for session",
+          deny: "Denied",
+          timeout: "Timed out",
+        };
   const allowed = frame.decision === "allow" || frame.decision === "allow_session";
   const actions = el.querySelector(".cloud-chat-approval-actions");
   if (actions) {
