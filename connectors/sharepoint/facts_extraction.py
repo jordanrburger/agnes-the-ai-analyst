@@ -2267,6 +2267,30 @@ def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
             buckets[bucket] = int(buckets.get(bucket, 0)) + 1
 
 
+def chunks_within(chunk_texts: Sequence[str], sent_chars: int) -> List[str]:
+    """The leading chunks that survive truncation of the joined text to
+    ``sent_chars`` characters.
+
+    A document's text is capped twice (``max_doc_chars``, then the token
+    budget) before it is sent, but the chunk list is not — so measuring the
+    overlap over every chunk would count duplication in a tail the model
+    never saw. Returns whole chunks only: a chunk the cap lands INSIDE is
+    excluded, which under-counts slightly rather than over-counts, the safe
+    direction for a number whose job is to decide whether a lever is worth
+    building.
+    """
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    kept: List[str] = []
+    used = 0
+    for index, chunk in enumerate(chunk_texts):
+        used += len(chunk) if index == 0 else len(CHUNK_JOIN_SEPARATOR) + len(chunk)
+        if used > sent_chars:
+            break
+        kept.append(chunk)
+    return kept
+
+
 def duplicated_overlap_chars(chunk_texts: Sequence[str]) -> int:
     """Characters this document sends the model TWICE, because consecutive
     chunks overlap (cost-levers spec §4).
@@ -3553,6 +3577,24 @@ def _fold_accepted_result(
     report.facts_quotes_repaired += result.repaired
     report.facts_cache_hits += result.cache_hits
     report.facts_evidence_doc_id_rewritten += result.evidence_doc_id_rewritten
+    # The LAST point both transports share before `shipper.add` below hands
+    # these facts to ingest — and therefore the only place a citation can be
+    # guaranteed present no matter which transport produced `result`.
+    #
+    # `extract_one` already normalized on the sync path (where it also uses
+    # the count for its cache-replay log line), so this is a no-op re-run
+    # there: an entry already naming this document is skipped and counted 0.
+    # On the BATCH path it is the only normalization there is — its two
+    # parse sites (`_finalize_initial`, `_merge_retry_reply`) deliberately
+    # duplicate `extract_one`'s RULES rather than sharing its code, so a
+    # change made on one side does not reach the other. That is exactly how
+    # dropping `doc_id` from the prompt (cost-levers §3) broke batch mode
+    # and not sync mode: with the model no longer emitting a citation and
+    # nothing injecting one, `_write_evidence` resolved every batch claim
+    # against `None` and rejected the lot as `unresolved_doc_id`. Doing it
+    # here rather than at each parse site is what stops a third transport
+    # from reintroducing it.
+    report.facts_evidence_doc_id_rewritten += _normalize_evidence_doc_ids(result.nodes, result.edges, work.doc_id)
     fold_quote_lengths([*result.nodes, *result.edges], report.facts_quote_chars)
     claim_count = sum(len(f.get("evidence") or []) for f in [*result.nodes, *result.edges])
     shipper.add(
@@ -3669,10 +3711,12 @@ class _DocResult:
         self.seconds = seconds
         self.cache_hits = cache_hits
         #: How many evidence entries :func:`_normalize_evidence_doc_ids`
-        #: rewrote — only ever non-zero for a document that went through
-        #: :func:`extract_one` (the cache-lookup transport). Always 0 for
-        #: the batch transport (:func:`_run_batch_pass`), which never reads
-        #: the cache and constructs a `_DocResult` directly.
+        #: rewrote IN :func:`extract_one` — the sync transport's own
+        #: cache-replay correction. Always 0 for the batch transport
+        #: (:func:`_run_batch_pass`), which never reads the cache and
+        #: constructs a `_DocResult` directly; that transport's citations
+        #: are injected (and counted straight onto the report) by
+        #: :func:`_fold_accepted_result`, which both transports share.
         self.evidence_doc_id_rewritten = evidence_doc_id_rewritten
 
 
@@ -3766,12 +3810,6 @@ def _plan_documents(
                 continue
 
             chunk_texts, text = _document_text(file_id)
-            # Measured on the FULL chunk set, before either cap below
-            # truncates `text`: the question §4 asks is what share of a
-            # document is duplicated by chunking, not what survived the
-            # prompt budget.
-            report.facts_document_chars += len(text)
-            report.facts_overlap_chars += duplicated_overlap_chars(chunk_texts)
             if not text.strip():
                 report.docs_skipped_no_text += 1
                 docs_state[file_id] = {"status": "skipped-no-text", "at": _now_iso()}
@@ -3808,6 +3846,18 @@ def _plan_documents(
 
             if truncated:
                 report.docs_truncated += 1
+
+            # Counted HERE, not at `_document_text` above, and on the
+            # FINAL `text`: these two answer "how much of what we actually
+            # SENT was duplicated by chunking" (cost-levers §4), so a
+            # document skipped outright (no text, garbled, oversized
+            # tabular) must contribute nothing, and a truncated one must
+            # contribute only the part that survived. Measured before the
+            # caps, a 200k-character document capped to 120k — or dropped
+            # entirely as garbled — still inflated the ratio the de-
+            # duplication lever would be sized against.
+            report.facts_document_chars += len(text)
+            report.facts_overlap_chars += duplicated_overlap_chars(chunks_within(chunk_texts, len(text)))
 
             metadata = {
                 "doc_id": doc_id,

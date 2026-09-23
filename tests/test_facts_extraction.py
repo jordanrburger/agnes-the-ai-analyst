@@ -37,6 +37,7 @@ from connectors.sharepoint.facts_extraction import (
     _user_turn_cache_enabled,
     _resolve_llm_cache,
     _retry_mode,
+    chunks_within,
     duplicated_overlap_chars,
     empty_quote_stats,
     fold_quote_lengths,
@@ -3572,3 +3573,106 @@ def test_the_breakpoint_is_skipped_when_the_prefix_is_not_a_prefix():
     extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, cache_user_turn=True)
     extractor.call("the document", cache_prefix="something else")
     assert client.calls[0]["messages"] == [{"role": "user", "content": "the document"}]
+
+
+# ---------------------------------------------------------------------------
+# Citation injection is the SHARED fold's job, not one transport's.
+#
+# Regression (Devin review on #2739): dropping `doc_id` from the prompt broke
+# the BATCH transport and not the sync one. `extract_one` injects the
+# citation; the batch path's own two parse sites deliberately duplicate its
+# RULES rather than sharing its code, so nothing injected there — and
+# `facts_pg._write_evidence` resolves each evidence item from `ev["doc_id"]`
+# alone, so every batch claim would have been rejected `unresolved_doc_id`.
+# ---------------------------------------------------------------------------
+
+
+def _fold(result):
+    """Drive `_fold_accepted_result` with throwaway collaborators."""
+
+    class _Shipper:
+        def __init__(self):
+            self.added = []
+
+        def add(self, **kwargs):
+            self.added.append(kwargs)
+
+    report = fe._Report()
+    shipper = _Shipper()
+    fe._fold_accepted_result(
+        report=report, shipper=shipper, docs_state={}, result=result, model="claude-haiku-4-5", fingerprint="fp"
+    )
+    return report, shipper
+
+
+def _doc_result(nodes, *, evidence_doc_id_rewritten=0):
+    return fe._DocResult(
+        work=_work(),
+        nodes=nodes,
+        edges=[],
+        dropped=0,
+        retried=False,
+        repaired=0,
+        parse_errors=0,
+        seconds=0.0,
+        evidence_doc_id_rewritten=evidence_doc_id_rewritten,
+    )
+
+
+def test_the_shared_fold_injects_the_citation_before_shipping():
+    """What a batch-transport `_DocResult` looks like: parsed straight from
+    the reply, never through `extract_one`, so its evidence carries no
+    doc_id at all."""
+    node = {"id": "engagement:x", "type": "engagement", "attrs": {}, "evidence": [{"quote": "q"}]}
+    report, shipper = _fold(_doc_result([node]))
+
+    assert node["evidence"][0]["doc_id"] == "doc1"
+    shipped = shipper.added[0]["nodes"][0]
+    assert shipped["evidence"][0]["doc_id"] == "doc1", "ingest resolves evidence from doc_id alone"
+    # Injection is the normal path now, not a mis-citation.
+    assert report.facts_evidence_doc_id_rewritten == 0
+
+
+def test_the_shared_fold_still_corrects_a_wrong_citation_and_counts_it():
+    node = {"id": "engagement:x", "evidence": [{"doc_id": "a-different-doc", "quote": "q"}]}
+    report, _shipper = _fold(_doc_result([node]))
+    assert node["evidence"][0]["doc_id"] == "doc1"
+    assert report.facts_evidence_doc_id_rewritten == 1
+
+
+def test_the_shared_fold_does_not_double_count_what_extract_one_already_fixed():
+    """The sync path normalizes in `extract_one` and reports the count on
+    the result; the fold's own re-run must find nothing left to do."""
+    node = {"id": "engagement:x", "evidence": [{"doc_id": "doc1", "quote": "q"}]}
+    report, _shipper = _fold(_doc_result([node], evidence_doc_id_rewritten=3))
+    assert report.facts_evidence_doc_id_rewritten == 3
+
+
+def test_extract_one_output_carries_a_citation_end_to_end():
+    """The sync path's own guarantee, stated as a test rather than implied."""
+    work = _work(text="The Northwind rollout began in March.")
+    extractor = StubExtractor([_stream(_node("The Northwind rollout began in March."))])
+    result = extract_one(extractor, work)
+    assert result.nodes[0]["evidence"][0]["doc_id"] == "doc1"
+
+
+# ---------------------------------------------------------------------------
+# The overlap counters measure what was SENT (Devin review on #2739): a
+# document skipped outright contributes nothing, a truncated one only the
+# part that survived.
+# ---------------------------------------------------------------------------
+
+
+def test_chunks_within_keeps_only_whole_chunks_that_fit():
+    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+
+    chunks = ["a" * 10, "b" * 10, "c" * 10]
+    joined = CHUNK_JOIN_SEPARATOR.join(chunks)
+    assert chunks_within(chunks, len(joined)) == chunks
+    # One character short of the third chunk's end — it is excluded whole.
+    assert chunks_within(chunks, len(joined) - 1) == chunks[:2]
+    assert chunks_within(chunks, 5) == []
+
+
+def test_chunks_within_is_empty_for_nothing_sent():
+    assert chunks_within(["abc", "def"], 0) == []

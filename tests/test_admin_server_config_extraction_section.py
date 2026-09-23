@@ -919,6 +919,15 @@ def test_run_knobs_are_known_fields_with_the_stages_own_defaults(seeded_app, mon
     assert facts["retry_mode"]["default"] == "on_gate_fail"
     assert facts["provider"] == {**facts["provider"], "kind": "string", "default": "inherit"}
     assert facts["vertex_region"] == {**facts["vertex_region"], "kind": "string", "default": ""}
+    # Cost-levers §6.1. Declared here rather than in `app.switches.SWITCHES`
+    # because every sibling tuning knob of this family (llm_cache,
+    # retry_mode, transport, concurrency, vertex_region, ...) lives here —
+    # only the stage's on/off capability gate, `extraction.facts.enabled`,
+    # is a registry switch.
+    from connectors.sharepoint.facts_extraction import DEFAULT_CACHE_USER_TURN
+
+    assert facts["cache_user_turn"] == {**facts["cache_user_turn"], "kind": "bool", "default": False}
+    assert DEFAULT_CACHE_USER_TURN is False
 
 
 def test_caps_match_the_stages_own_clamps():
@@ -950,6 +959,7 @@ def test_post_run_knobs_persist_and_get_reflects_them(seeded_app, monkeypatch):
                         "run_timeout_s": 7200,
                         "concurrency_passes": 2,
                         "provider": "vertex",
+                        "cache_user_turn": True,
                         # A documented bucket for the default (Haiku) model
                         # — see `VERTEX_REGION_MODEL_MATRIX` (TCRD-296
                         # synthesis F.25); an undocumented region×model
@@ -972,6 +982,7 @@ def test_post_run_knobs_persist_and_get_reflects_them(seeded_app, monkeypatch):
     assert got["facts"]["run_timeout_s"] == 7200
     assert got["facts"]["concurrency_passes"] == 2
     assert got["facts"]["provider"] == "vertex"
+    assert got["facts"]["cache_user_turn"] is True
     assert got["facts"]["vertex_region"] == "europe-west1"
 
 
@@ -991,6 +1002,8 @@ def test_post_run_knobs_persist_and_get_reflects_them(seeded_app, monkeypatch):
         {"facts": {"provider": "openai"}},
         {"facts": {"vertex_region": "US-East4!"}},
         {"facts": {"vertex_region": 4}},
+        {"facts": {"cache_user_turn": "yes"}},
+        {"facts": {"cache_user_turn": 1}},
     ],
 )
 def test_run_knobs_out_of_range_or_wrong_type_are_refused(seeded_app, monkeypatch, patch):
