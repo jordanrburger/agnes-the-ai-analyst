@@ -330,7 +330,9 @@ Docker on the critical path of every PR.
 ## 12. Security
 
 - **XSS.** React escapes by default; `dangerouslySetInnerHTML` is lint-banned
-  except in one `Markdown` component that wraps the existing sanitiser path.
+  except in one `Markdown` component that wraps the existing sanitiser path —
+  enforced by `no-restricted-syntax` in `web/eslint.config.js` (Plan C Task 4),
+  with `src/components/Markdown.tsx` as the one file-level exemption.
   Each migrated page retires its share of the 797 `innerHTML` sites.
 - **CSRF.** Unchanged cookie model: `access_token` cookie + `web_csrf` cookie +
   `X-CSRF-Token` header. The SPA's `openapi-fetch` client adds the header from

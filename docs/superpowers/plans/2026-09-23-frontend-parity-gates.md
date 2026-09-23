@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - **Users notice nothing.** The gates compare, they never restyle. A parity finding is fixed in the page, never by raising `maxDiffRatio` without a `reason` string in `web/gates/pages.json`.
-- **Shrink-only allowlists.** Every entry in `web/gates/a11y-allowlist.json` must still match a live violation, or the gate fails and names the stale entry. A `skip` or `masks` entry in `pages.json` carries a `reason`.
+- **Shrink-only allowlists.** Every entry in `web/gates/a11y-allowlist.json` must still match a live violation, or the gate fails and names the stale entry. A page that gains `skip` sheds its allowlist entries in the same change — a skipped page is never audited, so nothing can prove them live; they are re-recorded when the skip is lifted. A `skip` or `masks` entry in `pages.json` carries a `reason`.
 - **Deterministic rendering contract:** viewport 1280×800, `deviceScaleFactor: 1`, `reducedMotion: 'reduce'`, `colorScheme: 'light'`, `locale: 'en-US'`, `timezoneId: 'UTC'`, page clock installed at `2026-01-01T12:00:00Z`, screenshots with `animations: 'disabled'`, `caret: 'hide'`.
 - **Authentication is `LOCAL_DEV_MODE=1`.** The dev user is seeded as an admin at startup (`app/main.py`, `SEED_ADMIN_EMAIL` or the dev email); no cookie minting, no `gcloud`, no Docker. The server runs from `.venv/bin/uvicorn` locally and from the CI-installed `uvicorn` on PATH.
 - **Vendor-agnostic repo:** no customer names, hostnames, brand hex values, or private repo links in any file this plan creates. Tracker IDs (`TCRD-…`) are allowed.
@@ -1029,10 +1029,15 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
   }
 });
 
-test('a11y: allowlist only names pages in the manifest', () => {
-  const known = new Set(manifest.pages.map((p) => p.path));
+test('a11y: allowlist only names audited pages in the manifest', () => {
+  const known = new Map(manifest.pages.map((p) => [p.path, p]));
   const orphans = Object.keys(allowlist.pages).filter((p) => !known.has(p));
   expect(orphans, 'allowlist pages with no manifest entry — remove them').toEqual([]);
+  // A skipped page never reaches the per-page test above, so its entries are never checked
+  // against a live violation and would outlive the fix. Drop them with the skip; re-record
+  // (`AGNES_A11Y_RECORD=1`) when the skip is lifted.
+  const skipped = Object.keys(allowlist.pages).filter((p) => Boolean(known.get(p)?.skip));
+  expect(skipped, 'allowlist pages whose manifest entry is skipped — remove them until the skip is lifted').toEqual([]);
 });
 
 test.afterAll(() => {

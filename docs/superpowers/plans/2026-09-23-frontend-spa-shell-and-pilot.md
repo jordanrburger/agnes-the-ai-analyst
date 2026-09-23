@@ -350,7 +350,7 @@ git commit -m "chore(web): prune nine orphaned web assets and guard reachability
 ### Task 2: Typed responses for `/api/admin/knowledge-digests`
 
 **Files:**
-- Modify: `app/api/knowledge_digests.py` (imports :24–37; routes :202, :212, :244, :257, :297)
+- Modify: `app/api/knowledge_digests.py` (imports :24–37; routes :202, :212, :244, :257, :297; `_audit` :142–:156 rerouted through `log_safe`)
 - Modify: `app/web/router.py` (`admin_knowledge_digests_page` :12618–:12630 mints the `web_csrf` cookie), `app/web/templates/admin_knowledge_digests.html` (`fetch` calls :368, :376, :403 send `X-CSRF-Token`)
 - Modify: `tests/snapshots/openapi.json` (via `make update-openapi-snapshot`)
 - Create: `app/auth/csrf.py`, `tests/test_auth_csrf.py`
@@ -359,7 +359,7 @@ git commit -m "chore(web): prune nine orphaned web assets and guard reachability
 **Interfaces:**
 - Consumes (router.py): `_web_csrf_ok(request, supplied) -> bool` :8300 (timing-safe compare of a supplied token against the `web_csrf` cookie), `_WEB_CSRF_COOKIE`.
 - Produces: Pydantic models `KnowledgeDigestDetail`, `KnowledgeDigestPreview`, `KnowledgeDigestList`, `KnowledgeDigestRef`; OpenAPI components with those names. Task 4's `pnpm gen:api` turns them into `components['schemas']['KnowledgeDigestList']` etc. in `web/src/api/schema.d.ts`. `app.auth.csrf.require_web_csrf(request) -> None` — a FastAPI dependency for the three mutating digest routes (POST :212, PUT :257, DELETE :297); Task 5's React page and the legacy Jinja page both satisfy it.
-- Wire format is **unchanged** — the models describe what `_serialize` / `_serialize_preview` already return. The one behavioural change is the 403 below, which no legitimate caller can hit: bearer/PAT callers are exempt, and every browser caller either sends the header (SPA, Task 4 `csrfMiddleware`) or gets it added to the legacy page in Step 2b.
+- Wire format is **unchanged** — the models describe what `_serialize` / `_serialize_preview` already return. The one behavioural change is the 403 below, which no legitimate caller can hit: a non-empty `Authorization: Bearer <token>` is exempt (any other `Authorization` value — `Basic …`, an empty `Bearer ` — falls through to the `access_token` cookie in `get_current_user` :346–:353, so it is a cookie session and stays under the check), and every browser caller either sends the header (SPA, Task 4 `csrfMiddleware`) or gets it added to the legacy page in Step 2b.
 
 - [ ] **Step 1: Add the models**
 
@@ -441,9 +441,13 @@ Key responsibilities:
   ``csrf_token_invalid`` otherwise.
 
 Design constraints:
-- Bearer / PAT callers (``Authorization`` header present) are exempt: explicit
-  auth is not a CSRF target, and the CLI, MCP and agent API never hold the
-  cookie. Same rule ``app/middleware/csrf_origin.py`` applies.
+- Bearer / PAT callers are exempt — but only a NON-EMPTY ``Authorization:
+  Bearer <token>`` counts. ``app/auth/dependencies.py::get_current_user``
+  (:346–:353) authenticates from the ``access_token`` cookie whenever the
+  header is absent, is not ``Bearer``, or is ``Bearer`` with nothing after
+  it, so every one of those is still a cookie session and stays under the
+  check. Explicit bearer auth is not a CSRF target, and the CLI, MCP and
+  agent API never hold the cookie.
 - Complements, never replaces, ``CsrfOriginMiddleware``: origin evidence is
   checked first (middleware), the token second (this dependency). A request
   with no origin evidence at all passes the middleware and is stopped here.
@@ -458,9 +462,21 @@ from fastapi import HTTPException, Request
 CSRF_HEADER = "X-CSRF-Token"
 
 
+def _bearer_credential(request: Request) -> bool:
+    """True only for ``Authorization: Bearer <non-empty>``.
+
+    This is the exact shape ``get_current_user`` :346–:348 authenticates from;
+    ``Basic …`` or a bare ``Bearer `` fall through to the ``access_token``
+    cookie there (:351–:353), so for CSRF purposes they are cookie sessions.
+    """
+    auth = request.headers.get("authorization", "")
+    return auth.startswith("Bearer ") and bool(auth.removeprefix("Bearer "))
+
+
 def require_web_csrf(request: Request) -> None:
     """FastAPI dependency: enforce the double-submit token for cookie sessions."""
-    if request.headers.get("authorization"):
+    if _bearer_credential(request):
+        # An invalid bearer is still refused — by require_admin with 401, not here.
         return
     from app.web.router import _WEB_CSRF_COOKIE, _web_csrf_ok
 
@@ -516,7 +532,7 @@ headers: { "X-CSRF-Token": {{ csrf_token | tojson }} },
 Then write `tests/test_auth_csrf.py`:
 
 ```python
-"""require_web_csrf: cookie sessions need a matching X-CSRF-Token; bearer callers do not."""
+"""require_web_csrf: cookie sessions need a matching X-CSRF-Token; only a non-empty Bearer credential is exempt."""
 
 from __future__ import annotations
 
@@ -570,12 +586,45 @@ def test_bearer_caller_is_exempt(seeded_app) -> None:
     client: TestClient = seeded_app["client"]
     r = client.post(PREFIX, json=BODY, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
     assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("authorization", ["Basic Zm9vOmJhcg==", "Bearer ", "Bearer"])
+def test_non_bearer_authorization_does_not_exempt_a_cookie_session(cookie_client, authorization) -> None:
+    # get_current_user :346–:353 ignores these and authenticates from the access_token
+    # cookie, so the request IS a cookie session and the token check must still run.
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"Authorization": authorization})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == {"error": "csrf_token_invalid"}
 ```
 
 `seeded_app` is a dict — `seeded_app["client"]` and `seeded_app["admin_token"]`, the shape `tests/test_admin_knowledge_digests_page.py` already uses. A JWT is accepted both as `Authorization: Bearer` and as the `access_token` cookie (`app/auth/dependencies.py::get_current_user` :346–:352), which is what lets one token drive both halves of the test. `TestClient` sends no `Origin`/`Sec-Fetch-Site`, so `CsrfOriginMiddleware` passes these requests and the 403s come from `require_web_csrf` alone — exactly the header-less hole the dependency exists for.
 
 Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_auth_csrf.py tests/test_api_knowledge_digests.py tests/test_admin_knowledge_digests_page.py -q --tb=short`
 Expected: PASS. If `tests/test_api_knowledge_digests.py` sets the cookie without a header, switch those requests to `Authorization: Bearer` — the CLI path is the one they exercise.
+
+- [ ] **Step 2c: Route `_audit` through `log_safe`**
+
+`app/api/knowledge_digests.py` :142–:156 open-codes the `try: audit_repo().log(…) except Exception: logger.warning(…)` that `src/audit_helpers.py::log_safe` (:35–:49) exists to replace — CLAUDE.md: "new audit writes go through `log_safe`". The file is open anyway for the models and the CSRF dependency, so fold it in:
+
+```python
+from src.audit_helpers import log_safe
+
+
+def _audit(
+    actor_id: str,
+    action: str,
+    resource: str,
+    params: Optional[Dict[str, Any]] = None,
+    params_before: Optional[Dict[str, Any]] = None,
+) -> None:
+    log_safe(user_id=actor_id, action=action, resource=resource, params=params, params_before=params_before)
+```
+
+Signature and the three call sites (:235, :287, :309) stay as they are. `log_safe` calls the same `audit_repo().log(**kwargs)`, so the audit-row assertions in `tests/test_api_knowledge_digests.py` keep passing; the one visible difference is that a failed write now logs at `exception` level with the action name, like every other audit write. Drop `audit_repo` from the `src.repositories` import at :38 — `grep -n audit_repo app/api/knowledge_digests.py` must show no other use.
+
+Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_api_knowledge_digests.py tests/test_audit_catalog.py tests/test_audit_route_posture.py -q --tb=short`
+Expected: PASS.
 
 - [ ] **Step 3: Write the OpenAPI assertion test**
 
@@ -633,7 +682,8 @@ Expected: PASS; `git diff --stat tests/snapshots/openapi.json` shows only the fo
 ```bash
 git add app/api/knowledge_digests.py app/auth/csrf.py app/web/router.py app/web/templates/admin_knowledge_digests.html \
   tests/test_auth_csrf.py tests/test_api_knowledge_digests_openapi.py tests/snapshots/openapi.json
-git commit -m "feat(api): typed response models and CSRF token check for knowledge digests"
+git commit -m "feat(api): typed response models and CSRF token check for knowledge digests" \
+  -m "Route the digest audit writes through log_safe instead of the open-coded try/except."
 ```
 
 ---
@@ -1450,7 +1500,21 @@ export default defineConfig([
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      // Spec §12: raw HTML only inside the one Markdown component that wraps the sanitiser.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'JSXAttribute[name.name="dangerouslySetInnerHTML"]',
+          message: 'Raw HTML is allowed only in src/components/Markdown.tsx (spec §12).',
+        },
+      ],
     },
+  },
+  {
+    // The single exemption. The file does not exist yet — the first migrated page that renders
+    // Markdown creates it; until then the rule simply has nothing to exempt.
+    files: ['src/components/Markdown.tsx'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
 ])
 ```
@@ -1933,43 +1997,50 @@ export interface DigestFormValues {
 ```ts
 // web/src/features/knowledge-digests/api.ts
 import type { ApiClient } from '../../api/client'
-import type { Collection, CreateDigestRequest, DigestDetail, DigestPreview, UpdateDigestRequest } from './types'
+import type { Collection, CreateDigestRequest, DigestPreview, UpdateDigestRequest } from './types'
 
-// Mirrors the legacy page's `detail` extraction: FastAPI's {detail} first, then
-// the HTTP status, so toasts read "Save failed: <detail>" exactly as before.
-export function errorDetail(error: unknown, response?: Response): string {
+// The legacy page has TWO error texts and the toasts must keep both:
+//   reads  (loadDigests :434–:446, loadCollections :423–:432) → `throw new Error("HTTP " + r.status)`
+//          → "Failed to load: HTTP 500" — the body's {detail} is never parsed;
+//   writes (save :387–:388, delete :412–:413) → `(await r.json()).detail || r.statusText`
+//          → "Save failed: <detail>".
+// `policy` picks which one, so a read cannot start showing the server's detail text.
+export type ErrorPolicy = 'status' | 'detail'
+
+export function errorDetail(error: unknown, response: Response, policy: ErrorPolicy): string {
+  if (policy === 'status') return `HTTP ${response.status}`
   if (error && typeof error === 'object' && 'detail' in error) {
     const d = (error as { detail: unknown }).detail
-    if (typeof d === 'string') return d
-    return JSON.stringify(d)
+    if (typeof d === 'string' && d) return d
+    if (d !== null && d !== undefined && typeof d !== 'string') return JSON.stringify(d)
   }
-  if (response) return `HTTP ${response.status}`
-  return error instanceof Error ? error.message : String(error)
+  return response.statusText
 }
 
-async function unwrap<T>(p: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
+async function unwrap<T>(
+  p: Promise<{ data?: T; error?: unknown; response: Response }>,
+  policy: ErrorPolicy = 'detail',
+): Promise<T> {
   const { data, error, response } = await p
-  if (error !== undefined || !response.ok) throw new Error(errorDetail(error, response))
+  if (error !== undefined || !response.ok) throw new Error(errorDetail(error, response, policy))
   return data as T
 }
 
 export function digestsApi(api: ApiClient) {
   return {
     list: async (): Promise<DigestPreview[]> => {
-      const body = await unwrap(api.GET('/api/admin/knowledge-digests'))
+      const body = await unwrap(api.GET('/api/admin/knowledge-digests'), 'status')
       return body.items
     },
     create: (body: CreateDigestRequest) =>
       unwrap(api.POST('/api/admin/knowledge-digests', { body })),
     update: (digest_id: string, body: UpdateDigestRequest) =>
       unwrap(api.PUT('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } }, body })),
-    get: (digest_id: string): Promise<DigestDetail> =>
-      unwrap(api.GET('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } } })),
     remove: (digest_id: string) =>
       unwrap(api.DELETE('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } } })),
     collections: async (): Promise<Collection[]> => {
       // /api/collections has no response model yet; the legacy page reads .items the same way.
-      const body = (await unwrap(api.GET('/api/collections'))) as { items?: Collection[] } | undefined
+      const body = (await unwrap(api.GET('/api/collections'), 'status')) as { items?: Collection[] } | undefined
       return body?.items ?? []
     },
   }
@@ -2289,7 +2360,7 @@ Legacy DOM notes the JSX above honours: the modal wrappers are `div.modal-backdr
 
 ```tsx
 // web/src/features/knowledge-digests/KnowledgeDigestsPage.tsx
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ToastStack, useToasts } from '../../components/Toaster'
@@ -2300,12 +2371,17 @@ import { EditDigestModal } from './EditDigestModal'
 import type { DigestDetail, DigestFormValues, DigestPreview } from './types'
 
 // Legacy quirk kept on purpose: the Jinja page renders this subtitle through
-// `| safe`, so the browser parses the literal `<slug>` as an unknown tag and
-// the visible text reads "ka_.md". Plan B's parity gate compares rendered DOM,
-// so the React twin reproduces the quirk instead of fixing it here (TCRD
-// follow-up: fix both twins in one change once the page is flipped).
-const SUBTITLE_HTML =
-  'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
+// `| safe`, so the browser parses the literal `<slug>` as an unknown element
+// that swallows ".md on agnes pull." as its child. Plan B's parity gate
+// compares rendered DOM, so the React twin builds the SAME tree — a text node
+// ending in "ka_" plus a `<slug>` element — with `createElement('slug', …)`
+// rather than a raw HTML string: spec §12 bans `dangerouslySetInnerHTML`
+// outside `Markdown.tsx` and Task 4's `no-restricted-syntax` rule enforces
+// it. React DEV logs one "tag <slug> is unrecognized" warning for it; that is
+// the quirk showing, not a bug in the twin. (TCRD follow-up: fix both twins
+// in one change once the page is flipped.)
+const SUBTITLE_TEXT =
+  'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_'
 
 const QUERY_KEY = ['knowledge-digests'] as const
 
@@ -2317,8 +2393,6 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<DigestDetail | null>(null)
   const [deleting, setDeleting] = useState<DigestPreview | null>(null)
-  // Bumped on every Edit/New click; a detail response is applied only if it still belongs to the latest click.
-  const editRequest = useRef(0)
 
   const digests = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
   const collections = useQuery({ queryKey: ['collections'], queryFn: client.collections })
@@ -2375,28 +2449,17 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   }
 
   const openCreate = () => {
-    editRequest.current += 1 // a detail GET still in flight must not overwrite the empty form
     setEditing(null)
     setEditOpen(true)
   }
-  // The detail GET is invisible to users and makes the form independent of
-  // whether the list preview carries `instructions`. Responses can finish out
-  // of order (Edit on A, then quickly Edit on B, A's answer arrives last), so
-  // each click takes a token and a response is applied only while its token
-  // is still the latest — the legacy page has the same race, but it was never
-  // a promise the parity gate should carry over.
+  // Same as the legacy edit handler (admin_knowledge_digests.html :339–:352):
+  // the form fills from the row already loaded — no detail GET, so Edit opens
+  // instantly and has no failure path of its own. Safe because the list
+  // preview carries every detail field, `instructions` included:
+  // `_serialize_preview` (:188–:194) is `_serialize` plus the truncated output.
   const openEdit = (d: DigestPreview) => {
-    const token = (editRequest.current += 1)
-    client.get(d.id).then(
-      (detail) => {
-        if (token !== editRequest.current) return
-        setEditing(detail)
-        setEditOpen(true)
-      },
-      (e: Error) => {
-        if (token === editRequest.current) toast('Failed to load digest: ' + e.message, 'error')
-      },
-    )
+    setEditing(d)
+    setEditOpen(true)
   }
   const closeEdit = useCallback(() => setEditOpen(false), [])
   const closeConfirm = useCallback(() => setDeleting(null), [])
@@ -2412,7 +2475,10 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
           <div className="page-header__main">
             <div className="page-header__eyebrow">Agent Experience</div>
             <h1 className="page-header__title">Knowledge digests</h1>
-            <p className="page-header__subtitle" dangerouslySetInnerHTML={{ __html: SUBTITLE_HTML }} />
+            <p className="page-header__subtitle">
+              {SUBTITLE_TEXT}
+              {createElement('slug', null, '.md on agnes pull.')}
+            </p>
           </div>
         </section>
 
@@ -2468,7 +2534,7 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
 }
 ```
 
-`'Failed to load digest: '` is the one string with no legacy twin — it fires only when the detail GET fails, a path the legacy page (which edits from the loaded row) cannot reach.
+Every user-visible string above has a legacy twin. The read failures render `Failed to load: HTTP <status>` — the `'status'` policy in `api.ts`, matching the legacy `throw new Error("HTTP " + r.status)` — and the write failures render the FastAPI `detail`. Edit opens from the loaded row like the legacy handler, so the page adds no failure path of its own.
 
 - [ ] **Step 7: The file route**
 
@@ -2494,7 +2560,7 @@ The TanStack router plugin (Task 4 `vite.config.ts`) regenerates `src/routeTree.
 ```tsx
 // web/src/features/knowledge-digests/KnowledgeDigestsPage.test.tsx
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -2525,9 +2591,10 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 const DIGESTS = [
-  { id: 'd1', slug: 'arch', title: 'Architecture', status: 'fresh', status_reason: null, source_corpus_ids: ['c1'], generated_at: '2026-09-20T10:00:00Z', model: 'claude-sonnet-5' },
-  { id: 'd2', slug: 'ops', title: 'Operations', status: 'stale', status_reason: 'source changed', source_corpus_ids: [], generated_at: null, model: null },
-  { id: 'd3', slug: 'sec', title: 'Security', status: 'pending', status_reason: null, source_corpus_ids: ['c1', 'c2'], generated_at: null, model: null },
+  // Preview rows carry `instructions` — `_serialize_preview` is `_serialize` plus the truncated output.
+  { id: 'd1', slug: 'arch', title: 'Architecture', instructions: 'Summarise the architecture docs', status: 'fresh', status_reason: null, source_corpus_ids: ['c1'], generated_at: '2026-09-20T10:00:00Z', model: 'claude-sonnet-5' },
+  { id: 'd2', slug: 'ops', title: 'Operations', instructions: 'Summarise the runbooks', status: 'stale', status_reason: 'source changed', source_corpus_ids: [], generated_at: null, model: null },
+  { id: 'd3', slug: 'sec', title: 'Security', instructions: 'List the security controls', status: 'pending', status_reason: null, source_corpus_ids: ['c1', 'c2'], generated_at: null, model: null },
 ]
 
 function mount(overrides: Record<string, Handler> = {}) {
@@ -2618,34 +2685,22 @@ describe('KnowledgeDigestsPage', () => {
 
   it('shows the legacy failure text after ONE failed list request, like the Jinja page', async () => {
     mount({ 'GET /api/admin/knowledge-digests': () => json({ detail: 'boom' }, 500) })
-    await screen.findByText('Failed to load: boom')
+    // "HTTP 500", not "boom": the legacy loadDigests() throws `"HTTP " + r.status` without reading the body.
+    await screen.findByText('Failed to load: HTTP 500')
     // No retry: the legacy loadDigests() asks once and renders the error; a retry would delay the text and double the traffic.
     expect(calls.filter((c) => c.method === 'GET' && c.path === '/api/admin/knowledge-digests')).toHaveLength(1)
   })
 
-  it('opens the digest selected LAST when an earlier detail response arrives later', async () => {
-    let releaseFirst!: () => void
-    const first = new Promise<void>((resolve) => (releaseFirst = resolve))
-    mount({
-      'GET /api/admin/knowledge-digests/d1': async () => {
-        await first
-        return json({ ...DIGESTS[0], instructions: 'first, slow', output_md: null })
-      },
-      'GET /api/admin/knowledge-digests/d2': () => json({ ...DIGESTS[1], instructions: 'second, fast', output_md: null }),
-    })
-    await screen.findByText('Architecture')
-    const rowA = screen.getByText('Architecture').closest('tr') as HTMLElement
-    const rowB = screen.getByText('Operations').closest('tr') as HTMLElement
-    await userEvent.click(within(rowA).getByRole('button', { name: 'Edit' }))
-    await userEvent.click(within(rowB).getByRole('button', { name: 'Edit' }))
-    expect(await screen.findByLabelText('Standing instructions')).toHaveValue('second, fast')
-    // The stale response for A lands now; it must not replace B in the open modal.
-    await act(async () => {
-      releaseFirst()
-      await first
-    })
-    expect(screen.getByLabelText('Standing instructions')).toHaveValue('second, fast')
+  it('opens Edit from the loaded row without a detail request, like the legacy handler', async () => {
+    mount()
+    await screen.findByText('Operations')
+    const row = screen.getByText('Operations').closest('tr') as HTMLElement
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }))
+    expect(await screen.findByLabelText('Standing instructions')).toHaveValue('Summarise the runbooks')
     expect(screen.getByLabelText('Slug')).toHaveValue('ops')
+    expect(screen.getByLabelText('Slug')).toBeDisabled()
+    // The legacy page edits from `allDigests.find(...)`; a GET /{id} here would be a new round-trip with a new failure mode.
+    expect(calls.filter((c) => c.method === 'GET' && c.path.startsWith('/api/admin/knowledge-digests/'))).toEqual([])
   })
 })
 ```
