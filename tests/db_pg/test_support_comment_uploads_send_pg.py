@@ -748,3 +748,44 @@ def test_the_worker_does_not_force_an_upload_past_its_slice(state_backend, seede
 
     assert summary["uploads_sent"] == 0
     assert wire2.files() == []
+
+
+def test_unlinking_re_arms_a_file_that_crossed_to_the_old_ticket(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """Its tracker id belongs to the ticket being unlinked from. Kept, the
+    re-filed comment would name it and the new ticket would drop it; cleared,
+    the file goes again to the new ticket. A file on a comment that already
+    went is left alone — it can never be drawn into that comment again."""
+    _pg_only(state_backend)
+    wire = _Wire(monkeypatch)
+    wire.comment_result = wire.sender.SendResult()  # the comment keeps failing transiently
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _filed(c, tok)
+    unsent = _comment(c, tok, row["id"], expect=1)
+    _upload(c, tok, row["id"], unsent["id"])
+    assert _uploads(unsent["id"])[0]["external_attachment_id"], "crossed to the old ticket"
+
+    wire.comment_result = None
+    sent = _comment(c, tok, row["id"], expect=1, body="an older thread's reply")
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_comments SET external_comment_id = '999' WHERE id = :id"), {"id": sent["id"]}
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_comment_uploads (id, comment_id, issue_id, filename, media_type, size_bytes, "
+                "stored_path, external_attachment_id) VALUES ('f' || md5(random()::text), :c, :i, 'x.png', "
+                "'image/png', 1, 'issues/x', '555')"
+            ),
+            {"c": sent["id"], "i": row["id"]},
+        )
+
+    _repo().clear_external_link(row["id"])
+
+    (rearmed,) = _uploads(unsent["id"])
+    assert rearmed["external_attachment_id"] is None and rearmed["external_error"] is None
+    assert rearmed["attempts"] == 0
+    assert _uploads(sent["id"])[0]["external_attachment_id"] == "555", "a sent comment's file is untouched"

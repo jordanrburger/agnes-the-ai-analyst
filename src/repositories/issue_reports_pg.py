@@ -1729,17 +1729,23 @@ class IssueReportsPgRepository:
                 ).rowcount
                 or 0
             )
-            # **And their FILES**, for the same reason: a file refused with
-            # `unknown_issue` was refused through the same wrong link. Only on
-            # comments still unsent — a file whose comment has gone can never
-            # be drawn into it, so re-arming it would only ship an orphan.
+            # **And their FILES, fully re-armed** — the stamp AND the tracker
+            # id. A file refused with `unknown_issue` was refused through the
+            # same wrong link, and a file that DID cross holds an id belonging
+            # to the old ticket: kept, the re-filed comment would name it and
+            # the new ticket would drop it. Cleared, the file is sent again to
+            # whichever ticket the report files as next, and the receiver's
+            # `idem:cattach` (per ticket since intake #24) mints a fresh id
+            # there rather than replaying the old one. Only on comments still
+            # unsent — a file whose comment has gone can never be drawn into
+            # it, so re-arming it would only ship an orphan.
             conn.execute(
                 sa.text(
-                    "UPDATE issue_comment_uploads u SET external_error = NULL, attempts = 0, "
-                    "       next_attempt_at = current_timestamp "
+                    "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
+                    "       attempts = 0, next_attempt_at = current_timestamp "
                     "  FROM issue_comments c "
                     " WHERE c.id = u.comment_id AND u.issue_id = :id "
-                    "   AND u.external_error IS NOT NULL AND c.external_comment_id IS NULL"
+                    "   AND c.external_comment_id IS NULL"
                 ),
                 {"id": issue_id},
             )
