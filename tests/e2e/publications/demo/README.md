@@ -4,9 +4,18 @@ Seeds the local Publications compose stack (`tests/e2e/publications/`) with demo
 data, people, groups, a service account and one artifact per life situation, so
 every Artifacts wave-2 behaviour (live data, row policies, public links, guests,
 readership, webhooks, the audience rule) can be clicked through by hand.
-The walkthrough itself is [`LIFE_SITUATIONS.md`](LIFE_SITUATIONS.md); the seed
-also publishes it as the artifact **"Artifacts — life situations"**, with the
-real links on top.
+The walkthrough itself is [`LIFE_SITUATIONS.md`](LIFE_SITUATIONS.md), a
+step-by-step test script; the seed publishes it as the artifact **"Artifacts —
+life situations"**, with the link table on top and every `{{A_PAGE}}`-style
+placeholder replaced by this stack's real link (an unknown placeholder stops
+the seed). A fresh stack gets the guide as a one-line v1 plus the full text as
+v2, so its own "compare versions" step has something to compare.
+
+Every demo page reads like a real document for its story (the board pack and
+the Finance dashboard show live KPI numbers with "Data as of" and Refresh) and
+opens with a light-blue **Demo note** box (`pages.demo_note`): what the
+artifact demonstrates, who should open it, what to try. Keep new pages to that
+shape: an explanation that looks like an error message confuses testers.
 
 Nothing here ships: `tests/` is excluded from the Docker image.
 
@@ -35,7 +44,7 @@ What it creates:
 | Groups | Finance, Sales, Leadership |
 | Users | alice@example.com (Finance), bob@example.com and carol@example.com (Sales) |
 | Service account | `artifacts-demo` (member of Finance), artifact audience Finance + Leadership |
-| Artifacts | a. Finance dashboard, b. Sales rep view, c. Public report, d. Guest review, e. Access analytics + webhook, f. Over-sharing guard, plus the life-situations guide |
+| Artifacts | A. Finance dashboard, B. Sales rep view, C. Public report, D. Guest review, E. Access analytics + webhook, F. Over-sharing guard (a board pack with live numbers under the service account; the seed runs its first refresh, then tries the two changes the audience rule must refuse), plus the life-situations guide |
 
 The app container keeps `/data` in its own layer, not a volume: if the
 container is recreated, the extract disappears while Postgres keeps the
@@ -131,5 +140,5 @@ so allow a few seconds.
 | `simulate.py` | changes the demo data; `requery` publishes a changed query set |
 | `webhook_receiver.py` | prints and verifies webhook deliveries |
 | `demo_common.py` | HTTP + `docker compose exec` helpers, the in-container data writer |
-| `pages.py` | the artifact pages (inline SVG charts, `Agnes.data` / `Agnes.refresh`) |
+| `pages.py` | the artifact pages (demo-note box, inline SVG charts, `Agnes.data` / `Agnes.refresh`) |
 | `LIFE_SITUATIONS.md` | the walkthrough, also published as an artifact |

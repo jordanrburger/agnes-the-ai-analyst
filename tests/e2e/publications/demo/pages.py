@@ -12,6 +12,11 @@ byte, and only for a reader with a resolved instance identity. So a page
 checks for `window.Agnes` on DOMContentLoaded (by then the appended script
 has run): no `Agnes` means a public or guest reader, and every data panel
 says "Sign in to see the data".
+
+Every page also opens with a "Demo note" box (`demo_note`, light blue):
+what the artifact demonstrates, who should open it, what to try. The rest
+reads like a real document for its story, so a tester never mistakes an
+explanation for an error message.
 """
 
 from __future__ import annotations
@@ -38,6 +43,15 @@ table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 600; } td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .static { background:#fff; border-left: 4px solid var(--ok); padding: 12px 16px; margin-bottom: 18px; }
+.doc { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+.doc p { margin: 0 0 10px; } .doc p:last-child { margin-bottom: 0; }
+.meta { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+/* The demo note: visibly NOT part of the document, and never styled like an error. */
+.demo-note { background:#eef5ff; border:1px solid #c6daf8; border-left:5px solid #2f6fde; border-radius:10px;
+             padding:12px 16px; margin: 0 0 22px; font-size:14px; color:#1d2433; }
+.demo-note .dn-label { display:inline-block; font-size:11px; font-weight:700; letter-spacing:.06em;
+                       text-transform:uppercase; color:#2f6fde; margin-bottom:4px; }
+.demo-note p { margin: 4px 0; } .demo-note ul { margin: 4px 0 0 18px; padding: 0; } .demo-note li { margin: 2px 0; }
 """
 
 # The shared runtime every live-data page embeds. PANELS maps a query name
@@ -131,12 +145,34 @@ document.addEventListener("DOMContentLoaded", function () {
 """
 
 
-def _page(title: str, subtitle: str, body: str, panels_js: str, before: str = "") -> str:
+def demo_note(demonstrates: str, who: str, try_items: list[str]) -> str:
+    """The demo-note box: plain words, info style, never phrased as an error.
+
+    Plain HTML with inline styles, so the same box works inside a Markdown
+    artifact (the renderer allows raw HTML) as well as in an HTML one.
+    """
+    items = "".join(f'<li style="margin:2px 0">{t}</li>' for t in try_items)
+    return (
+        '<div class="demo-note" style="background:#eef5ff;border:1px solid #c6daf8;'
+        "border-left:5px solid #2f6fde;border-radius:10px;padding:12px 16px;margin:0 0 22px;"
+        'font-size:14px;color:#1d2433;line-height:1.45">'
+        '<div class="dn-label" style="font-size:11px;font-weight:700;letter-spacing:.06em;'
+        'text-transform:uppercase;color:#2f6fde">Demo note &middot; not part of the document</div>'
+        f'<p style="margin:4px 0"><b>What this shows:</b> {demonstrates}</p>'
+        f'<p style="margin:4px 0"><b>Who should open it:</b> {who}</p>'
+        '<p style="margin:4px 0 0"><b>What to try:</b></p>'
+        f'<ul style="margin:4px 0 0 18px;padding:0">{items}</ul>'
+        "</div>"
+    )
+
+
+def _page(title: str, subtitle: str, note: str, body: str, panels_js: str, before: str = "") -> str:
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{title}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>{_CSS}</style></head>
 <body>
+{note}
 <h1>{title}</h1>
 <p class="sub">{subtitle}</p>
 {before}
@@ -149,6 +185,22 @@ var PANELS = {panels_js};
 </body></html>
 """
 
+
+# KPI cards in a fixed, human order (the query returns them alphabetically).
+_KPI_JS = """function (s, el) {
+    var order = ["total_revenue", "revenue_last_7d", "deals", "avg_deal"];
+    var label = {total_revenue: "Total revenue", revenue_last_7d: "Last 7 days", deals: "Deals closed", avg_deal: "Average deal"};
+    var rows = s.rows.slice().sort(function (a, b) { return order.indexOf(a[0]) - order.indexOf(b[0]); });
+    el.innerHTML = rows.map(function (r) {
+      var v = (r[0] === "deals") ? num(r[1]) : money(r[1]);
+      return '<div class="card"><div class="k">' + esc(label[r[0]] || r[0]) + '</div><div class="v">' + esc(v) + "</div></div>";
+    }).join("");
+  }"""
+
+_BARS_JS = (
+    "function (s, el) { bars(el, s.rows.map(function (r) { return r[0]; }), "
+    "s.rows.map(function (r) { return r[1]; })); }"
+)
 
 FINANCE_QUERIES = [
     {"name": "kpis", "sql": "SELECT metric, value, as_of FROM demo_kpis ORDER BY metric", "max_rows": 20},
@@ -166,23 +218,36 @@ FINANCE_QUERIES = [
 ]
 
 FINANCE_HTML = _page(
-    "Finance dashboard",
-    "Shared snapshot: every Finance reader sees the same numbers, computed under the "
-    "<b>artifacts-demo</b> service account.",
+    "Weekly finance review",
+    "Sales performance for the Finance and Leadership teams. Prepared by Finance.",
+    demo_note(
+        "<b>Same data for everyone.</b> The numbers are computed once under the technical account "
+        "<b>artifacts-demo</b> and stored, so every reader sees exactly the same figures without "
+        "needing access to the raw sales table.",
+        "you (admin) and Alice (Finance). Bob and Carol (Sales) are deliberately not shared on it: "
+        "for them the link says the artifact does not exist.",
+        [
+            (
+                "Note the EU bar, run <code>simulate.py bump --region EU --pct 15</code>, then press "
+                "<b>Refresh</b> here: the EU bar grows and &ldquo;Data as of&rdquo; moves forward."
+            ),
+            (
+                "Press <b>Refresh</b> again at once: it is disabled for a minute "
+                "(&ldquo;Next refresh possible at &hellip;&rdquo;)."
+            ),
+            "Reload the page: same numbers, same time. Reloading reads the stored numbers, it does not re-run the queries.",
+        ],
+    ),
     """
 <div class="grid" id="panel-kpis"></div>
 <div class="panel"><h2>Revenue by region</h2><div id="panel-revenue_by_region"></div></div>
 <div class="panel"><h2>Daily revenue</h2><div id="panel-daily_revenue"></div></div>
 """,
-    """{
-  kpis: function (s, el) {
-    var label = {total_revenue: "Total revenue", revenue_last_7d: "Last 7 days", deals: "Deals", avg_deal: "Average deal"};
-    el.innerHTML = s.rows.map(function (r) {
-      var v = (r[0] === "deals") ? num(r[1]) : money(r[1]);
-      return '<div class="card"><div class="k">' + esc(label[r[0]] || r[0]) + '</div><div class="v">' + esc(v) + "</div></div>";
-    }).join("");
-  },
-  revenue_by_region: function (s, el) { bars(el, s.rows.map(function (r) { return r[0]; }), s.rows.map(function (r) { return r[1]; })); },
+    "{\n  kpis: "
+    + _KPI_JS
+    + ",\n  revenue_by_region: "
+    + _BARS_JS
+    + """,
   daily_revenue: function (s, el) { line(el, s.rows.map(function (r) { return r[0]; }), s.rows.map(function (r) { return r[1]; })); }
 }""",
 )
@@ -208,19 +273,31 @@ SALES_QUERIES = [
 ]
 
 SALES_HTML = _page(
-    "Sales rep view",
-    "Viewer mode: the queries run as <b>you</b>. The table access policy on demo_sales lets a "
-    "rep see only rows where rep_email is their own email.",
+    "My sales — last four weeks",
+    "Your closed deals, revenue by product and latest wins. One link for the whole sales team.",
+    demo_note(
+        "<b>Each reader sees their own.</b> The queries run as the person reading. A row policy on "
+        "the sales table lets a sales rep see only their own deals; Finance sees every rep.",
+        "Bob and Carol (Sales): each sees only their own deals. Alice (Finance) and you (admin) see all reps.",
+        [
+            (
+                "View as Bob, then as Carol: compare the <b>Rep</b> column in &ldquo;Latest deals&rdquo;. "
+                "Each sees only their own email."
+            ),
+            "View as Alice: every rep and region appears.",
+            "The first open can say &ldquo;No data yet&rdquo; for a moment, then fills in by itself.",
+        ],
+    ),
     """
 <div class="grid" id="panel-my_summary"></div>
-<div class="panel"><h2>My revenue by product</h2><div id="panel-my_by_product"></div></div>
-<div class="panel"><h2>My latest deals</h2><div id="panel-my_recent"></div></div>
+<div class="panel"><h2>Revenue by product</h2><div id="panel-my_by_product"></div></div>
+<div class="panel"><h2>Latest deals</h2><div id="panel-my_recent"></div></div>
 """,
     """{
   my_summary: function (s, el) {
     var r = s.rows[0] || [0, 0, "-", "-"];
-    el.innerHTML = '<div class="card"><div class="k">My deals</div><div class="v">' + esc(num(r[0])) + "</div></div>" +
-      '<div class="card"><div class="k">My revenue</div><div class="v">' + esc(money(r[1])) + "</div></div>" +
+    el.innerHTML = '<div class="card"><div class="k">Deals</div><div class="v">' + esc(num(r[0])) + "</div></div>" +
+      '<div class="card"><div class="k">Revenue</div><div class="v">' + esc(money(r[1])) + "</div></div>" +
       '<div class="card"><div class="k">Period</div><div class="v" style="font-size:16px">' + esc(r[2] + " to " + r[3]) + "</div></div>";
   },
   my_by_product: function (s, el) { bars(el, s.rows.map(function (r) { return r[0]; }), s.rows.map(function (r) { return r[2]; })); },
@@ -237,47 +314,87 @@ PUBLIC_QUERIES = [
 ]
 
 PUBLIC_HTML = _page(
-    "Q3 market update (public)",
-    "A public link: anyone with it can read the text below. The live panel only works for signed-in readers.",
+    "Q3 market update",
+    "Quarterly note from the Marketing team. Anyone with the link can read it.",
+    demo_note(
+        "<b>A public link.</b> The text is for anyone, including people without an account. The live "
+        "panel shows numbers only to signed-in readers, each with their own access.",
+        "an anonymous visitor (a private window), Bob (sees EU only) and Alice (sees every region).",
+        [
+            (
+                "Open the link in a private window without signing in: the text reads, the panel says "
+                "&ldquo;Sign in to see the data&rdquo;, and there is no Refresh button."
+            ),
+            (
+                "Set a password (artifact page, <b>&middot;&middot;&middot;</b> menu, <b>Set password</b>) and "
+                "open the link in a new private window: you are asked for it. As admin or owner you are never asked."
+            ),
+        ],
+    ),
     """
-<div class="panel"><h2>Live: revenue by region, as your account sees it</h2><div id="panel-region_totals"></div></div>
+<div class="panel"><h2>Revenue by region (live, as your account sees it)</h2><div id="panel-region_totals"></div></div>
 """,
-    """{
-  region_totals: function (s, el) { bars(el, s.rows.map(function (r) { return r[0]; }), s.rows.map(function (r) { return r[1]; })); }
-}""",
+    "{\n  region_totals: " + _BARS_JS + "\n}",
     before="""
-<div class="static"><b>Static summary (baked into the document, safe for anyone):</b>
-Q3 closed with growth in every region. Enterprise deals drove most of the increase; Starter
-volume stayed flat. This paragraph never changes after publishing - it is plain HTML.</div>
+<div class="doc">
+<p><b>Summary.</b> Q3 closed with growth in every region. Enterprise deals drove most of the
+increase, while Starter volume stayed flat. Average deal size rose for the third quarter in a row.</p>
+<p><b>Outlook.</b> We expect Q4 to follow the usual seasonal pattern, with a strong December.
+The pricing change announced for October 1 is not yet reflected in these figures.</p>
+</div>
 """,
 )
 
 ANALYTICS_HTML = (
     """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Team announcement</title>
+<html lang="en"><head><meta charset="utf-8"><title>New pricing goes live on October 1</title>
 <style>"""
     + _CSS
     + """</style></head>
 <body>
-<h1>Team announcement: new pricing goes live on October 1</h1>
-<p class="sub">This artifact has <b>readership</b> turned on (reads are recorded, and the reader
-menu says so) and a <b>webhook</b> that fires on reads, new versions, comments and proposals.</p>
-<div class="panel">
+"""
+    + demo_note(
+        "<b>Who read it, and telling another system.</b> Reader recording is on for this artifact "
+        "(the reader menu says so), and the owner can add a webhook that fires on reads, new versions, "
+        "comments and proposals.",
+        "anyone signed in. Open it as Bob and as Carol, then check <b>Access analytics</b> on the "
+        "artifact page as admin.",
+        [
+            "After Bob and Carol have opened it, the artifact page lists them by name, with the version they read.",
+            "On the artifact page, add a webhook with your https://webhook.site address and press <b>Send test</b>.",
+        ],
+    )
+    + """
+<h1>New pricing goes live on October 1</h1>
+<p class="meta">Announcement from People &amp; Operations &middot; please read by September 30</p>
+<div class="doc">
 <p>From October 1 the Pro plan includes the reporting add-on at no extra cost. Enterprise
 contracts renewing after that date move to the new price book automatically.</p>
+<p>What you need to do: nothing for existing Pro customers. For Enterprise renewals, use the new
+price book in quotes dated October 1 or later.</p>
 <p>Questions: reply in the comments on this page.</p>
 </div>
 </body></html>
 """
 )
 
-GUEST_MARKDOWN = """# Draft: partner onboarding guide
+GUEST_MARKDOWN = (
+    demo_note(
+        "<b>A review by an outside guest.</b> The guest has no Agnes account. With a private invitation "
+        "link they can read this document, comment on a selected passage, and propose an edited version, "
+        "which the owner then promotes or rejects.",
+        "a guest, through the invitation link, in a private window. You review the result as admin on "
+        "the artifact page.",
+        [
+            "Select a sentence and add a comment.",
+            "Propose a new version; then, as admin, <b>Promote</b> or <b>Reject</b> it under <b>Versions</b>.",
+        ],
+    )
+    + """
+
+# Partner onboarding guide
 
 *Status: draft for external review.*
-
-This guide is shared with an outside reviewer through a **guest invitation**. The guest has no
-Agnes account: they open a private link, can read this document, comment on any selected
-passage, and - because the invitation allows proposals - submit their own edited version.
 
 ## 1. Before the kickoff call
 
@@ -296,13 +413,42 @@ passage, and - because the invitation allows proposals - submit their own edited
 - Is the NDA step in the right place, or should it come after the first call?
 - Is a 60-minute walkthrough enough?
 """
+)
 
-OVERSHARE_MARKDOWN = """# Board pack: preliminary numbers
+BOARD_QUERIES = [FINANCE_QUERIES[0], FINANCE_QUERIES[1]]
 
-This artifact runs its live data under the **artifacts-demo** service account, whose
-artifact audience is **Finance** and **Leadership** only.
-
-Sharing it with **Sales** would let the service account's numbers reach people the admin never
-approved for that account - so Agnes refuses the change with `409 audience_exceeded` instead of
-silently narrowing it.
-"""
+BOARD_HTML = _page(
+    "Board pack — preliminary numbers",
+    "Prepared by Finance for the board meeting. Confidential: Finance and Leadership only.",
+    demo_note(
+        "<b>The over-sharing guard.</b> This board pack takes its numbers from the technical account "
+        "<b>artifacts-demo</b>, which the admin allowed to serve <b>Finance and Leadership only</b>. "
+        "So Agnes will not let anyone share this artifact with Sales or make it public: that would hand "
+        "the account's numbers to people it was never approved for. Your own access is fine; the "
+        "refusal is the feature being shown.",
+        "you (admin) and Alice (Finance) read it normally. The interesting part is on the artifact page.",
+        [
+            (
+                "On the artifact page press <b>Share</b>, tick <b>Sales</b>, press <b>Save</b>: the change is "
+                "refused and the sharing stays as it was."
+            ),
+            (
+                "In <b>Settings</b> set &ldquo;Who can open the link&rdquo; to <b>Public</b> and press "
+                "<b>Save settings</b>: also refused."
+            ),
+            (
+                "Add Sales to the account's artifact audience (Admin &rarr; Users &rarr; Service accounts, "
+                "<b>Set audience</b>) and share again: now it works. Re-run the seed to undo."
+            ),
+        ],
+    ),
+    """
+<div class="grid" id="panel-kpis"></div>
+<div class="panel"><h2>Revenue by region</h2><div id="panel-revenue_by_region"></div></div>
+<div class="doc">
+<p><b>Commentary.</b> Revenue is tracking ahead of plan, with the largest region contributing the
+biggest share of growth. Figures are preliminary until the month-end close and may still move.</p>
+</div>
+""",
+    "{\n  kpis: " + _KPI_JS + ",\n  revenue_by_region: " + _BARS_JS + "\n}",
+)

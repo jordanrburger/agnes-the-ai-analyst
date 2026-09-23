@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -268,21 +269,38 @@ def data_settings(c, art_id: str, **fields) -> None:
     dc.expect(c.put(f"/api/artifacts/{art_id}/data-settings", json=fields), 200)
 
 
+def _snapshots_ready(c, art_id: str) -> bool:
+    snaps = dc.expect(c.get(f"/api/artifacts/{art_id}/data"), 200).get("snapshots") or {}
+    return bool(snaps) and all(
+        (s or {}).get("refreshed_at") and not (s or {}).get("last_error") for s in snaps.values()
+    )
+
+
 def refresh_shared(c, art_id: str) -> None:
-    """Run the first shared refresh so the dashboard opens with numbers."""
+    """Make sure a `shared` artifact opens with numbers (never "Not refreshed yet").
+
+    Inside the cadence window the API answers 429: fine when every query
+    already has a snapshot, otherwise wait for the window to pass and
+    refresh then (a new query set can land inside the window of an older
+    refresh)."""
     import time
 
-    resp = c.post(f"/api/artifacts/{art_id}/data/refresh")
-    if resp.status_code == 429:  # inside the cadence window: a snapshot already exists
-        return
-    dc.expect(resp, 200, 202)
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 150
+    while True:
+        resp = c.post(f"/api/artifacts/{art_id}/data/refresh")
+        if resp.status_code != 429:
+            dc.expect(resp, 200, 202)
+            break
+        if _snapshots_ready(c, art_id):
+            return
+        if time.monotonic() > deadline:
+            dc.die(f"{art_id} has no snapshot and its refresh window did not open", resp)
+        time.sleep(5)
     while time.monotonic() < deadline:
-        snaps = dc.expect(c.get(f"/api/artifacts/{art_id}/data"), 200).get("snapshots") or {}
-        if snaps and all((s or {}).get("refreshed_at") for s in snaps.values()):
+        if _snapshots_ready(c, art_id):
             return
         time.sleep(1.5)
-    dc.die(f"shared refresh of {art_id} did not land within 60s")
+    dc.die(f"shared refresh of {art_id} did not land in time")
 
 
 def seed_finance(c, state, groups, sa) -> dict:
@@ -326,9 +344,9 @@ def seed_public(c, state, groups) -> dict:
         {"visibility": "public"},
     )
     make_public(c, art)
-    # Also shared with Sales, so a signed-in rep reads it as themselves. A
-    # signed-in reader WITHOUT a grant currently gets 404 on a public link
-    # (see LIFE_SITUATIONS.md, situation c) - alice demonstrates that.
+    # Also shared with Sales. Not needed to read a public link (alice reads
+    # it with no grant, see LIFE_SITUATIONS.md, situation C), but it keeps
+    # the artifact in Sales readers' "Shared with me" list.
     share(c, art["id"], {groups["Sales"]: "read"})
     data_settings(c, art["id"], data_mode="viewer", refresh_min_interval_s=60)
     return art
@@ -406,15 +424,22 @@ def seed_analytics(c, state) -> tuple[dict, str]:
 
 
 def seed_overshare(c, state, groups, sa) -> tuple[dict, list[str]]:
+    """The board pack: live numbers under the service account, shared with
+    exactly the account's audience, first refresh done. Then it tries the two
+    changes the audience rule must refuse (a refused change never lands, so
+    nothing needs undoing)."""
     art = upsert_artifact(
         c,
         state,
         T_OVERSHARE,
-        {"markdown": pages.OVERSHARE_MARKDOWN, "queries": [pages.FINANCE_QUERIES[0]]},
+        {"html": pages.BOARD_HTML, "queries": pages.BOARD_QUERIES},
         {"visibility": "instance", "instance_audience": "shared"},
     )
-    share(c, art["id"], {groups["Finance"]: "read"})
+    if art.get("visibility") != "instance":
+        dc.expect(c.put(f"/api/artifacts/{art['id']}/visibility", json={"visibility": "instance"}), 200)
+    share(c, art["id"], {groups["Finance"]: "read", groups["Leadership"]: "read"})
     data_settings(c, art["id"], data_mode="shared", data_identity_user_id=sa["id"], refresh_min_interval_s=60)
+    refresh_shared(c, art["id"])
     lines = []
     r = c.put(
         f"/api/sharing/publication/{art['id']}",
@@ -434,20 +459,59 @@ def seed_overshare(c, state, groups, sa) -> tuple[dict, list[str]]:
     return art, lines
 
 
-def seed_guide(c, state, rows: list[tuple[str, str, str, str]]) -> dict:
+_GUIDE_STUB = (
+    "# Artifacts — life situations\n\n"
+    "This first version holds only a title. The full step-by-step guide is version 2, "
+    "so the guide itself has two versions to compare (section 2 of the guide).\n"
+)
+
+
+def seed_guide(c, state, rows: list[tuple[str, str, str, str]], links: dict[str, str]) -> dict:
+    """Publish LIFE_SITUATIONS.md with the link table on top and every
+    `{{PLACEHOLDER}}` filled with this stack's real links.
+
+    Created as a one-line stub first: the guide's own links must be known
+    before its text is rendered, and a stub v1 gives section 2 (compare
+    versions) something to compare on a fresh stack."""
+    art = find_artifact(c, T_GUIDE)
+    if art is None:
+        art = dc.expect(
+            c.post(
+                "/api/artifacts",
+                json={
+                    "title": T_GUIDE,
+                    "markdown": _GUIDE_STUB,
+                    "visibility": "instance",
+                    "instance_audience": "everyone",
+                    "comments_mode": "anyone",
+                },
+            ),
+            200,
+            201,
+        )
+    links = {**links, "GUIDE_PAGE": f"{dc.MAIN}/artifacts/{art['id']}", "GUIDE_READER": art["url"]}
     guide = (HERE / "LIFE_SITUATIONS.md").read_text()
-    table = ["## Your demo links", "", "| Situation | Artifact page | Reader link | Sign in as |", "|---|---|---|---|"]
+    for key, value in links.items():
+        guide = guide.replace("{{" + key + "}}", value)
+    leftover = sorted(set(re.findall(r"\{\{([A-Z_]+)\}\}", guide)))
+    if leftover:
+        dc.die(f"LIFE_SITUATIONS.md uses placeholders the seed does not fill: {', '.join(leftover)}")
+    table = [
+        "## Your demo links",
+        "",
+        "| Situation | Artifact page | Reader link | Who opens it |",
+        "|---|---|---|---|",
+    ]
     for situation, page, reader, who in rows:
         table.append(f"| {situation} | [open]({page}) | [read]({reader}) | {who} |")
     markdown = "\n".join(table) + "\n\n" + guide
-    art = upsert_artifact(
+    return upsert_artifact(
         c,
         state,
         T_GUIDE,
         {"markdown": markdown},
         {"visibility": "instance", "instance_audience": "everyone", "comments_mode": "anyone"},
     )
-    return art
 
 
 def main() -> None:
@@ -477,29 +541,46 @@ def main() -> None:
     analytics, hook_msg = seed_analytics(c, state)
     step(f"e. {T_ANALYTICS}: readership on; {hook_msg}")
     overshare, refusals = seed_overshare(c, state, groups, sa)
-    step(f"f. {T_OVERSHARE}: refusals shown below")
+    step(f"f. {T_OVERSHARE}: board pack with live numbers (shared mode under {SA_SLUG}, first refresh done)")
     save_state(state)
 
     def page(a):
         return f"{dc.MAIN}/artifacts/{a['id']}"
 
     rows = [
-        ("a. Finance dashboard", page(finance), finance["url"], "alice (Finance); bob is refused"),
-        ("b. Sales rep view", page(sales), sales["url"], "bob, then carol (each sees own rows)"),
-        ("c. Public report", page(public), public["url"], "anonymous; bob (EU only); alice (all)"),
-        ("d. Guest review", page(guest), guest_link or guest["review_url"], "nobody: the guest link"),
-        ("e. Access analytics + webhook", page(analytics), analytics["url"], "any user; owner reads stats"),
-        ("f. Over-sharing guard", page(overshare), overshare["url"], "dev@localhost (admin)"),
+        ("A. Finance dashboard", page(finance), finance["url"], "admin, alice (Finance); bob is kept out"),
+        ("B. Sales rep view", page(sales), sales["url"], "bob, carol (own rows); alice (all)"),
+        ("C. Public report", page(public), public["url"], "anonymous; bob (EU only); alice (all)"),
+        ("D. Guest review", page(guest), guest_link or guest["review_url"], "a guest: the invitation link"),
+        ("E. Access analytics + webhook", page(analytics), analytics["url"], "bob, carol; admin reads stats"),
+        ("F. Over-sharing guard", page(overshare), overshare["url"], "admin, alice (Finance)"),
     ]
-    guide = seed_guide(c, state, rows)
+    links = {
+        "A_PAGE": page(finance),
+        "A_READER": finance["url"],
+        "B_PAGE": page(sales),
+        "B_READER": sales["url"],
+        "C_PAGE": page(public),
+        "C_READER": public["url"],
+        "D_PAGE": page(guest),
+        "D_GUEST_LINK": guest_link or guest["review_url"],
+        "D_HEAD": str(guest.get("head_version") or 1),
+        "D_SHARE": guest["url"].rstrip("/").rsplit("/", 1)[-1],
+        "D_INVITE": (guest_link or "").split("#invite=", 1)[-1] or "<invitation>",
+        "E_PAGE": page(analytics),
+        "E_READER": analytics["url"],
+        "F_PAGE": page(overshare),
+        "F_READER": overshare["url"],
+    }
+    guide = seed_guide(c, state, rows, links)
     save_state(state)
 
-    print("\nOver-sharing refusals (situation f):")
+    print("\nSituation F: the seed tried the two changes the audience rule must refuse (expected):")
     for line in refusals:
         print(f"  {line}")
 
     print("\nSummary")
-    print(f"{'Situation':32} {'Sign in as':38} Links")
+    print(f"{'Situation':32} {'Who opens it':38} Links")
     for situation, pg, reader, who in rows + [
         ("Guide: life situations", page(guide), guide["url"], "anyone"),
     ]:
