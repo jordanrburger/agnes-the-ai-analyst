@@ -1159,6 +1159,14 @@ html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom {
 html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
     margin-top: auto;
 }
+/* The in-zone divider `.rail-flat` draws ahead of Activity center — a 1px
+   rule inset to the row's text edge, sized by the same gap the rows use. */
+html[data-ui-layout="rail"] .rail.rail-flat .rail-divider {
+    height: 1px;
+    flex-shrink: 0;
+    background: var(--ds-border);
+    margin: 5px 8px;
+}
 
 
 /* Footer — the profile row alone (onboarding moved up to a card above the
@@ -2862,6 +2870,9 @@ html[data-ui-layout="rail"] .rail-overflow {
            has no "above". */
         border-top: 0;
         margin-top: 0;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-divider {
+        display: none;
     }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-admin {
         order: 3;

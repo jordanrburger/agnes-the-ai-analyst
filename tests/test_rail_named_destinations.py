@@ -439,6 +439,9 @@ class TestFlatRailLayout:
         # Order: New chat, then Chats, then the first destination.
         positions = [rail.index('href="/chat"'), rail.index('id="nav-chats"'), rail.index('id="nav-marketplace"')]
         assert positions == sorted(positions), positions
+        # A divider sits between the browse destinations and Activity center.
+        assert rail.count('class="rail-divider"') == 1
+        assert rail.index('id="nav-artefacts"') < rail.index('class="rail-divider"') < rail.index('id="nav-activity"')
 
     @pytest.mark.usefixtures("_named_on")
     def test_on_divider_and_bottom_pinning_are_styled(self):
@@ -456,6 +459,7 @@ class TestFlatRailLayout:
         resp = _get(seeded_app, "/library")
         rail = _rail(resp.text)
         assert "rail-flat" not in rail.split(">", 1)[0]
+        assert 'class="rail-divider"' not in rail
         assert 'class="rail-history"' in rail
         assert 'class="rail-history-all"' in rail
         chats = _row(rail, "nav-chats")

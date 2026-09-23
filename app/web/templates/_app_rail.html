@@ -743,6 +743,12 @@
            admin-only). Last in the bottom zone, ahead of the Admin divider,
            same position the design doc's rail ordering gives it. #}
         {% if named_browse_destinations %}
+        {# A divider ahead of Activity center: the rows above are PLACES to
+           browse, this one is a report about you — a different kind of
+           destination, the same distinction the Admin divider draws below.
+           Inside the zone (not a zone of its own), so the topbar's structural
+           coverage is untouched; rail.css hides it in the bar. #}
+        <div class="rail-divider" aria-hidden="true"></div>
         <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12h4l2.5 6L14 6l2 6h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Activity center</span>
