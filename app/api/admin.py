@@ -881,7 +881,21 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 # `docs/superpowers/specs/` for the flag-consolidation note. `extraction`
 # itself carries no switch of its own; it stays a `_STATIC_EDITABLE_SECTIONS`
 # entry purely for its remaining schedule/timeout_s/crawler/anonymization config.
-_EXTRACTION_ENV_LOCKS: tuple[tuple[tuple[str, ...], str], ...] = ()
+#: Leaves of the `extraction` section whose EFFECTIVE value is decided by an
+#: environment variable rather than by `instance.yaml` + this endpoint's
+#: writable overlay. A save that touches one is refused (409
+#: `field_locked_by_deployment`) instead of being stored and then silently
+#: ignored at runtime — see `_validate_extraction_section` below.
+#:
+#: `extraction.facts.cache_user_turn` resolves through
+#: `app.instance_config.feature_enabled`, whose order is env > overlay >
+#: default, so a deployment setting AGNES_EXTRACTION_FACTS_CACHE_USER_TURN
+#: wins over anything saved here. It is the first entry because it is the
+#: first knob to be BOTH env-readable and editable here; its siblings are
+#: one or the other.
+_EXTRACTION_ENV_LOCKS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("facts", "cache_user_turn"), "AGNES_EXTRACTION_FACTS_CACHE_USER_TURN"),
+)
 
 _EXTRACTION_TIMEOUT_MIN = 60
 _EXTRACTION_TIMEOUT_MAX = 86400  # 24h
@@ -1117,6 +1131,9 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                     status_code=422,
                     detail=f"extraction.facts.{key} must be one of {list(allowed)} (got {value!r})",
                 )
+        cache_user_turn = facts.get("cache_user_turn")
+        if cache_user_turn is not None and not isinstance(cache_user_turn, bool):
+            raise HTTPException(status_code=422, detail="extraction.facts.cache_user_turn must be a boolean")
         vertex_region = facts.get("vertex_region")
         if vertex_region is not None:
             if not isinstance(vertex_region, str):
@@ -2100,6 +2117,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "deterministic repair), 'off' (never retry — cheapest, lowest recall), "
                         "'always' (retry whenever the first pass had any failure). A connection "
                         "can override it on its source card."
+                    ),
+                },
+                "cache_user_turn": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Put a second prompt-cache breakpoint at the end of each document's "
+                        "user turn, so the corrective retry's re-send of the same document is "
+                        "billed as a cache read (0.1x) instead of fresh input (1.0x). OFF by "
+                        "default because it is not free either way: the 1.25x cache WRITE is "
+                        "paid on every document while the read is only collected on a RETRIED "
+                        "one, so break-even is a 27.8% retry rate and below that it costs money "
+                        "on every document. Decide from this connection's own run report — "
+                        "facts_retries / docs_extracted — not on principle. Forced off under "
+                        "retry_mode 'off', where no retry can ever read the cached prefix."
                     ),
                 },
                 "provider": {

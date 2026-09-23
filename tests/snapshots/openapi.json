@@ -5276,6 +5276,17 @@
       },
       "FactsConfigPatch": {
         "properties": {
+          "cache_user_turn": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache User Turn"
+          },
           "provider": {
             "anyOf": [
               {
