@@ -92,3 +92,57 @@ def test_merge_keeps_tuning_and_drops_dead_pages(routes_mod) -> None:
     assert by_path["/a"]["maxDiffRatio"] == 0.02 and by_path["/a"]["masks"] == [".clock"]
     assert by_path["/b"] == {"path": "/b", "maxDiffRatio": routes_mod.DEFAULT_MAX_DIFF_RATIO, "masks": []}
     assert merged["globalMasks"] == ["#toast-stack"]
+
+
+def test_no_page_renders_html_without_declaring_it(routes_mod, shared_app) -> None:
+    """A page FastAPI records as JSON is invisible to the manifest AND to the drift check.
+
+    ``html_page_paths`` classifies on the DECLARED response class, which is the only thing
+    ``APIRoute`` knows: a handler that returns a ``TemplateResponse`` while inheriting the app's
+    JSON default serves a browser page that neither gate ever visits, and the drift check above
+    reports everything in step. That is the one way to add an un-gated page without a red test,
+    so it gets its own.
+    """
+    undeclared = routes_mod.undeclared_html_routes(shared_app)
+    assert not undeclared, (
+        f"these app/web GET routes render HTML but do not declare it, so they never reach "
+        f"web/gates/pages.json and no gate covers them: {undeclared}. Add "
+        f"`response_class=HTMLResponse` to the route decorator, then {FIX}"
+    )
+
+
+def test_undeclared_html_routes_ignores_redirect_only_routes(routes_mod, shared_app) -> None:
+    """The redirect aliases are not pages and must not be reported as missing ones."""
+    assert routes_mod.undeclared_html_routes(shared_app) == []
+    paths = set(routes_mod.html_page_paths(shared_app))
+    assert "/ask" not in paths and "/admin/usage" not in paths
+
+
+def test_undeclared_html_routes_catches_a_page_that_forgets_the_response_class(routes_mod) -> None:
+    """The real app has no such route today — which is exactly why the guard needs its own case.
+
+    Built here rather than asserted against ``shared_app``: a guard that only ever sees zero
+    would pass just as well if it were broken.
+    """
+    from fastapi import FastAPI
+    from fastapi.responses import HTMLResponse, RedirectResponse
+
+    app = FastAPI()
+
+    def reports():  # renders HTML, declares nothing — the bug this guard exists for
+        return templates.TemplateResponse("reports.html", {})  # noqa: F821
+
+    def alias():  # an alias, not a page
+        return RedirectResponse(url="/library", status_code=308)
+
+    def proper():
+        return HTMLResponse("<p>hi</p>")
+
+    for fn in (reports, alias, proper):
+        fn.__module__ = "app.web.router"
+    app.get("/reports")(reports)
+    app.get("/artefacts")(alias)
+    app.get("/proper", response_class=HTMLResponse)(proper)
+
+    assert routes_mod.undeclared_html_routes(app) == ["/reports"]
+    assert routes_mod.html_page_paths(app) == ["/proper"]

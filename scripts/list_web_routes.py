@@ -11,6 +11,9 @@ Key responsibilities:
   that answers GET with an ``HTMLResponse`` and has no path parameter — the
   pages a browser can open by URL alone, which is what a screenshot gate can
   visit without fixtures.
+- ``undeclared_html_routes(app)``: the same routes seen from the other side — a handler that
+  renders HTML while inheriting the app's JSON default is a page no gate can find, so it is
+  reported as a failure rather than silently omitted.
 - ``--write``: merge those paths into ``web/gates/pages.json``, keeping each
   surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``reason``,
   ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
@@ -32,6 +35,7 @@ Design constraints:
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import os
 import sys
@@ -70,6 +74,46 @@ def html_page_paths(app: Any) -> list[str]:
     return sorted(paths)
 
 
+def undeclared_html_routes(app: Any) -> list[str]:
+    """Sorted paths of ``app.web.*`` GET routes that render HTML without declaring it.
+
+    ``html_page_paths`` can only classify on the response class FastAPI RECORDS on the route,
+    which is the one the decorator declared — not the one the handler returns. A page that omits
+    ``response_class=HTMLResponse`` and returns a ``TemplateResponse`` inherits the app's JSON
+    default, so it never reaches the manifest and ``drift`` reports everything in step: a browser
+    page no gate has ever visited, added without a single red check. Reported here instead, with
+    the fix being one keyword argument.
+
+    The classification is the handler's own source, because that is where the evidence is: a route
+    that builds a ``TemplateResponse`` or an ``HTMLResponse`` serves a page. A handler that only
+    returns a ``RedirectResponse`` is an alias, not a page, and stays out of both lists — that is
+    what every non-HTML web route in this app is today. A handler whose source cannot be read
+    (a C extension, a lambda) is left alone rather than guessed at.
+    """
+    from fastapi.responses import HTMLResponse
+    from fastapi.routing import APIRoute
+
+    renders_html = ("TemplateResponse", "HTMLResponse")
+    paths: set[str] = set()
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or "GET" not in route.methods:
+            continue
+        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+            continue
+        if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
+            continue
+        response_class = getattr(route.response_class, "value", route.response_class)
+        if isinstance(response_class, type) and issubclass(response_class, HTMLResponse):
+            continue
+        try:
+            source = inspect.getsource(route.endpoint)
+        except (OSError, TypeError):
+            continue
+        if any(marker in source for marker in renders_html):
+            paths.add(route.path)
+    return sorted(paths)
+
+
 def _default_entry(path: str) -> dict[str, Any]:
     return {"path": path, "maxDiffRatio": DEFAULT_MAX_DIFF_RATIO, "masks": []}
 
@@ -104,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from app.main import create_app
 
-    paths = html_page_paths(create_app())
+    app = create_app()
+    paths = html_page_paths(app)
     current = json.loads(PAGES_JSON.read_text(encoding="utf-8")) if PAGES_JSON.exists() else None
 
     if args.write:
@@ -119,6 +164,15 @@ def main(argv: list[str] | None = None) -> int:
     added, removed = drift(current, paths)
     if added or removed:
         print(f"manifest drift — missing: {added}; stale: {removed}; run with --write", file=sys.stderr)
+        return 1
+    undeclared = undeclared_html_routes(app)
+    if undeclared:
+        print(
+            f"these app/web routes render HTML without declaring it, so they are invisible to this "
+            f"manifest and to the gates: {undeclared}; add response_class=HTMLResponse to each, "
+            f"then run with --write",
+            file=sys.stderr,
+        )
         return 1
     print(f"{PAGES_JSON.relative_to(REPO_ROOT)} is in step ({len(paths)} pages)")
     return 0

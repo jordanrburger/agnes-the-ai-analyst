@@ -87,12 +87,22 @@ export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest):
   await mod.seed(page);
 }
 
-export async function renderOnce(page: Page, path: string, entry: PageEntry, manifest: Manifest): Promise<Buffer> {
-  await preparePage(page, entry, manifest);
+/** Navigate to `path` and prove the page under test is the real one: a response arrived, it is the
+ *  requested path (not a silently-followed redirect), and it is not an error document. The status
+ *  check is not redundant with `assertLanded`: an error page KEEPS the requested pathname, so a
+ *  route that starts answering a rendered 500 lands on itself and would otherwise be screenshotted
+ *  and axe-audited as if it were the page — a green gate over a broken route. Both gates go through
+ *  here so neither can drift into checking less than the other. */
+export async function gotoPage(page: Page, path: string): Promise<void> {
   const response = await page.goto(path, { waitUntil: 'load' });
   expect(response, `${path}: no response`).not.toBeNull();
   await assertLanded(page, path);
-  expect(response!.status(), `${path}: unexpected status`).toBeLessThan(400);
+  expect(response!.status(), `${path}: server answered ${response!.status()} — the gate would otherwise check the error page under this route's name`).toBeLessThan(400);
+}
+
+export async function renderOnce(page: Page, path: string, entry: PageEntry, manifest: Manifest): Promise<Buffer> {
+  await preparePage(page, entry, manifest);
+  await gotoPage(page, path);
   await settle(page, entry);
   return capture(page);
 }

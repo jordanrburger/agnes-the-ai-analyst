@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { loadManifest } from './lib/manifest';
-import { installClock, settle, assertLanded, runSeed } from './lib/render';
+import { installClock, settle, gotoPage, runSeed } from './lib/render';
 import {
   A11Y_TAGS, RECORD, RECORDED_REASON, keyOf, loadAllowlist, saveAllowlist, violationKeys,
 } from './lib/allowlist';
@@ -24,8 +24,7 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
       // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
       // regions from the accessibility tree and would silently exclude them from the axe audit.
       await installClock(page, entry, manifest);
-      await page.goto(entry.path, { waitUntil: 'load' });
-      await assertLanded(page, entry.path);
+      await gotoPage(page, entry.path);
       await settle(page, entry);
 
       // `setLegacyMode` is load-bearing, not a compatibility knob. The default
