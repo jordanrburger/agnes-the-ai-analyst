@@ -528,9 +528,7 @@ class TestTheCapIsDecidedInTheDatabase:
 
 
 class TestBothServeRoutesAnswerAlike:
-    def test_the_two_routes_emit_the_same_security_headers(
-        self, state_backend, seeded_app_both, tmp_path, monkeypatch
-    ):
+    def test_the_two_routes_emit_the_same_security_headers(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         """The inbound and outbound serve routes share one function, and this
         is what says so from the outside. The allowlist, `nosniff`, the CSP
         and the framing rule are one contract about files chosen by people
@@ -597,3 +595,75 @@ class TestBothServeRoutesAnswerAlike:
             "content-type",
         )
         assert {k: inbound.headers[k] for k in keys} == {k: outbound.headers[k] for k in keys}
+
+
+class TestTheScreenshotRouteStreamsToo:
+    """The sibling this PR's own streaming fix left behind.
+
+    ``put_screenshot`` read the entire body into memory before it could check
+    one byte against the cap, so a refusal cost as much as an accepted capture
+    and the cap bounded what was STORED rather than what was held — the
+    identical defect class fixed one route away in the same file. Swept and
+    fixed here rather than filed (adversarial review, #2730).
+    """
+
+    def _png_headers(self, token: str) -> dict:
+        return {"Authorization": f"Bearer {token}", "Content-Type": "image/png"}
+
+    def test_a_valid_screenshot_still_round_trips(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        put = c.put(f"/api/issues/{row['id']}/screenshot", content=PNG, headers=self._png_headers(tok))
+        assert put.status_code == 204, put.text
+        got = c.get(f"/api/issues/{row['id']}/screenshot", headers=_auth(tok))
+        assert got.status_code == 200 and got.content == PNG
+
+    def test_a_non_png_is_refused_and_leaves_the_previous_one_intact(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        """The refusal now happens mid-stream, with a partial file already
+        written — so what matters is that the reporter's existing screenshot
+        survives it rather than being replaced by half a rejected upload."""
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        assert (
+            c.put(f"/api/issues/{row['id']}/screenshot", content=PNG, headers=self._png_headers(tok)).status_code == 204
+        )
+
+        bad = c.put(
+            f"/api/issues/{row['id']}/screenshot", content=b"GIF89a" + b"x" * 100, headers=self._png_headers(tok)
+        )
+        assert bad.status_code == 400 and bad.json()["detail"]["error"] == "screenshot_not_png"
+        still = c.get(f"/api/issues/{row['id']}/screenshot", headers=_auth(tok))
+        assert still.content == PNG, "a refused upload must not take the good screenshot with it"
+
+    def test_a_body_too_short_to_be_a_png_is_refused(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        """Shorter than the magic number, so the per-chunk test never fires —
+        which is why the check runs once more after the stream ends."""
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        for body in (b"", b"\x89PNG"):
+            r = c.put(f"/api/issues/{row['id']}/screenshot", content=body, headers=self._png_headers(tok))
+            assert r.status_code == 400, r.text
+            assert r.json()["detail"]["error"] == "screenshot_not_png"
+
+    def test_an_oversized_screenshot_is_refused_and_leaves_no_file(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        from app.api.issues import _MAX_SCREENSHOT_BYTES, _screenshot_dir
+
+        row = _report(c, tok)
+        oversized = PNG + b"x" * _MAX_SCREENSHOT_BYTES
+        r = c.put(f"/api/issues/{row['id']}/screenshot", content=oversized, headers=self._png_headers(tok))
+        assert r.status_code == 413, r.text
+        target = _screenshot_dir(row["id"])
+        assert not target.exists() or [p.name for p in target.iterdir()] == []

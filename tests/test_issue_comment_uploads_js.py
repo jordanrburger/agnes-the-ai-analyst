@@ -339,3 +339,179 @@ def test_a_landed_file_is_appended_rather_than_re_rendering_the_card():
     body = src[src.index("function uploadBatch(") : src.index("function submitComment(")]
     assert "appendUpload(entry.card, entry.issueId, res.body);" in body
     assert "renderComment(" not in body, "a landed file appends to the strip; it does not repaint the card"
+
+
+# ── The ownership state machine, RUN rather than grepped ──────────────────
+#
+# The seven guards above pin the expressions whose absence caused a real
+# defect, and a grep is the wrong tool for that job on its own: it passes as
+# long as the string survives somewhere in the file. The state machine is
+# pure JS — no clipboard, no DOM events, nothing the paste rule's concession
+# was granted for — so it runs here for real, against the same `DOM_SHIM` the
+# strip does, with `fetch` scripted and the two DOM-touching helpers stubbed.
+
+
+def _run_uploads(script_body: str, responses: list[dict]) -> dict:
+    """Drive the SHIPPED ownership functions in node and report the result.
+
+    `renderChips` and `appendUpload` are stubbed rather than extracted: they
+    are about drawing, they have their own coverage above, and pulling them in
+    would drag the whole chip DOM into a test about who owns a file.
+    `uploadOne` is scripted, which is the point — the entries' journey through
+    `uploadBatch` is what is under test, not the request.
+    """
+    script = (
+        DOM_SHIM
+        + "var pendingUploads = [];\n"
+        + "var APPENDED = [];\n"
+        + "function renderChips() {}\n"
+        + "function appendUpload(card, issueId, upload) { APPENDED.push([card, issueId, upload.id]); }\n"
+        + "function detailMessage(body, fallback) { return (body && body.detail) || fallback; }\n"
+        + "var RESPONSES = "
+        + json.dumps(responses)
+        + ";\n"
+        + "var SENT = [];\n"
+        + "function uploadOne(entry) {\n"
+        + "  SENT.push({ file: entry.file.name, issueId: entry.issueId, commentId: entry.commentId });\n"
+        + "  var next = RESPONSES.shift() || { status: 201, body: { id: 'srv_' + SENT.length } };\n"
+        + "  return next.reject ? Promise.reject(new Error('network')) : Promise.resolve(next);\n"
+        + "}\n"
+        + "".join(
+            _function_source(name)
+            for name in ("draftUploads", "dropPendingUpload", "cancelPendingUpload", "claimUploads", "uploadBatch")
+        )
+        + "\n(async function () {\n"
+        + script_body
+        + "\n})().then(function (out) { process.stdout.write(JSON.stringify(out)); });\n"
+    )
+    return json.loads(_node_run(script))
+
+
+_PICK = """
+  function pick(name) {
+    var entry = { file: { name: name, type: "image/png" }, state: "queued", error: "", commentId: null };
+    pendingUploads.push(entry);
+    return entry;
+  }
+  function shape() {
+    return pendingUploads.map(function (e) {
+      return { name: e.file.name, state: e.state, commentId: e.commentId };
+    });
+  }
+"""
+
+
+def test_claiming_a_batch_takes_it_out_of_the_draft_set():
+    """The defect this exists for: a second Post counted and re-sent files the
+    first one was still uploading. Once claimed, `draftUploads()` — which is
+    what the next comment counts and sends — must not see them."""
+    out = _run_uploads(
+        _PICK
+        + """
+  pick("a.png");
+  pick("b.png");
+  var before = draftUploads().length;
+  claimUploads(draftUploads(), "iss_1", { id: "isc_1", uploads: [] }, "CARD-A");
+  var after = draftUploads().length;
+  pick("c.png");
+  return { before: before, after: after, nextComment: draftUploads().map(function (e) { return e.file.name; }) };
+""",
+        [],
+    )
+    assert out["before"] == 2
+    assert out["after"] == 0, "a claimed file is nobody else's to count"
+    assert out["nextComment"] == ["c.png"], "a file picked afterwards belongs to the NEXT comment"
+
+
+def test_a_landed_file_leaves_the_list_and_lands_on_its_own_card():
+    out = _run_uploads(
+        _PICK
+        + """
+  pick("a.png");
+  pick("b.png");
+  var comment = { id: "isc_1", uploads: [] };
+  await uploadBatch(claimUploads(draftUploads(), "iss_1", comment, "CARD-A"));
+  return { left: shape(), sent: SENT, appended: APPENDED, onComment: comment.uploads.length };
+""",
+        [{"status": 201, "body": {"id": "up_a"}}, {"status": 201, "body": {"id": "up_b"}}],
+    )
+    assert out["left"] == [], "a file that landed is no longer pending anything"
+    assert [s["commentId"] for s in out["sent"]] == ["isc_1", "isc_1"]
+    assert [a[0] for a in out["appended"]] == ["CARD-A", "CARD-A"], "each file paints into its OWN comment's card"
+    assert out["onComment"] == 2
+
+
+def test_a_failed_file_keeps_its_comment_so_the_retry_goes_to_the_right_one():
+    """The chip stays, in an error state, still bound to the comment it was
+    picked for — which is what makes Retry mean "this comment" rather than
+    "whatever I post next"."""
+    out = _run_uploads(
+        _PICK
+        + """
+  pick("a.png");
+  pick("b.png");
+  await uploadBatch(claimUploads(draftUploads(), "iss_1", { id: "isc_1", uploads: [] }, "CARD-A"));
+  return { left: shape(), drafts: draftUploads().length, sent: SENT.length };
+""",
+        [{"status": 500, "body": {"detail": "boom"}}, {"status": 201, "body": {"id": "up_b"}}],
+    )
+    assert out["left"] == [{"name": "a.png", "state": "error", "commentId": "isc_1"}]
+    assert out["drafts"] == 0, "a failed file is still not a draft — the next comment must not adopt it"
+    assert out["sent"] == 2, "one file failing does not abandon the rest of the batch"
+
+
+def test_a_rejected_request_is_the_same_as_a_refused_one():
+    out = _run_uploads(
+        _PICK
+        + """
+  pick("a.png");
+  await uploadBatch(claimUploads(draftUploads(), "iss_1", { id: "isc_1", uploads: [] }, "CARD-A"));
+  return { left: shape() };
+""",
+        [{"reject": True}],
+    )
+    assert out["left"] == [{"name": "a.png", "state": "error", "commentId": "isc_1"}]
+
+
+def test_cancelling_a_queued_file_stops_it_being_sent_at_all():
+    """The × on a file still waiting its turn. Nothing has been sent, so the
+    only correct outcome is that nothing ever is."""
+    out = _run_uploads(
+        _PICK
+        + """
+  var a = pick("a.png");
+  var b = pick("b.png");
+  var batch = claimUploads(draftUploads(), "iss_1", { id: "isc_1", uploads: [] }, "CARD-A");
+  cancelPendingUpload(b);
+  await uploadBatch(batch);
+  return { sent: SENT.map(function (s) { return s.file; }), left: shape(), cancelled: b.cancelled === true };
+""",
+        [{"status": 201, "body": {"id": "up_a"}}],
+    )
+    assert out["sent"] == ["a.png"], "a cancelled file is never uploaded"
+    assert out["left"] == []
+    assert out["cancelled"] is True
+
+
+def test_cancelling_an_in_flight_file_discards_its_answer():
+    """The abort is what stops the request; this is the other half — a
+    response that arrives anyway must not put the file on the comment the
+    reporter just declined it for."""
+    out = _run_uploads(
+        _PICK
+        + """
+  var a = pick("a.png");
+  var comment = { id: "isc_1", uploads: [] };
+  var batch = claimUploads(draftUploads(), "iss_1", comment, "CARD-A");
+  // Cancel while the request is in the air: `uploadOne` has already been
+  // called and its promise has not settled yet.
+  var running = uploadBatch(batch);
+  cancelPendingUpload(a);
+  await running;
+  return { appended: APPENDED.length, onComment: comment.uploads.length, left: shape() };
+""",
+        [{"status": 201, "body": {"id": "up_a"}}],
+    )
+    assert out["onComment"] == 0, "a declined file must not reach the comment"
+    assert out["appended"] == 0, "nor the card"
+    assert out["left"] == []

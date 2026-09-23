@@ -786,17 +786,37 @@ async def put_screenshot(
     row = _owned_or_admin(repo, issue_id, user)
     if row["created_by"] != _reporter(user)[0]:
         raise _err(404, "issue_not_found", "only the reporter can attach the screenshot")
-    data = await request.body()
-    if len(data) > _MAX_SCREENSHOT_BYTES:
-        raise _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
-    if not data.startswith(_PNG_MAGIC):
-        raise _err(400, "screenshot_not_png", "screenshot must be a PNG")
-    publish_bytes(_screenshot_dir(row["id"]), "screenshot.png", data)
+    # **Streamed, for the same reason the comment upload is.** This route read
+    # the whole body into memory before it could check a single byte against
+    # the cap — so the refusal cost exactly as much as an accepted capture, per
+    # concurrent request, and the cap bounded what was STORED rather than what
+    # was held. The counter is the check, which is also the honest one: a
+    # `Content-Length` guard is skipped entirely by a chunked body.
+    #
+    # The magic-byte test still runs on the first bytes that arrive, so a
+    # non-PNG is refused after one chunk instead of after a whole file.
+    size = 0
+    header = b""
+    with publishing(_screenshot_dir(row["id"]), "screenshot.png") as tmp:
+        with tmp.open("wb") as fh:
+            async for chunk in request.stream():
+                if len(header) < len(_PNG_MAGIC):
+                    header += chunk[: len(_PNG_MAGIC) - len(header)]
+                    if len(header) >= len(_PNG_MAGIC) and not header.startswith(_PNG_MAGIC):
+                        raise _err(400, "screenshot_not_png", "screenshot must be a PNG")
+                size += len(chunk)
+                if size > _MAX_SCREENSHOT_BYTES:
+                    raise _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
+                fh.write(chunk)
+        # A body shorter than the magic number never tripped the test above,
+        # and an empty one is not a PNG either.
+        if not header.startswith(_PNG_MAGIC):
+            raise _err(400, "screenshot_not_png", "screenshot must be a PNG")
     repo.set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
 
     from src.audit_helpers import log_safe
 
-    log_safe(user_id=_reporter(user)[0], action="issue.screenshot", resource=row["id"], params={"bytes": len(data)})
+    log_safe(user_id=_reporter(user)[0], action="issue.screenshot", resource=row["id"], params={"bytes": size})
     return Response(status_code=204)
 
 
