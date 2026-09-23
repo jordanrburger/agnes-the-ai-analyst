@@ -889,8 +889,15 @@
       // may no longer contain this row under the active filters), so the
       // refreshed detail has to render AFTER it, not before -- otherwise the
       // freshly re-extracted result flashes open and is immediately closed.
+      // Re-extraction can also change the facets enough that the row drops
+      // out of the active filters entirely (a different category, verdict,
+      // sentiment...) -- reopen it only if the refreshed list still has it,
+      // never unconditionally against a list that may have moved on.
       await loadConversations();
-      if (d.row) renderDetail(d.row);
+      const stillListed = d.row && convState.rows.some(
+        (row) => row.source === d.row.source && row.thread_id === d.row.thread_id,
+      );
+      if (stillListed) renderDetail(d.row);
     } catch (e) {
       note.textContent = ' Could not re-extract.';
       btn.disabled = false;
