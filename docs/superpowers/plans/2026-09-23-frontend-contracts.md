@@ -21,7 +21,7 @@
 - **No new DuckDB app-state, no migrations, no new routes** in this plan.
 - **Hook discipline**: every `.py` file you write is ruff-fixed/formatted by `scripts/post-edit-quality.sh` on save; do not fight it. Module docstrings follow the house header (`Project:` / `Module:` / `Deps:` / `Tested:` / `Key responsibilities:` / `Design constraints:`) — see `app/web/cover_files.py` for the shape.
 - **Tests run from the venv**: `source .venv/bin/activate` first; run single files with `.venv/bin/pytest <file> -q`.
-- **Commit after every task**, message in the house style (`feat:`/`test:`/`docs:` prefix, imperative, one line, trailer `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`). Do not push; do not open a PR — the human decides.
+- **Commit after every task**, message in the house style (`feat:`/`test:`/`docs:` prefix, imperative, one line). The agent tooling appends the repo's accepted `Co-Authored-By` trailer on its own; add nothing else that advertises authorship (CLAUDE.md → *Git commits & pull requests*). Do not push; do not open a PR — the human decides.
 
 ---
 
@@ -343,7 +343,7 @@ Expected: 9 passed.
 
 ```bash
 git add config/schemas/brand.schema.json tests/test_brand_schema.py
-git commit -m "feat(branding): add brand file JSON Schema mirroring the brand registry shape" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): add brand file JSON Schema mirroring the brand registry shape"
 ```
 
 ---
@@ -598,7 +598,7 @@ Expected: 6 passed.
 
 ```bash
 git add scripts/brand_from_tokens.py config/brands/agnes-paper.json tests/test_brand_from_tokens.py
-git commit -m "feat(branding): generate the bundled default brand from the paper tokens" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): generate the bundled default brand from the paper tokens"
 ```
 
 ---
@@ -955,7 +955,7 @@ Expected: 8 passed.
 
 ```bash
 git add app/branding.py tests/test_branding.py
-git commit -m "feat(branding): resolve, validate and cache the operator brand file" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): resolve, validate and cache the operator brand file"
 ```
 
 ---
@@ -1265,7 +1265,7 @@ Expected: all pass. If `test_default_brand_is_identity_over_paper_tokens` fails,
 
 ```bash
 git add app/branding.py tests/test_branding.py
-git commit -m "feat(branding): derive chrome overrides, SPA tokens, nav style and contrast findings" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): derive chrome overrides, SPA tokens, nav style and contrast findings"
 ```
 
 ---
@@ -1625,7 +1625,7 @@ Expected: all pass. `test_web_home_page.py` renders the chrome and proves nothin
 
 ```bash
 git add app/instance_config.py config/instance.yaml.example docs/CONFIGURATION.md docs/branding.md tests/test_branding_wiring.py
-git commit -m "feat(branding): brand file feeds theme overrides and nav style; document instance.brand_file" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): brand file feeds theme overrides and nav style; document instance.brand_file"
 ```
 
 ---
@@ -1688,6 +1688,12 @@ def mod():
         ({"type": "array", "items": {"type": "object"}}, True),
         ({"type": "array", "items": {"$ref": "#/components/schemas/X"}}, False),
         ({"anyOf": [{"$ref": "#/components/schemas/X"}, {"type": "null"}]}, False),
+        ({"anyOf": [{"$ref": "#/components/schemas/X"}, {}]}, True),  # one branch admits anything
+        ({"oneOf": [{"type": "string"}, {"type": "object"}]}, True),
+        ({"allOf": [{}, {"$ref": "#/components/schemas/X"}]}, False),  # one constraining branch is enough
+        ({"type": "object", "additionalProperties": {}}, True),
+        ({"type": "object", "additionalProperties": {"type": "object"}}, True),
+        ({"type": "object", "properties": {}}, True),
         ({"type": "string"}, False),
     ],
 )
@@ -1711,9 +1717,11 @@ def test_untyped_routes_extracts_success_json_schema_only(mod):
             "/api/h": {"post": {"responses": {"200": {"description": "no body"}, "202": {"content": {"application/json": {"schema": {}}}}}}},
             # A typed 200 plus an untyped 201: same rule.
             "/api/i": {"post": {"responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/x"}}}}, "201": {"content": {"application/json": {"schema": {"type": "object"}}}}}}},
+            # 206 Partial Content is a 2xx with a body too — every 2xx but 204/205 is in scope.
+            "/api/j": {"get": {"responses": {"206": {"content": {"application/json": {"schema": {}}}}}}},
         }
     }
-    assert mod.untyped_routes(spec) == ["GET /api/a", "POST /api/f", "POST /api/h", "POST /api/i", "PUT /api/e"]
+    assert mod.untyped_routes(spec) == ["GET /api/a", "GET /api/j", "POST /api/f", "POST /api/h", "POST /api/i", "PUT /api/e"]
 
 
 def test_snapshot_matches_openapi_snapshot(mod):
@@ -1757,8 +1765,9 @@ Key responsibilities:
 - Read the committed OpenAPI snapshot (tests/snapshots/openapi.json — never the
   live app, so the result is reproducible without building it) and print one
   ``METHOD /path`` line per /api/ operation where ANY declared success
-  response (200, 201 or 202 — an accepted-but-asynchronous payload is a
-  client contract too) has an ``application/json`` schema that says nothing:
+  response (every 2xx that can carry a body — all but 204/205; an
+  accepted-but-asynchronous 202 or a partial 206 is a client contract too)
+  has an ``application/json`` schema that says nothing:
   ``{}``, a bare ``{"type": "object"}`` with no ``properties`` and no typed
   ``additionalProperties``, or an array of such.
 - ``--write`` stores the list in tests/snapshots/untyped_api_routes.txt; the
@@ -1767,9 +1776,12 @@ Key responsibilities:
 Design constraints:
 - A response with no JSON content at all (HTML, redirect, 204) is NOT a
   typing gap — it is not an API payload.
-- ``$ref``, ``properties``, ``anyOf``/``oneOf``/``allOf``, ``enum`` and any
-  scalar ``type`` count as typed; the ratchet is about "says nothing", not
-  about how good the type is.
+- ``$ref``, ``enum`` and any scalar ``type`` count as typed. A combinator
+  or a container is only as typed as its contents: every ``anyOf``/``oneOf``
+  branch must be typed, at least one ``allOf`` branch must be, ``properties``
+  must be non-empty, and an ``additionalProperties``/``items`` schema must
+  itself be typed. The ratchet is about "says nothing", not about how good
+  the type is.
 """
 
 from __future__ import annotations
@@ -1784,22 +1796,42 @@ OPENAPI_PATH = REPO_ROOT / "tests" / "snapshots" / "openapi.json"
 SNAPSHOT_PATH = REPO_ROOT / "tests" / "snapshots" / "untyped_api_routes.txt"
 
 _METHODS = ("get", "post", "put", "patch", "delete")
-_SUCCESS = ("200", "201", "202")
-_TYPED_KEYS = ("$ref", "properties", "anyOf", "oneOf", "allOf", "enum")
+# Every 2xx that can carry a body: 204 No Content and 205 Reset Content cannot.
+_SUCCESS_WITH_BODY = frozenset(str(status) for status in range(200, 300)) - {"204", "205"}
+
+
+def _branches(schema: dict, key: str) -> list[dict] | None:
+    """The dict branches of a combinator key, or ``None`` when the key is absent."""
+    raw = schema.get(key)
+    return [b for b in raw if isinstance(b, dict)] if isinstance(raw, list) else None
 
 
 def is_untyped_schema(schema: dict | None) -> bool:
-    """True when ``schema`` describes a JSON body but constrains it to nothing."""
+    """True when ``schema`` describes a JSON body but constrains it to nothing.
+
+    Recursive on purpose: a combinator or a container is only as typed as what
+    is inside it — ``{"anyOf": [{"$ref": …}, {}]}`` still admits anything, and
+    ``{"type": "object", "additionalProperties": {}}`` is a bare object.
+    """
     if schema is None:
         return False
-    if any(key in schema for key in _TYPED_KEYS):
+    if "$ref" in schema or "enum" in schema:
+        return False
+    for key in ("anyOf", "oneOf"):  # one branch that says nothing lets anything through
+        branches = _branches(schema, key)
+        if branches is not None:
+            return any(is_untyped_schema(b) for b in branches)
+    all_of = _branches(schema, "allOf")
+    if all_of is not None:  # one constraining branch constrains the whole
+        return all(is_untyped_schema(b) for b in all_of)
+    if schema.get("properties"):  # ``properties: {}`` says nothing
         return False
     kind = schema.get("type")
     if kind is None:
         return True  # {} or only title/description
     if kind == "object":
         extra = schema.get("additionalProperties")
-        return not isinstance(extra, dict)
+        return not isinstance(extra, dict) or is_untyped_schema(extra)
     if kind == "array":
         return is_untyped_schema(schema.get("items", {}))
     return False  # a scalar type is a type
@@ -1808,14 +1840,14 @@ def is_untyped_schema(schema: dict | None) -> bool:
 def _success_json_schemas(operation: dict) -> list[dict]:
     """Every declared success response's ``application/json`` schema.
 
-    All of 200/201/202 are checked, not just the first one present: an
+    Every 2xx that can carry a body is checked, not just the first one present: an
     operation with a typed 200 and a bare ``{}`` 202 still ships an untyped
     contract. A success response without a JSON body (a bare 200 description,
     a ``text/html`` payload) contributes nothing.
     """
     responses = operation.get("responses", {})
     out: list[dict] = []
-    for status in _SUCCESS:
+    for status in sorted(s for s in responses if s in _SUCCESS_WITH_BODY):
         content = responses.get(status, {}).get("content", {})
         media = content.get("application/json")
         if media is not None:
@@ -1872,7 +1904,7 @@ Expected: all pass.
 
 ```bash
 git add scripts/list_untyped_api_routes.py tests/snapshots/untyped_api_routes.txt tests/test_api_response_typing_ratchet.py
-git commit -m "test(api): add shrink-only ratchet of untyped /api/ response schemas" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "test(api): add shrink-only ratchet of untyped /api/ response schemas"
 ```
 
 ---
@@ -1995,7 +2027,7 @@ Expected: 4 passed.
 
 ```bash
 git add config/schemas/ui-vocabulary.json tests/test_ui_vocabulary_contract.py
-git commit -m "test(web): pin the shared UI vocabulary (state kinds, AG-UI events, nav styles, themes)" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "test(web): pin the shared UI vocabulary (state kinds, AG-UI events, nav styles, themes)"
 ```
 
 ---
@@ -2006,7 +2038,7 @@ git commit -m "test(web): pin the shared UI vocabulary (state kinds, AG-UI event
 - Create: `docs/runbooks/desktop-web-chat-gap.md`
 
 **Interfaces:**
-- Consumes (read-only, cites): `app/web/static/js/chat.js:113` (comment: the plain chat posts no `agent_slug`) and `:3961` (`if (agentSlug) body.agent_slug = agentSlug;`), the `llm_calls` ledger (`src/models/llm_observability.py`, fields in `src/observability/llm_record.py:96-118`), `clients/macos/` (CLI-backed `agnes chat --agent <slug> --once --json`).
+- Consumes (read-only, cites): `app/web/static/js/chat.js:113` (comment: the plain chat posts no `agent_slug`) and `:3961` (`if (agentSlug) body.agent_slug = agentSlug;`), the `llm_calls` ledger (`src/models/llm_observability.py`, fields in `src/observability/llm_record.py:96-118`), the CLI chat path (`cli/commands/chat.py`, `agnes chat --agent <slug> --once --json`). This repository's `clients/macos/` has **no chat surface** (liveness census §4, [`../specs/2026-09-23-web-frontend-liveness-census.md`](../specs/2026-09-23-web-frontend-liveness-census.md)), so the "desktop client" of the report is whichever wrapper drives that CLI path; step 0 of the runbook identifies it.
 - Produces: a runbook an operator can execute in 30 minutes to confirm or refute the hypothesis; feeds spec §15 and Phase 5.
 
 - [ ] **Step 1: Write the runbook**
@@ -2017,9 +2049,11 @@ git commit -m "test(web): pin the shared UI vocabulary (state kinds, AG-UI event
 **Symptom.** Users report the native desktop client gives noticeably better
 answers than the web chat for the same question on the same instance.
 
-**Hypothesis.** The two clients do not run the same agent. The desktop client
-drives the CLI (`agnes chat --agent <slug> --once --json`), so every turn
-carries an **agent profile** (system prompt, pinned model, scope, memory). The
+**Hypothesis.** The two clients do not run the same agent. The reported
+"desktop client" is a wrapper around the CLI chat path
+(`agnes chat --agent <slug> --once --json`) — it is **not** this repository's
+`clients/macos/`, which has no chat surface (liveness census §4) — so every
+turn carries an **agent profile** (system prompt, pinned model, scope, memory). The
 web chat's default surface posts **no `agent_slug`** — see the comment at
 `app/web/static/js/chat.js:113` and the guard at `:3961`
 (`if (agentSlug) body.agent_slug = agentSlug;`) — so it runs the instance-wide
@@ -2028,6 +2062,15 @@ default, not a rewrite.
 
 This runbook measures it instead of arguing about it. Postgres app-state only
 (`llm_calls` is Postgres-only under the A3 ratchet).
+
+## 0. Identify the client
+
+Ask the reporters which application they mean and confirm it calls
+`agnes chat --agent <slug>` (its logs, or `llm_calls.workload = 'cli'` for
+their user id). This repository's `clients/macos/` is a Marketplace browser
+and Agent-Runs cockpit with no chat, so it cannot be the client in the report.
+If the client does not wrap the CLI, the hypothesis below does not apply:
+record what it does call and stop here.
 
 ## 1. Produce two comparable turns
 
@@ -2108,7 +2151,7 @@ Expected: line 113 contains `agent_slug`; line 3961 is `if (agentSlug) body.agen
 
 ```bash
 git add docs/runbooks/desktop-web-chat-gap.md
-git commit -m "docs: runbook to measure the desktop vs web chat quality gap from llm_calls" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "docs: runbook to measure the desktop vs web chat quality gap from llm_calls"
 ```
 
 ---
@@ -2187,7 +2230,7 @@ Expected: all green. If `test_changelog_integrity.py` complains, the fix is spel
 
 ```bash
 git add CONTRIBUTING.md docs/README.md changelog.d/frontend-contracts.md
-git commit -m "docs: sync-map rows, index entries and changelog for the frontend contracts" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "docs: sync-map rows, index entries and changelog for the frontend contracts"
 ```
 
 - [ ] **Step 6: Pre-push gate (do not push)**

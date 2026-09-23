@@ -21,7 +21,7 @@
 - **Toolchain.** TypeScript `^5.9.0`; pnpm `11.9.0` via corepack; Node `>= 22` for development, CI and the Docker *build* stage only. **No Node in the runtime image.**
 - **Vendor-agnostic.** No customer names, brand colours, hostnames or private repo references. Use `example.com`, `<install-dir>`, `#<team-channel>`. Tracker IDs (`TCRD-…`) are fine.
 - **Users notice nothing.** The React page reproduces the legacy markup 1:1 — same element ids, classes, copy, focus order, toast timings, empty states. The parity gates (Plan B) are the judge; a visual or a11y diff is a defect in the SPA, not a reason to relax the gate.
-- **Design system.** The compiled `@keboola/design` stylesheet is imported only to prove it does not bleed into the legacy chrome; `.tailwindcss-preflight` goes **only** on the Radix portal div; no `ThemeProvider` is mounted. Brand tokens reach the SPA through `brand_spa_tokens_css(get_brand())` scoped to `#agnes-spa, [data-agnes-spa-portal]`.
+- **Design system.** The compiled `@keboola/design` stylesheet is imported only to prove it does not bleed into the legacy chrome; `.tailwindcss-preflight` goes **only** on the Radix portal div; no `ThemeProvider` is mounted. Brand tokens reach the SPA through `brand_spa_tokens_css(get_brand())` scoped to `#agnes-spa, [data-agnes-spa-portal]` — emitted only when an operator brand is active or the instance theme is `paper`; the bundled default is generated from paper and must not repaint an explicit `blue`/`navy`/`dark`.
 - **Generated vs built.** The Vite bundle (`app/web/static/spa/`) is never committed (built in CI and in the image). The generated TypeScript files `web/src/api/schema.d.ts` and `web/src/routeTree.gen.ts` **are** committed and guarded by a CI drift check.
 - **`/_legacy<path>` is permanent.** Every flipped page keeps its Jinja twin reachable there for the parity gates and for rollback (`spa: false` in the route list restores the old page without a deploy of the bundle).
 - **Security posture unchanged.** No CSP change (`app/middleware/security_headers.py` has no `script-src`). The bootstrap JSON escapes `<` as `<`. The SPA sends `X-CSRF-Token` from the bootstrap on every same-origin mutating call — never on GET, never to another origin — with `credentials: 'same-origin'`. Every new GET route declares its audit posture in `src/audit_posture.py`.
@@ -440,9 +440,9 @@ git commit -m "feat(api): typed response models for knowledge digests"
 - Modify: `app/web/router.py` (stack a second decorator on the handler at :12612), `app/main.py` (import after :803, include before the comment at :3523), `src/audit_posture.py` (next to :1507), `tests/test_admin_knowledge_digests_page.py` (add a legacy-mirror test class)
 
 **Interfaces:**
-- Consumes (Plan A): `from app.branding import brand_spa_tokens_css, get_brand` — `brand_spa_tokens_css(brand) -> str` returns `""` when the brand carries no tokens.
+- Consumes (Plan A): `from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand_active` — `brand_spa_tokens_css(brand) -> str` returns `""` when the brand carries no tokens. The shell emits it only when `is_operator_brand_active()` or the instance theme is `paper`: the bundled default brand is generated from the paper theme, so emitting it on an explicit `blue`/`navy`/`dark` would repaint the SPA paper while the chrome keeps its theme — the same rule Plan A applies to `brand_css_overrides()`.
 - Consumes (router.py): `_build_context(request, user=None, conn=_CONN_UNSET, **extra) -> dict` :948, `_get_or_mint_web_csrf(request) -> str` :8263, `_set_web_csrf_cookie(response, request, token) -> None` :8274, `templates` :152.
-- Produces: `SpaRoute`, `load_spa_routes`, `read_manifest`, `dev_server_origin`, `asset_tags`, `build_bootstrap`, `bootstrap_json`, `render_shell`, `build_spa_router`, `spa_router`, env var `AGNES_SPA_DEV_SERVER`. Bootstrap JSON shape (Task 4's zod schema mirrors it exactly):
+- Produces: `SpaRoute`, `load_spa_routes`, `read_manifest`, `bundle_available`, `dev_server_origin`, `asset_tags`, `spa_tokens_css`, `build_bootstrap`, `bootstrap_json`, `render_shell`, `build_spa_router`, `spa_router`, env var `AGNES_SPA_DEV_SERVER`. Bootstrap JSON shape (Task 4's zod schema mirrors it exactly):
   `{"user": {"id": str|null, "email": str|null, "name": str|null, "is_admin": bool}, "csrf_token": str, "instance": {"name": str, "brand": str, "brand_short": str, "theme": str, "nav_style": "rail"|"topbar"}, "features": {<guard name>: bool, ...}, "route": str, "routes": [{"path": str, "spa": bool}, ...]}`.
   This is the spec's bootstrap list (`user`, `instance_name`, `instance_brand`, `instance_brand_short`, `instance_theme`, `nav_style`, `csrf_token`, feature flags, `spa_routes`) with the instance fields grouped under `instance` and the guards under `features`; the brand token map is delivered as CSS (`spa_tokens_css`), not as JSON — the spec is amended to say so.
 
@@ -498,7 +498,7 @@ from markupsafe import Markup, escape
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
-from app.branding import brand_spa_tokens_css, get_brand
+from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand_active
 from app.instance_config import (
     get_instance_brand,
     get_instance_brand_short,
@@ -523,10 +523,9 @@ DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}
 CHROMES: Final = frozenset({"admin", "app"})
 
-_MISSING_BUILD: Final = (
-    '<p class="spa-missing" role="alert">The web application bundle is not built. '
-    "Run <code>pnpm --dir web build</code> (or set AGNES_SPA_DEV_SERVER for the Vite dev server).</p>"
-)
+def bundle_available(manifest: dict | None) -> bool:
+    """True when the Vite manifest lists the SPA entry, i.e. the bundle has been built."""
+    return bool((manifest or {}).get(SPA_ENTRY))
 
 
 @dataclass(frozen=True)
@@ -616,8 +615,11 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
             )
     entry = (manifest or {}).get(SPA_ENTRY)
     if not entry:
+        # No tags at all. render_shell sets ``spa_build_missing`` and the shell renders the shared
+        # ``failed`` state panel (macros/_state.html) — the spec's answer to a missing bundle: a
+        # visible, styled failure in the page's own chrome, never a 500 and never a bespoke <p>.
         log.warning("SPA bundle missing: no %s in %s", SPA_ENTRY, MANIFEST_PATH)
-        return Markup(_MISSING_BUILD)
+        return Markup("")
     tags = [f'<link rel="stylesheet" href="{SPA_PUBLIC_BASE}{escape(css)}">' for css in entry.get("css", [])]
     tags.append(f'<script type="module" src="{SPA_PUBLIC_BASE}{escape(entry["file"])}"></script>')
     return Markup("".join(tags))
@@ -656,15 +658,31 @@ def bootstrap_json(data: dict[str, Any]) -> Markup:
     return Markup(json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"))
 
 
+def spa_tokens_css() -> str:
+    """The brand's scoped SPA tokens, or ``""`` so the SPA inherits the active theme.
+
+    Same rule as ``app.branding.brand_css_overrides()``: the bundled default brand is
+    generated from the *paper* theme, so emitting it under ``#agnes-spa`` on an instance
+    running ``blue``/``navy``/``dark`` would repaint the SPA paper while the chrome around
+    it keeps its theme. An operator brand IS the instance's palette and is always emitted.
+    """
+    if is_operator_brand_active() or get_instance_theme() == "paper":
+        return brand_spa_tokens_css(get_brand())
+    return ""
+
+
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
+    manifest = read_manifest()
+    dev_server = os.environ.get(DEV_SERVER_ENV) or None
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
         spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
-        spa_asset_tags=asset_tags(read_manifest(), os.environ.get(DEV_SERVER_ENV) or None),
-        spa_tokens_css=Markup(brand_spa_tokens_css(get_brand())),
+        spa_asset_tags=asset_tags(manifest, dev_server),
+        spa_build_missing=dev_server is None and not bundle_available(manifest),
+        spa_tokens_css=Markup(spa_tokens_css()),
     )
     template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"
     response = templates.TemplateResponse(request, template, ctx)
@@ -709,6 +727,7 @@ spa_router = build_spa_router(load_spa_routes())
 
 ```jinja
 {% extends "base_admin.html" %}
+{% import "macros/_state.html" as state %}
 {% block title %}{{ spa_title }} — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
@@ -717,6 +736,9 @@ spa_router = build_spa_router(load_spa_routes())
 {% endblock %}
 
 {% block admin_content %}
+{% if spa_build_missing %}{{ state.panel('failed', 'The web application bundle is not built',
+    body='Run pnpm --dir web build, or set AGNES_SPA_DEV_SERVER to the Vite dev server.',
+    id='agnes-spa-missing') }}{% endif %}
 <div id="agnes-spa"></div>
 <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
 <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
@@ -728,6 +750,7 @@ spa_router = build_spa_router(load_spa_routes())
 
 ```jinja
 {% extends "base_ds.html" %}
+{% import "macros/_state.html" as state %}
 {% block title %}{{ spa_title }} — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
@@ -736,6 +759,9 @@ spa_router = build_spa_router(load_spa_routes())
 {% endblock %}
 
 {% block content %}
+{% if spa_build_missing %}{{ state.panel('failed', 'The web application bundle is not built',
+    body='Run pnpm --dir web build, or set AGNES_SPA_DEV_SERVER to the Vite dev server.',
+    id='agnes-spa-missing') }}{% endif %}
 <div id="agnes-spa"></div>
 <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
 <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
@@ -905,9 +931,23 @@ def test_asset_tags_refuses_non_origin_dev_server(bad: str, caplog: pytest.LogCa
     assert "AGNES_SPA_DEV_SERVER is not a plain http(s) origin" in caplog.text
 
 
-def test_asset_tags_missing_bundle_is_visible_alert() -> None:
-    html = str(spa.asset_tags(None))
-    assert 'role="alert"' in html and "pnpm --dir web build" in html
+def test_missing_bundle_emits_no_tags_and_is_flagged() -> None:
+    assert spa.bundle_available(None) is False
+    assert spa.bundle_available({"src/main.tsx": {"file": "assets/m.js", "css": []}}) is True
+    assert str(spa.asset_tags(None)) == ""  # the shell renders the shared `failed` state panel instead
+
+
+def test_spa_tokens_follow_the_active_theme(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_brand", lambda: object())
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
+    assert spa.spa_tokens_css() == "#agnes-spa{--x:1}"  # the bundled default IS paper
+    for theme in ("blue", "navy", "dark", "auto"):
+        monkeypatch.setattr(spa, "get_instance_theme", lambda theme=theme: theme)
+        assert spa.spa_tokens_css() == "", theme  # never repaint an explicit theme with paper triplets
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
+    assert spa.spa_tokens_css() == "#agnes-spa{--x:1}"  # an operator brand is the palette, whatever the theme
 
 
 def test_bootstrap_json_escapes_script_close() -> None:
@@ -952,7 +992,8 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     tdir = tmp_path / "templates"
     tdir.mkdir()
     (tdir / "spa_shell_admin.html").write_text(
-        "ADMIN|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}|{{ spa_tokens_css }}|"
+        "ADMIN|{{ spa_title }}|{% if spa_build_missing %}MISSING|{% endif %}"
+        "{{ spa_bootstrap_json }}|{{ spa_asset_tags }}|{{ spa_tokens_css }}|"
         "{% for s in spa_stylesheets %}{{ s }};{% endfor %}"
     )
     (tdir / "spa_shell.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
@@ -961,6 +1002,7 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
     monkeypatch.setattr(spa, "get_brand", lambda: object())
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Acme")
     monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Acme")
@@ -994,6 +1036,13 @@ def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> No
     assert r.status_code == 200
     assert r.text.startswith("APP|Me|")
     assert '"name":"user@example.com"' in r.text
+
+
+def test_missing_bundle_flags_the_shell_for_the_failed_panel(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "read_manifest", lambda path=None: None)
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200  # never a 500: the Python lane has no Node
+    assert "MISSING|" in r.text and 'src="/static/spa/' not in r.text
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
@@ -2403,6 +2452,15 @@ class TestKnowledgeDigestsSpaShell:
         assert 'id="kd-table"' not in body
         assert "Knowledge digests" in body
 
+    def test_missing_bundle_renders_the_shared_failed_panel(self, seeded_app, monkeypatch):
+        from app.web import spa
+
+        monkeypatch.setattr(spa, "read_manifest", lambda path=None: None)
+        monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
+        r = seeded_app["client"].get("/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'id="agnes-spa-missing"' in r.text and "pnpm --dir web build" in r.text  # macros/_state.html `failed`
+
     def test_legacy_twin_still_renders_the_jinja_page(self, seeded_app):
         c = seeded_app["client"]
         r = c.get("/_legacy/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]))
@@ -2861,7 +2919,7 @@ Checked by grep across Tasks 2–7; every later use matches its definition.
 
 - `SpaRoute` fields `path, spa, title, chrome, guard, admin, stylesheets` (Task 3 dataclass) ↔ the keys in `web/spa-routes.json` (Task 3) ↔ the flip in Task 6 Step 1 (`"spa": true`) ↔ the recipe table in `docs/frontend-spa.md` (Task 7).
 - `GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}` (Task 3) ↔ `"guard": "knowledge_digests"` in the route JSON ↔ Task 7's recipe step "add a `GUARDS` entry".
-- Template context keys `spa_title`, `spa_stylesheets`, `spa_bootstrap_json`, `spa_asset_tags`, `spa_tokens_css` (Task 3 `render_spa_shell`) ↔ `_spa_shell.html` / `_spa_admin_shell.html` ↔ the Task 6 shell test, which asserts on the rendered ids (`agnes-spa`, `agnes-bootstrap`) and the page CSS, not on context keys.
+- Template context keys `spa_title`, `spa_stylesheets`, `spa_bootstrap_json`, `spa_asset_tags`, `spa_build_missing`, `spa_tokens_css` (Task 3 `render_spa_shell`) ↔ `_spa_shell.html` / `_spa_admin_shell.html` ↔ the Task 6 shell test, which asserts on the rendered ids (`agnes-spa`, `agnes-bootstrap`) and the page CSS, not on context keys.
 - Pydantic models `KnowledgeDigestPreview`, `KnowledgeDigestDetail`, `KnowledgeDigestList`, `CreateKnowledgeDigestRequest`, `UpdateKnowledgeDigestRequest` (Task 2 `response_model`s) ↔ TS aliases `DigestPreview`, `DigestDetail`, `CreateDigestRequest`, `UpdateDigestRequest` = `components['schemas'][…]` (Task 5 `types.ts`) ↔ the generated `src/api/schema.d.ts` (Task 4 `pnpm gen:api`).
 - `createApiClient(csrfToken: string, baseUrl = '')` (Task 5 `client.ts`) ↔ `createApiClient('csrf-test', 'http://localhost')` in the page test ↔ `Route.useRouteContext().api` (Task 5 Step 7 route file, context built in `main.tsx`).
 - `digestsApi` methods `list`, `get`, `create`, `update`, `remove`, `collections` (Task 5 `api.ts`) ↔ every call in `KnowledgeDigestsPage.tsx` and the test's fetch stub keys (`GET /api/knowledge-digests`, `POST …`, `DELETE …/<id>`, `GET /api/knowledge-collections`).

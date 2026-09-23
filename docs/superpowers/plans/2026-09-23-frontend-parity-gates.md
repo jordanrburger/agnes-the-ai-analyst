@@ -22,7 +22,7 @@
 - **Toolchain pins:** Node `22`, `pnpm@11.9.0` via corepack (`"packageManager"` in `web/package.json`), GitHub Actions pinned by commit SHA with a `# vX.Y.Z` comment: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`, `actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0`, `astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0`, `actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0`, `actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1`.
 - **Hook discipline:** Python files get the house docstring header (`Project / Module / Deps / Tested / Key responsibilities / Design constraints`, see `app/web/cover_files.py`); the post-edit hook runs ruff on every Python edit and must stay green.
 - **Tests run from the venv:** `source .venv/bin/activate` then `.venv/bin/pytest …`. Node commands run with `pnpm --dir web …` from the repo root, or plain `pnpm …` inside `web/`.
-- **Commit after every task** with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`. Do not push and do not open a pull request.
+- **Commit after every task.** The agent tooling appends the repo's accepted `Co-Authored-By` trailer on its own; add nothing else that advertises authorship (CLAUDE.md → *Git commits & pull requests*). Do not push and do not open a pull request.
 
 ---
 
@@ -37,7 +37,7 @@
 | `web/playwright.config.ts` | Create. The deterministic rendering contract (viewport, reduced motion, locale, timezone), projects, reporters, output dirs. |
 | `web/gates/serve.sh` | Create. `start`/`stop`/`url` for the dev-mode `uvicorn` the gates run against; waits on `/api/health`. |
 | `web/gates/lib/manifest.ts` | Create. Loads `pages.json` and (optionally) `spa-routes.json`; typed accessors. |
-| `web/gates/lib/render.ts` | Create. `preparePage` (clock + masks, once per page — the clock can only be installed once), `settle`, `capture` (full-page PNG buffer), `assertAuthenticated`. |
+| `web/gates/lib/render.ts` | Create. `installClock` (once per page — Playwright installs a clock only once), `applyMasks` (parity only: hidden regions leave the accessibility tree), `preparePage` (both), `settle`, `capture` (full-page PNG buffer), `assertAuthenticated`. |
 | `web/gates/lib/compare.ts` | Create. `comparePng` with size padding; returns `diffRatio` and the diff PNG. |
 | `web/gates/parity.spec.ts` | Create. Selftest mode (every page vs itself) and legacy mode (`<path>` vs `/_legacy<path>` for `spa: true` routes). |
 | `web/gates/lib/allowlist.ts` | Create. Allowlist load/save, key derivation, stale-entry detection, record mode. |
@@ -316,9 +316,7 @@ Expected: 5 passed.
 
 ```bash
 git add scripts/list_web_routes.py web/gates/pages.json tests/test_web_pages_manifest.py
-git commit -m "feat(web): page manifest generator for the frontend gates
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(web): page manifest generator for the frontend gates"
 ```
 
 ---
@@ -512,9 +510,7 @@ Expected: `gates server ready …`, `200`, `200` (an admin page and the home pag
 
 ```bash
 git add web/package.json web/pnpm-lock.yaml web/tsconfig.json web/.gitignore web/playwright.config.ts web/gates/serve.sh .gitignore
-git commit -m "chore(web): frontend gate package, Playwright rendering contract, dev-mode server script
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "chore(web): frontend gate package, Playwright rendering contract, dev-mode server script"
 ```
 
 ---
@@ -528,7 +524,7 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
 
 **Interfaces:**
 - Consumes: `web/gates/pages.json` (Task 1 shape); `web/spa-routes.json` **if present** — `{ "routes": [ { "path": string, "spa": boolean, … } ] }`; only `path` and `spa` are read here. The SPA plan creates the file and the `/_legacy<path>` mirror.
-- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `preparePage(page, entry, manifest)` (idempotent per page: the clock is installed on the first call only), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertAuthenticated(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry, manifest)` (calls `preparePage` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
+- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `installClock(page, entry, manifest)` (idempotent per page: Playwright installs a clock only once), `applyMasks(page, entry, manifest)` (idempotent; parity only — never before axe), `preparePage(page, entry, manifest)` (both), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertAuthenticated(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry, manifest)` (calls `installClock` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
 
 - [ ] **Step 1: Write the manifest loader**
 
@@ -593,18 +589,27 @@ import type { Manifest, PageEntry } from './manifest';
 
 const DEFAULT_SETTLE_MS = 300;
 
-/** Pages already carrying the fixed clock and the mask hook. Playwright installs a clock into a
- *  page ONCE — a second `page.clock.install` on the same page throws — and both `selftest` and
- *  `legacy` render twice on one page, so `preparePage` must be a no-op the second time. */
-const prepared = new WeakSet<Page>();
+/** Pages already carrying the fixed clock. Playwright installs a clock into a page ONCE — a second
+ *  `page.clock.install` on the same page throws — and both `selftest` and `legacy` render twice on
+ *  one page, so `installClock` must be a no-op the second time. */
+const clocked = new WeakSet<Page>();
+/** Pages already carrying the mask stylesheet hook — tracked apart from the clock so the a11y gate
+ *  can take the clock without the masks. */
+const masked = new WeakSet<Page>();
 
-/** Install the fixed clock and the mask stylesheet hook before the FIRST navigation on a page;
- *  a no-op on every later call for the same page (both renders of a comparison share one page,
- *  and they share one `entry`, so the masks are the same too). */
-export async function preparePage(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
-  if (prepared.has(page)) return;
-  prepared.add(page);
+/** Install the fixed clock before the FIRST navigation on a page; a no-op on every later call. */
+export async function installClock(page: Page, _entry: PageEntry, _manifest: Manifest): Promise<void> {
+  if (clocked.has(page)) return;
+  clocked.add(page);
   await page.clock.install({ time: GATE_CLOCK });
+}
+
+/** Hide the masked regions (global + per-page selectors) on every navigation of this page.
+ *  PARITY ONLY: `visibility:hidden` removes a region from the accessibility tree, so masking before
+ *  axe would silently drop it from the audit — the a11y gate calls `installClock`, never this. */
+export async function applyMasks(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
+  if (masked.has(page)) return;
+  masked.add(page);
   const masks = [...manifest.globalMasks, ...entry.masks];
   if (masks.length > 0) {
     // visibility (not display) keeps the layout the masked element occupies.
@@ -617,6 +622,13 @@ export async function preparePage(page: Page, entry: PageEntry, manifest: Manife
       });
     }, masks.join(','));
   }
+}
+
+/** The parity gate's preparation: clock + masks, both idempotent per page (both renders of a
+ *  comparison share one page, and they share one `entry`, so the masks are the same too). */
+export async function preparePage(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
+  await installClock(page, entry, manifest);
+  await applyMasks(page, entry, manifest);
 }
 
 /** Fail loudly when dev-mode auth did not take: every page would otherwise "match" the login form. */
@@ -639,13 +651,13 @@ export async function capture(page: Page): Promise<Buffer> {
 }
 
 /** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture.
- *  The page is prepared FIRST (clock + masks; idempotent, so renderOnce's own call is a no-op), which
- *  gives `seed(page)` a fixed, deterministic contract: it runs in the dev-mode session on a prepared
- *  page. Seed through `page.request` (API calls share the browser context's cookies) or `page.goto`
+ *  The fixed clock is installed FIRST (idempotent, so renderOnce's later `preparePage` only adds the
+ *  masks — the a11y gate, which never masks, installs the same clock and nothing more), which gives
+ *  `seed(page)` a fixed, deterministic contract: it runs in the dev-mode session under the gate clock. Seed through `page.request` (API calls share the browser context's cookies) or `page.goto`
  *  (UI-driven seeding) — either way the later renderOnce sees the data. */
 export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
   if (!entry.seed) return;
-  await preparePage(page, entry, manifest);
+  await installClock(page, entry, manifest);
   const mod = (await import(`../seed/${entry.seed}.ts`)) as { seed: (page: Page) => Promise<void> };
   await mod.seed(page);
 }
@@ -812,9 +824,7 @@ Re-run until green. Then run the manifest test again — it enforces that each m
 
 ```bash
 git add web/gates/lib/manifest.ts web/gates/lib/render.ts web/gates/lib/compare.ts web/gates/parity.spec.ts web/gates/pages.json
-git commit -m "feat(web): pixel parity gate — selftest mode now, legacy mode once a route flips to React
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(web): pixel parity gate — selftest mode now, legacy mode once a route flips to React"
 ```
 
 ---
@@ -827,7 +837,7 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
 - Create: `web/gates/a11y-allowlist.json` (recorded by the first run)
 
 **Interfaces:**
-- Consumes: `loadManifest`, `preparePage`, `settle`, `assertAuthenticated` (Task 3); axe results (`@axe-core/playwright` `AxeBuilder`).
+- Consumes: `loadManifest`, `installClock` (never `preparePage` — its masks would hide regions from axe), `settle`, `assertAuthenticated` (Task 3); axe results (`@axe-core/playwright` `AxeBuilder`).
 - Produces: `A11Y_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']`, `loadAllowlist(): Allowlist`, `saveAllowlist(list)`, `violationKeys(results): ViolationKey[]` (`{ id, target, help }`), `keyOf(v): string` (`"<id>::<target>"`); file shape `{ "pages": { "<path>": [ { "id": string, "target": string, "reason": string } ] } }`; env `AGNES_A11Y_RECORD=1` rewrites the allowlist from the current findings instead of asserting.
 
 - [ ] **Step 1: Write the allowlist helpers**
@@ -889,7 +899,7 @@ export const RECORDED_REASON =
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { loadManifest } from './lib/manifest';
-import { preparePage, settle, assertAuthenticated, runSeed } from './lib/render';
+import { installClock, settle, assertAuthenticated, runSeed } from './lib/render';
 import {
   A11Y_TAGS, RECORD, RECORDED_REASON, keyOf, loadAllowlist, saveAllowlist, violationKeys,
 } from './lib/allowlist';
@@ -905,7 +915,9 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
     test(`${entry.path}`, async ({ page }) => {
       test.skip(Boolean(entry.skip), entry.skip);
       await runSeed(page, entry, manifest);
-      await preparePage(page, entry, manifest);
+      // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
+      // regions from the accessibility tree and would silently exclude them from the axe audit.
+      await installClock(page, entry, manifest);
       await page.goto(entry.path, { waitUntil: 'load' });
       await assertAuthenticated(page, entry.path);
       await settle(page, entry);
@@ -970,9 +982,7 @@ Expected: the record run writes `web/gates/a11y-allowlist.json` and passes; the 
 
 ```bash
 git add web/gates/lib/allowlist.ts web/gates/a11y.spec.ts web/gates/a11y-allowlist.json
-git commit -m "feat(web): accessibility gate (axe WCAG 2.1 AA) with a shrink-only allowlist
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(web): accessibility gate (axe WCAG 2.1 AA) with a shrink-only allowlist"
 ```
 (If Step 4 fixed templates, add those under `app/web/templates/` to the same commit.)
 
@@ -1093,9 +1103,7 @@ Expected: `['frontend-gates']`; five distinct `uses:` lines; `5` (every action i
 
 ```bash
 git add .github/workflows/frontend-gates.yml
-git commit -m "ci: frontend-gates workflow (parity + a11y against a dev-mode server)
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "ci: frontend-gates workflow (parity + a11y against a dev-mode server)"
 ```
 
 ---
@@ -1167,9 +1175,7 @@ Expected: `exit=0` three times (contract green on the untouched template; ruff c
 
 ```bash
 git add scripts/post-edit-quality.sh
-git commit -m "chore(hooks): run the design-system contract tests on template and DS CSS edits
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "chore(hooks): run the design-system contract tests on template and DS CSS edits"
 ```
 
 ---
@@ -1315,9 +1321,7 @@ Expected: verify_syncmap exits 0; tests pass; `docs/README.md:1`, `CONTRIBUTING.
 
 ```bash
 git add docs/frontend-gates.md docs/README.md CONTRIBUTING.md changelog.d/frontend-parity-gates.md
-git commit -m "docs: frontend gates reference, sync-map rows, changelog fragment
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "docs: frontend gates reference, sync-map rows, changelog fragment"
 ```
 
 ---
