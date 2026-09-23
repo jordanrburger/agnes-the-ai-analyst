@@ -833,6 +833,10 @@ POSTURE: dict[str, str] = {
     "PATCH /api/artifacts/{publication_id}/invitations/{invitation_id}": "publication.invitation.update",
     "DELETE /api/artifacts/{publication_id}/invitations/{invitation_id}": "publication.invitation.revoke",
     "POST /api/admin/artifacts/{publication_id}/transfer-ownership": "publication.ownership.transfer",
+    # The automatic-summaries switch — one overlay leaf with its own route
+    # because the `artifacts` section is not editable as a whole; the handler
+    # writes the same row a server-config save does (with the diff).
+    "PUT /api/admin/artifacts/summaries": "instance_config.update",
     # Wave 2 Task 5 (spec §3): readership + change webhooks.
     "POST /api/artifacts/{publication_id}/webhooks": "artifact.webhook.create",
     "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
@@ -856,6 +860,7 @@ POSTURE: dict[str, str] = {
     # Wave 3: a version's summary + keywords, edited after publishing. The
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{publication_id}/versions/{number}/summary": "artifact.version.summary.update",
+    "POST /api/artifacts/{publication_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -1813,6 +1818,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{publication_id}/data-settings": "publication.read",
     "GET /api/artifacts/{publication_id}/data": "publication.read",
     "GET /api/admin/artifacts/usage": "publication.usage",
+    # The switch's state + the configured provider/model name (never a key).
+    "GET /api/admin/artifacts/summaries": "exempt:ui_support",
     # No cataloged read action exists for design systems (only their four
     # mutations do -- src.audit_events.CATALOG); the catalogue is readable
     # by every signed-in user (spec section 12) with nothing sensitive in a
@@ -2392,6 +2399,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_feedback_get": "publication.read",
     "artifact_feedback_resolve": "artifact.feedback.status",
     "artifact_set_summary": "artifact.version.summary.update",
+    "artifact_suggest_summary": "artifact.version.summary.suggest",
     "admin_artifacts_audience": "artifact.audience.update",
     # UI parity (wave 3, item 3) -- each tool self-calls the one REST route
     # the web UI's own control calls, so it declares that route's posture.

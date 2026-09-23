@@ -853,6 +853,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_list",
     "artifact_tag",
     "artifact_set_summary",
+    "artifact_suggest_summary",
     "artifact_versions",
     "artifact_diff",
     "artifact_comments",
@@ -7067,6 +7068,62 @@ def register_foundation_tools(
             r = await c.patch(
                 f"{base_url}/api/artifacts/{publication_id}/versions/{number}/summary",
                 json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Get Artifact Summary Suggestion")
+    async def artifact_suggest_summary(
+        publication_id: str,
+        number: int | None = None,
+        apply: bool = False,
+    ) -> dict:
+        """Ask the instance's server-side model for a summary and keywords.
+
+        For the version's own author or a manager of the artifact. Returns
+        ``{summary, keywords, suggestion_token}`` WITHOUT saving it — show it
+        to the user, then either pass ``apply=True`` to save it unchanged
+        (stored as model-written, ``summary_source: "llm"``) or save an
+        edited version through ``artifact_set_summary`` (stored as the
+        author's). Errors: ``llm_not_configured`` when the instance has no
+        server-side model, ``llm_failed`` when the model errors or times
+        out, ``rate_limited`` past the per-user cap. Mirrors
+        ``POST /api/artifacts/{id}/versions/{n}/summary/suggest`` and
+        ``agnes artifact summary --suggest [--apply]``.
+
+        Args:
+            publication_id: The artifact's id (from ``artifact_list``), share id, or reader link.
+            number:         The version; omit for the current head.
+            apply:          Save the suggestion as-is after generating it.
+        """
+        publication_id = await _artifact_id(publication_id)
+        async with httpx.AsyncClient() as c:
+            if number is None:
+                head = await c.get(f"{base_url}/api/artifacts/{publication_id}", headers=headers_fn(), timeout=30)
+                _raise_for_status_with_detail(head)
+                number = head.json().get("head_version")
+                if number is None:
+                    raise ValueError("this artifact has no live version yet — pass `number` explicitly")
+            # One model call server-side, bounded by its own budget (~60 s).
+            r = await c.post(
+                f"{base_url}/api/artifacts/{publication_id}/versions/{number}/summary/suggest",
+                json={},
+                headers=headers_fn(),
+                timeout=120,
+            )
+            _raise_for_status_with_detail(r)
+            suggestion = r.json()
+            if not apply:
+                return suggestion
+            r = await c.patch(
+                f"{base_url}/api/artifacts/{publication_id}/versions/{number}/summary",
+                json={
+                    "summary": suggestion.get("summary"),
+                    "keywords": suggestion.get("keywords") or [],
+                    "suggestion_token": suggestion.get("suggestion_token"),
+                },
                 headers=headers_fn(),
                 timeout=30,
             )

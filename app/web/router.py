@@ -14608,6 +14608,14 @@ async def publications_design_systems_page(request: Request, user: dict = Depend
     )
 
 
+def _summary_ai_available() -> bool:
+    """Whether the instance has a server-side model a summary suggestion
+    could come from — local work, no network (``summaries.model_info``)."""
+    from src.artifacts.summaries import model_info
+
+    return bool(model_info()["configured"])
+
+
 @router.get("/artifacts/{publication_id}", response_class=HTMLResponse)
 async def publication_detail_page(publication_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions/proposals, sharing,
@@ -14714,6 +14722,10 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
                 at_least(level, "manage")
                 or (bool(head_row.get("author_user_id")) and head_row.get("author_user_id") == human_id(user))
             ),
+            # "Generate with AI" in the summary editor: enabled whenever a
+            # server-side model is configured, independent of the automatic
+            # `artifacts.summaries.llm_enabled` switch.
+            "summary_ai_available": _summary_ai_available(),
             "threads_open": sum(1 for t in threads if not t.get("resolved")),
             "invitations": invitations,
             "is_page_admin": is_user_admin(human_id(user)),

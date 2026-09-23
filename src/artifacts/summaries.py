@@ -231,12 +231,170 @@ def run_summarize_job(payload: dict) -> dict:
     return {"status": "ok", "publication_id": publication_id, "number": number, "keywords": len(keywords)}
 
 
+# ---------------------------------------------------------------------------
+# on demand: "Generate with AI" (a suggestion, never a write)
+# ---------------------------------------------------------------------------
+
+#: The provider names the admin panel shows, keyed by the extractor class the
+#: resolution above builds. Anything else shows its class name.
+_PROVIDER_NAMES = {
+    "AnthropicExtractor": "anthropic",
+    "VertexExtractor": "vertex",
+    "OpenAICompatExtractor": "openai_compat",
+}
+
+
+def model_info() -> dict:
+    """Which server-side model a summary would be written by — for display.
+
+    ``{"configured", "provider", "model", "endpoint"}``: ``endpoint`` is the
+    host (never the URL path, never a key) of an ``openai_compat`` server, so
+    an admin can see "the local GPU box" rather than guess. Building the
+    extractor is local work (imports and argument validation, no network),
+    the same check ``connectors.llm.factory.llm_configured`` makes.
+    """
+    try:
+        extractor = _extractor()
+    except ValueError:
+        return {"configured": False, "provider": None, "model": None, "endpoint": None}
+    endpoint = None
+    base_url = getattr(extractor, "_base_url", None) or getattr(getattr(extractor, "_client", None), "base_url", None)
+    if base_url:
+        from urllib.parse import urlparse
+
+        endpoint = urlparse(str(base_url)).hostname
+    kind = type(extractor).__name__
+    return {
+        "configured": True,
+        "provider": _PROVIDER_NAMES.get(kind, kind),
+        "model": getattr(extractor, "_model", None),
+        "endpoint": endpoint if kind == "OpenAICompatExtractor" else None,
+    }
+
+
+class SuggestionUnavailable(Exception):
+    """The suggestion could not be produced. ``status``/``code`` are the HTTP
+    answer the route gives; ``message`` is safe to show the user."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+def suggest_summary(svc: Any, *, actor: dict, publication_id: str, number: int, timeout_s: float) -> dict:
+    """``{summary, keywords}`` for one version, from the server-side model —
+    returned, NOT stored.
+
+    Allowed for whoever may edit the summary (the service's rule, checked
+    first so a caller without the right never costs a model call). Works
+    whether or not the automatic switch is on: the switch governs what
+    Agnes does unasked, this is someone asking. The call is labelled
+    ``artifact_summary_suggest`` in the ``llm_calls`` ledger with the caller
+    as its user; the document text travels only to the provider.
+    """
+    from connectors.llm.exceptions import LLMError
+    from src.observability import llm_context
+
+    version = svc.require_summary_editor(actor=actor, publication_id=publication_id, number=number)
+    try:
+        extractor = _extractor()
+    except ValueError as exc:
+        raise SuggestionUnavailable(
+            409, "llm_not_configured", "No server-side model is configured — an admin sets one in the AI config."
+        ) from exc
+    text = document_text(svc, version)
+    if not text.strip():
+        raise SuggestionUnavailable(409, "empty_document", "This version has no text to summarize.")
+    try:
+        with llm_context(
+            workload="artifacts",
+            purpose="artifact_summary_suggest",
+            subject_id=publication_id,
+            user_id=actor.get("id"),
+        ):
+            result = extractor.extract_json(
+                prompt=build_prompt(str(version.get("title") or ""), text),
+                max_tokens=LLM_MAX_OUTPUT_TOKENS,
+                json_schema=SUMMARY_SCHEMA,
+                schema_name="artifact_summary",
+                system=SYSTEM_PROMPT,
+                timeout_s=timeout_s,
+            )
+    except LLMError as exc:
+        log.warning("artifact summary suggestion failed for %s v%s: %s", publication_id, number, type(exc).__name__)
+        raise SuggestionUnavailable(
+            502, "llm_failed", f"The model did not answer ({type(exc).__name__}). Try again in a moment."
+        ) from exc
+    summary, keywords = clamp_llm_result(result)
+    if not summary:
+        raise SuggestionUnavailable(502, "llm_failed", "The model returned no usable summary. Try again.")
+    return {
+        "summary": summary,
+        "keywords": keywords,
+        "suggestion_token": sign_suggestion(publication_id, number, summary),
+    }
+
+
+# A saved summary is stamped ``summary_source='llm'`` only when it is EXACTLY
+# the text the model suggested; any edit makes it the author's. The server is
+# stateless between suggest and save, so the suggest answer carries a signed
+# token binding (artifact, version, sha256 of the text) and the save proves
+# the match with it — a client cannot label its own words as the model's.
+
+_SUGGESTION_SALT = "artifact-summary-suggestion"
+_SUGGESTION_MAX_AGE_S = 24 * 3600
+
+
+def _digest(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _serializer() -> Any:
+    from itsdangerous import URLSafeTimedSerializer
+
+    from app.auth.jwt import get_signing_secret
+
+    return URLSafeTimedSerializer(get_signing_secret(), salt=_SUGGESTION_SALT)
+
+
+def sign_suggestion(publication_id: str, number: int, summary: str) -> str:
+    return _serializer().dumps({"p": publication_id, "n": number, "h": _digest(summary)})
+
+
+def suggestion_matches(token: Any, publication_id: str, number: int, summary: str | None) -> bool:
+    """Whether ``summary`` (normalized) is the unedited suggestion ``token``
+    was issued for. Any doubt — bad/expired token, other version, edited
+    text — answers ``False``, which simply means "the author's"."""
+    from itsdangerous import BadSignature
+
+    if not token or not isinstance(token, str) or not summary:
+        return False
+    try:
+        data = _serializer().loads(token, max_age=_SUGGESTION_MAX_AGE_S)
+    except BadSignature:
+        return False
+    return (
+        isinstance(data, dict)
+        and data.get("p") == publication_id
+        and data.get("n") == number
+        and data.get("h") == _digest(summary)
+    )
+
+
 __all__ = [
     "MAX_KEYWORDS",
     "MAX_KEYWORD_CHARS",
     "MAX_SUMMARY_CHARS",
+    "SuggestionUnavailable",
     "clamp_llm_result",
+    "model_info",
     "normalize_keywords",
     "normalize_summary",
     "run_summarize_job",
+    "suggest_summary",
+    "suggestion_matches",
 ]

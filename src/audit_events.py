@@ -1911,6 +1911,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A version's author or an artifact manager edited that version's summary or keywords.",
     ),
+    "artifact.version.summary.suggest": AuditEvent(
+        "artifact.version.summary.suggest",
+        "mutation",
+        "A version's author or an artifact manager asked the server-side model for a summary "
+        "suggestion (returned to them, not saved; the model call itself is in the llm_calls ledger).",
+    ),
     "publication.gc": AuditEvent(
         "publication.gc",
         "system",

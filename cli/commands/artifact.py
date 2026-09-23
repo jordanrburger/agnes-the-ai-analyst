@@ -517,7 +517,7 @@ def tag_artifact(
 
 @artifact_app.command("summary")
 def summary_cmd(
-    publication_id: str = typer.Argument(...),
+    publication_id: str = _ARTIFACT_REF,
     version: int | None = typer.Option(None, "--version", help="Version to edit (default: the current head)"),
     set_text: str | None = typer.Option(None, "--set", help=_SUMMARY_HELP),
     summary_file: Path | None = typer.Option(
@@ -525,13 +525,25 @@ def summary_cmd(
     ),
     keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP + " (replaces the current set)"),
     clear: bool = typer.Option(False, "--clear", help="Remove the summary"),
+    suggest: bool = typer.Option(
+        False, "--suggest", help="Ask the server-side model for a summary and keywords (printed, not saved)"
+    ),
+    apply: bool = typer.Option(False, "--apply", help="With --suggest: save the suggestion as-is"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show or edit one version's summary and keywords.
 
     With no --set/--summary-file/--keywords/--clear it prints them. Editing is
-    for the version's author or a manager of the artifact.
+    for the version's author or a manager of the artifact. --suggest asks the
+    instance's server-side model for a suggestion and prints it; --apply also
+    saves it (stored as model-written, `summary_source: llm`).
     """
+    if apply and not suggest:
+        typer.echo("--apply only goes with --suggest.", err=True)
+        raise typer.Exit(2)
+    if suggest and (clear or set_text is not None or summary_file is not None or keywords is not None):
+        typer.echo("--suggest cannot be combined with --set, --summary-file, --keywords or --clear.", err=True)
+        raise typer.Exit(2)
     if version is None:
         resp = api_get(f"{_BASE}/{publication_id}")
         if resp.status_code != 200:
@@ -540,6 +552,9 @@ def summary_cmd(
         if version is None:
             typer.echo("This artifact has no live version yet; pass --version.", err=True)
             raise typer.Exit(2)
+    if suggest:
+        _suggest_summary(publication_id, version, apply=apply, as_json=as_json)
+        return
     body: dict[str, Any] = {}
     if clear:
         if set_text is not None or summary_file is not None:
@@ -567,6 +582,41 @@ def summary_cmd(
     typer.echo(f"v{row.get('number')} summary{f' ({source})' if source else ''}: {row.get('summary') or '(none)'}")
     kws = row.get("keywords") or []
     typer.echo(f"keywords: {', '.join(kws) if kws else '(none)'}")
+
+
+def _suggest_summary(publication_id: str, version: int, *, apply: bool, as_json: bool) -> None:
+    """``summary --suggest``: one model call on the server (up to its own
+    budget, ~60 s by default), so the request waits longer than the usual 30 s."""
+    resp = api_post(f"{_BASE}/{publication_id}/versions/{version}/summary/suggest", json={}, timeout=120.0)
+    if resp.status_code != 200:
+        _fail(resp, ref=publication_id)
+    suggestion = resp.json()
+    if apply:
+        resp = api_patch(
+            f"{_BASE}/{publication_id}/versions/{version}/summary",
+            json={
+                "summary": suggestion.get("summary"),
+                "keywords": suggestion.get("keywords") or [],
+                "suggestion_token": suggestion.get("suggestion_token"),
+            },
+        )
+        if resp.status_code != 200:
+            _fail(resp, ref=publication_id)
+        row = resp.json()
+        if as_json:
+            typer.echo(json.dumps(row, indent=2, default=str))
+            return
+        typer.echo(f"v{row.get('number')} summary saved ({row.get('summary_source')}): {row.get('summary')}")
+        kws = row.get("keywords") or []
+        typer.echo(f"keywords: {', '.join(kws) if kws else '(none)'}")
+        return
+    if as_json:
+        typer.echo(json.dumps({"summary": suggestion.get("summary"), "keywords": suggestion.get("keywords")}, indent=2))
+        return
+    typer.echo(f"suggested summary for v{version}: {suggestion.get('summary')}")
+    kws = suggestion.get("keywords") or []
+    typer.echo(f"suggested keywords: {', '.join(kws) if kws else '(none)'}")
+    typer.echo("Not saved. Re-run with --apply to save it, or edit it with --set / --keywords.", err=True)
 
 
 @artifact_app.command("show")

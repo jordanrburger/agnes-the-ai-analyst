@@ -40,7 +40,19 @@ def test_publications_config_defaults(monkeypatch):
         "upload_grace_seconds": 900,
         "invitation_ttl_days": 90,
         "summaries_llm_enabled": False,
+        "summaries_suggest_per_minute": 10,
+        "summaries_suggest_timeout_seconds": 60,
     }
+
+
+def test_summary_suggest_limits_read_yaml_and_refuse_nonsense(monkeypatch):
+    """The "Generate with AI" bounds: set values are honoured, a zero/negative
+    or non-numeric one falls back to the default rather than disabling."""
+    block = {"summaries": {"suggest_per_minute": 3, "suggest_timeout_seconds": "0"}}
+    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: block if k == ("artifacts",) else default)
+    cfg = ic.publications_config()
+    assert cfg["summaries_suggest_per_minute"] == 3
+    assert cfg["summaries_suggest_timeout_seconds"] == 60
 
 
 def test_summaries_llm_switch_reads_yaml_and_env(monkeypatch):

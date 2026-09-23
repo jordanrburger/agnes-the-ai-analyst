@@ -2948,6 +2948,15 @@ def warn_publications_config_alias() -> bool:
     return True
 
 
+def _positive_int(value: Any, default: int) -> int:
+    """``value`` as an int >= 1, else ``default`` (a typo never becomes 0)."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number >= 1 else default
+
+
 def publications_config() -> dict:
     """``artifacts:`` block (alias ``publications:``) — the Artifacts
     feature (spec 2026-09-15, renamed from Publications 2026-09-22).
@@ -2956,6 +2965,7 @@ def publications_config() -> dict:
     reader hostname (REQUIRED when enabled, see ``validate_publications``).
     """
     raw = dict(_artifacts_section(default={}) or {})
+    _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -2971,6 +2981,11 @@ def publications_config() -> dict:
             (raw.get("summaries") or {}).get("llm_enabled") if isinstance(raw.get("summaries"), dict) else None,
             default=False,
         ),
+        # "Generate with AI" in the summary editor (on demand, independent
+        # of the switch above): per-user calls per minute and the whole-call
+        # model budget in seconds.
+        "summaries_suggest_per_minute": _positive_int(_summaries_raw.get("suggest_per_minute"), 10),
+        "summaries_suggest_timeout_seconds": _positive_int(_summaries_raw.get("suggest_timeout_seconds"), 60),
     }
     env_summaries = _artifacts_env("SUMMARIES_LLM_ENABLED")
     if env_summaries is not None:

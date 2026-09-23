@@ -147,6 +147,9 @@ class SummaryUpdate(BaseModel):
 
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    # From ``POST .../summary/suggest``: saved unchanged, the summary is
+    # stamped ``summary_source='llm'``; edited (or no token), ``'author'``.
+    suggestion_token: str | None = Field(default=None, max_length=1000)
 
 
 class SettingsUpdate(BaseModel):
@@ -513,6 +516,68 @@ async def set_version_summary(
         return svc.set_version_summary(
             actor=_actor(user, level=level), publication_id=pub["id"], number=number, **fields
         )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+
+
+def _check_suggest_rate(user_id: str, per_minute: int) -> None:
+    """Per-user cap on "Generate with AI" — a fixed one-minute window on the
+    coordination backend, so every process of a role-split deployment counts
+    against the same bucket. A coordination outage fails OPEN: a model call
+    the caller is entitled to is worth more than the cap."""
+    import time
+
+    from app.coordination.factory import coordination
+
+    window = int(time.time() // 60)
+    try:
+        used = coordination().incr(f"artifact-summary-suggest:{user_id}:{window}", ttl_s=120)
+    except Exception:  # noqa: BLE001 — see docstring
+        return
+    if used > per_minute:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "rate_limited",
+                "message": f"At most {per_minute} AI suggestions a minute. Try again shortly.",
+            },
+        )
+
+
+@router.post("/{publication_id}/versions/{number}/summary/suggest")
+def suggest_version_summary(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    """Ask the server-side model for a summary + keywords — returned, NOT saved.
+
+    Same permission as editing the summary (the version's author or a
+    manager), and independent of ``artifacts.summaries.llm_enabled`` (that
+    switch governs what Agnes does unasked). The answer carries a
+    ``suggestion_token``; saving the text unchanged through ``PATCH
+    .../summary`` with that token stores it as ``summary_source='llm'``.
+
+    ``409 llm_not_configured`` when the instance has no server-side model,
+    ``502 llm_failed`` when the provider errors or runs past the budget
+    (``artifacts.summaries.suggest_timeout_seconds``), ``429 rate_limited``
+    past ``artifacts.summaries.suggest_per_minute``. A plain ``def``: the
+    model call blocks, so FastAPI runs it in the thread pool.
+    """
+    from src.artifacts.summaries import SuggestionUnavailable, suggest_summary
+
+    user, pub, level = ctx
+    actor = _actor(user, level=level)
+    config = publications_config()
+    try:
+        # Permission first — a caller who may not edit never spends a slot.
+        svc.require_summary_editor(actor=actor, publication_id=pub["id"], number=number)
+        _check_suggest_rate(str(actor["id"]), config["summaries_suggest_per_minute"])
+        return suggest_summary(
+            svc,
+            actor=actor,
+            publication_id=pub["id"],
+            number=number,
+            timeout_s=float(config["summaries_suggest_timeout_seconds"]),
+        )
+    except SuggestionUnavailable as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc
     except PublicationError as exc:
         raise _translate(exc) from exc
 
