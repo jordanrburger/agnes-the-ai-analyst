@@ -502,7 +502,7 @@
       }
     },
     "agents.drafts_lede": {
-      "text": "Still being built \u2014 click one to keep going.",
+      "text": "Still being built \u2014 click one to keep going, or Preview to try it.",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -853,8 +853,10 @@
       }
     },
     "chats.default_agent": {
-      "text": "Default agent",
-      "vars": [],
+      "text": "{brand_short}",
+      "vars": [
+        "brand_short"
+      ],
       "web": {
         "file": "app/web/templates/chats.html",
         "selector": ".ch-agent"

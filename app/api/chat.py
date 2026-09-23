@@ -387,11 +387,16 @@ SESSIONS_MAX_PAGE_SIZE = 200
 
 def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
     """The web page's label for ``agent_id`` — the agent's own name, or
-    ``_DEFAULT_AGENT_LABEL`` when there is no agent, the lookup fails, or the
-    agent has since been deleted. CROSS-PLAN REQUEST (desktop step): the
-    desktop's rail shows this next to ``agent_id``. Memoized per-request in
-    ``cache`` — a caller's session list often repeats the same agent_id many
-    times over, and this would otherwise be an N+1 lookup per listing.
+    ``_DEFAULT_AGENT_LABEL`` when there is no agent or the lookup fails.
+    CROSS-PLAN REQUEST (desktop step): the desktop's rail shows this next to
+    ``agent_id``. Memoized per-request in ``cache`` — a caller's session list
+    often repeats the same agent_id many times over, and this would otherwise
+    be an N+1 lookup per listing.
+
+    A DELETED agent keeps its name here. Agents are soft-deleted, so the name
+    is still held, and relabelling its conversations as the default agent's
+    is a false claim about who answered — the same row's `agent_deleted`
+    says it is gone. Two fields on one row must not disagree about that.
     """
     if not agent_id:
         return _DEFAULT_AGENT_LABEL
@@ -402,7 +407,7 @@ def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
     except Exception:  # noqa: BLE001 - a lookup failure degrades to the default label, never a 500
         agent = None
     label = _DEFAULT_AGENT_LABEL
-    if agent and agent.get("deleted_at") is None:
+    if agent:
         name = agent.get("name")
         if isinstance(name, str) and name.strip():
             label = name
@@ -444,44 +449,16 @@ def _project_sessions(user_id: str, rows: list[Any], agent_label_cache: dict[str
     """
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
-    return [_session_row(s, agent_label_cache, display, unattended) for s in rows]
+    return [_session_row(s, agent_label_cache) | _attribution_fields(s, display, unattended) for s in rows]
 
 
-def _session_row(
-    s: Any,
-    agent_label_cache: dict[str, str],
-    display: dict[str, AgentDisplay] | None = None,
-    unattended: set[str] | None = None,
-) -> dict:
-    """One conversation row, the shape both the legacy bare-array listing and
-    the paged envelope project (spec §5.3).
-
-    `display` / `unattended` come from `_project_sessions`, resolved for the
-    whole page at once; a caller without them gets a row that claims nothing
-    about who answered beyond `agent_label`.
-    """
-    display = display or {}
-    unattended = unattended or set()
+def _attribution_fields(s: Any, display: dict[str, AgentDisplay], unattended: set[str]) -> dict:
+    """The fields that say WHO answered a conversation and WHETHER anybody
+    started it — resolved for the whole page by `_project_sessions` and merged
+    onto `_session_row`'s base shape. Kept apart from that row so the base
+    projection stays exactly what the paging tests exercise."""
     shown = display.get(s.agent_id) if s.agent_id else None
     return {
-        "id": s.id,
-        "surface": s.surface.value,
-        "title": s.title,
-        # Raw datetimes, not .isoformat(): DuckDB reads come back naive
-        # (clock value UTC), and pre-stringifying bypasses the app's
-        # datetime encoder (app/serialization.py) that labels them
-        # `+00:00` — the browser then parses the offset-less string as
-        # LOCAL time and every timestamp shifts by the viewer's UTC
-        # offset after a reload.
-        "started_at": s.started_at,
-        "last_message_at": s.last_message_at,
-        "message_count": s.message_count,
-        "paused": s.sandbox_paused_at is not None,
-        # See create_session: lets the composer's agent picker show WHO a
-        # reopened conversation is with. Column has existed since v101;
-        # it was simply never projected onto the wire.
-        "agent_id": s.agent_id,
-        "agent_label": _agent_label(s.agent_id, agent_label_cache),
         # The same answer, ready to render. `agent_name` is null for a
         # session that predates the column, for a /skills Preview's scratch
         # identity, and for an agent that no longer resolves — all three
@@ -510,6 +487,31 @@ def _session_row(
         # another agent delegated to it. NOT "it arrived over the API":
         # see `unattended_session_ids`.
         "unattended": s.id in unattended,
+    }
+
+
+def _session_row(s: Any, agent_label_cache: dict[str, str]) -> dict:
+    """One conversation row, the shape both the legacy bare-array listing and
+    the paged envelope project (spec §5.3)."""
+    return {
+        "id": s.id,
+        "surface": s.surface.value,
+        "title": s.title,
+        # Raw datetimes, not .isoformat(): DuckDB reads come back naive
+        # (clock value UTC), and pre-stringifying bypasses the app's
+        # datetime encoder (app/serialization.py) that labels them
+        # `+00:00` — the browser then parses the offset-less string as
+        # LOCAL time and every timestamp shifts by the viewer's UTC
+        # offset after a reload.
+        "started_at": s.started_at,
+        "last_message_at": s.last_message_at,
+        "message_count": s.message_count,
+        "paused": s.sandbox_paused_at is not None,
+        # See create_session: lets the composer's agent picker show WHO a
+        # reopened conversation is with. Column has existed since v101;
+        # it was simply never projected onto the wire.
+        "agent_id": s.agent_id,
+        "agent_label": _agent_label(s.agent_id, agent_label_cache),
         # Pin state for the history panel's Pinned group. `pinned_at` is
         # also exposed so a client can order pins itself; the repo already
         # returns pinned-first, so the flag alone is enough for the rail.

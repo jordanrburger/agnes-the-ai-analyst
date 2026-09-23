@@ -1049,6 +1049,9 @@ class TestTheSessionListSaysWhoAnswered:
         )
         assert row["agent_deleted"] is True
         assert row["agent_is_default"] is False, "a deleted agent must not fall back to reading as the default agent"
+        # The desktop client's label on the SAME row must agree: two fields on
+        # one row disagreeing about who answered is the bug in another coat.
+        assert row["agent_label"] == "Revenue QA", "agent_label relabelled a deleted agent's conversation"
 
     def test_a_session_with_no_agent_claims_nothing(self, seeded_app):
         """Sessions predating the column, and a /skills Preview's scratch

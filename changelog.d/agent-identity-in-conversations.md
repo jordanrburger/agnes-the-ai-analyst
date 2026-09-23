@@ -22,6 +22,9 @@
 - A conversation whose agent had been deleted claimed to have run on the default
   agent. Agents are soft-deleted, so the name was still there to show: such a
   conversation now reads `<name> · removed`.
+- `GET /api/chat/sessions` `agent_label` — the desktop client's label on the same
+  row — keeps a removed agent's name too, instead of relabelling its
+  conversations as the default agent's; the row's `agent_deleted` says it is gone.
 
 ### Internal
 
