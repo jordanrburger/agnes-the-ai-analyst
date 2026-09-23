@@ -285,7 +285,7 @@
         {% if activity_leaderboard.state == 'ready' and activity_leaderboard.teams %}
         {% set _top = (activity_leaderboard.teams | map(attribute='avg_active_days') | max) or 1 %}
         <div class="act-team-list">
-          {% for team in activity_leaderboard.teams %}
+          {% for team in activity_leaderboard.teams | sort(attribute="avg_active_days", reverse=True) %}
           <div class="act-team">
             <div class="act-team__top">
               <p class="act-team__name">{{ team.name }}</p>
@@ -588,6 +588,9 @@
             const chart = panel.querySelector('[data-tok-chart]');
             chart.innerHTML = '';
             const days = data.daily;
+            // Nothing spent → no chart. A row of 1px stubs reads as a dashed
+            // line, not as "zero".
+            chart.hidden = !days.some(d => d.total > 0);
             if (days.length > 0) {
                 const max = Math.max(...days.map(d => d.total), 1);
                 const w = 600 / Math.max(days.length, 1);
