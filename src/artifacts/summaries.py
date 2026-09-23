@@ -204,7 +204,7 @@ def run_summarize_job(payload: dict) -> dict:
 
     svc = service()
     version = svc.repo.get_version(publication_id, number)
-    if version is None or version.get("state") not in ("live", "proposed"):
+    if version is None or version.get("state") != "live":
         return _skipped("version is gone or not published")
     if version.get("summary"):
         return _skipped("version already has a summary")

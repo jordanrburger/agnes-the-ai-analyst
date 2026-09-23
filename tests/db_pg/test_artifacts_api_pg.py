@@ -144,29 +144,30 @@ def test_comment_lifecycle(state_backend, seeded_app_both):
     listed = c.get(f"/api/artifacts/{pub['id']}/comments", headers=tok).json()
     assert listed["data"][0]["id"] == tid and len(listed["data"][0]["replies"]) == 1
 
-    resolved = c.post(f"/api/artifacts/{pub['id']}/comments/{tid}/resolve", json={"resolved": True}, headers=tok)
-    assert resolved.status_code == 200 and resolved.json()["resolved"] is True
+    addressed = c.patch(
+        f"/api/artifacts/{pub['id']}/comments/{tid}",
+        json={"status": "addressed", "addressed_in_version": 1},
+        headers=tok,
+    )
+    assert addressed.status_code == 200, addressed.text
+    assert addressed.json()["status"] == "addressed" and addressed.json()["addressed_in_version"] == 1
+
+    doc = c.post(f"/api/artifacts/{pub['id']}/comments", json={"body": "# Whole-document notes"}, headers=tok)
+    assert doc.status_code == 201, doc.text and doc.json()["kind"] == "document"
+    one = c.get(f"/api/artifacts/{pub['id']}/comments/{doc.json()['id']}", headers=tok)
+    assert one.status_code == 200 and one.json()["body"] == "# Whole-document notes"
+    listed = c.get(f"/api/artifacts/{pub['id']}/comments?status=open", headers=tok).json()
+    assert [t["id"] for t in listed["data"]] == [doc.json()["id"]]
 
     deleted = c.delete(f"/api/artifacts/{pub['id']}/comments/{tid}", headers=tok)
     assert deleted.status_code == 204
 
 
-def test_invitation_lifecycle(state_backend, seeded_app_both):
+def test_invitations_are_gone(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
-
-    created = c.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "Guest A"}, headers=tok)
-    assert created.status_code == 201, created.text
-    body = created.json()
-    assert body.get("secret") and "secret_hash" not in body
-    assert body.get("guest_url", "").startswith("https://hub.agnes.example.com/p/")
-
-    listed = c.get(f"/api/artifacts/{pub['id']}/invitations", headers=tok).json()
-    assert listed["data"][0]["id"] == body["id"] and "secret" not in listed["data"][0]
-
-    revoked = c.delete(f"/api/artifacts/{pub['id']}/invitations/{body['id']}", headers=tok)
-    assert revoked.status_code == 204
+    assert c.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "A"}, headers=tok).status_code in (404, 405)
 
 
 def test_trash_restore_purge_cycle(state_backend, seeded_app_both):

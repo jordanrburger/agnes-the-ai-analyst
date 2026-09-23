@@ -18,7 +18,7 @@ Gates (spec §7 table, ``app.artifacts.access``):
   caller cannot see the row at all — the same existence non-leak as
   ``app/api/sharing.py``.
 - ``/api/admin/publications/*`` lives in ``app/api/publications_admin.py``.
-- Comment routes live in ``app/api/publication_comments.py``.
+- Comment routes live in ``app/api/artifact_comments.py``.
 
 ``PublicationError`` (``src/artifacts/errors.py``) is translated to
 ``HTTPException(status_code=exc.status, detail=exc.as_dict())`` at every
@@ -106,8 +106,10 @@ class PublicationCreate(BaseModel):
     markdown_source: str | None = None
     visibility: Literal["instance", "public"] | None = None
     instance_audience: Literal["everyone", "shared"] | None = None
-    accept_versions_mode: Literal["off", "anyone", "shared"] | None = None
-    comments_mode: Literal["anyone", "shared", "off"] | None = None
+    # "Anyone who can open it may comment" / "Comments are visible to
+    # everyone who can open it" — both on unless sent as false.
+    comments_open: bool | None = None
+    comments_visible: bool | None = None
     reader_menu: bool | None = None
     password: str | None = None
     design_system: str | None = None
@@ -157,8 +159,8 @@ class SettingsUpdate(BaseModel):
     status: Literal["draft", "final"] | None = None
     reader_menu: bool | None = None
     instance_audience: Literal["everyone", "shared"] | None = None
-    accept_versions_mode: Literal["off", "anyone", "shared"] | None = None
-    comments_mode: Literal["anyone", "shared", "off"] | None = None
+    comments_open: bool | None = None
+    comments_visible: bool | None = None
     readership_enabled: bool | None = None
 
     def fields(self) -> dict:
@@ -181,19 +183,6 @@ class PasswordUpdate(BaseModel):
 class HeadUpdate(BaseModel):
     mode: Literal["latest", "pinned"]
     number: int | None = None
-
-
-class InvitationCreate(BaseModel):
-    name: str = Field(max_length=120)
-    may_propose: bool = True
-
-
-class InvitationUpdate(BaseModel):
-    may_propose: bool
-
-
-class PromoteBody(BaseModel):
-    expected_head: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -240,13 +229,13 @@ async def list_publications(
     """One page of the caller's artifacts list.
 
     ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
-    contribute/manage level or instance-wide visibility, not owned), ``all``
+    Commenter/Editor role or instance-wide visibility, not owned), ``all``
     (both — the default), ``instance`` (every artifact; admins only, ``403``
     otherwise). ``q`` searches title, owner name/email, the caller's own
     tags and the head version's summary and keywords; ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
-    ``open_comments``, ``open_proposals``, ``opens_total``/``opens_unique``
+    ``open_comments``, ``opens_total``/``opens_unique``
     (``null`` unless readership is on and the caller may see it),
     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.
     """
@@ -314,8 +303,8 @@ async def create_publication(
             content=body.content(),
             visibility=body.visibility or cfg["default_visibility"],
             instance_audience=body.instance_audience or "shared",
-            accept_versions_mode=body.accept_versions_mode or "off",
-            comments_mode=body.comments_mode or "anyone",
+            comments_open=True if body.comments_open is None else body.comments_open,
+            comments_visible=True if body.comments_visible is None else body.comments_visible,
             reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
             password=body.password,
             design_system_ref=body.design_system,
@@ -445,6 +434,8 @@ async def purge_publication(ctx: Any = Depends(_require_owner), svc: Any = Depen
 # ---------------------------------------------------------------------------
 @router.post("/{publication_id}/versions", status_code=201)
 async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    """Publish a new live version — Editors only; the service refuses
+    anyone else with a hint to send a document comment instead."""
     user, pub, level = ctx
     try:
         v = svc.submit_version(
@@ -474,19 +465,9 @@ async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read),
 async def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from app.artifacts.access import at_least
 
-    user, pub, level = ctx
-    uid = human_id(user)
-    states = ("live", "proposed") if at_least(level, "manage") else ("live",)
-    versions = svc.repo.list_versions(pub["id"], states=states)
-    if not at_least(level, "contribute"):
-        versions = [v for v in versions if v["state"] == "live" or v.get("author_user_id") == uid]
-    for v in versions:
-        v["outdated"] = bool(
-            v["state"] == "proposed"
-            and v.get("base_version") is not None
-            and v["base_version"] < (pub.get("head_version") or 0)
-        )
-    return {"data": versions, "head_version": pub.get("head_version")}
+    _user, pub, level = ctx
+    versions = svc.repo.list_versions(pub["id"])
+    return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
 
 
 @router.get("/{publication_id}/versions/{number}")
@@ -582,40 +563,14 @@ def suggest_version_summary(number: int, ctx: Any = Depends(_require_read), svc:
         raise _translate(exc) from exc
 
 
-@router.post("/{publication_id}/versions/{number}/promote")
-async def promote_version(
-    number: int,
-    body: PromoteBody,
-    ctx: Any = Depends(_require_manage),
-    svc: Any = Depends(_service),
-) -> dict:
-    user, pub, level = ctx
-    try:
-        promoted = svc.promote(
-            actor=_actor(user, level=level), publication_id=pub["id"], number=number, expected_head=body.expected_head
-        )
-    except PublicationError as exc:
-        raise _translate(exc) from exc
-    log_safe(
-        user_id=human_id(user), action="publication.version.promote", resource=pub["id"], params={"number": number}
-    )
-    return {**promoted, **svc.reader_urls(pub)}
-
-
 @router.delete("/{publication_id}/versions/{number}", status_code=204)
 async def delete_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
-        version = svc.repo.get_version(pub["id"], number)
-        if version is not None and version["state"] == "proposed":
-            svc.reject_or_withdraw(actor=_actor(user, level=level), publication_id=pub["id"], number=number)
-            action = "publication.version.reject"
-        else:
-            svc.delete_live_version(actor=_actor(user, level=level), publication_id=pub["id"], number=number)
-            action = "publication.version.delete"
+        svc.delete_live_version(actor=_actor(user, level=level), publication_id=pub["id"], number=number)
     except PublicationError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action=action, resource=pub["id"], params={"number": number})
+    log_safe(user_id=human_id(user), action="publication.version.delete", resource=pub["id"], params={"number": number})
 
 
 @router.put("/{publication_id}/head")
@@ -681,9 +636,8 @@ async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_rea
 
     The reader host re-checks the caller's CURRENT access and that the
     artifact is not trashed when the code is spent, so a code outlives
-    neither a revoked grant nor the bin. A proposal is only codeable by a
-    manager or its author — the same rule as the reader's version view — and
-    answers ``404 version_not_found`` otherwise, like an unknown number.
+    neither a revoked grant nor the bin. Only a live version is codeable;
+    anything else answers ``404 version_not_found``, like an unknown number.
     A UI helper only: an agent or a script reads a version through
     ``/versions/{n}`` or the reader host with its own credentials.
     """
@@ -692,14 +646,13 @@ async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_rea
     from fastapi.responses import JSONResponse
 
     from app import instance_config
-    from app.artifacts.access import at_least
     from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.coordination.factory import coordination
     from src.artifacts.secrets import embed_code_key, new_handoff_code
     from src.repositories import publications_repo
 
-    user, pub, level = ctx
+    user, pub, _level = ctx
     config = instance_config.publications_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
@@ -716,10 +669,7 @@ async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_rea
     numbers = list(dict.fromkeys(int(n) for n in body.versions))
     for number in numbers:
         version = repo.get_version(pub["id"], number)
-        visible = version is not None and version["state"] != "reserved"
-        if visible and version["state"] == "proposed":
-            visible = at_least(level, "manage") or str(version.get("author_user_id") or "") == uid
-        if not visible:
+        if version is None or version["state"] != "live":
             raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
 
     codes: dict[str, str] = {}
@@ -737,78 +687,6 @@ async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_rea
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
     return JSONResponse({"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})
-
-
-# ---------------------------------------------------------------------------
-# invitations
-# ---------------------------------------------------------------------------
-@router.get("/{publication_id}/invitations")
-async def list_invitations(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
-    _user, pub, _level = ctx
-    return {"data": [svc._public_invitation(i) for i in svc.repo.invitations_for(pub["id"])]}
-
-
-@router.post("/{publication_id}/invitations", status_code=201)
-async def create_invitation(
-    body: InvitationCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
-) -> dict:
-    user, pub, level = ctx
-    try:
-        invitation = svc.create_invitation(
-            actor=_actor(user, level=level), publication_id=pub["id"], name=body.name, may_propose=body.may_propose
-        )
-    except PublicationError as exc:
-        raise _translate(exc) from exc
-    log_safe(
-        user_id=human_id(user),
-        action="publication.invitation.create",
-        resource=pub["id"],
-        params={"invitation_id": invitation["id"], "may_propose": body.may_propose},
-    )
-    return invitation
-
-
-@router.patch("/{publication_id}/invitations/{invitation_id}")
-async def update_invitation(
-    invitation_id: str,
-    body: InvitationUpdate,
-    ctx: Any = Depends(_require_manage),
-    svc: Any = Depends(_service),
-) -> dict:
-    user, pub, level = ctx
-    try:
-        invitation = svc.update_invitation(
-            actor=_actor(user, level=level),
-            publication_id=pub["id"],
-            invitation_id=invitation_id,
-            may_propose=body.may_propose,
-        )
-    except PublicationError as exc:
-        raise _translate(exc) from exc
-    log_safe(
-        user_id=human_id(user),
-        action="publication.invitation.update",
-        resource=pub["id"],
-        params={"invitation_id": invitation_id, "may_propose": body.may_propose},
-    )
-    return invitation
-
-
-@router.delete("/{publication_id}/invitations/{invitation_id}", status_code=204)
-async def revoke_invitation(
-    invitation_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
-) -> None:
-    user, pub, level = ctx
-    try:
-        svc.revoke_invitation(actor=_actor(user, level=level), publication_id=pub["id"], invitation_id=invitation_id)
-    except PublicationError as exc:
-        raise _translate(exc) from exc
-    log_safe(
-        user_id=human_id(user),
-        action="publication.invitation.revoke",
-        resource=pub["id"],
-        params={"invitation_id": invitation_id},
-    )
 
 
 # ---------------------------------------------------------------------------

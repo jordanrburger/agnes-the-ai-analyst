@@ -1729,8 +1729,8 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- 2026-09-15 Publications (spec docs/superpowers/specs/2026-09-15-
     # publications-design.md, #2502) -- self-contained HTML/Markdown documents
-    # published at a stable link, with versions, proposals, inline comments,
-    # guests, passwords and design systems. Every action below is explicit
+    # published at a stable link, with versions, comments, passwords and
+    # design systems (proposals and guests until migration 0130). Every action below is explicit
     # (no "publication."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
     # the catalog stays a precise description of what Agnes can write for
     # this feature, per Task 3 of the implementation plan.
@@ -1738,8 +1738,11 @@ CATALOG: dict[str, AuditEvent] = {
         "publication.create", "mutation", "A publication was created (version 1 submitted)."
     ),
     "publication.version.submit": AuditEvent(
-        "publication.version.submit", "mutation", "A version was submitted (live or proposed)."
+        "publication.version.submit", "mutation", "An Editor published a new version of an artifact."
     ),
+    # No live writer since migration 0130 retired proposed versions (only
+    # Editors publish; everyone else comments). Kept per the append-only
+    # contract: rows written under these names are still in audit_log.
     "publication.version.promote": AuditEvent(
         "publication.version.promote", "mutation", "A proposed version was promoted to live."
     ),
@@ -1775,15 +1778,21 @@ CATALOG: dict[str, AuditEvent] = {
         "publication.purge", "mutation", "A publication was permanently deleted (blobs enqueued for deletion)."
     ),
     "publication.comment.create": AuditEvent(
-        "publication.comment.create", "mutation", "A comment thread was opened on a publication version."
+        "publication.comment.create",
+        "mutation",
+        "A comment was added to an artifact version — a passage comment or a document comment.",
     ),
     "publication.comment.reply": AuditEvent(
         "publication.comment.reply", "mutation", "A reply was added to a comment thread."
     ),
+    # No live writer since migration 0130 (statuses replaced resolve) —
+    # read-side alias to "publication.comment.status" below.
     "publication.comment.resolve": AuditEvent(
         "publication.comment.resolve", "mutation", "A comment thread was resolved (or reopened)."
     ),
     "publication.comment.delete": AuditEvent("publication.comment.delete", "mutation", "A comment thread was deleted."),
+    # No live writer since migration 0130 removed guest invitations
+    # (external sharing is a public link). Kept for historical rows.
     "publication.invitation.create": AuditEvent(
         "publication.invitation.create", "mutation", "A guest invitation was created for a publication."
     ),
@@ -1826,6 +1835,7 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
     ),
+    # No live writer since migration 0130 removed guest invitations.
     "publication.guest_session": AuditEvent(
         "publication.guest_session",
         "auth",
@@ -1862,6 +1872,8 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
     ),
+    # No live writer since migration 0130 folded feedback into document
+    # comments — read-side aliases to the comment actions.
     "artifact.feedback.submit": AuditEvent(
         "artifact.feedback.submit", "mutation", "A reader or guest sent Markdown feedback on an artifact version."
     ),
@@ -1947,6 +1959,15 @@ CATALOG: dict[str, AuditEvent] = {
         "design_system.update", "mutation", "A design system's name/description was updated."
     ),
     "design_system.delete": AuditEvent("design_system.delete", "mutation", "A design system was deleted."),
+    # Migration 0130 (2026-09-23): one comment model. An Editor marks a
+    # thread addressed in a version, dismisses or reopens it; its author may
+    # withdraw it. Replaces "publication.comment.resolve" and
+    # "artifact.feedback.status" (see LEGACY_ALIASES).
+    "publication.comment.status": AuditEvent(
+        "publication.comment.status",
+        "mutation",
+        "A comment's status changed — addressed in a version, dismissed, withdrawn by its author, or reopened.",
+    ),
 }
 
 
@@ -1963,6 +1984,11 @@ CATALOG: dict[str, AuditEvent] = {
 # ---------------------------------------------------------------------------
 LEGACY_ALIASES: dict[str, str] = {
     "co_session_fork": "chat.copresence.invite",
+    # Migration 0130: feedback became document comments, resolve became a
+    # status. Old rows classify as the actions that replaced them.
+    "publication.comment.resolve": "publication.comment.status",
+    "artifact.feedback.submit": "publication.comment.create",
+    "artifact.feedback.status": "publication.comment.status",
 }
 
 

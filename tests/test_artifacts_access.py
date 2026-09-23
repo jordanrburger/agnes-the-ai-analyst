@@ -7,8 +7,8 @@ def _pub(**kw):
         "owner_user_id": "owner",
         "visibility": "instance",
         "instance_audience": "shared",
-        "accept_versions_mode": "off",
-        "comments_mode": "anyone",
+        "comments_open": True,
+        "comments_visible": True,
         "status": "draft",
     }
     base.update(kw)
@@ -32,12 +32,33 @@ def test_grant_levels_dominate_read(monkeypatch):
     assert access.effective_level({"id": "x"}, _pub()) == "manage"
 
 
-def test_submit_and_comment_matrix():
-    assert access.may_submit_version("owner", _pub()) == "live"
-    assert access.may_submit_version("manage", _pub()) == "live"
-    assert access.may_submit_version("read", _pub(accept_versions_mode="anyone")) == "proposed"
-    assert access.may_submit_version("read", _pub(accept_versions_mode="shared")) is None
-    assert access.may_submit_version("contribute", _pub(accept_versions_mode="shared")) == "proposed"
-    assert access.may_submit_version("contribute", _pub(accept_versions_mode="off")) is None
-    assert access.may_comment("read", _pub(comments_mode="shared"), is_guest=False) is False
-    assert access.may_comment(None, _pub(comments_mode="off"), is_guest=True) is True
+def test_comment_matrix():
+    # Commenters and Editors always; Readers only while comments are open.
+    for level in ("contribute", "manage", "owner", "admin"):
+        assert access.may_comment(level, _pub(comments_open=False)) is True
+    assert access.may_comment("read", _pub()) is True
+    assert access.may_comment("read", _pub(comments_open=False)) is False
+    # No identity, no comment.
+    assert access.may_comment(None, _pub()) is False
+
+
+def test_visibility_matrix():
+    assert access.may_see_all_comments("read", _pub()) is True
+    assert access.may_see_all_comments(None, _pub()) is True
+    assert access.may_see_all_comments("read", _pub(comments_visible=False)) is False
+    assert access.may_see_all_comments("contribute", _pub(comments_visible=False)) is False
+    assert access.may_see_all_comments("manage", _pub(comments_visible=False)) is True
+    assert access.may_see_all_comments("owner", _pub(comments_visible=False)) is True
+
+
+def test_role_names_are_accepted_as_level_aliases():
+    assert access.normalize_level("Reader") == "read"
+    assert access.normalize_level(" COMMENTER ") == "contribute"
+    assert access.normalize_level("editor") == "manage"
+    assert access.normalize_level("manage") == "manage"
+    assert access.normalize_level("Read") == "read"
+    for bad in ("owner", "admin", "", None, 3, "propose"):
+        assert access.normalize_level(bad) is None
+    assert access.role_name("contribute") == "Commenter"
+    assert access.role_name("manage") == "Editor"
+    assert access.role_name("read") == "Reader"

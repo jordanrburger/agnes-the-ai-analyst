@@ -188,7 +188,7 @@
           var levelSelect = document.createElement('select');
           levelSelect.className = 'share-dialog__level';
           levelSelect.dataset.groupId = g.id;
-          [['read', 'Read'], ['contribute', 'Contribute'], ['manage', 'Manage']].forEach(function (pair) {
+          [['read', 'Reader'], ['contribute', 'Commenter'], ['manage', 'Editor']].forEach(function (pair) {
             var opt = document.createElement('option');
             opt.value = pair[0];
             opt.textContent = pair[1];

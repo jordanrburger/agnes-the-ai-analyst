@@ -25,6 +25,7 @@ from tests.artifacts.fakes import FakeObjectStore
 HOST = "hub.agnes.example.com"
 BASE_URL = f"https://{HOST}"
 OWNER = "pubreader-owner"
+COMMENTER = "pubreader-commenter"
 
 MARKDOWN = "# Quarterly report\n\nRevenue grew by eleven percent this quarter.\n"
 QUOTE = "Revenue grew by eleven percent this quarter."
@@ -49,7 +50,6 @@ def config() -> dict:
         "default_visibility": "instance",
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
-        "invitation_ttl_days": 90,
     }
 
 
@@ -86,8 +86,7 @@ def published(pg_engine, config, monkeypatch):
         content={"markdown": MARKDOWN},
         visibility="public",
         instance_audience="shared",
-        accept_versions_mode="anyone",
-        comments_mode="anyone",
+        comments_open=False,
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -109,17 +108,27 @@ def published(pg_engine, config, monkeypatch):
     monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
     monkeypatch.setattr("app.instance_config.publications_config", lambda: config)
 
-    # A real guest invitation: an argon2 hash in Postgres and a secret shown
-    # once. Comments are written as the guest, because an ANONYMOUS link
-    # holder may not comment at all (spec §7) -- which is itself asserted
-    # below.
-    invitation = svc.create_invitation(actor={"id": OWNER}, publication_id=publication["id"], name="Dana")
+    # A signed-in Commenter. The reader host's identity resolution (viewer
+    # cookie / PAT) is proven elsewhere; here the seam is narrowed to one
+    # header so the comment writes go through the real service and Postgres.
+    # An ANONYMOUS link holder may not comment at all (spec §7) -- which is
+    # itself asserted below.
+    from app.artifacts import reader_auth
+
+    def _viewer(request, host):
+        return {"id": COMMENTER, "name": "Dana"} if request.headers.get("x-test-user") == COMMENTER else None
+
+    monkeypatch.setattr(reader_auth, "_viewer_user", _viewer)
+    monkeypatch.setattr(reader_auth, "_viewer_is_view_as", lambda request, host: False)
+    monkeypatch.setattr(
+        reader_auth, "reader_level", lambda user, pub: "contribute" if user.get("id") == COMMENTER else "read"
+    )
     return {
         "service": svc,
         "repo": repo,
         "publication": publication,
         "store": store,
-        "guest": {"X-Publication-Guest": f"{invitation['id']}.{invitation['secret']}"},
+        "commenter": {"x-test-user": COMMENTER},
     }
 
 
@@ -200,14 +209,14 @@ def test_a_comment_anchors_only_to_a_quote_the_version_really_contains(client, p
 
     created = client.post(
         f"/p/{share}/comments",
-        headers=published["guest"],
+        headers=published["commenter"],
         json={"version": 2, "exact": QUOTE, "body": "which segment?"},
     )
     assert created.status_code == 201, created.text
 
     forged = client.post(
         f"/p/{share}/comments",
-        headers=published["guest"],
+        headers=published["commenter"],
         json={"version": 2, "exact": "Revenue fell by ninety percent.", "body": "gotcha"},
     )
     assert forged.status_code == 422
@@ -218,28 +227,56 @@ def test_a_comment_anchors_only_to_a_quote_the_version_really_contains(client, p
     assert listed["threads"][0]["selector"]["exact"] == QUOTE
     # The author label is a display name, never the raw user id: a share link
     # is not permission to enumerate the instance's users.
-    assert listed["threads"][0]["author_name"] == "Dana"
-    assert listed["threads"][0]["author_guest_id"] is True
+    assert listed["threads"][0]["author_name"] != COMMENTER
+    assert listed["threads"][0]["kind"] == "passage" and listed["threads"][0]["status"] == "open"
+    assert "author_guest_id" not in listed["threads"][0]
 
 
-def test_a_reply_and_a_resolve_go_through_the_same_service(client, published):
+def test_a_document_comment_needs_no_anchor_and_a_reader_cannot_comment_while_limited(client, published):
     share = published["publication"]["share_id"]
-    guest = published["guest"]
+    doc = client.post(
+        f"/p/{share}/comments",
+        headers=published["commenter"],
+        json={"body": "## Suggested text\n\nRevenue grew by 11%.", "title": "Round 1"},
+    )
+    assert doc.status_code == 201, doc.text
+    assert doc.json()["kind"] == "document" and doc.json()["version_number"] == 2
+    # "Anyone who can open it may comment" is off: a plain reader is refused.
+    refused = published["service"].list_comments(
+        actor={"id": "someone", "level": "read"}, publication_id=published["publication"]["id"]
+    )
+    assert refused["may_comment"] is False
+    listed = client.get(f"/p/{share}/comments").json()
+    assert [t["kind"] for t in listed["threads"]] == ["document"]
+    assert listed["threads"][0]["title"] == "Round 1"
+
+
+def test_a_reply_and_a_status_go_through_the_same_service(client, published):
+    share = published["publication"]["share_id"]
+    commenter = published["commenter"]
     thread = client.post(
-        f"/p/{share}/comments", headers=guest, json={"version": 2, "exact": QUOTE, "body": "q"}
+        f"/p/{share}/comments", headers=commenter, json={"version": 2, "exact": QUOTE, "body": "q"}
     ).json()["id"]
 
-    reply = client.post(f"/p/{share}/comments/{thread}/replies", headers=guest, json={"body": "answer"})
+    reply = client.post(f"/p/{share}/comments/{thread}/replies", headers=commenter, json={"body": "answer"})
     assert reply.status_code == 201, reply.text
-    resolved = client.post(f"/p/{share}/comments/{thread}/resolve", headers=guest, json={"resolved": True})
-    assert resolved.status_code == 200
-    assert resolved.json()["resolved"] is True
+    # A Commenter may not decide on a comment ...
+    refused = client.post(
+        f"/p/{share}/comments/{thread}/status",
+        headers=commenter,
+        json={"status": "addressed", "addressed_in_version": 2},
+    )
+    assert refused.status_code == 403
+    # ... but may withdraw their own open one.
+    withdrawn = client.post(f"/p/{share}/comments/{thread}/status", headers=commenter, json={"status": "dismissed"})
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["status"] == "dismissed"
 
     listed = client.get(f"/p/{share}/comments").json()["threads"][0]
-    assert listed["resolved"] is True
+    assert listed["status"] == "dismissed" and listed["status_note"] == "withdrawn by the author"
     assert [reply["body"] for reply in listed["replies"]] == ["answer"]
 
-    assert client.delete(f"/p/{share}/comments/{thread}", headers=guest).status_code == 204
+    assert client.delete(f"/p/{share}/comments/{thread}", headers=commenter).status_code == 204
     assert client.get(f"/p/{share}/comments").json()["threads"] == []
 
 

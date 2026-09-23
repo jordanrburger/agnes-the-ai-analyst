@@ -12,10 +12,6 @@
  *     right type, a length bound, and nothing else carried through.
  *   - nothing from a message is ever assigned to innerHTML. Thread bodies,
  *     quotes and author names are set with textContent, on this side only.
- *   - the guest secret never crosses into the frame, and never into a URL:
- *     it is read once from `location.hash`, cleared from the address bar, and
- *     from then on lives only in this closure and in the
- *     `X-Publication-Guest` request header.
  *
  * And the part that makes a forged selection harmless: the SERVER verifies
  * that `selector.exact` occurs in the referenced version's text before it
@@ -26,6 +22,12 @@
  * (`/p/{share_id}/comments…`) with `credentials: "same-origin"`, so the
  * viewer cookie and the unlock cookie ride along and no main-origin
  * credential is involved at any point.
+ *
+ * Two kinds of comment share the list: a PASSAGE comment (a quote, made by
+ * selecting text in the document) and a DOCUMENT comment (Markdown about the
+ * whole version — typically what someone's assistant sent). Each has a
+ * status: open / addressed (in vN) / dismissed, which only an Editor moves;
+ * the author may withdraw their own open comment.
  */
 (function () {
   "use strict";
@@ -37,14 +39,10 @@
 
   var MAX_QUOTE = 2000;
   var MAX_BODY = 20000;
+  var MAX_DOCUMENT_BODY = 200 * 1024;
   var LIVE_INTERVAL_MS = 10000;
   var SCROLL_GRACE_MS = 4000;
 
-  /* An invited guest's credential, taken from the URL *fragment*
-     (#invite={invitation_id}.{secret}). A fragment is never sent to a server
-     by the browser, and this script never puts it in a URL either. */
-  var guest = null;
-  var guestName = "";
   var threads = [];
   var drafts = {};
   var anchored = {};
@@ -52,6 +50,7 @@
   var activeId = null;
   var headVersion = null;
   var canComment = false;
+  var canModerate = false;
   var docScrollY = null;
   var docLoadedAt = Date.now();
   var liveSnapshot = null;
@@ -81,33 +80,21 @@
   }
 
   function who(row) {
-    if (row && row.author_guest_id) { return (row.guest_name || "guest") + " (guest)"; }
     if (row && row.author_name) { return String(row.author_name); }
-    if (row && row.author_user_id) { return String(row.author_user_id); }
     return "unknown";
   }
 
-  /* ------------------------------------------------------------- guest */
-
-  function readInvite() {
-    var hash = String(window.location.hash || "");
-    var at = hash.indexOf("invite=");
-    if (at < 0) { return null; }
-    var value = hash.slice(at + 7).split("&")[0];
-    if (!value || value.indexOf(".") < 1) { return null; }
-    try {
-      /* Clear the fragment so the secret does not sit in a shared screen, a
-         screenshot or the next person's history entry. */
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    } catch (err) { /* non-fatal: the fragment stays visible */ }
-    try { return decodeURIComponent(value); } catch (err) { return value; }
+  function statusLabel(thread) {
+    if (thread.status === "addressed") {
+      return thread.addressed_in_version ? "addressed in v" + thread.addressed_in_version : "addressed";
+    }
+    return thread.status === "dismissed" ? "dismissed" : "open";
   }
 
   /* ------------------------------------------------------------- fetch */
 
   function headers(withBody) {
     var out = {};
-    if (guest) { out["X-Publication-Guest"] = guest; }
     if (withBody) { out["Content-Type"] = "application/json"; }
     return out;
   }
@@ -186,7 +173,8 @@
   function threadCard(thread) {
     var item = el("li", "rv-thread");
     item.id = "rv-thread-" + thread.id;
-    if (thread.resolved) { item.classList.add("is-resolved"); }
+    var isDocument = thread.kind === "document";
+    if (thread.status && thread.status !== "open") { item.classList.add("is-resolved"); }
     if (activeId === thread.id) { item.classList.add("is-active"); }
 
     var top = el("div", "rv-thread-top");
@@ -195,14 +183,20 @@
     if (thread.version_number !== headVersion) {
       top.appendChild(badge("v" + thread.version_number));
     }
-    if (thread.resolved) { top.appendChild(badge("resolved", "live")); }
+    if (isDocument) { top.appendChild(badge("document")); }
+    top.appendChild(badge(statusLabel(thread), thread.status === "open" ? "" : "live"));
     item.appendChild(top);
 
-    var selector = thread.selector || {};
-    item.appendChild(el("div", "rv-quote", selector.exact || ""));
-    if (!anchored[String(thread.id)]) {
-      item.appendChild(el("div", "rv-orphan", "quote not found on this version"));
+    if (isDocument) {
+      if (thread.title) { item.appendChild(el("strong", "rv-title", thread.title)); }
+    } else {
+      var selector = thread.selector || {};
+      item.appendChild(el("div", "rv-quote", selector.exact || ""));
+      if (!anchored[String(thread.id)]) {
+        item.appendChild(el("div", "rv-orphan", "quote not found on this version"));
+      }
     }
+    if (thread.status_note) { item.appendChild(el("p", "rv-hint", "Note: " + thread.status_note)); }
     /* textContent, never innerHTML: a comment body is Markdown authored by
        somebody else and this is the trusted document. */
     item.appendChild(el("p", "rv-text", thread.body || ""));
@@ -222,9 +216,10 @@
       item.appendChild(replyList);
     }
 
-    /* Guests get the same buttons; the SERVER decides what they may actually
-       do with them (their own threads only) and says so in the error line. */
-    if (canComment) { item.appendChild(threadActions(thread)); }
+    /* The SERVER decides what each caller may actually do (an Editor moves
+       any thread, an author withdraws or deletes their own) and says so in
+       the error line; these buttons only follow what it told us. */
+    if (canComment || canModerate || thread.mine) { item.appendChild(threadActions(thread)); }
     item.addEventListener("click", function () { activeId = thread.id; renderThreads(); });
     return item;
   }
@@ -260,41 +255,56 @@
     var actions = el("div", "rv-actions");
     var base = "/comments/" + encodeURIComponent(thread.id);
 
-    var replyBtn = el("button", "btn btn-sm", "Reply");
-    replyBtn.type = "button";
-    replyBtn.addEventListener("click", function (event) {
-      event.stopPropagation();
-      if (box.hidden) { box.hidden = false; box.focus(); return; }
-      var text = box.value.trim();
-      if (!text) { box.hidden = true; delete drafts[thread.id]; return; }
-      run(replyBtn, function () {
-        return call(base + "/replies", { method: "POST", body: { body: text.slice(0, MAX_BODY) } })
-          .then(function () { box.value = ""; delete drafts[thread.id]; return loadThreads(); });
+    function button(label, cls, onClick) {
+      var node = el("button", "btn btn-sm" + (cls ? " " + cls : ""), label);
+      node.type = "button";
+      node.addEventListener("click", function (event) {
+        event.stopPropagation();
+        onClick(node);
       });
-    });
-    actions.appendChild(replyBtn);
+      actions.appendChild(node);
+      return node;
+    }
 
-    var resolveBtn = el("button", "btn btn-sm", thread.resolved ? "Reopen" : "Resolve");
-    resolveBtn.type = "button";
-    resolveBtn.addEventListener("click", function (event) {
-      event.stopPropagation();
-      run(resolveBtn, function () {
-        return call(base + "/resolve", { method: "POST", body: { resolved: !thread.resolved } })
-          .then(loadThreads);
+    function setStatus(node, body) {
+      run(node, function () {
+        return call(base + "/status", { method: "POST", body: body }).then(loadThreads);
       });
-    });
-    actions.appendChild(resolveBtn);
+    }
 
-    var deleteBtn = el("button", "btn btn-sm btn-danger", "Delete");
-    deleteBtn.type = "button";
-    deleteBtn.addEventListener("click", function (event) {
-      event.stopPropagation();
-      if (!window.confirm("Delete this thread? This is permanent.")) { return; }
-      run(deleteBtn, function () {
-        return call(base, { method: "DELETE" }).then(loadThreads);
+    if (canComment) {
+      button("Reply", "", function (node) {
+        if (box.hidden) { box.hidden = false; box.focus(); return; }
+        var text = box.value.trim();
+        if (!text) { box.hidden = true; delete drafts[thread.id]; return; }
+        run(node, function () {
+          return call(base + "/replies", { method: "POST", body: { body: text.slice(0, MAX_BODY) } })
+            .then(function () { box.value = ""; delete drafts[thread.id]; return loadThreads(); });
+        });
       });
-    });
-    actions.appendChild(deleteBtn);
+    }
+    if (canModerate) {
+      if (thread.status === "open") {
+        if (headVersion) {
+          button("Addressed in v" + headVersion, "", function (node) {
+            setStatus(node, { status: "addressed", addressed_in_version: headVersion });
+          });
+        }
+        button("Dismiss", "", function (node) { setStatus(node, { status: "dismissed" }); });
+      } else {
+        button("Reopen", "", function (node) { setStatus(node, { status: "open" }); });
+      }
+    } else if (thread.mine && thread.status === "open") {
+      button("Withdraw", "", function (node) { setStatus(node, { status: "dismissed" }); });
+    }
+    if (canModerate || thread.mine) {
+      button("Delete", "btn-danger", function (node) {
+        if (!window.confirm("Delete this comment? This is permanent.")) { return; }
+        run(node, function () {
+          return call(base, { method: "DELETE" }).then(loadThreads);
+        });
+      });
+    }
 
     wrap.appendChild(box);
     wrap.appendChild(actions);
@@ -330,7 +340,7 @@
   function submitComment() {
     if (!selection) { return; }
     if (!canComment) {
-      setError($("rv-composer-error"), "Commenting is not open to you on this publication.");
+      setError($("rv-composer-error"), "Commenting is not open to you on this artifact.");
       return;
     }
     var text = $("rv-comment").value.trim();
@@ -357,12 +367,31 @@
     }).then(function () { button.disabled = false; });
   }
 
+  function submitDocumentComment() {
+    var box = $("rv-doc-comment");
+    var errBox = $("rv-doc-error");
+    var text = box.value.trim();
+    if (!text) { setError(errBox, "Write something first."); return; }
+    if (text.length > MAX_DOCUMENT_BODY) { setError(errBox, "That is over 200 KB."); return; }
+    var button = $("rv-doc-post");
+    button.disabled = true;
+    setError(errBox, "");
+    call("/comments", { method: "POST", body: { version: headVersion, body: text } }).then(function () {
+      box.value = "";
+      return loadThreads();
+    }).catch(function (err) {
+      setError(errBox, err.message);
+    }).then(function () { button.disabled = false; });
+  }
+
   /* ------------------------------------------------------------ loads */
 
   function loadThreads() {
     return call("/comments").then(function (data) {
       threads = (data && data.threads) || [];
       canComment = !!(data && data.may_comment);
+      canModerate = !!(data && data.may_moderate);
+      show($("rv-doc-composer"), canComment);
       renderThreads();
       sendAnchors();
     }, function (err) {
@@ -375,71 +404,20 @@
     return match ? parseInt(match[1], 10) : null;
   }
 
-  /* Surfaces a guest proposal's author and, when it edited queries.json, a
-   * link to the diff — spec §4. Informational only: nothing here decides
-   * whether the proposal can be promoted. */
-  function showProposalInfo(versions) {
-    var wanted = viewedVersionNumber() || headVersion;
-    var node = $("rv-proposal-author");
-    var qnode = $("rv-proposal-queries");
-    if (!wanted || !versions) { return; }
-    var version = null;
-    for (var i = 0; i < versions.length; i++) {
-      if (versions[i].number === wanted) { version = versions[i]; break; }
-    }
-    if (!version) { return; }
-    if (node) {
-      if (version.state === "proposed" && version.author) {
-        node.textContent = "Proposed by " + version.author +
-          (version.is_guest_proposal ? " (guest)" : "");
-        node.hidden = false;
-      } else {
-        node.hidden = true;
-      }
-    }
-    if (qnode) {
-      if (version.queries_changed && version.base_version != null) {
-        while (qnode.firstChild) { qnode.removeChild(qnode.firstChild); }
-        var link = document.createElement("a");
-        link.href = PATH + "/diff/" + version.base_version + ".." + version.number + "?format=json";
-        link.textContent = "queries.json changed — view diff";
-        qnode.appendChild(link);
-        qnode.hidden = false;
-      } else {
-        qnode.hidden = true;
-      }
-    }
-  }
-
   function loadVersions() {
     return call("/versions").then(function (data) {
       headVersion = data ? data.head_version : null;
       $("rv-head").textContent = headVersion ? "commenting on v" + headVersion : "no live version";
-      showProposalInfo(data && data.versions);
     }, function (err) {
       setError($("rv-error"), err.message);
-    });
-  }
-
-  function loadGuest() {
-    if (!guest) { return Promise.resolve(); }
-    return call("/guest").then(function (data) {
-      guestName = (data && data.name) || "";
-      var node = $("rv-guest-name");
-      if (node) {
-        node.textContent = "Commenting as " + (guestName || "a guest") + " (guest)";
-        node.hidden = false;
-      }
-    }, function (err) {
-      guest = null;
-      setError($("rv-error"), "That invitation link is not valid any more: " + err.message);
     });
   }
 
   function sendAnchors() {
     var frame = $("rv-frame");
     if (!frame || !frame.contentWindow) { return; }
-    var list = threads.map(function (thread) {
+    /* Only passage comments have a quote to highlight. */
+    var list = threads.filter(function (thread) { return thread.kind !== "document"; }).map(function (thread) {
       var selector = thread.selector || {};
       return {
         tid: thread.id,
@@ -466,6 +444,8 @@
     if (!atTop()) { return false; }
     var comment = $("rv-comment");
     if (comment && comment.value.trim()) { return false; }
+    var docComment = $("rv-doc-comment");
+    if (docComment && docComment.value.trim()) { return false; }
     for (var tid in drafts) {
       if (Object.prototype.hasOwnProperty.call(drafts, tid) && String(drafts[tid]).trim()) { return false; }
     }
@@ -529,6 +509,7 @@
   /* ----------------------------------------------------------- wiring */
 
   $("rv-post").addEventListener("click", submitComment);
+  $("rv-doc-post").addEventListener("click", submitDocumentComment);
   $("rv-cancel").addEventListener("click", closeComposer);
   $("rv-toggle").addEventListener("click", function () {
     var side = $("rv-side");
@@ -538,7 +519,6 @@
 
   /* ------------------------------------------------------------ start */
 
-  guest = readInvite();
-  loadGuest().then(loadVersions).then(loadThreads);
+  loadVersions().then(loadThreads);
   window.setInterval(pollLive, LIVE_INTERVAL_MS);
 })();

@@ -14273,7 +14273,7 @@ def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[
     (`app/api/sharing.py`): the READ grant lives in `resource_grants` and is
     what `current_share_group_ids` reports (with the everyone sentinel
     collapsed), while `publication_grants` carries the finer
-    contribute/manage level a publication owner may hand a group on top of
+    Commenter/Editor level a publication owner may hand a group on top of
     it. A group with a read grant and no row in the second table is plain
     `read` — the level map is a refinement, never the membership.
 
@@ -14365,7 +14365,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     FastAPI parameters): a stale bookmark with an unknown value must fall back
     to the default and still render, never answer a 422 page. The page asks
     the repository for ONE decorated page of rows (`list_view`), so there is
-    no per-row query for comments, proposals, opens or tags.
+    no per-row query for comments, opens or tags.
     """
     from app.artifacts.access import _group_ids, human_id
     from app.instance_config import publications_config
@@ -14468,7 +14468,6 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     for row in rows:
         decorated = svc._decorated(row)
         decorated.setdefault("open_comments", 0)
-        decorated.setdefault("open_proposals", 0)
         decorated.setdefault("my_tags", [])
         decorated["owner_label"] = row.get("owner_name") or row.get("owner_email") or row.get("owner_user_id")
         decorated["is_mine"] = row.get("owner_user_id") == uid
@@ -14638,8 +14637,8 @@ def _summary_ai_available() -> bool:
 
 @router.get("/artifacts/{publication_id}", response_class=HTMLResponse)
 async def publication_detail_page(publication_id: str, request: Request, user: dict = Depends(get_current_user)):
-    """`/artifacts/{id}` — link block, versions/proposals, sharing,
-    invitations, trash/restore/purge, rendered by `level` (spec §7, §19)."""
+    """`/artifacts/{id}` — link block, versions, people & access,
+    comments, trash/restore/purge, rendered by `level` (spec §7, §19)."""
     from app.artifacts.access import at_least, human_id
     from app.auth.access import is_user_admin
     from app.instance_config import publications_config
@@ -14656,22 +14655,15 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
     user, pub, level = _require_read(request, user)
     svc = _service()
 
-    versions = svc.repo.list_versions(pub["id"], states=("live", "proposed"))
-    for v in versions:
-        v["outdated"] = bool(
-            v["state"] == "proposed"
-            and v.get("base_version") is not None
-            and v["base_version"] < (pub.get("head_version") or 0)
-        )
+    versions = svc.repo.list_versions(pub["id"])
     versions.sort(key=lambda v: v["number"], reverse=True)
     # Wave 3: the head version's summary + keywords sit under the header. The
     # head is always a live version, so it is in `versions` whenever it exists.
     head_row = next((v for v in versions if v["number"] == pub.get("head_version")), None) or {}
 
-    threads = svc.comments.list_threads(pub["id"])
-    invitations = (
-        [svc._public_invitation(i) for i in svc.repo.invitations_for(pub["id"])] if at_least(level, "manage") else []
-    )
+    # Open threads the caller may see (all of them, or only their own while
+    # comments are not visible to everyone) — the header's "N open comments".
+    comments = svc.list_comments(actor={"id": human_id(user), "level": level}, publication_id=pub["id"])
 
     from app.services.library_sharing import visibility_for
     from src.repositories import users_repo
@@ -14679,8 +14671,7 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
     owner = users_repo().get_by_id(pub["owner_user_id"])
 
     # Wave-2 Data panel context: settings + the backing-account picker. Both
-    # are manage-only, mirroring the "invitations" fetch above — a plain
-    # reader gets neither, so the panel below is gated purely by their
+    # are manage-only — a plain reader gets neither, so the panel below is gated purely by their
     # ABSENCE from the template, the same convention every other
     # manage-only section on this page already follows.
     data_settings = None
@@ -14750,13 +14741,13 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             # server-side model is configured, independent of the automatic
             # `artifacts.summaries.llm_enabled` switch.
             "summary_ai_available": _summary_ai_available(),
-            "threads_open": sum(1 for t in threads if not t.get("resolved")),
-            "invitations": invitations,
+            "threads_open": int(comments["counts"].get("open") or 0),
+            "may_comment": bool(comments.get("may_comment")),
             "is_page_admin": page_admin,
             "other_service_accounts": other_service_accounts,
             "owner_label": owner_label,
             # Who can see it, and with what level — the rail's Sharing block.
-            # Read for everybody, not just the owner: a contributor arriving
+            # Read for everybody, not just the owner: a Commenter arriving
             # from a link is exactly who wonders "who else has this?".
             # Instance-visible + open to everyone signed in reaches the whole
             # instance whatever the group grants say — never show "Private".

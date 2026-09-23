@@ -65,7 +65,17 @@ def test_an_unknown_level_is_a_422_not_a_403(level):
         sharing._normalize_publication_levels({"g-a": level})
     assert caught.value.status_code == 422
     assert caught.value.detail["error"] == "invalid_level"
-    assert caught.value.detail["allowed"] == ["read", "contribute", "manage"]
+    assert caught.value.detail["allowed"] == ["read", "contribute", "manage", "reader", "commenter", "editor"]
+
+
+def test_the_role_names_are_aliases_of_the_stored_levels():
+    """Reader / Commenter / Editor, any case, map onto read / contribute /
+    manage — the stored values never changed."""
+    finer, read_groups = sharing._normalize_publication_levels(
+        {"g-a": "Reader", "g-b": "commenter", "g-c": " EDITOR ", "g-d": "manage"}
+    )
+    assert finer == {"g-b": "contribute", "g-c": "manage", "g-d": "manage"}
+    assert read_groups == ["g-a"]
 
 
 # -- levels the caller may not share with survive the owner's save ----------

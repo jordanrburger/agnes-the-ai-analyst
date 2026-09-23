@@ -4,7 +4,7 @@
  * `/p/{share_id}/review/frame`, which the review page embeds in
  * `<iframe sandbox="allow-scripts">`. No `allow-same-origin`, so this code
  * runs in an OPAQUE origin: it cannot read the review page's DOM, its
- * cookies, its storage or the guest secret the page holds. Its only channel
+ * cookies, its storage or the reader session the page holds. Its only channel
  * out is `postMessage`, and the only thing it can put on that channel is a
  * proposed quote from the document it is already in.
  *
@@ -14,9 +14,9 @@
  * else before this runs. So the parent schema-validates every message, never
  * renders a byte of it as HTML, and — the part that actually matters — the
  * SERVER re-verifies that `selector.exact` occurs in the referenced version's
- * text before a thread is created (`PublicationsService.open_thread`). A
+ * text before a thread is created (`PublicationsService.create_comment`). A
  * malicious author script can at worst propose a wrong quote from its own
- * document; it cannot post a comment, read the guest secret, or reach the
+ * document; it cannot post a comment, read the reader session, or reach the
  * parent.
  *
  * `data-origin` is why the target origin is not `"*"`: the parent's origin is

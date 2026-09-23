@@ -38,7 +38,6 @@ def test_publications_config_defaults(monkeypatch):
         "default_visibility": "instance",
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
-        "invitation_ttl_days": 90,
         "summaries_llm_enabled": False,
         "summaries_suggest_per_minute": 10,
         "summaries_suggest_timeout_seconds": 60,

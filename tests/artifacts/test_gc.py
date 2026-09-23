@@ -67,8 +67,6 @@ def _mk(repo, **over):
         "title": "Q3",
         "visibility": "instance",
         "instance_audience": "shared",
-        "accept_versions_mode": "off",
-        "comments_mode": "anyone",
         "reader_menu": True,
     }
     kwargs.update(over)

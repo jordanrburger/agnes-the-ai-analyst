@@ -29,7 +29,7 @@
   "use strict";
 
   var CHANNELS = "/api/me/artifact-watch-channels";
-  var EVENT_LABELS = { version: "New version", comment: "Comment", proposal: "Proposal", feedback: "Feedback", read: "Read" };
+  var EVENT_LABELS = { version: "New version", comment: "Comment", read: "Read" };
   var SURFACE_LABELS = { agnes: "Agnes", telegram: "Telegram", slack: "Slack" };
   var DIGEST_LABELS = { 0: "immediately", 15: "a summary every 15 minutes", 60: "hourly", 1440: "daily" };
   // Where to connect a surface that is set up on the instance but not linked
@@ -574,7 +574,10 @@
             urlInput.value = "";
           } else {
             var channelId = await form.resolveChannel();
-            var made = await api("POST", watchesUrl, { channel: channelId, events: events });
+            /* A watch carries versions and comments; reads reach URL webhooks only. */
+            var watchEvents = events.filter(function (e) { return e !== "read"; });
+            if (!watchEvents.length) throw new Error("Your agent hears about new versions and comments — pick one of those.");
+            var made = await api("POST", watchesUrl, { channel: channelId, events: watchEvents });
             if (!made.ok) throw new Error(await errorOf(made, "Could not connect your agent"));
             toast("success", "Your agent now hears about this artifact");
           }

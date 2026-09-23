@@ -44,9 +44,11 @@ user sees there, and when to send them.
   toolbar's *New artifact* uploads a file or pastes Markdown; its
   *Design systems* tab opens `/artifacts/design-systems`, the versioned
   token/component-bundle gallery every signed-in user can browse. Rows open
-  `/artifacts/{id}` — link (copy/rotate/password), visibility & modes,
-  versions with promote/reject/pin, proposals, sharing, guest invitations,
-  and trash/restore/purge, all rendered by the caller's level. Off by
+  `/artifacts/{id}` — link (copy/rotate/password), People & access (the
+  Reader / Commenter / Editor roles, who may comment and who sees the
+  comments), versions with pin/delete, the Comments panel (passage and
+  document comments, marked addressed in a version), Lifecycle (Draft /
+  Final) and trash/restore/purge, all rendered by the caller's role. Off by
   default (`artifacts.enabled`); the rail entry is hidden and these pages
   redirect home when the feature is off. A `.html` or `.md` chat file or
   Library file also has its own *Publish* action that lands here.

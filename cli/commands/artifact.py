@@ -182,8 +182,12 @@ def create(
     title: str | None = typer.Option(None, "--title"),
     visibility: str | None = typer.Option(None, "--visibility", help="instance | public"),
     audience: str | None = typer.Option(None, "--audience", help="everyone | shared"),
-    accept_versions: str | None = typer.Option(None, "--accept-versions", help="off | anyone | shared"),
-    comments: str | None = typer.Option(None, "--comments", help="anyone | shared | off"),
+    comments_open: bool | None = typer.Option(
+        None, "--comments-open/--comments-limited", help="Anyone who can open it may comment (default on)"
+    ),
+    comments_visible: bool | None = typer.Option(
+        None, "--comments-visible/--comments-private", help="Comments visible to everyone who can open it (default on)"
+    ),
     password: bool = typer.Option(False, "--password", help="Prompt (hidden) for a password (public links only)"),
     design_system: str | None = typer.Option(None, "--design-system", help="Design system id or slug"),
     queries: Path | None = typer.Option(
@@ -204,10 +208,10 @@ def create(
         body["visibility"] = visibility
     if audience is not None:
         body["instance_audience"] = audience
-    if accept_versions is not None:
-        body["accept_versions_mode"] = accept_versions
-    if comments is not None:
-        body["comments_mode"] = comments
+    if comments_open is not None:
+        body["comments_open"] = comments_open
+    if comments_visible is not None:
+        body["comments_visible"] = comments_visible
     if design_system is not None:
         body["design_system"] = design_system
     if password:
@@ -283,7 +287,7 @@ def update(
     keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Submit a new version. Lands `live` for a manager, `proposed` otherwise."""
+    """Publish a new version — Editors only. Anyone else: `agnes artifact comment --file`."""
     _submit_version(
         publication_id,
         html=html,
@@ -301,70 +305,13 @@ def update(
     )
 
 
-@artifact_app.command("propose")
-def propose(
-    publication_id: str = _ARTIFACT_REF,
-    html: Path | None = typer.Option(None, "--html", exists=True, dir_okay=False),
-    markdown: Path | None = typer.Option(None, "--markdown", exists=True, dir_okay=False),
-    markdown_source: Path | None = typer.Option(None, "--markdown-source", exists=True, dir_okay=False),
-    title: str | None = typer.Option(None, "--title"),
-    note: str | None = typer.Option(None, "--note"),
-    base_version: int = typer.Option(..., "--base-version"),
-    design_system: str | None = typer.Option(None, "--design-system"),
-    queries: Path | None = typer.Option(
-        None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
-    ),
-    summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
-    summary_file: Path | None = typer.Option(
-        None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
-    ),
-    keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
-    as_json: bool = typer.Option(False, "--json"),
-):
-    """Alias of `update` — same endpoint; lands as a proposal unless you manage it."""
-    _submit_version(
-        publication_id,
-        html=html,
-        markdown=markdown,
-        markdown_source=markdown_source,
-        title=title,
-        note=note,
-        base_version=base_version,
-        design_system=design_system,
-        queries=queries,
-        summary=summary,
-        summary_file=summary_file,
-        keywords=keywords,
-        as_json=as_json,
-    )
-
-
-@artifact_app.command("promote")
-def promote(
-    publication_id: str = _ARTIFACT_REF,
-    number: int = typer.Argument(...),
-    expected_head: int | None = typer.Option(None, "--expected-head"),
-    as_json: bool = typer.Option(False, "--json"),
-):
-    """Turn a proposed version into the live one."""
-    body = {"expected_head": expected_head} if expected_head is not None else {}
-    resp = api_post(f"{_BASE}/{publication_id}/versions/{number}/promote", json=body)
-    if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
-    row = resp.json()
-    if as_json:
-        typer.echo(json.dumps(row, indent=2, default=str))
-        return
-    typer.echo(f"v{number} promoted — head_version={row.get('head_version')}")
-
-
-@artifact_app.command("reject")
-def reject(publication_id: str = _ARTIFACT_REF, number: int = typer.Argument(...)):
-    """Withdraw/reject a proposed version, or delete a live one."""
+@artifact_app.command("delete-version")
+def delete_version(publication_id: str = _ARTIFACT_REF, number: int = typer.Argument(...)):
+    """Delete a version (Editors) — never the head, the only one, or one an open passage comment quotes."""
     resp = api_delete(f"{_BASE}/{publication_id}/versions/{number}")
     if resp.status_code != 204:
         _fail(resp, ref=publication_id)
-    typer.echo(f"v{number} removed")
+    typer.echo(f"v{number} deleted")
 
 
 @artifact_app.command("head")
@@ -651,7 +598,7 @@ def show(
 
 @artifact_app.command("versions")
 def versions(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
-    """List a publication's live/proposed versions."""
+    """List an artifact's versions."""
     resp = api_get(f"{_BASE}/{publication_id}/versions")
     if resp.status_code != 200:
         _fail(resp, ref=publication_id)
@@ -663,11 +610,10 @@ def versions(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
     if not rows:
         typer.echo("No versions.")
         return
-    typer.echo(f"{'V':<5}{'STATE':<10}{'OUTDATED':<10}{'AUTHOR':<24}NOTE")
+    typer.echo(f"{'V':<5}{'STATE':<10}{'AUTHOR':<24}NOTE")
     for v in rows:
         typer.echo(
-            f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('outdated', '')!s:<10}"
-            f"{v.get('author_user_id', ''):<24}{v.get('note') or ''}"
+            f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<24}{v.get('note') or ''}"
         )
 
 
@@ -684,15 +630,49 @@ def diff(
     typer.echo(resp.text)
 
 
+def _comment_line(row: dict) -> str:
+    status = row.get("status") or "open"
+    if status == "addressed" and row.get("addressed_in_version"):
+        status = f"addressed in v{row['addressed_in_version']}"
+    if row.get("kind") == "passage":
+        label = "“" + str((row.get("selector") or {}).get("exact") or "")[:60] + "” "
+    else:
+        label = "[document] "
+    title = row.get("title")
+    if not title:
+        lines = (row.get("body") or "").strip().splitlines()
+        title = lines[0][:80] if lines else ""
+    who = row.get("author_name") or "a reader"
+    return f"[{row.get('id')}] v{row.get('version_number')} {status} — {who}: {label}{title}"
+
+
 @artifact_app.command("comments")
 def comments(
     publication_id: str = _ARTIFACT_REF,
-    version: int | None = typer.Option(None, "--version"),
+    status: str | None = typer.Option(None, "--status", help="open | addressed | dismissed"),
+    kind: str | None = typer.Option(None, "--kind", help="passage | document"),
+    version: int | None = typer.Option(None, "--version", help="Only comments about this version"),
+    thread: str | None = typer.Option(None, "--thread", help="Print this one comment in full (its Markdown body)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List comment threads, optionally scoped to one version."""
-    params = {"version": version} if version is not None else None
-    resp = api_get(f"{_BASE}/{publication_id}/comments", params=params)
+    """List comments (passage and document), or print one in full with --thread."""
+    if thread is not None:
+        resp = api_get(f"{_BASE}/{publication_id}/comments/{thread}")
+        if resp.status_code != 200:
+            _fail(resp, ref=publication_id)
+        row = resp.json()
+        if as_json:
+            typer.echo(json.dumps(row, indent=2, default=str))
+            return
+        typer.echo(_comment_line(row), err=True)
+        if row.get("status_note"):
+            typer.echo(f"note: {row['status_note']}", err=True)
+        typer.echo(row.get("body") or "")
+        for reply in row.get("replies") or []:
+            typer.echo(f"\n— {reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
+        return
+    params = {k: v for k, v in (("status", status), ("kind", kind), ("version", version)) if v is not None}
+    resp = api_get(f"{_BASE}/{publication_id}/comments", params=params or None)
     if resp.status_code != 200:
         _fail(resp, ref=publication_id)
     body = resp.json()
@@ -701,26 +681,32 @@ def comments(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     if not rows:
-        typer.echo("No comment threads.")
+        typer.echo("No comments." if body.get("scope") != "own" else "No comments from you.")
         return
-    for t in rows:
-        resolved = "resolved" if t.get("resolved") else "open"
-        typer.echo(f"[{t.get('id')}] v{t.get('version_number')} {resolved} — {t.get('body', '')[:80]}")
+    for row in rows:
+        typer.echo(_comment_line(row))
 
 
 @artifact_app.command("comment")
 def comment(
     publication_id: str = _ARTIFACT_REF,
-    version: int | None = typer.Option(None, "--version", help="Required to open a new thread"),
-    quote: str | None = typer.Option(None, "--quote", help="Exact quoted text to anchor the thread"),
-    body_text: str | None = typer.Option(None, "--body"),
+    file: Path | None = typer.Option(
+        None, "--file", exists=True, dir_okay=False, help="Markdown file — a document comment (max 200 KB)"
+    ),
+    body_text: str | None = typer.Option(None, "--body", help="The comment text (instead of --file)"),
+    title: str | None = typer.Option(None, "--title", help="A one-line label for a document comment"),
+    quote: str | None = typer.Option(None, "--quote", help="Exact quoted text — makes it a passage comment"),
+    version: int | None = typer.Option(
+        None, "--version", help="The version it is about (required with --quote; the head otherwise)"
+    ),
     prefix: str = typer.Option("", "--prefix"),
     suffix: str = typer.Option("", "--suffix"),
     thread: str | None = typer.Option(None, "--thread", help="Reply to (or, with --delete, remove) an existing thread"),
     delete: bool = typer.Option(False, "--delete", help="Delete the thread named by --thread instead of replying"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Open a new comment thread, reply to one with --thread, or remove one with --thread --delete."""
+    """Comment on an artifact: a document comment (--file or --body), a passage
+    comment (--quote --version), a reply (--thread), or remove one (--thread --delete)."""
     if delete:
         if thread is None:
             typer.echo("--thread is required with --delete.", err=True)
@@ -730,49 +716,82 @@ def comment(
             _fail(resp, ref=publication_id)
         typer.echo(f"thread {thread} deleted")
         return
-    if body_text is None:
-        typer.echo("--body is required.", err=True)
+    if (file is None) == (body_text is None):
+        typer.echo("Send exactly one of --file or --body.", err=True)
         raise typer.Exit(2)
+    text = file.read_text(encoding="utf-8") if file is not None else str(body_text)
     if thread is not None:
-        resp = api_post(f"{_BASE}/{publication_id}/comments/{thread}/replies", json={"body": body_text})
+        resp = api_post(f"{_BASE}/{publication_id}/comments/{thread}/replies", json={"body": text})
     else:
-        if version is None or quote is None:
-            typer.echo("--version and --quote are required to open a new thread (or pass --thread to reply).", err=True)
-            raise typer.Exit(2)
-        selector = {"exact": quote, "prefix": prefix, "suffix": suffix}
-        resp = api_post(
-            f"{_BASE}/{publication_id}/comments", json={"version": version, "selector": selector, "body": body_text}
-        )
+        payload: dict[str, Any] = {"body": text}
+        if quote is not None:
+            if version is None:
+                typer.echo("--version is required with --quote (the version the quote came from).", err=True)
+                raise typer.Exit(2)
+            payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
+        if version is not None:
+            payload["version"] = version
+        if title is not None:
+            payload["title"] = title
+        resp = api_post(f"{_BASE}/{publication_id}/comments", json=payload)
     if resp.status_code != 201:
         _fail(resp, ref=publication_id)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
         return
-    typer.echo(f"thread {row.get('id') or row.get('thread_id')} — comment added")
+    if thread is not None:
+        typer.echo(f"thread {thread} — reply added")
+        return
+    typer.echo(f"{row.get('kind') or 'comment'} comment {row.get('id')} on v{row.get('version_number')} — open")
 
 
-@artifact_app.command("resolve")
-def resolve(
+@artifact_app.command("comment-status")
+def comment_status(
     publication_id: str = _ARTIFACT_REF,
-    thread_id: str = typer.Argument(...),
-    reopen: bool = typer.Option(False, "--reopen", help="Reopen an already-resolved thread"),
+    thread_id: str = typer.Argument(..., help="The comment's id (from `artifact comments`)"),
+    addressed_in: int | None = typer.Option(None, "--addressed-in", help="Mark addressed in this version number"),
+    dismiss: bool = typer.Option(False, "--dismiss", help="Dismiss it (the author: withdraw your own)"),
+    reopen: bool = typer.Option(False, "--reopen", help="Set it back to open"),
+    note: str | None = typer.Option(None, "--note", help="Optional note (max 500 characters)"),
+    as_json: bool = typer.Option(False, "--json"),
 ):
-    """Resolve (or reopen with --reopen) a comment thread."""
-    resp = api_post(f"{_BASE}/{publication_id}/comments/{thread_id}/resolve", json={"resolved": not reopen})
+    """Mark a comment addressed in vN, dismiss it, or reopen it (Editors).
+    The author may --dismiss their own open comment to withdraw it."""
+    chosen = [flag for flag in (addressed_in is not None, dismiss, reopen) if flag]
+    if len(chosen) != 1:
+        typer.echo("Pass exactly one of --addressed-in N, --dismiss or --reopen.", err=True)
+        raise typer.Exit(2)
+    body: dict[str, Any]
+    if addressed_in is not None:
+        body = {"status": "addressed", "addressed_in_version": addressed_in}
+    elif dismiss:
+        body = {"status": "dismissed"}
+    else:
+        body = {"status": "open"}
+    if note is not None:
+        body["note"] = note
+    resp = api_patch(f"{_BASE}/{publication_id}/comments/{thread_id}", json=body)
     if resp.status_code != 200:
         _fail(resp, ref=publication_id)
-    typer.echo(f"thread {thread_id} — {'reopened' if reopen else 'resolved'}")
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(_comment_line(row))
 
 
 @artifact_app.command("share")
 def share(
     publication_id: str = _ARTIFACT_REF,
     group: str | None = typer.Option(None, "--group", help='Group id to grant, or "everyone"'),
-    level: str | None = typer.Option(None, "--level", help="read | contribute | manage"),
+    level: str | None = typer.Option(
+        None, "--level", help="reader | commenter | editor (or read | contribute | manage)"
+    ),
     remove: str | None = typer.Option(None, "--remove", help="Group id to revoke"),
 ):
-    """Grant or revoke a group's read/contribute/manage level; no flags shows the current sharing."""
+    """Give a group a role — Reader, Commenter or Editor — or revoke it; no flags shows the current sharing."""
+
     if not group and not remove and level is None:
         resp = api_get(f"/api/sharing/publication/{publication_id}")
         if resp.status_code != 200:
@@ -783,16 +802,17 @@ def share(
         typer.echo(f"visibility={state.get('visibility')}")
         if not group_ids:
             typer.echo(
-                "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level read"
+                "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
         for gid in group_ids:
-            typer.echo(f"  {gid}  {levels.get(gid, 'read')}")
+            typer.echo(f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}")
         return
     if bool(group) == bool(remove):
         typer.echo("Pass exactly one of --group (with --level) or --remove.", err=True)
         raise typer.Exit(2)
-    if group is not None and level not in ("read", "contribute", "manage"):
-        typer.echo("--level must be one of: read, contribute, manage", err=True)
+    stored = normalize_level(level) if group is not None else None
+    if group is not None and stored is None:
+        typer.echo("--level must be one of: reader, commenter, editor (or read, contribute, manage)", err=True)
         raise typer.Exit(2)
     resp = api_get(f"/api/sharing/publication/{publication_id}")
     if resp.status_code != 200:
@@ -805,10 +825,10 @@ def share(
         levels.pop(remove, None)
     else:
         group_ids.add(group)
-        if level == "read":
+        if stored == "read":
             levels.pop(group, None)
         else:
-            levels[group] = level
+            levels[group] = stored
     resp = api_put(
         f"/api/sharing/publication/{publication_id}",
         json={"group_ids": sorted(group_ids), "levels": levels},
@@ -819,12 +839,24 @@ def share(
     typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
 
 
+#: Stored sharing level -> product role name, and the names accepted for a
+#: level (case-insensitive). Mirrors ``app.artifacts.access`` — kept local
+#: because the analyst CLI install does not carry the server's web stack.
+ROLE_NAMES = {"read": "Reader", "contribute": "Commenter", "manage": "Editor"}
+_LEVEL_ALIASES = {"reader": "read", "commenter": "contribute", "editor": "manage"}
+
+
+def normalize_level(value: str | None) -> str | None:
+    """A stored level from a stored value or a role name, else ``None``."""
+    key = (value or "").strip().lower()
+    key = _LEVEL_ALIASES.get(key, key)
+    return key if key in ROLE_NAMES else None
+
+
 _SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
     "--status": ("draft", "final"),
     "--visibility": ("instance", "public"),
     "--audience": ("everyone", "shared"),
-    "--accept-versions": ("off", "anyone", "shared"),
-    "--comments": ("anyone", "shared", "off"),
 }
 
 
@@ -837,8 +869,14 @@ def settings(
     audience: str | None = typer.Option(
         None, "--audience", help="everyone | shared: which signed-in users may open an instance link"
     ),
-    accept_versions: str | None = typer.Option(None, "--accept-versions", help="off | anyone | shared"),
-    comments: str | None = typer.Option(None, "--comments", help="anyone | shared | off"),
+    comments_open: bool | None = typer.Option(
+        None,
+        "--comments-open/--comments-limited",
+        help="Anyone who can open it may comment, or only Commenters/Editors",
+    ),
+    comments_visible: bool | None = typer.Option(
+        None, "--comments-visible/--comments-private", help="Comments visible to everyone, or each sees their own"
+    ),
     reader_menu: bool | None = typer.Option(
         None, "--reader-menu/--no-reader-menu", help="Show the menu on the reader page"
     ),
@@ -847,7 +885,7 @@ def settings(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or change an artifact's settings (the detail page's Settings section).
+    """Show or change an artifact's settings (People & access and Lifecycle on the detail page).
 
     With no option it prints the current settings. --visibility goes through
     its own owner-only route first, exactly like the page's single Save.
@@ -856,8 +894,6 @@ def settings(
         ("--status", status),
         ("--visibility", visibility),
         ("--audience", audience),
-        ("--accept-versions", accept_versions),
-        ("--comments", comments),
     ):
         if value is not None and value not in _SETTINGS_CHOICES[flag]:
             typer.echo(f"Error: {flag} must be one of {', '.join(_SETTINGS_CHOICES[flag])}", err=True)
@@ -868,8 +904,8 @@ def settings(
             ("title", title),
             ("status", status),
             ("instance_audience", audience),
-            ("accept_versions_mode", accept_versions),
-            ("comments_mode", comments),
+            ("comments_open", comments_open),
+            ("comments_visible", comments_visible),
             ("reader_menu", reader_menu),
             ("readership_enabled", readership),
         )
@@ -899,8 +935,8 @@ def settings(
         "status",
         "visibility",
         "instance_audience",
-        "accept_versions_mode",
-        "comments_mode",
+        "comments_open",
+        "comments_visible",
         "reader_menu",
         "readership_enabled",
         "has_password",
@@ -1017,73 +1053,6 @@ def purge(
     typer.echo(f"{publication_id} purged")
 
 
-@artifact_app.command("invite")
-def invite(
-    publication_id: str = _ARTIFACT_REF,
-    name: str = typer.Option(..., "--name"),
-    propose: bool = typer.Option(
-        True, "--propose/--no-propose", help="Whether this guest may submit proposed versions (spec §4)"
-    ),
-):
-    """Mint a guest invitation. The guest link is shown ONCE — save it now."""
-    resp = api_post(f"{_BASE}/{publication_id}/invitations", json={"name": name, "may_propose": propose})
-    if resp.status_code != 201:
-        _fail(resp, ref=publication_id)
-    row = resp.json()
-    typer.echo(f"invitation {row.get('id')} — {name}")
-    guest_url = row.get("guest_url")
-    if guest_url:
-        typer.echo(guest_url)
-        typer.echo("(shown once — save it now)")
-
-
-@artifact_app.command("invitation-update")
-def invitation_update(
-    publication_id: str = _ARTIFACT_REF,
-    invitation_id: str = typer.Argument(...),
-    propose: bool = typer.Option(..., "--may-propose/--no-may-propose", help="Whether this guest may propose versions"),
-    as_json: bool = typer.Option(False, "--json"),
-):
-    """Flip whether a guest invitation may submit proposed versions."""
-    resp = api_patch(f"{_BASE}/{publication_id}/invitations/{invitation_id}", json={"may_propose": propose})
-    if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
-    row = resp.json()
-    if as_json:
-        typer.echo(json.dumps(row, indent=2, default=str))
-        return
-    typer.echo(f"invitation {invitation_id} — may_propose={row.get('may_propose')}")
-
-
-@artifact_app.command("invitations")
-def invitations(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
-    """List a publication's guest invitations."""
-    resp = api_get(f"{_BASE}/{publication_id}/invitations")
-    if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
-    body = resp.json()
-    rows = body.get("data", [])
-    if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
-        return
-    if not rows:
-        typer.echo("No invitations.")
-        return
-    for i in rows:
-        status = "revoked" if i.get("revoked_at") else "open"
-        propose = "may propose" if i.get("may_propose", True) else "no propose"
-        typer.echo(f"[{i.get('id')}] {i.get('name')} — {status} ({propose})")
-
-
-@artifact_app.command("revoke-invite")
-def revoke_invite(publication_id: str = _ARTIFACT_REF, invitation_id: str = typer.Argument(...)):
-    """Revoke a guest invitation."""
-    resp = api_delete(f"{_BASE}/{publication_id}/invitations/{invitation_id}")
-    if resp.status_code != 204:
-        _fail(resp, ref=publication_id)
-    typer.echo(f"invitation {invitation_id} revoked")
-
-
 # ---------------------------------------------------------------------------
 # live data (wave 2 Task 7, spec §2/§6)
 # ---------------------------------------------------------------------------
@@ -1178,7 +1147,7 @@ def reads(publication_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
     summary = body.get("summary") or {}
     typer.echo(f"total={summary.get('total', 0)} unique_readers={summary.get('unique_readers', 0)}")
     for r in body.get("recent") or []:
-        who = r.get("user_id") or (f"guest:{r.get('guest_id')}" if r.get("guest_id") else "anonymous")
+        who = r.get("user_id") or "anonymous"
         typer.echo(f"  {r.get('read_at')} v{r.get('version_number')} {who} ({r.get('source')})")
 
 
@@ -1213,9 +1182,9 @@ def webhook_add(
     publication_id: str = _ARTIFACT_REF,
     url: str = typer.Option(..., "--url"),
     events: str = typer.Option(
-        "read,version,comment,proposal,feedback",
+        "read,version,comment",
         "--events",
-        help="Comma-separated subset of read,version,comment,proposal,feedback",
+        help="Comma-separated subset of read,version,comment",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -1268,129 +1237,6 @@ def webhook_test(
 
 
 # ---------------------------------------------------------------------------
-# feedback (wave 3): artifacts as the exchange point between agents
-# ---------------------------------------------------------------------------
-
-feedback_app = typer.Typer(help="Send, read and resolve Markdown feedback on an artifact", no_args_is_help=True)
-artifact_app.add_typer(feedback_app, name="feedback")
-
-
-def _feedback_line(row: dict) -> str:
-    status = row.get("status") or "open"
-    if status == "addressed" and row.get("addressed_in_version"):
-        status = f"addressed in v{row['addressed_in_version']}"
-    title = row.get("title")
-    if not title:
-        lines = (row.get("body_markdown") or "").strip().splitlines()
-        title = lines[0][:80] if lines else ""
-    return f"[{row.get('id')}] v{row.get('version_number')} {status} — {row.get('author_label')}: {title}"
-
-
-@feedback_app.command("send")
-def feedback_send(
-    publication_id: str = _ARTIFACT_REF,
-    file: Path = typer.Option(..., "--file", exists=True, dir_okay=False, help="Markdown file with the feedback"),
-    title: str | None = typer.Option(None, "--title", help="A one-line label (max 200 characters)"),
-    version: int | None = typer.Option(None, "--version", help="The version it is about (default: the head)"),
-    as_json: bool = typer.Option(False, "--json"),
-):
-    """Send ONE consolidated Markdown feedback to the artifact's owner (max 200 KB)."""
-    body: dict[str, Any] = {"body": file.read_text(encoding="utf-8")}
-    if title is not None:
-        body["title"] = title
-    if version is not None:
-        body["version"] = version
-    resp = api_post(f"{_BASE}/{publication_id}/feedback", json=body)
-    if resp.status_code != 201:
-        _fail(resp, ref=publication_id)
-    row = resp.json()
-    if as_json:
-        typer.echo(json.dumps(row, indent=2, default=str))
-        return
-    typer.echo(f"feedback {row.get('id')} sent on v{row.get('version_number')} — status {row.get('status')}")
-
-
-@feedback_app.command("list")
-def feedback_list(
-    publication_id: str = _ARTIFACT_REF,
-    status: str | None = typer.Option(None, "--status", help="open | addressed | dismissed"),
-    as_json: bool = typer.Option(False, "--json"),
-):
-    """List feedback — all of it for the owner/managers, your own otherwise."""
-    params = {"status": status} if status else None
-    resp = api_get(f"{_BASE}/{publication_id}/feedback", params=params)
-    if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
-    body = resp.json()
-    if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
-        return
-    rows = body.get("data") or []
-    if not rows:
-        typer.echo("No feedback." if body.get("scope") == "all" else "No feedback from you.")
-        return
-    for row in rows:
-        typer.echo(_feedback_line(row))
-
-
-@feedback_app.command("show")
-def feedback_show(
-    publication_id: str = _ARTIFACT_REF,
-    feedback_id: str = typer.Argument(..., help="The feedback id (from `feedback list`)"),
-    as_json: bool = typer.Option(False, "--json"),
-):
-    """Print one feedback in full (the Markdown body goes to stdout)."""
-    resp = api_get(f"{_BASE}/{publication_id}/feedback/{feedback_id}")
-    if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
-    row = resp.json()
-    if as_json:
-        typer.echo(json.dumps(row, indent=2, default=str))
-        return
-    typer.echo(_feedback_line(row), err=True)
-    if row.get("status_note"):
-        typer.echo(f"note: {row['status_note']}", err=True)
-    typer.echo(row.get("body_markdown") or "")
-
-
-@feedback_app.command("resolve")
-def feedback_resolve(
-    publication_id: str = _ARTIFACT_REF,
-    feedback_id: str = typer.Argument(..., help="The feedback id (from `feedback list`)"),
-    addressed_in: int | None = typer.Option(
-        None, "--addressed-in", help="Mark addressed in this (live) version number"
-    ),
-    dismiss: bool = typer.Option(False, "--dismiss", help="Dismiss it (the author: withdraw your own)"),
-    reopen: bool = typer.Option(False, "--reopen", help="Set it back to open"),
-    note: str | None = typer.Option(None, "--note", help="Optional note (max 500 characters)"),
-    as_json: bool = typer.Option(False, "--json"),
-):
-    """Mark feedback addressed in vN, dismiss it, or reopen it (owner/managers).
-    The author may --dismiss their own open feedback to withdraw it."""
-    chosen = [flag for flag in (addressed_in is not None, dismiss, reopen) if flag]
-    if len(chosen) != 1:
-        typer.echo("Pass exactly one of --addressed-in N, --dismiss or --reopen.", err=True)
-        raise typer.Exit(2)
-    body: dict[str, Any]
-    if addressed_in is not None:
-        body = {"status": "addressed", "addressed_in_version": addressed_in}
-    elif dismiss:
-        body = {"status": "dismissed"}
-    else:
-        body = {"status": "open"}
-    if note is not None:
-        body["note"] = note
-    resp = api_patch(f"{_BASE}/{publication_id}/feedback/{feedback_id}", json=body)
-    if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
-    row = resp.json()
-    if as_json:
-        typer.echo(json.dumps(row, indent=2, default=str))
-        return
-    typer.echo(_feedback_line(row))
-
-
-# ---------------------------------------------------------------------------
 # `agnes publish …` — DEPRECATED alias of `agnes artifact …`
 # ---------------------------------------------------------------------------
 # Same shape as `cli/commands/admin_semantic_model.py`: a dedicated Typer
@@ -1405,9 +1251,7 @@ publish_app.callback()(deprecated_group_notice("publish", "artifact"))
 for _name, _fn in (
     ("create", create),
     ("update", update),
-    ("propose", propose),
-    ("promote", promote),
-    ("reject", reject),
+    ("delete-version", delete_version),
     ("head", head),
     ("list", list_publications),
     ("show", show),
@@ -1415,7 +1259,7 @@ for _name, _fn in (
     ("diff", diff),
     ("comments", comments),
     ("comment", comment),
-    ("resolve", resolve),
+    ("comment-status", comment_status),
     ("share", share),
     ("visibility", visibility),
     ("password", password),
@@ -1423,10 +1267,6 @@ for _name, _fn in (
     ("trash", trash),
     ("restore", restore),
     ("purge", purge),
-    ("invite", invite),
-    ("invitation-update", invitation_update),
-    ("invitations", invitations),
-    ("revoke-invite", revoke_invite),
     ("data", data),
     ("data-settings", data_settings),
     ("reads", reads),
@@ -1445,9 +1285,9 @@ publish_app.add_typer(_publish_webhook_app, name="webhook", hidden=True)
 
 
 # Readers' watches — their own module (cli/commands/artifact_watch.py).
-from cli.commands.artifact_watch import channel_app as _watch_channel_app  # noqa: E402
-from cli.commands.artifact_watch import watch_app as _watch_app  # noqa: E402
-from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url  # noqa: E402
+from cli.commands.artifact_watch import channel_app as _watch_channel_app
+from cli.commands.artifact_watch import watch_app as _watch_app
+from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url
 
 artifact_app.add_typer(_watch_channel_app, name="channel")
 artifact_app.add_typer(_watch_app, name="watch")

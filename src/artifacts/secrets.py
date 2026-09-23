@@ -3,7 +3,7 @@
 Everything in here exists because the publications host is a SECOND origin
 that must not be handed the main origin's session cookie. So:
 
-* **Passwords and guest secrets** are argon2id hashes (``argon2-cffi``), never
+* **Passwords** are argon2id hashes (``argon2-cffi``), never
   reversible, and are compared with a constant-time verify.
 * **Reader cookies** are short-lived, audience-bound HS256 JWTs minted through
   ``app/auth/jwt.py`` — the same signing key and the same verifier as every
@@ -59,9 +59,6 @@ UNLOCK_TOKEN_TYPE = "pubunlock"
 #: The document's live-data credential (wave 2 §2.3). Distinct again, so a
 #: viewer cookie can never be replayed as a data token and vice versa.
 DATA_TOKEN_TYPE = "artdata"
-#: A browser's guest session on ONE artifact, exchanged for the invitation
-#: secret from the link's fragment (a navigation cannot send the header).
-GUEST_TOKEN_TYPE = "pubguest"
 
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
@@ -71,9 +68,8 @@ GUEST_TOKEN_TYPE = "pubguest"
 #: token it mints through ``create_access_token``.
 HOST_CLAIM = "pub_host"
 
-#: Bytes of entropy in a one-time handoff code and a guest invitation secret.
+#: Bytes of entropy in a one-time handoff code.
 _HANDOFF_CODE_BYTES = 32
-_GUEST_SECRET_BYTES = 24
 
 #: Coordination-backend key prefix for a pending handoff code.
 _HANDOFF_KEY_PREFIX = "publications:handoff:"
@@ -88,12 +84,12 @@ _hasher = PasswordHasher()
 
 
 # ---------------------------------------------------------------------------
-# password / guest-secret hashing
+# password hashing
 # ---------------------------------------------------------------------------
 
 
 def hash_secret(value: str) -> str:
-    """argon2id hash of a publication password or guest invitation secret."""
+    """argon2id hash of a publication password."""
     return _hasher.hash(value)
 
 
@@ -163,39 +159,6 @@ def read_viewer_cookie(value: str, host: str) -> str | None:
     """
     session = read_viewer_session(value, host)
     return session[0] if session else None
-
-
-# ---------------------------------------------------------------------------
-# guest session cookie (an invitation, held by a browser)
-# ---------------------------------------------------------------------------
-
-
-def mint_guest_cookie(invitation_id: str, share_id: str, host: str, ttl_s: int = DEFAULT_COOKIE_TTL_SECONDS) -> str:
-    """Record "this browser presented a valid invitation for ``share_id``".
-
-    Carries the invitation ID, never its secret: the reader re-checks that
-    the invitation is still open on every request, so revoking it (or
-    letting it expire) ends the session on the next click, and rotating the
-    share link ends it through the ``share_id`` claim.
-    """
-    return create_access_token(
-        invitation_id,
-        "",
-        timedelta(seconds=ttl_s),
-        typ=GUEST_TOKEN_TYPE,
-        extra_claims={HOST_CLAIM: host, "share_id": share_id},
-    )
-
-
-def read_guest_cookie(value: str, share_id: str, host: str) -> str | None:
-    """The invitation ID this guest cookie names for ``share_id``, or ``None``."""
-    payload = _payload(value, GUEST_TOKEN_TYPE)
-    if payload is None or payload.get(HOST_CLAIM) != host:
-        return None
-    if str(payload.get("share_id") or "") != str(share_id):
-        return None
-    subject = payload.get("sub")
-    return str(subject) if subject else None
 
 
 # ---------------------------------------------------------------------------
@@ -282,11 +245,6 @@ def read_data_token(value: str) -> dict[str, Any] | None:
     claims rather than trusting them.
     """
     return _payload(value, DATA_TOKEN_TYPE)
-
-
-def new_guest_secret() -> str:
-    """The secret half of a guest invitation — shown once, stored hashed."""
-    return _secrets.token_urlsafe(_GUEST_SECRET_BYTES)
 
 
 # ---------------------------------------------------------------------------

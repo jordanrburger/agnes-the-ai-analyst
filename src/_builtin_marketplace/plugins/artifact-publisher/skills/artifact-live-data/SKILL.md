@@ -32,10 +32,10 @@ document's whole point is that the numbers move.
 | Result | one snapshot, same for every reader | one result per viewer, never shown to anyone else |
 | Storage | stored server-side, served on every load | cached per-viewer for the cadence window only |
 | Use for | a dashboard everyone should see the same numbers on | "your own numbers" — each rep sees their own region |
-| Public / guest readers | see the document with data panels marked "sign in to see the data" (unless the author also publishes a static, audience-safe snapshot in the HTML itself) | never see any result at all |
+| Public-link readers | see the document with data panels marked "sign in to see the data" (unless the author also publishes a static, audience-safe snapshot in the HTML itself) | never see any result at all |
 
-Both modes need a signed-in reader — there is no live data for a public link
-or a guest, in either mode. If the artifact is meant to be public, either
+Both modes need a signed-in reader — there is no live data for an anonymous
+public-link reader, in either mode. If the artifact is meant to be public, either
 skip live data entirely or bake a static, already-audience-safe snapshot into
 the document body, and reserve the live panel for signed-in readers only.
 
@@ -48,8 +48,8 @@ than that account's audience; Agnes refuses the setting change
 
 ## Writing `queries.json`
 
-One object, sent as `queries` on `artifact_create`/`artifact_update`/
-`artifact_propose` (or `--queries FILE.json` on the CLI):
+One object, sent as `queries` on `artifact_create`/`artifact_update`
+(or `--queries FILE.json` on the CLI):
 
 ```json
 {
@@ -184,8 +184,8 @@ let `Agnes.onData` re-render when a real one arrives.
    document renders.
 4. Author the document to call `Agnes.data`/`Agnes.freshness`/`Agnes.onData`
    as shown above — never bake in the first result as if it were static.
-5. Publish with `queries` set (`artifact_create`/`artifact_update`/
-   `artifact_propose`, or `--queries FILE.json`), then set the data settings
+5. Publish with `queries` set (`artifact_create`/`artifact_update`, or
+   `--queries FILE.json`), then set the data settings
    (`artifact_data_settings` / `agnes artifact data-settings`) — mode,
    identity, cadence, `remote_allowed`.
 6. Read it back once with `artifact_data`/`agnes artifact data <id>` to

@@ -770,86 +770,6 @@
         "title": "ArtifactAudienceResponse",
         "type": "object"
       },
-      "ArtifactFeedbackCreate": {
-        "properties": {
-          "body": {
-            "description": "The feedback, as Markdown (max 200 KB).",
-            "maxLength": 204800,
-            "title": "Body",
-            "type": "string"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The version it is about; the head when omitted.",
-            "title": "Version"
-          }
-        },
-        "required": [
-          "body"
-        ],
-        "title": "ArtifactFeedbackCreate",
-        "type": "object"
-      },
-      "ArtifactFeedbackStatusUpdate": {
-        "properties": {
-          "addressed_in_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Addressed In Version"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
-          },
-          "status": {
-            "enum": [
-              "open",
-              "addressed",
-              "dismissed"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "ArtifactFeedbackStatusUpdate",
-        "type": "object"
-      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -2396,18 +2316,45 @@
         "title": "CommandEntry",
         "type": "object"
       },
-      "CommentCreate": {
+      "CommentStatusUpdate": {
         "properties": {
-          "body": {
-            "maxLength": 8000,
-            "title": "Body",
+          "addressed_in_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addressed In Version"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "addressed",
+              "dismissed"
+            ],
+            "title": "Status",
             "type": "string"
           }
         },
         "required": [
-          "body"
+          "status"
         ],
-        "title": "CommentCreate",
+        "title": "CommentStatusUpdate",
         "type": "object"
       },
       "ConfigSurfaceResponse": {
@@ -7115,38 +7062,6 @@
         "title": "InstallResponse",
         "type": "object"
       },
-      "InvitationCreate": {
-        "properties": {
-          "may_propose": {
-            "default": true,
-            "title": "May Propose",
-            "type": "boolean"
-          },
-          "name": {
-            "maxLength": 120,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "InvitationCreate",
-        "type": "object"
-      },
-      "InvitationUpdate": {
-        "properties": {
-          "may_propose": {
-            "title": "May Propose",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "may_propose"
-        ],
-        "title": "InvitationUpdate",
-        "type": "object"
-      },
       "InviteBody": {
         "properties": {
           "invitee_email": {
@@ -10387,23 +10302,6 @@
         "title": "ProjectionMapRequest",
         "type": "object"
       },
-      "PromoteBody": {
-        "properties": {
-          "expected_head": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Head"
-          }
-        },
-        "title": "PromoteBody",
-        "type": "object"
-      },
       "PromptGetResponse": {
         "properties": {
           "base_sha": {
@@ -10526,37 +10424,27 @@
       },
       "PublicationCreate": {
         "properties": {
-          "accept_versions_mode": {
+          "comments_open": {
             "anyOf": [
               {
-                "enum": [
-                  "off",
-                  "anyone",
-                  "shared"
-                ],
-                "type": "string"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Accept Versions Mode"
+            "title": "Comments Open"
           },
-          "comments_mode": {
+          "comments_visible": {
             "anyOf": [
               {
-                "enum": [
-                  "off",
-                  "anyone",
-                  "shared"
-                ],
-                "type": "string"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Comments Mode"
+            "title": "Comments Visible"
           },
           "design_system": {
             "anyOf": [
@@ -11440,6 +11328,23 @@
           "expires_at"
         ],
         "title": "RescopeSurfaceResponse",
+        "type": "object"
+      },
+      "ResolveBody": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "ResolveBody",
         "type": "object"
       },
       "ResolveContradictionRequest": {
@@ -12402,7 +12307,7 @@
                 "type": "null"
               }
             ],
-            "description": "Publications only: group_id -> \"read\"|\"contribute\"|\"manage\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
+            "description": "Publications only: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
             "title": "Levels"
           }
         },
@@ -12411,37 +12316,27 @@
       },
       "SettingsUpdate": {
         "properties": {
-          "accept_versions_mode": {
+          "comments_open": {
             "anyOf": [
               {
-                "enum": [
-                  "off",
-                  "anyone",
-                  "shared"
-                ],
-                "type": "string"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Accept Versions Mode"
+            "title": "Comments Open"
           },
-          "comments_mode": {
+          "comments_visible": {
             "anyOf": [
               {
-                "enum": [
-                  "off",
-                  "anyone",
-                  "shared"
-                ],
-                "type": "string"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Comments Mode"
+            "title": "Comments Visible"
           },
           "instance_audience": {
             "anyOf": [
@@ -13939,31 +13834,6 @@
           "message"
         ],
         "title": "TestResult",
-        "type": "object"
-      },
-      "ThreadCreate": {
-        "properties": {
-          "body": {
-            "maxLength": 8000,
-            "title": "Body",
-            "type": "string"
-          },
-          "selector": {
-            "additionalProperties": true,
-            "title": "Selector",
-            "type": "object"
-          },
-          "version": {
-            "title": "Version",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "version",
-          "selector",
-          "body"
-        ],
-        "title": "ThreadCreate",
         "type": "object"
       },
       "ToggleRequest": {
@@ -16293,11 +16163,8 @@
               {
                 "items": {
                   "enum": [
-                    "read",
                     "version",
-                    "comment",
-                    "proposal",
-                    "feedback"
+                    "comment"
                   ],
                   "type": "string"
                 },
@@ -16307,7 +16174,7 @@
                 "type": "null"
               }
             ],
-            "description": "Change kinds to deliver; default new versions. feedback, proposal and read are private to the artifact's owner and managers \u2014 anyone else may watch version and comment only.",
+            "description": "Change kinds to deliver \u2014 version and/or comment; default new versions. A comment change reaches you only for comments you may see. Reads go to the owner's webhooks only.",
             "title": "Events"
           }
         },
@@ -16537,32 +16404,57 @@
         "title": "SecretBody",
         "type": "object"
       },
-      "app__api__artifact_comments__ResolveBody": {
+      "app__api__artifact_comments__CommentCreate": {
         "properties": {
-          "resolved": {
-            "default": true,
-            "title": "Resolved",
-            "type": "boolean"
-          }
-        },
-        "title": "ResolveBody",
-        "type": "object"
-      },
-      "app__api__authoring_suggestions__ResolveBody": {
-        "properties": {
-          "note": {
+          "body": {
+            "description": "Markdown. A passage comment takes up to 10 000 characters, a document comment up to 200 KB.",
+            "maxLength": 204800,
+            "title": "Body",
+            "type": "string"
+          },
+          "selector": {
             "anyOf": [
               {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "{exact, prefix?, suffix?} \u2014 a passage comment anchored to this quote; omit for a document comment.",
+            "title": "Selector"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Note"
+            "description": "A one-line label (document comments).",
+            "title": "Title"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version it is about; required with a selector, the head otherwise.",
+            "title": "Version"
           }
         },
-        "title": "ResolveBody",
+        "required": [
+          "body"
+        ],
+        "title": "CommentCreate",
         "type": "object"
       },
       "app__api__claude_md__TemplateGetResponse": {
@@ -16740,6 +16632,20 @@
           "user_email"
         ],
         "title": "ExchangeResponse",
+        "type": "object"
+      },
+      "app__api__issues__CommentCreate": {
+        "properties": {
+          "body": {
+            "maxLength": 8000,
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "CommentCreate",
         "type": "object"
       },
       "app__api__welcome__TemplateGetResponse": {
@@ -22603,7 +22509,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/app__api__authoring_suggestions__ResolveBody"
+                "$ref": "#/components/schemas/ResolveBody"
               }
             }
           },
@@ -22675,7 +22581,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/app__api__authoring_suggestions__ResolveBody"
+                "$ref": "#/components/schemas/ResolveBody"
               }
             }
           },
@@ -46603,7 +46509,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\ncontribute/manage level or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags and the head version's summary and keywords; ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``open_proposals``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags and the head version's summary and keywords; ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
         "operationId": "list_publications_api_artifacts_get",
         "parameters": [
           {
@@ -47172,6 +47078,7 @@
     },
     "/api/artifacts/{publication_id}/comments": {
       "get": {
+        "description": "The threads the caller may see (all of them, or only their own while\ncomments are not visible to everyone \u2014 ``scope``), per-status\n``counts``, and ``may_comment``.",
         "operationId": "list_comments_api_artifacts__publication_id__comments_get",
         "parameters": [
           {
@@ -47188,6 +47095,47 @@
                 }
               ],
               "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open",
+                    "addressed",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "passage",
+                    "document"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
             }
           },
           {
@@ -47243,7 +47191,7 @@
         ]
       },
       "post": {
-        "operationId": "create_thread_api_artifacts__publication_id__comments_post",
+        "operationId": "create_comment_api_artifacts__publication_id__comments_post",
         "parameters": [
           {
             "in": "header",
@@ -47266,7 +47214,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ThreadCreate"
+                "$ref": "#/components/schemas/app__api__artifact_comments__CommentCreate"
               }
             }
           },
@@ -47278,7 +47226,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Create Thread Api Artifacts  Publication Id  Comments Post",
+                  "title": "Response Create Comment Api Artifacts  Publication Id  Comments Post",
                   "type": "object"
                 }
               }
@@ -47302,7 +47250,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Create Thread",
+        "summary": "Create Comment",
         "tags": [
           "artifacts"
         ]
@@ -47360,6 +47308,145 @@
           }
         },
         "summary": "Delete Thread",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "operationId": "get_comment_api_artifacts__publication_id__comments__thread_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Comment Api Artifacts  Publication Id  Comments  Thread Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Comment",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "description": "Editors: ``addressed`` (with ``addressed_in_version``), ``dismissed``\n(optional ``note``) or back to ``open``. The author: only ``dismissed``\non their own OPEN comment \u2014 a withdrawal.",
+        "operationId": "set_comment_status_api_artifacts__publication_id__comments__thread_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentStatusUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Comment Status Api Artifacts  Publication Id  Comments  Thread Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Comment Status",
         "tags": [
           "artifacts"
         ]
@@ -47436,82 +47523,6 @@
           }
         },
         "summary": "Reply To Thread",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{publication_id}/comments/{thread_id}/resolve": {
-      "post": {
-        "operationId": "resolve_thread_api_artifacts__publication_id__comments__thread_id__resolve_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "thread_id",
-            "required": true,
-            "schema": {
-              "title": "Thread Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/app__api__artifact_comments__ResolveBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Resolve Thread Api Artifacts  Publication Id  Comments  Thread Id  Resolve Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Resolve Thread",
         "tags": [
           "artifacts"
         ]
@@ -47834,7 +47845,7 @@
     },
     "/api/artifacts/{publication_id}/embed-codes": {
       "post": {
-        "description": "One-time codes that let the compare modal frame ``/v/{n}/embed``.\n\nThe modal lives on this origin and frames the READER host. A browser does\nnot send the reader host's ``pub_session`` cookie into a frame whose\ntop-level page is another site, so without this an instance-only artifact\ncould only ever show the embed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller and the reader host,\n  and read-only (the embed has no menu, no data token, no write route);\n* stored hashed (``embed_code_key``) and never logged.\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. A proposal is only codeable by a\nmanager or its author \u2014 the same rule as the reader's version view \u2014 and\nanswers ``404 version_not_found`` otherwise, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.",
+        "description": "One-time codes that let the compare modal frame ``/v/{n}/embed``.\n\nThe modal lives on this origin and frames the READER host. A browser does\nnot send the reader host's ``pub_session`` cookie into a frame whose\ntop-level page is another site, so without this an instance-only artifact\ncould only ever show the embed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller and the reader host,\n  and read-only (the embed has no menu, no data token, no write route);\n* stored hashed (``embed_code_key``) and never logged.\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.",
         "operationId": "mint_embed_codes_api_artifacts__publication_id__embed_codes_post",
         "parameters": [
           {
@@ -47891,291 +47902,6 @@
           }
         },
         "summary": "Mint Embed Codes",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{publication_id}/feedback": {
-      "get": {
-        "description": "Owner/managers: every feedback plus ``counts``; anyone else: their own.\n``may_submit`` tells a reader's client whether sending is open to them.",
-        "operationId": "list_feedback_api_artifacts__publication_id__feedback_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "open",
-                    "addressed",
-                    "dismissed"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Feedback Api Artifacts  Publication Id  Feedback Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Feedback",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "post": {
-        "operationId": "submit_feedback_api_artifacts__publication_id__feedback_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ArtifactFeedbackCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Submit Feedback Api Artifacts  Publication Id  Feedback Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Submit Feedback",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{publication_id}/feedback/{feedback_id}": {
-      "get": {
-        "operationId": "get_feedback_api_artifacts__publication_id__feedback__feedback_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "feedback_id",
-            "required": true,
-            "schema": {
-              "title": "Feedback Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Feedback Api Artifacts  Publication Id  Feedback  Feedback Id  Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Feedback",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "patch": {
-        "description": "Owner/managers: ``addressed`` (with ``addressed_in_version``),\n``dismissed`` (optional ``note``) or back to ``open``. The author: only\n``dismissed`` on their own OPEN feedback \u2014 a withdrawal.",
-        "operationId": "set_feedback_status_api_artifacts__publication_id__feedback__feedback_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "feedback_id",
-            "required": true,
-            "schema": {
-              "title": "Feedback Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ArtifactFeedbackStatusUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Set Feedback Status Api Artifacts  Publication Id  Feedback  Feedback Id  Patch",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Feedback Status",
         "tags": [
           "artifacts"
         ]
@@ -48243,259 +47969,6 @@
           }
         },
         "summary": "Set Head",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{publication_id}/invitations": {
-      "get": {
-        "operationId": "list_invitations_api_artifacts__publication_id__invitations_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Invitations Api Artifacts  Publication Id  Invitations Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Invitations",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "post": {
-        "operationId": "create_invitation_api_artifacts__publication_id__invitations_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InvitationCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Invitation Api Artifacts  Publication Id  Invitations Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Invitation",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{publication_id}/invitations/{invitation_id}": {
-      "delete": {
-        "operationId": "revoke_invitation_api_artifacts__publication_id__invitations__invitation_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "invitation_id",
-            "required": true,
-            "schema": {
-              "title": "Invitation Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Revoke Invitation",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "patch": {
-        "operationId": "update_invitation_api_artifacts__publication_id__invitations__invitation_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "invitation_id",
-            "required": true,
-            "schema": {
-              "title": "Invitation Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InvitationUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Invitation Api Artifacts  Publication Id  Invitations  Invitation Id  Patch",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Invitation",
         "tags": [
           "artifacts"
         ]
@@ -48959,6 +48432,7 @@
         ]
       },
       "post": {
+        "description": "Publish a new live version \u2014 Editors only; the service refuses\nanyone else with a hint to send a document comment instead.",
         "operationId": "submit_version_api_artifacts__publication_id__versions_post",
         "parameters": [
           {
@@ -49140,82 +48614,6 @@
           }
         },
         "summary": "Get Version",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{publication_id}/versions/{number}/promote": {
-      "post": {
-        "operationId": "promote_version_api_artifacts__publication_id__versions__number__promote_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "number",
-            "required": true,
-            "schema": {
-              "title": "Number",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PromoteBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Promote Version Api Artifacts  Publication Id  Versions  Number  Promote Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Promote Version",
         "tags": [
           "artifacts"
         ]
@@ -58055,7 +57453,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CommentCreate"
+                "$ref": "#/components/schemas/app__api__issues__CommentCreate"
               }
             }
           },
@@ -75649,7 +75047,7 @@
     },
     "/artifacts": {
       "get": {
-        "description": "`/artifacts` \u2014 the caller's artifacts list: views (Mine / Shared with\nme / All I can see, plus All on instance for admins), server-side search,\nstatus / live-data / personal-tag filters, sorting and paging, with open\ncounts, age and the caller's private tags on every row.\n\nEvery filter is a query-string parameter read here by hand (not as typed\nFastAPI parameters): a stale bookmark with an unknown value must fall back\nto the default and still render, never answer a 422 page. The page asks\nthe repository for ONE decorated page of rows (`list_view`), so there is\nno per-row query for comments, proposals, opens or tags.",
+        "description": "`/artifacts` \u2014 the caller's artifacts list: views (Mine / Shared with\nme / All I can see, plus All on instance for admins), server-side search,\nstatus / live-data / personal-tag filters, sorting and paging, with open\ncounts, age and the caller's private tags on every row.\n\nEvery filter is a query-string parameter read here by hand (not as typed\nFastAPI parameters): a stale bookmark with an unknown value must fall back\nto the default and still render, never answer a 422 page. The page asks\nthe repository for ONE decorated page of rows (`list_view`), so there is\nno per-row query for comments, opens or tags.",
         "operationId": "publications_list_page_artifacts_get",
         "parameters": [
           {
@@ -75817,7 +75215,7 @@
     },
     "/artifacts/{publication_id}": {
       "get": {
-        "description": "`/artifacts/{id}` \u2014 link block, versions/proposals, sharing,\ninvitations, trash/restore/purge, rendered by `level` (spec \u00a77, \u00a719).",
+        "description": "`/artifacts/{id}` \u2014 link block, versions, people & access,\ncomments, trash/restore/purge, rendered by `level` (spec \u00a77, \u00a719).",
         "operationId": "publication_detail_page_artifacts__publication_id__get",
         "parameters": [
           {

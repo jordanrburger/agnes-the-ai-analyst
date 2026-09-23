@@ -85,7 +85,7 @@ def consolidated_skill() -> str:
         "---\n"
         "name: agnes-artifacts\n"
         "description: Everything an agent needs to publish, share, version, review and follow Agnes "
-        "Artifacts, including live data and the feedback loop between assistants. Use whenever the user "
+        "Artifacts, including live data and comments between assistants. Use whenever the user "
         "mentions an artifact, hands you an artifact link, or wants a document shared as a stable link.\n"
         "---\n\n"
         "# Agnes Artifacts — the complete skill\n\n"

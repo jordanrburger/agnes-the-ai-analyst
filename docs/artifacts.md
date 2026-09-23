@@ -1,8 +1,8 @@
 # Artifacts
 
 Self-contained HTML or Markdown documents published at a stable link on a
-dedicated host (`publications.host`), with numbered versions, proposals and
-review, inline comments, guest invitations, passwords, link rotation,
+dedicated host (`publications.host`), with numbered versions, Reader /
+Commenter / Editor roles, passage and document comments, passwords, link rotation,
 draft/final, trash/restore/purge, Markdown export and versioned design
 systems. A port of the KBC Artifact Hub into Agnes identity and storage.
 Off by default (`artifacts.enabled`, alias `publications.enabled`).
@@ -15,17 +15,18 @@ Design rationale, authorization matrix, wire contracts, and every invariant:
 An **artifact** is the logical document — identity, owner, settings and
 version history. Each **version** is one immutable built document
 (`index.html`, plus an optional retained Markdown/HTML source), numbered per
-artifact and either `live` or `proposed`. The **head** is whatever
+artifact. Only an Editor publishes one. The **head** is whatever
 `/p/{share_id}` serves: the newest live version, or a version the owner has
 pinned. A **share id** is the unguessable public identifier in every reader
-URL — rotatable independently of the artifact's internal id. A **guest**
-is a person without an Agnes account who reads and comments on one
-artifact through an invitation. A **design system** is a versioned bundle
+URL — rotatable independently of the artifact's internal id. A
+**comment** is how anyone else contributes: a passage comment on a quote, or
+a document comment (Markdown, up to 200 KB) — what an assistant sends. A
+**design system** is a versioned bundle
 of tokens, role aliases, guidance and components that agents apply when
 authoring an artifact.
 
 Metadata (`publications`, `publication_versions`, comments, grants,
-invitations, counters, the blob-deletion outbox, design systems) lives in
+counters, the blob-deletion outbox, design systems) lives in
 Postgres — this is a **PG-only feature** (A3 ratchet); it refuses to start
 on a DuckDB app-state backend. Table names predate the rename and are
 frozen. Blobs live in an S3-compatible bucket. The api role holds no
@@ -110,7 +111,7 @@ licence reasons.
 artifacts:
   enabled: true                     # env AGNES_ARTIFACTS_ENABLED (alias AGNES_PUBLICATIONS_ENABLED), effect: restart
   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST (alias AGNES_PUBLICATIONS_HOST)
-  external_access: allow            # allow | deny — public links AND guest invitations together
+  external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
   default_visibility: instance      # instance | public
 ```
 
@@ -127,104 +128,94 @@ Full `instance.yaml` reference (every field, every default):
 
 ## Visibility and sharing
 
-Three sharing levels, on top of ownership: **read**, **contribute**,
-**manage**. A `public` artifact is reachable by anyone with the link (and
-its password, if set); an `instance` artifact requires a signed-in Agnes
-account with a grant (and never a password), resolved through the one-time handoff (below) since
-the reader host cannot see the main-origin session cookie. `external_access:
-deny` turns off both public links and guest invitations instance-wide,
-regardless of what an individual artifact's owner sets.
+Three **roles**, Google-Docs style, on top of ownership. The stored level
+values are unchanged; the role names are what the UI, the docs and the CLI
+say, and they are accepted as aliases (case-insensitive) wherever a level is
+given (REST `levels`, `agnes artifact share --level`, MCP `artifact_share`):
 
-| Action | anon | guest | viewer | contributor | manager | owner | Admin |
-|---|---|---|---|---|---|---|---|
-| read `public` (+ password, if set — managers, owner and Admins skip it) | yes | yes | yes | yes | yes | yes | yes |
-| read `instance` | – | own invitation | yes | yes | yes | yes | yes |
-| read a proposal | – | – | – | own only | yes | yes | yes |
-| comment / send feedback — "Everyone who can open it" (`anyone`) | – | yes | yes | yes | yes | yes | yes |
-| comment / send feedback — "Only groups with Contribute or Manage" (`shared`) | – | yes | – | yes | yes | yes | yes |
-| comment / send feedback — "Off" (`off`) | – | yes | – | – | yes | yes | yes |
-| propose a version — "Anyone who can open it may propose" (`anyone`) | – | if invited to | proposal | proposal | live | live | live |
-| propose a version — "Only groups with Contribute may propose" (`shared`) | – | if invited to | – | proposal | live | live | live |
-| propose a version — "Only managers publish" (`off`) | – | if invited to | – | – | live | live | live |
-| promote / reject / pin head / delete version | – | – | – | – | yes | yes | yes |
-| settings, password (public links only), visibility, rotate link, purge | – | – | – | – | some* | yes | yes |
-| share (grant read/contribute/manage) | – | – | – | – | – | yes | yes |
-| transfer ownership | – | – | – | – | – | – | yes |
+| Role | Stored level | May |
+|---|---|---|
+| **Reader** | `read` | read (and comment while *Anyone who can open it may comment* is on) |
+| **Commenter** | `contribute` | read and comment, always |
+| **Editor** | `manage` | publish new versions, change settings, moderate comments |
 
-\* managers can change non-content settings (the comment and version
-rules, reader menu, title, draft/final) and trash/restore; only the owner
-(or Admin) can share, make the link public, set a password, rotate the
-link, or purge. (Through the API a manager may still switch
-`instance_audience` between everyone signed in and the shared groups; the
-page leaves the whole link choice to the owner.)
+The owner and Admins are full Editors. A `public` artifact is reachable by
+anyone with the link (and its password, if set); an `instance` artifact
+requires a signed-in Agnes account with a grant (and never a password),
+resolved through the one-time handoff (below) since the reader host cannot
+see the main-origin session cookie. There are no guest accounts: someone
+outside Agnes reads through a public link (optionally with a password) and
+cannot comment. `external_access: deny` turns off public links
+instance-wide, regardless of what an individual artifact's owner sets.
 
-"viewer" here is anyone with plain Read — a group granted Read, or every
-signed-in account when the link is set to *Everyone signed in*;
-"contributor" is a group granted Contribute. A visitor of a public link who
-is not signed in can read only. "if invited to" is the invitation's own
-`may_propose` switch (§ Guest proposals), independent of the artifact's rule.
+| Action | anon (public link) | Reader | Commenter | Editor | owner | Admin |
+|---|---|---|---|---|---|---|
+| read `public` (+ password, if set — Editors, owner and Admins skip it) | yes | yes | yes | yes | yes | yes |
+| read `instance` | – | yes | yes | yes | yes | yes |
+| comment — *Anyone who can open it may comment* on (default) | – | yes | yes | yes | yes | yes |
+| comment — that setting off | – | – | yes | yes | yes | yes |
+| see every comment — *Comments are visible to everyone* on (default) | yes | yes | yes | yes | yes | yes |
+| see every comment — that setting off | – | own only | own only | yes | yes | yes |
+| mark a comment addressed / dismiss / reopen | – | withdraw own | withdraw own | yes | yes | yes |
+| publish a version, pin head, delete a version | – | – | – | yes | yes | yes |
+| settings, password (public links only), visibility, rotate link, purge | – | – | – | some* | yes | yes |
+| share (give a group a role) | – | – | – | – | yes | yes |
+| transfer ownership | – | – | – | – | – | yes |
+
+\* Editors can change non-content settings (the two comment toggles, reader
+menu, title, draft/final) and trash/restore; only the owner (or Admin) can
+share, make the link public, set a password, rotate the link, or purge.
+(Through the API an Editor may still switch `instance_audience` between
+everyone signed in and the shared groups; the page leaves the whole link
+choice to the owner.)
+
+"Reader" here is anyone with plain Read — a group granted Read, or every
+signed-in account when the link is set to *Everyone signed in*. A visitor of
+a public link who is not signed in can read (and see comments, when they are
+visible to everyone) but never comment.
 
 **People & access.** Everything about who may do what is in one section of
 the artifact's own page, **People & access** (the header's **Share** button
 and the "Change sharing" link on the *Who sees what* card jump to it). It
 shows the owner, the groups with access — each with its member count and a
-level: *Read* (open and read, and comment / send feedback if comments
-allow), *Contribute* (also propose new versions), *Manage* (also promote
-versions, change settings and moderate) — and three plain choices:
+role, explained in one line each (*Reader — reads. Commenter — reads and
+comments. Editor — publishes new versions and changes settings.*) — who can
+open the link, a two-line *How others can contribute* (passage comments by
+people on the page; document comments by people or their assistants, which
+the author folds into a new version), and these controls:
 
 | Control | Choices (stored value) |
 |---|---|
 | Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the groups above* (`instance` + `instance_audience=shared`) |
-| Comments & feedback | *Everyone who can open it (including invited guests)* (`anyone`) · *Only groups with Contribute or Manage* (`shared`) · *Off* (`off`). One setting covers comments and feedback ("Who may comment and send feedback"); managers and invited guests can always comment. |
-| New versions from others | *Only managers publish* (`off`) · *Anyone who can open it may propose (you review)* (`anyone`) · *Only groups with Contribute may propose (you review)* (`shared`). A proposal waits for a manager to promote it. |
+| Anyone who can open it may comment | on (`comments_open=true`, default) · off — only Commenters and Editors may |
+| Comments are visible to everyone who can open it | on (`comments_visible=true`, default) · off — each person sees only their own; Editors see all |
+| Reader menu | on / off (`reader_menu`) — the small menu on the document |
 
-The owner (or an Admin) edits all of it; a manager edits the two rules;
-anyone else sees the same section read-only. The Settings panel keeps only
-Status (draft/final) and the reader menu. One **Save access** writes only
-what changed, through the existing APIs: the rules through `PATCH
-/api/artifacts/{id}`, the link through `instance_audience` on that PATCH
-plus `PUT /api/artifacts/{id}/visibility`, and the groups through one
-idempotent `PUT /api/sharing/publication/{id}` carrying `group_ids` plus a
-`levels` map (`read`, `contribute` or `manage`, case-insensitive; `read`
-just shares the group, anything else is `422 invalid_level`). The server
-reconciles `publication_grants` to exactly that end state, so removing a
-group also clears any contribute/manage grant it held. The group picker
-offers the groups the caller may share into; a group shared by an Admin that
-the caller cannot share into is shown locked and preserved untouched — an
-owner can never revoke an Admin's grant from here. The same sharing
-endpoint also sits behind the sharing badge on the `/artifacts` list and
-the CLI/MCP. The whole request is validated before anything is written:
-every group in `group_ids` AND in `levels` must be one the caller may share
-into (`403 group_not_shareable`), and — because a contribute/manage level
-alone already lets the group read — both sets together are the audience the
-audience rule below checks (`409 audience_exceeded`). The page explains
-both refusals in plain words; a refused request leaves the sharing exactly
-as it was.
-
-**Guests** hold an invitation (`pin_<16 hex>` id + a secret shown once,
-stored hashed) scoped to one artifact; they read it, read its comments,
-and write/resolve/delete only their own threads. Invitations expire
-(`publications.invitation_ttl_days`, default 90 days), are revocable by a
-manager+, and are invalidated by rotating the link.
-
-**Guest proposals** (wave 2). An invitation carries `may_propose` (default
-`true`); a guest with it may `POST /p/{share_id}/versions` on the reader
-host — the same body as the main API's version submit, including
-`base_version` — through the `X-Publication-Guest` header. The version
-lands `proposed` with `author_guest_id` set and `author_user_id` null,
-listed and reviewable like any other proposal, promotable only by a
-manager+. It never runs `accept_versions_mode` at all — the invitation is
-its own grant, the same way commenting is (§ above) — so a guest may
-propose even when the artifact is otherwise closed to contributions. A
-`queries.json` a guest proposal carries is validated the same as anyone
-else's (§ Queries and live data) but never executed and never changes the
-artifact's data settings; if it differs from the version it is based on,
-the versions list and `/review` show a "queries changed" badge linking to
-`/diff/{base}..{n}?format=json`, whose `queries_diff` field carries the
-manifest's own unified diff next to the content diff. `may_propose=false`,
-a revoked invitation, or an expired one all refuse the same way an invalid
-guest credential always does. A manager sets `may_propose` at invite time
-(`POST …/invitations`) or later (`PATCH …/invitations/{id}`).
+The owner (or an Admin) edits all of it; an Editor edits the toggles and the
+reader menu; anyone else sees the same section read-only. The **Lifecycle**
+panel keeps only Draft / Final (*Draft — work in progress; Final — the
+finished, agreed version; readers see a Final badge*), with a *coming soon*
+note about adding a Final artifact to the Library as company knowledge. One
+**Save access** writes only what changed, through the existing APIs: the
+toggles and reader menu through `PATCH /api/artifacts/{id}`, the link
+through `instance_audience` on that PATCH plus `PUT
+/api/artifacts/{id}/visibility`, and the groups through one idempotent `PUT
+/api/sharing/publication/{id}` carrying `group_ids` plus a `levels` map
+(`read`, `contribute` or `manage` — or `reader`, `commenter`, `editor` —
+case-insensitive; `read` just shares the group, anything else is `422
+invalid_level`). The server reconciles `publication_grants` to exactly that
+end state, so removing a group also clears any Commenter/Editor role it
+held. The group picker offers the groups the caller may share into; a group
+shared by an Admin that the caller cannot share into is shown locked and
+preserved untouched — an owner can never revoke an Admin's grant from here.
+The same sharing endpoint also sits behind the sharing badge on the
+`/artifacts` list and the CLI/MCP. The whole request is validated before
+anything is written: every group in `group_ids` AND in `levels` must be one
+the caller may share into (`403 group_not_shareable`), and — because a
+Commenter/Editor role alone already lets the group read — both sets together
+are the audience the audience rule below checks (`409 audience_exceeded`).
+The page explains both refusals in plain words; a refused request leaves the
+sharing exactly as it was.
 
 ## Live data
 
@@ -323,12 +314,12 @@ truncation and a manual Refresh control.
 
 **Live data is for signed-in readers only** — `verify_data_token` refuses
 any caller with no resolved instance user (`403 sign_in_required`), which
-is why a public/anonymous or guest reader sees the document but no data
+is why a public/anonymous reader sees the document but no data
 panel: the mechanism has nowhere to bind an identity a table access policy
 or a `viewer`-mode query could run as. The one exception is the author's
 explicit **public snapshot** (`public_snapshot_allowed`, off by default):
 on a `shared`-mode artifact behind a `public` link with no password (and
-external access allowed), an anonymous or guest reader's document gets the
+external access allowed), an anonymous reader's document gets the
 helper with no token, and `GET /p/{s}/data` and `GET /p/{s}/data/{name}`
 answer it — without an `Authorization` header — with the stored snapshot,
 read-only (`can_refresh: false`; refresh and job status still need a
@@ -411,8 +402,8 @@ views:
 
 - **Mine** — the caller owns it.
 - **Shared with me** — someone else's, reachable through a group the caller
-  is in (a plain read grant, an everyone-scoped grant, or a contribute/manage
-  level) or through instance-wide visibility (`instance` + `everyone`). The
+  is in (a plain read grant, an everyone-scoped grant, or a Commenter/Editor
+  role) or through instance-wide visibility (`instance` + `everyone`). The
   same four routes `app.artifacts.access.effective_level` accepts, so the
   list never shows a row the artifact page would refuse. On the page it is
   grouped **by group** (an artifact reachable through two groups is listed
@@ -442,8 +433,8 @@ pages of 50 (200 when grouped).
 Each row carries the head version's summary as one muted line under the
 title (cut with an ellipsis, the full text on hover), its owner, reach
 (link visibility plus the sharing badge,
-which is the share control for an owner or Admin), open comments and
-proposals, head version, age and last update, and **opens** — total reads
+which is the share control for an owner or Admin), open comments (those
+the caller may see), head version, age and last update, and **opens** — total reads
 and distinct readers from the readership table below. Opens show only when
 readership is on for that artifact and the caller may see readership
 (owner, manager or admin); otherwise the cell is "—" and an `opens` sort
@@ -484,13 +475,12 @@ show the **head** version's summary and keywords (`head_summary`,
 Postgres-only, migration `0126_artifact_summaries`).
 
 - Publish: `summary` / `keywords` on `POST /api/artifacts`,
-  `POST /api/artifacts/{id}/versions` and the reader host's guest
-  `POST /p/{share_id}/versions`; CLI `--summary TEXT` or
+  `POST /api/artifacts/{id}/versions`; CLI `--summary TEXT` or
   `--summary-file FILE` and `--keywords a,b` on `agnes artifact
-  create|update|propose`; MCP `summary`/`keywords` on
-  `artifact_create`/`artifact_update`/`artifact_propose`.
-- Edit afterwards — the version's own author or a manager (owner, `manage`
-  level, admin); `403 insufficient_level` for anyone else, the usual `404`
+  create|update`; MCP `summary`/`keywords` on
+  `artifact_create`/`artifact_update`.
+- Edit afterwards — the version's own author or an Editor (owner, Editor
+  role, admin); `403 insufficient_level` for anyone else, the usual `404`
   when the artifact is not visible: `PATCH
   /api/artifacts/{id}/versions/{n}/summary` with `{summary?, keywords?}`
   (only the fields sent change; `summary: null` clears it), `agnes artifact
@@ -573,16 +563,16 @@ keeps the `reads`/`readership_enabled` names). Wave 2 (spec §3), off by default
 menu's About row ("Reads are recorded") whenever it is on. Once enabled,
 the reader host records at most one read per reader per artifact per
 **15-minute window** on `GET /p/{share_id}`, `/raw`, `/v/{number}`,
-`/review` and `/review/frame`: a signed-in reader by `user_id`, a guest by
-`guest_id`, and a public-link visitor with neither as `anonymous: true` — a
+`/review` and `/review/frame`: a signed-in reader by `user_id`, and a
+public-link visitor with none as `anonymous: true` — a
 count, never a person. The window holds under concurrent serves: besides the
 sliding check, every row carries its fixed window slot under a unique index,
 so two simultaneous serves cannot both count. `GET /api/artifacts/{id}/reads` (manage-only)
 returns `{summary: {readers, unique_readers, anonymous, total,
 last_read_at, by_version}, recent: [...], readers: [...]}` — `total` counts
 every recorded open (anonymous ones included), and `readers` is one row per
-reader with `kind` (`user`/`guest`/`anonymous`), a display `name` (the
-user's name, the guest's invitation name, or "Anonymous"), `email` for a
+reader with `kind` (`user`/`anonymous`), a display `name` (the
+user's name, or "Anonymous"), `email` for a
 user, `opens`, `last_read_at` and the `version_number` of their latest
 open. The detail page renders these as four tiles (total opens, unique
 readers, anonymous opens, last opened) over the per-reader table. Not
@@ -594,29 +584,27 @@ nothing an owner/manager could not already infer from the artifact itself.
 **Your own artifact → webhooks; someone else's → watch.** The artifact page
 has one notifications section, and what it is depends on who you are there:
 
-- **Owner or manager — *Webhooks*.** You made the change, so there is no
+- **Owner or Editor — *Webhooks*.** You made the change, so there is no
   "notify me" here. Instead: tell a system, or your own agent, whenever
-  something happens — every event, including the private ones (feedback,
-  proposals, reads). One table lists every target; the *Add a webhook* form
+  something happens — new versions, comments and (URL webhooks only) reads. One table lists every target; the *Add a webhook* form
   asks *Send to: a URL · my agent*. A URL is an owner webhook (this section);
   *my agent* is your own watch on the artifact through one of your agent
   channels (see [Watches](#watches)), so it gets the same digest, agent run
-  and answer delivery as any watch, and every event is open to it because
-  you manage the artifact. A muted line points to *Shared with me* for
+  and answer delivery as any watch (version and comment events; reads go
+  to URL webhooks only). A muted line points to *Shared with me* for
   watching.
 - **Anyone else who can read it — *Watch this artifact*.** See
   [Watches](#watches); a reader can also watch straight from the artifacts
   list.
 
 Each event checkbox says what it means: *New version* (a new version was
-published), *Comment* (someone left a note on a passage), *Feedback*
-(someone sent you a whole written reply), *Proposal* (someone proposed a new
-version), *Read* (someone opened it).
+published), *Comment* (someone commented — on a passage or on the whole
+document — or a comment's status changed), *Read* (someone opened it).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to
 `publications.limits.max_webhooks_per_publication` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`/`proposal`/`feedback`) validates the
+non-empty subset of `read`/`version`/`comment`) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
 resolved address must be public) and returns the signing **secret once**.
@@ -624,13 +612,11 @@ The secret IS the signing key: Agnes stores it (`signing_key`) because it
 signs with it, and never returns it again — lose it, delete the webhook and
 create a new one.
 
-Every successful change in a domain fires its event: `version` on a live
-publish, a promotion, a head change (pin or follow latest) and a live-version
-deletion; `proposal` on a new proposal and on its rejection or withdrawal;
-`comment` on a new thread, a reply, resolving or reopening a thread and
-deleting one; `feedback` on new feedback and on every status change of one
-(addressed, dismissed, withdrawn, reopened); `read` on a recorded read. A
-refused change fires nothing.
+Every successful change in a domain fires its event: `version` on a
+publish, a head change (pin or follow latest) and a version deletion;
+`comment` on a new comment of either kind, a reply, every status change
+(addressed, dismissed, withdrawn, reopened) and a deletion; `read` on a
+recorded read. A refused change fires nothing.
 
 A subscribed event enqueues one `artifact-webhook-deliver` worker job per
 active webhook (best-effort — a fan-out hiccup never undoes the write that
@@ -696,14 +682,11 @@ who can read an artifact — something a colleague shared with you, or an
 artifact open to the whole company — can follow its changes and decide what
 happens. The owner never sees who watches or how.
 
-**What a reader can watch.** *New version* and *New comment* — what a reader
-can see. Feedback and proposals are private to the owner and managers, and so
-is who read it: a watch by anyone who does not manage the artifact may not ask
-for `feedback`, `proposal` or `read` (`400 invalid_content`), and never
-receives one — the change fan-out drops those kinds for a watcher who does not
-manage the artifact at that moment, and the digest drops them again for one
-demoted since. An owner or manager may watch every kind (that is the *my
-agent* target of their Webhooks section).
+**What a watch carries.** *New version* and *New comment* — nothing else
+(`read` is for the owner's URL webhooks only; asking for it is `400
+invalid_content`). A comment change reaches a watcher only for a comment they
+may see: always while comments are visible to everyone; otherwise only
+Editors and the comment's own author are told.
 
 **Watch from the list.** On `/artifacts` every row that is not yours (under
 *Shared with me* and *All I can see*) has a **Watch / Watching ✓** toggle. The
@@ -747,8 +730,8 @@ and `artifact_watches`, migration `0128_artifact_watches`):
     signing scheme as an owner webhook (secret shown once, key
     `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`).
 - A **watch** routes one artifact into one channel for a subset of the change
-  kinds (the webhook vocabulary: `version`, `comment`, `proposal`,
-  `feedback`, `read`; default `version`). One watch per (artifact, channel).
+  kinds (`version`, `comment`; default `version`). One watch per
+  (artifact, channel).
 
 **Digest — the *Send* setting.** Changes for one channel are coalesced for
 its `digest_minutes` into ONE delivery listing every changed artifact:
@@ -826,63 +809,74 @@ create a channel or a watch (`403 watch_requires_user_credential`): a standing
 subscription is set up by a person. An admin may list every user's watches on
 an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
 
-## Feedback
+## Comments
 
-Wave 3 — artifacts as the exchange point between agents. The owner iterates a
-document with their assistant and publishes versions; everyone else sends
-**feedback**: ONE long Markdown contribution about one version of the
-artifact. Feedback is not a version (only the owner or a manager publishes
-those) and not an inline comment (it is anchored to nothing — it is a
-reviewer's consolidated notes). The loop:
+Comments are the **one way someone who is not an Editor contributes** —
+artifacts as the exchange point between people and their assistants. The
+author iterates the document with their assistant and publishes versions;
+everyone else comments. Two kinds of comment, one object:
 
-1. The owner publishes v1 and sends a colleague the reader link.
+- a **passage comment** anchors to a quote in one version (W3C
+  `TextQuoteSelector`: `exact` + `prefix`/`suffix`) — what a person leaves by
+  selecting text on the review page;
+- a **document comment** has no anchor: Markdown about one version, up to
+  200 KB (UTF-8 bytes), with an optional one-line title — what an assistant
+  sends, e.g. its complete suggested text or a long structured reply.
+
+The loop:
+
+1. The author publishes v1 and sends a colleague the reader link.
 2. The colleague gives the link to their own assistant, discusses the
-   document, and the assistant sends back one feedback.
-3. A webhook subscribed to `feedback` notifies the owner's side; the owner's
-   assistant lists the open feedback, incorporates it into v2, and marks each
+   document, and the assistant posts ONE document comment.
+3. A webhook subscribed to `comment` notifies the author's side; the
+   author's assistant lists the open comments, publishes v2, and marks each
    one **addressed in v2** (or dismisses it with a note).
 4. Repeat.
 
-**Who may send.** Exactly who may comment (`app.artifacts.access.may_comment`,
-the same predicate the comment routes use): the artifact's `comments_mode`
-applies unchanged (`anyone` — any reader; `shared` — contribute and up;
-`off` — nobody but managers), managers always may, and a guest whose
-invitation is still open may. Refused once the artifact is `final` or in the
-trash. Sending spends the same hourly counter as comments
-(`max_comments_per_hour`). Body up to 200 KB of Markdown (UTF-8 bytes), an
-optional title up to 200 characters, about the head version unless the
-caller names another servable version.
+**Who may comment.** `app.artifacts.access.may_comment`: Commenters and
+Editors always; everyone else who can open the artifact while *Anyone who
+can open it may comment* (`comments_open`) is on; never a caller with no
+Agnes identity (an anonymous public-link reader). Refused once the artifact
+is `final` or in the trash. Both kinds spend the hourly comment counter
+(`max_comments_per_hour`); a passage comment's body is capped at 10 000
+characters, a document comment's at 200 KB. A comment is about the head
+version unless the caller names another live version (required for a
+passage comment).
 
-**Who sees what.** The owner, managers and admins see every feedback on the
-artifact, with per-status counts; anyone else sees only their own. The
-author's display name is frozen onto the row at submit time
-(`author_label`), so the reader-host list never exposes a raw user or
-invitation id.
+**Who sees what.** `may_see_all_comments`: while *Comments are visible to
+everyone who can open it* (`comments_visible`) is on, every reader sees every
+thread; off, Editors see all and everyone else only their own (`scope:
+"own"` in the list answer). Someone else's hidden thread answers `404`.
+Author names are resolved to display names ("former guest" for a row
+written by a guest before guest invitations were retired); a reader-host
+list never exposes a raw user id.
 
-**Status.** `open` → `addressed` (owner/manager, with `addressed_in_version`
-— a LIVE version, the one that incorporated it) or `dismissed`
-(owner/manager, optional note). The author may withdraw their own OPEN
-feedback, recorded as `dismissed` with the note "withdrawn by the author"
-(nothing is ever deleted). A manager may reopen a decision (`open`). Status
-changes are allowed on a `final` or trashed artifact — deciding tidies the
-record, it adds no content.
+**Status.** Every thread — both kinds — is `open` → `addressed` (an Editor,
+with `addressed_in_version`: the version that incorporated it) or
+`dismissed` (an Editor, optional note). The author may withdraw their own
+OPEN comment, recorded as `dismissed` with the note "withdrawn by the
+author" (nothing is deleted by a status change). An Editor may reopen a
+decision (`open`). Status changes are allowed on a `final` or trashed
+artifact — deciding tidies the record, it adds no content. Replies work on
+both kinds. The author or an Editor may delete a thread. An open passage
+comment pins its version (the version cannot be deleted); a document comment
+never does.
 
 **Surfaces.**
 
-| | Send | List | Show | Resolve |
+| | Comment | List | Show one | Set status |
 |---|---|---|---|---|
-| REST (main origin) | `POST /api/artifacts/{id}/feedback` | `GET /api/artifacts/{id}/feedback[?status=]` | `GET …/feedback/{feedback_id}` | `PATCH …/feedback/{feedback_id}` |
-| Reader host | `POST /p/{share_id}/feedback` | `GET /p/{share_id}/feedback` | — | — |
-| CLI | `agnes artifact feedback send <id\|link> --file notes.md [--title]` | `… feedback list <id\|link> [--status open] [--json]` | `… feedback show <id\|link> <fid>` | `… feedback resolve <id\|link> <fid> --addressed-in N \| --dismiss [--note] \| --reopen` |
-| MCP | `artifact_feedback_send` | `artifact_feedback_list` | `artifact_feedback_get` | `artifact_feedback_resolve` |
-| Web | *Send feedback* box on `/artifacts/{id}` | *Feedback* panel | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* |
+| REST (main origin) | `POST /api/artifacts/{id}/comments` (`selector` → passage, else document) | `GET …/comments[?status=&kind=&version=]` | `GET …/comments/{thread_id}` | `PATCH …/comments/{thread_id}` `{status, addressed_in_version?, note?}` |
+| Reader host | `POST /p/{share_id}/comments` (`exact` → passage, else document) | `GET /p/{share_id}/comments` | — | `POST /p/{share_id}/comments/{thread_id}/status` |
+| CLI | `agnes artifact comment <id\|link> --file x.md [--title]` · `--quote Q --version N --body B` | `agnes artifact comments <id\|link> [--status open] [--kind document]` | `… comments <id\|link> --thread T` | `agnes artifact comment-status <id\|link> <thread> --addressed-in N \| --dismiss [--note] \| --reopen` |
+| MCP | `artifact_comment` (`quote=` for a passage) | `artifact_comments` | `artifact_comment_get` | `artifact_comment_status` |
+| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* |
 
-The reader-host routes let an assistant that holds only the link plus a
-personal access token (`Authorization: Bearer …`) or a guest invitation
-(`X-Publication-Guest`) take part without the main origin. An anonymous link
-holder gets an empty list and `may_submit: false`. The web panel renders
-bodies with `js/issue_markdown.js` (nodes built with `createElement`, never
-`innerHTML`), because feedback is another person's text.
+Replies: `POST …/comments/{thread_id}/replies` (both hosts), `agnes artifact
+comment <id> --thread T --body B`, MCP `artifact_comment_reply`. The web
+panel and the review page render bodies without HTML parsing
+(`js/issue_markdown.js` builds nodes with `createElement`, never
+`innerHTML`), because a comment is another person's text.
 
 **Links work everywhere.** Every `agnes artifact …` command and every
 single-artifact `artifact_*` MCP tool accepts an artifact id, a share id, a
@@ -894,31 +888,44 @@ the artifact gets the same `404` as for an unknown share id). A bare token
 could be either (ids and share ids have the same shape), so it is tried as a
 share id and used as the id when that lookup finds nothing.
 
-**Audit.** `artifact.feedback.submit` (feedback id, version, size — never the
-body or title) and `artifact.feedback.status` (feedback id, new status,
-version). Reading feedback is `publication.read`; the reader-host list is
-`exempt:noise` like the comment list.
+**Audit.** `publication.comment.create` (thread id, kind, version, size —
+never the body, quote or title), `publication.comment.reply`,
+`publication.comment.status` (thread id, new status, version) and
+`publication.comment.delete`. Reading comments is `publication.read`; the
+reader-host list is `exempt:noise`. Rows written before 0130 under
+`publication.comment.resolve` and `artifact.feedback.*` are kept and
+classified as their successors through `LEGACY_ALIASES`.
 
-Storage: `artifact_feedback` (Alembic `0127_artifact_feedback`,
-Postgres-only; `src/repositories/artifact_feedback_pg.py`). The built-in
-**artifact-collaboration** skill teaches an assistant both sides of the loop,
-and the reader host's `/context` (`feedback` section) and `/llms.txt`
-describe it to any assistant holding only the link.
+**Storage and migration.** `publication_comment_threads` (`selector`
+nullable, `title`, `status`, `addressed_in_version`, `status_note`,
+`status_by`, `status_at`) and `publication_comment_replies` — Alembic
+`0130_artifact_comments_unified`, Postgres-only. That revision moved every
+earlier contribution into this one model: a resolved thread became
+`addressed` in the newest live version published after it and no later than
+the resolve (else `dismissed`, note "resolved"); every `artifact_feedback`
+row became a document comment with the same id, author, version, title,
+body and status, and the table was dropped; every **proposed version**
+became a document comment by its proposer on the version it was based on —
+its body is the proposed Markdown when the object store answered at
+migration time, else a note naming the version, title and note — and the
+version row was deleted with its blobs queued for deletion. `comments_mode`
+became the two toggles (`anyone` → open; `shared` and `off` → limited to
+Commenters and Editors; visible to everyone in every case). The built-in
+**artifact-collaboration** skill teaches an assistant both sides of the
+loop, and the reader host's `/context` (`comments` and `roles` sections) and
+`/llms.txt` describe it to any assistant holding only the link.
 
-## Versions, proposals, review
+## Versions and review
 
-- `POST /api/artifacts` creates the artifact and
-  version 1 (`live`).
-- Submitting a new version always names a `base_version`. It lands `live`
-  immediately for a manager/owner (moving the head, when `head_mode=
-  latest`), or `proposed` otherwise, per the table above. A proposal whose
-  `base_version` trails the current head is flagged `outdated` in listings —
-  the content underneath it moved since it was written.
-- A manager+ promotes a proposal (`POST …/versions/{n}/promote`) or rejects
-  it (`DELETE …/versions/{n}`); the author can withdraw their own the same
-  way. A live version can be deleted by a manager+ unless it is the head, a
-  pinned version, the only live version, referenced by an open comment
-  thread, or the artifact is `final`.
+- `POST /api/artifacts` creates the artifact and version 1.
+- Only **Editors** publish a version (`POST …/versions`, always with the
+  `base_version` it was edited against); it is live immediately and moves
+  the head when `head_mode=latest`. Anyone else is refused (`403
+  insufficient_level`) with a hint to post a document comment instead.
+  There are no proposed versions.
+- An Editor can delete a version unless it is the head, a pinned version,
+  the only version, quoted by an open passage comment, or the artifact is
+  `final`.
 - `PUT …/head` pins a specific live version, or returns to `latest`.
 - Diff (`GET …/diff/{a}..{b}`) compares Markdown source when both sides
   retained one, else HTML; `unified`, `json`, or `html` side-by-side output;
@@ -942,8 +949,7 @@ describe it to any assistant holding only the link.
   artifact is not in the bin, and renders the preview for that one response
   without setting any cookie (`Referrer-Policy: no-referrer` on the
   response and `referrerpolicy="no-referrer"` on the frames keep it out of
-  any `Referer`). A proposal is codeable only by a manager or its author.
-  So the comparison works on any host pairing, same-site or not. A spent,
+  any `Referer`). Only a live version is codeable. So the comparison works on any host pairing, same-site or not. A spent,
   expired or refused code gets the same small gate page a signed-out frame
   gets, which tells the modal to show its hint; a password-protected
   artifact still needs its unlock (or manage level) — the code proves who
@@ -962,12 +968,13 @@ describe it to any assistant holding only the link.
   `tests/e2e/publications/Caddyfile`), so the frames stay blank until the
   browser trusts Caddy's local CA, or until you open `https://hub.localhost`
   once and accept the certificate.
-- Retention caps (`max_live_versions` 50, `max_proposed_versions` 50) never
-  evict silently — a write past the cap is `409 retention_full` with a hint.
+- The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
-  scripts running, inside a sandboxed same-host iframe. Selecting text posts
-  `{exact, prefix, suffix}` up to the parent page, which is the ONLY place
-  that holds comment authority — the server re-verifies every anchor against
+  scripts running, inside a sandboxed same-host iframe. Its side list shows
+  both kinds of comment with their status (Editors get *Addressed in vN* /
+  *Dismiss* / *Reopen*, an author *Withdraw*), plus a box for a document
+  comment. Selecting text posts `{exact, prefix, suffix}` up to the parent
+  page, which is the ONLY place that holds comment authority — the server re-verifies every anchor against
   the actual version text before accepting a comment (`422
   anchor_not_found` for a quote that isn't really there, including one a
   malicious author script tried to forge). See [Security model](#security-model).
@@ -978,7 +985,7 @@ can reopen it to `draft`). Settings that don't touch content — sharing,
 password, rotation, trash — stay allowed on a `final` artifact.
 
 **Trash, restore, purge.** Trashing is soft: reader URLs 404, and a
-manager+ can restore it. Purge (owner/Admin only) destroys the rows and
+an Editor can restore it. Purge (owner/Admin only) destroys the rows and
 enqueues every blob key for deletion in the SAME transaction — a purge can
 only be called on an already-trashed artifact (`trash it first, then
 purge`). The blob-delete outbox is what the GC worker drains (see
@@ -1043,13 +1050,11 @@ frames two rendered pages; the text diff is `artifact_diff`.
 
 | Area | Tools |
 |---|---|
-| Publish and read | `artifact_create`, `artifact_update`, `artifact_propose`, `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`), `artifact_set_summary` |
-| Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_promote`, `artifact_version_delete` (reject / withdraw a proposal, delete a live version), `artifact_pin_head` |
-| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, accept-versions, comments, reader menu, readership), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
-| Sharing | `artifact_share_get`, `artifact_share`, `artifact_unshare` |
-| Comments | `artifact_comments`, `artifact_comment`, `artifact_comment_reply`, `artifact_comment_resolve` (`reopen=`), `artifact_comment_delete` |
-| Feedback | `artifact_feedback_send`, `artifact_feedback_list`, `artifact_feedback_get`, `artifact_feedback_resolve` |
-| Guests | `artifact_invitation_list`, `artifact_invitation_create`, `artifact_invitation_update`, `artifact_invitation_revoke` |
+| Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`), `artifact_set_summary` |
+| Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
+| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, reader menu, readership), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
+| Sharing | `artifact_share_get`, `artifact_share` (`level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` |
+| Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_reads` |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
@@ -1062,29 +1067,28 @@ reads or writes `data_mode`/`data_identity_user_id`/
 `refresh_min_interval_s`/`remote_allowed`; `artifact_reads` is the
 readership summary; `artifact_webhook_add` registers a change webhook and
 returns its signing secret once; `admin_artifacts_audience` reads, sets or
-clears a service account's live-data audience. `artifact_create`/`artifact_update`/
-`artifact_propose` also accept a `queries` argument for the `queries.json`
-bundle (see [Live data](#live-data)). The four `artifact_feedback_*` tools
-send, list, read and resolve [feedback](#feedback). Every tool that names
-one artifact accepts its id, its share id or the reader link.
+clears a service account's live-data audience. `artifact_create`/`artifact_update`
+also accept a `queries` argument for the `queries.json` bundle (see [Live
+data](#live-data)). The `artifact_comment*` tools write, list, read and
+decide on [comments](#comments). Every tool that names one artifact accepts
+its id, its share id or the reader link.
 
 The former `publication_*` tool names and `admin_publications_gc` remain
 registered as deprecated aliases.
 
-`artifact_update` and `artifact_propose` are two names over the
-identical `POST …/versions` call — same endpoint, owner-vs-contributor
-framing in the tool description, so an agent reads its own role off the
-tool it's offered rather than guessing from an error. Every tool returns the
+Only an Editor's `artifact_update` succeeds; anyone else is refused with a
+hint to comment (`artifact_comment`). Every tool returns the
 JSON of the matching REST route, including the reader URLs
 (`url`/`raw_url`/`meta_url`/`versions_url`/`review_url`), so an agent never
 has to compose a `publications.host` URL by hand.
 
 The tool docstrings carry the same operating rules as the
 `artifact-publisher` skill below: read `artifact_get` (or
-`artifact_versions`) before contributing, always send `markdown_source`
-alongside HTML content, always send `base_version` when submitting a
+`artifact_versions`) before writing, always send `markdown_source`
+alongside HTML content, always send `base_version` when publishing a
 version, always send a one-to-two sentence `summary` and a few `keywords`
-when publishing, and stop proposing once an artifact is `final`.
+when publishing, post ONE document comment per review round, and stop once
+an artifact is `final`.
 
 ### `artifact-publisher` skill
 
@@ -1099,9 +1103,9 @@ registered as a deprecated alias.
 
 Two companion skills ship in the same plugin: **artifact-live-data**
 (authoring a `queries.json` bundle) and **artifact-collaboration** (the
-[feedback](#feedback) loop, both sides: the reviewer reads, discusses with
-their human and sends one consolidated feedback; the owner lists open
-feedback, publishes the version that incorporates it and marks each one
+[comment](#comments) loop, both sides: the reviewer reads, discusses with
+their human and posts one document comment; the author lists the open
+comments, publishes the version that incorporates them and marks each one
 addressed in that version).
 
 ### `artifacts-assistant` subagent
@@ -1151,9 +1155,7 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region, for the board." --keywords revenue,q3
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
-agnes artifact propose <id> --markdown draft.md --base-version 5
-agnes artifact promote <id> 6
-agnes artifact reject <id> 6
+agnes artifact delete-version <id> 6
 agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
@@ -1163,16 +1165,18 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
-agnes artifact comments <id>
-agnes artifact comment <id> --version 6 --quote "exact text" --body "typo here"
+agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
+agnes artifact comments <id|link> --thread <thread_id>     # one comment in full
+agnes artifact comment <id|link> --file notes.md [--title "Round 1"] [--version N]   # document comment
+agnes artifact comment <id> --version 6 --quote "exact text" --body "typo here"     # passage comment
 agnes artifact comment <id> --thread <thread_id> --body "fixed in v7"
 agnes artifact comment <id> --thread <thread_id> --delete
-agnes artifact resolve <id> <thread_id> [--reopen]
-agnes artifact share <id>                                  # who it is shared with
-agnes artifact share <id> --group Analysts --level contribute
+agnes artifact comment-status <id|link> <thread_id> --addressed-in 7 | --dismiss [--note "…"] | --reopen
+agnes artifact share <id>                                  # who it is shared with, in which role
+agnes artifact share <id> --group Analysts --level commenter   # reader | commenter | editor
 agnes artifact share <id> --remove <group_id>
 agnes artifact settings <id>                               # show
-agnes artifact settings <id> --status final --accept-versions off --comments shared \
+agnes artifact settings <id> --status final --comments-limited --comments-private \
     --audience everyone --reader-menu --readership --title "Q3 review"
 agnes artifact visibility <id> public
 agnes artifact password <id> [--clear]                     # prompts, hidden
@@ -1180,27 +1184,18 @@ agnes artifact rotate-link <id>
 agnes artifact trash <id>
 agnes artifact restore <id>
 agnes artifact purge <id> --yes
-agnes artifact invite <id> --name "Jana"
-agnes artifact invitations <id>
-agnes artifact invitation-update <id> <invitation_id> --may-propose | --no-may-propose
-agnes artifact revoke-invite <id> <invitation_id>
 
 agnes artifact data <id> [--refresh]
 agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-id>] \
     [--cadence N] [--remote/--no-remote]
 agnes artifact reads <id>
 agnes artifact webhook list <id>
-agnes artifact webhook add <id> --url https://example.com/hook --events version,comment,feedback
-
-agnes artifact feedback send <id|link> --file notes.md [--title "Round 1"] [--version N]
-agnes artifact feedback list <id|link> [--status open] [--json]
-agnes artifact feedback show <id|link> <feedback_id>
-agnes artifact feedback resolve <id|link> <feedback_id> --addressed-in N | --dismiss [--note "…"] | --reopen
+agnes artifact webhook add <id> --url https://example.com/hook --events version,comment
 agnes artifact webhook remove <id> <webhook_id>
 agnes artifact channel add "Policy watcher" --agent my-assistant --instruction-file brief.md [--deliver-to telegram] [--digest-minutes 60]
 agnes artifact channel add hook --url https://example.com/hook      # prints the signing secret once
 agnes artifact channel list | update <name> [--inactive|--active] | test <name> | remove <name>
-agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,feedback]
+agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment]
 agnes artifact watch list [<id|link>]
 agnes artifact watch remove <id|link> <watch_id>
 
@@ -1238,10 +1233,9 @@ assistant can work out what it is holding and how to get in.
   (JSON) on the reader host describe every route, how to authenticate
   (`Authorization: Bearer <personal access token>`, minted at
   `<main origin>/me/profile#tokens`; the Agnes MCP `artifact_*` tools; the
-  `agnes artifact` CLI), comments, [feedback](#feedback) (how a reviewer's
-  assistant sends one consolidated Markdown feedback, and that versions are
-  owner-only), guest proposals (with `queries`, validated only) and live data
-  (signed-in readers only). They link each other. Neither
+  `agnes artifact` CLI), the three roles, [comments](#comments) (how a
+  reviewer's assistant posts one document comment, and that only Editors
+  publish versions) and live data (signed-in readers only). They link each other. Neither
   is per-artifact, so neither can leak anything about one.
 - **Every content document explains itself.** The head document, `/v/{n}`
   and the review frame get, spliced into the RESPONSE right after `<head>`
@@ -1260,13 +1254,13 @@ assistant can work out what it is holding and how to get in.
   know-how documents `</skill>` and `</agent>` (`rel="help"`, titled). The
   document head carries the same two as titled `rel="help"` links.
 - **A caller who cannot read the artifact yet** (instance-only without an
-  identity, password-locked, or with an invalid guest invitation) is answered
+  identity, or password-locked) is answered
   by content negotiation on the document routes, same status codes as before:
 
   | Request | Answer |
   |---|---|
   | `Accept: application/json` | the existing JSON `401` (`authentication_required` / `password_required`) |
-  | any `text/html` client | a `401` "Sign in to read this artifact" gate (a password form when locked) with a visible "For AI assistants" section and the same head comment and links. In a person's browser its one script (`/_static/gate.js`) continues into sign-in at once — what used to be a `302` — or first redeems a guest invitation from the URL fragment (see *Guests* below). Without script (an assistant's page fetcher, a link unfurler) a Sign-in button links the same handoff |
+  | any `text/html` client | a `401` "Sign in to read this artifact" gate (a password form when locked) with a visible "For AI assistants" section and the same head comment and links. In a person's browser its one script (`/_static/gate.js`) continues into sign-in at once — what used to be a `302`. Without script (an assistant's page fetcher, a link unfurler) a Sign-in button links the same handoff |
   | anything else (`curl`, `*/*`, `text/markdown`, `text/plain`) | a `401` `text/markdown` body with step-by-step instructions for an AI assistant |
 
   The JSON routes (`/meta`, `/comments`, …) keep their JSON error for any
@@ -1309,7 +1303,7 @@ It sends **no** `X-Frame-Options` (the header cannot name one other origin;
 the route marks itself so the app-wide security-header middleware does not
 default `DENY` onto it). The sandbox stays exactly as it is, access is the
 version view's (reader session or a one-time embed code from the main
-origin, proposal visibility), there is no reader menu, and it is not counted
+origin, live versions only), there is no reader menu, and it is not counted
 as a read. A signed-out or locked caller gets a
 gate page framable by the same origin that only `postMessage`s its reason to
 that origin — never the sign-in page, whose handoff cannot run in a frame.
@@ -1378,10 +1372,9 @@ password_epoch`, 12 hours, `Path=/p/<share_id>`) — the epoch is checked on
 every request, so a password change or link rotation invalidates every
 existing unlock cookie by construction, not by a revocation list.
 `X-Publication-Password` is the machine equivalent for CLI/agents. Owners,
-managers and Admins always skip the password (and guests, whose invitation
-is the grant) — which is why an owner testing their own link sees no prompt;
-the detail page shows them a "Password-protected — you skip it as
-owner/manager; others must enter it" badge so this is not mistaken for the
+Editors and Admins always skip the password — which is why an owner testing
+their own link sees no prompt; the detail page shows them a
+"Password-protected — you skip it as owner/manager; others must enter it" badge so this is not mistaken for the
 password not working. With `external_access: deny` a `public` link needs a
 signed-in reader first and the password second.
 
@@ -1397,26 +1390,15 @@ numbers are blocked for every reader — and amber when anonymous readers of a
 public link will never see live numbers. Plain readers see the first two
 lines only.
 
-**Guests.** The review page reads `#invite=<id>.<secret>` from the URL
-fragment (never sent to the server in a normal request — the fragment stays
-client-side) and sends it as `X-Publication-Guest`; the secret never enters
-the sandboxed review frame. Because a navigation never carries the fragment,
-an invitation link to an `instance`-visibility (or password-locked) artifact
-first meets the gate page; its `gate.js` sees `#invite=`, posts the
-invitation once in the `X-Publication-Guest` header to
-`POST /p/{share_id}/guest/session` (rate-limited like `/guest`, refused for
-`Origin: null`, audited as `publication.guest_session`) and reloads. That
-route answers `pub_guest_<share_id>`: a signed JWT (12 hours, host-bound,
-`Path=/p/<share_id>`, HttpOnly) carrying the invitation id and never its
-secret. Every request re-checks that the invitation is still open, so a
-revoked or expired invitation ends the session on the next click; only a
-header-presented invitation can mint one, so a session never renews itself.
-The gate is served with its own strict CSP (`app/artifacts/headers.py::
+**No guests.** There is no guest credential on the reader host (removed in
+migration `0130`): a request is either a signed-in reader (the handoff
+cookie or a PAT) or anonymous. People outside Agnes read through a public
+link, optionally password-protected, and cannot comment. The gate is served with its own strict CSP (`app/artifacts/headers.py::
 GATE_CSP`: same-origin script only, nothing inline, nothing external).
 
 **CSRF.** State-changing web POSTs on the reader host use the `pub_csrf`
 double-submit cookie; the cookie-authenticated reader routes (comments,
-versions, unlock) never authorize a request whose `Origin` is `null`. The
+unlock) never authorize a request whose `Origin` is `null`. The
 `/p/{s}/data*` routes are the one exception, by design: they read no cookie
 and are authorized only by the bearer data token, and the sandboxed document
 that calls them has an opaque origin, so `null` is what its own helper
@@ -1454,11 +1436,9 @@ object-store bucket, which must not be changed from a live panel. Edit
 | built HTML per version | 30 MiB (`max_html_bytes`) |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
-| live versions per artifact | 50 |
-| proposed versions per artifact | 50 |
+| versions per artifact | 50 |
 | concurrent blob streams per process | 32 |
 | exports per artifact per client per hour | 20 |
-| invitations per artifact | 20 |
 | diff size per side | 2 MiB |
 | change webhooks per artifact (`max_webhooks_per_publication`) | 5 |
 
@@ -1481,7 +1461,7 @@ recording counts in its job row (job kind names predate the rename and are
 frozen):
 
 - **`publications-blob-delete`** — drains `publication_blob_deletions`, the
-  two-phase-delete outbox every purge/promote/reject writes to in the SAME
+  two-phase-delete outbox every purge and version delete writes to in the SAME
   transaction as the metadata change, so this job never has to decide
   whether a key is safe to remove — that decision was already made and
   committed.

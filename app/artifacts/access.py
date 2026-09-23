@@ -1,4 +1,21 @@
-"""Who may do what to a publication — spec §7 in one place."""
+"""Who may do what to an artifact — spec §7 in one place.
+
+Roles (product names, Google-Docs style, 2026-09-23) over the STORED level
+values, which never changed:
+
+========== ============== ================================================
+role       stored level   may
+========== ============== ================================================
+Reader     ``read``       read
+Commenter  ``contribute`` read + comment
+Editor     ``manage``     publish versions, change settings, moderate
+                          comments (mark addressed / dismiss / reopen)
+========== ============== ================================================
+
+The owner and Admins are full Editors. Wherever a level is GIVEN (REST,
+CLI, MCP) the role names are accepted too, case-insensitively —
+:func:`normalize_level` is the one parser.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +27,34 @@ from app.auth.dependencies import get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 
 LEVEL_ORDER: tuple[str, ...] = ("read", "contribute", "manage", "owner", "admin")
+
+#: The product name of each stored level — what every UI, doc and CLI line
+#: says. The stored values are the dict keys.
+ROLE_NAMES: dict[str, str] = {
+    "read": "Reader",
+    "contribute": "Commenter",
+    "manage": "Editor",
+    "owner": "Owner",
+    "admin": "Admin",
+}
+
+#: The grantable levels, and the role names accepted for them.
+GRANTABLE_LEVELS: tuple[str, ...] = ("read", "contribute", "manage")
+LEVEL_ALIASES: dict[str, str] = {"reader": "read", "commenter": "contribute", "editor": "manage"}
+
+
+def normalize_level(value: object) -> str | None:
+    """A grantable stored level from a stored value or a role name
+    (``Reader``/``Commenter``/``Editor``, any case), else ``None``."""
+    if not isinstance(value, str):
+        return None
+    key = value.strip().lower()
+    key = LEVEL_ALIASES.get(key, key)
+    return key if key in GRANTABLE_LEVELS else None
+
+
+def role_name(level: str | None) -> str | None:
+    return ROLE_NAMES.get(level or "")
 
 
 def _rank(level: str | None) -> int:
@@ -71,28 +116,22 @@ def effective_level(user: Any, publication: dict) -> str | None:
     return None
 
 
-def may_submit_version(level: str | None, publication: dict) -> str | None:
-    if at_least(level, "manage"):
-        return "live"
-    mode = publication["accept_versions_mode"]
-    if mode == "anyone" and level is not None:
-        return "proposed"
-    if mode == "shared" and at_least(level, "contribute"):
-        return "proposed"
-    return None
-
-
-def may_comment(level: str | None, publication: dict, *, is_guest: bool) -> bool:
-    if is_guest:
-        return True  # the invitation itself is the grant (spec §8.3)
-    if at_least(level, "manage"):
+def may_comment(level: str | None, publication: dict) -> bool:
+    """Commenters and Editors always; everyone else who can open the artifact
+    only while "Anyone who can open it may comment" (``comments_open``) is on.
+    ``level`` is ``None`` for a caller with no identity, who never may."""
+    if level is None:
+        return False
+    if at_least(level, "contribute"):
         return True
-    mode = publication["comments_mode"]
-    if mode == "anyone":
-        return level is not None
-    if mode == "shared":
-        return at_least(level, "contribute")
-    return False
+    return bool(publication.get("comments_open", True))
+
+
+def may_see_all_comments(level: str | None, publication: dict) -> bool:
+    """Editors always; everyone else only while "Comments are visible to
+    everyone who can open it" (``comments_visible``) is on — otherwise they
+    see only the threads they started."""
+    return at_least(level, "manage") or bool(publication.get("comments_visible", True))
 
 
 def audience_ok(publication: dict, group_ids: list[str] | None = None) -> bool:

@@ -173,7 +173,6 @@ def svc(repos, store, limits):
             "default_visibility": "instance",
             "reader_menu_default": True,
             "upload_grace_seconds": 900,
-            "invitation_ttl_days": 90,
         },
         design_systems_repo=DesignSystemsPgRepository(engine),
     )
@@ -202,8 +201,7 @@ def _artifact(svc, repos, *, mode: str, queries=QUERIES, **settings) -> dict:
         content={"html": "<p>a</p>"},
         visibility="instance",
         instance_audience="everyone",
-        accept_versions_mode="off",
-        comments_mode="off",
+        comments_open=False,
         reader_menu=True,
         password=None,
         design_system_ref=None,

@@ -37,16 +37,13 @@ from src.artifacts.secrets import new_signing_key
 
 log = logging.getLogger(__name__)
 
-#: The change kinds a watch may subscribe to — the owner-webhook vocabulary
-#: (``src.artifacts.service.WEBHOOK_EVENTS``; a test pins that they agree).
-WATCH_EVENTS: tuple[str, ...] = ("read", "version", "comment", "proposal", "feedback")
+#: The change kinds a watch may subscribe to: a new version and a new (or
+#: changed) comment. ``read`` stays an owner-webhook kind
+#: (``src.artifacts.service.WEBHOOK_EVENTS``; a test pins that these are a
+#: subset of it) — who read an artifact is not a reader's business.
+WATCH_EVENTS: tuple[str, ...] = ("version", "comment")
 #: A reader cares about the content: new versions, unless they ask for more.
 DEFAULT_WATCH_EVENTS: tuple[str, ...] = ("version",)
-#: What anyone who can read the artifact can see happen to it. Feedback and
-#: proposals are private to the owner and managers, and so is who read it:
-#: a watch by anyone else may neither ask for those kinds nor receive them.
-READER_WATCH_EVENTS: tuple[str, ...] = ("version", "comment")
-MANAGER_ONLY_EVENTS: frozenset[str] = frozenset(WATCH_EVENTS) - frozenset(READER_WATCH_EVENTS)
 TARGET_KINDS: tuple[str, ...] = ("url", "agent")
 DELIVER_TO: tuple[str, ...] = ("agnes", "telegram", "slack")
 DEFAULT_DIGEST_MINUTES = 15
@@ -166,14 +163,6 @@ def may_manage(level: str | None) -> bool:
     return at_least(level, "manage")
 
 
-def visible_kinds(kinds: Any, level: str | None) -> list[str]:
-    """The change kinds a user at ``level`` may be told about."""
-    kinds = list(kinds or [])
-    if may_manage(level):
-        return kinds
-    return [k for k in kinds if k not in MANAGER_ONLY_EVENTS]
-
-
 def watcher_level(user_id: str, publication: dict) -> str | None:
     """The watching user's level on the artifact now — the detail page's
     read gate, evaluated for them."""
@@ -212,19 +201,15 @@ def _repo() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def check_events(events: Any, *, manager: bool = False) -> list[str]:
-    """``events`` validated for a watcher who does (``manager``) or does not
-    manage the artifact — only a manager may ask for feedback, proposals and
-    reads, because only a manager can see them."""
+def check_events(events: Any) -> list[str]:
+    """``events`` validated: a non-empty subset of :data:`WATCH_EVENTS`
+    (``None`` means the default, new versions)."""
     if events is None:
         return list(DEFAULT_WATCH_EVENTS)
     if not isinstance(events, list) or not events or any(e not in WATCH_EVENTS for e in events):
-        raise InvalidContent(f"events must be a non-empty subset of {', '.join(WATCH_EVENTS)}")
-    private = sorted({e for e in events if e in MANAGER_ONLY_EVENTS})
-    if private and not manager:
         raise InvalidContent(
-            f"{', '.join(private)} {'is' if len(private) == 1 else 'are'} private to the artifact's owner and managers",
-            hint=f"watch {' and '.join(READER_WATCH_EVENTS)}",
+            f"events must be a non-empty subset of {', '.join(WATCH_EVENTS)}",
+            hint="reads are reported to the owner's webhooks only",
         )
     return list(dict.fromkeys(events))
 
@@ -537,11 +522,15 @@ def schedule_digest(channel_id: str, digest_minutes: int, event_id: str, *, now:
     )
 
 
-def fan_out(publication: dict, kind: str, *, repo: Any = None) -> None:
+def fan_out(publication: dict, kind: str, *, repo: Any = None, comment_author: str | None = None) -> None:
     """Route one change of ``publication`` into every active channel whose
     watch on it subscribes to ``kind``. Best-effort, like the owner-webhook
     fan-out it runs beside: the write that caused the change already
-    succeeded and must never be failed by this."""
+    succeeded and must never be failed by this.
+
+    A ``comment`` change reaches a watcher only when they may see that
+    thread: always while comments are visible to everyone; otherwise only
+    Editors and the thread's author (``comment_author``)."""
     repo = repo if repo is not None else _repo()
     try:
         watches = [
@@ -552,20 +541,24 @@ def fan_out(publication: dict, kind: str, *, repo: Any = None) -> None:
     except Exception:
         log.exception("watch fan-out: listing watches failed for publication=%s", publication.get("id"))
         return
-    if kind in MANAGER_ONLY_EVENTS:
-        # Feedback, proposals and reads are for the owner and managers only:
-        # a watch by anyone else never gets one, whatever it once asked for.
-        manages: dict[str, bool] = {}
+    if kind not in WATCH_EVENTS:
+        return
+    if kind == "comment" and not publication.get("comments_visible", True):
+        # Hidden comments: an Editor sees every thread, anyone else only the
+        # ones they started — a watch never tells a reader more than that.
+        sees: dict[str, bool] = {}
         kept = []
         for watch in watches:
             uid = watch["user_id"]
-            if uid not in manages:
+            if uid not in sees:
                 try:
-                    manages[uid] = may_manage(watcher_level(uid, publication))
+                    sees[uid] = (comment_author is not None and uid == comment_author) or may_manage(
+                        watcher_level(uid, publication)
+                    )
                 except Exception:
                     log.exception("watch fan-out: level check failed for user=%s", uid)
-                    manages[uid] = False
-            if manages[uid]:
+                    sees[uid] = False
+            if sees[uid]:
                 kept.append(watch)
         watches = kept
     ts = datetime.now(UTC).isoformat()

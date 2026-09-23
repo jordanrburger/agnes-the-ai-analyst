@@ -1,4 +1,4 @@
-"""Spec §8.3: the password gate, the unlock cookie, and guest invitations.
+"""Spec §8.3: the password gate, the unlock cookie — and no guest credential.
 
 Security-checklist items 4 and 7 live here: epoch invalidation (a password
 change or a link rotation kills every cookie in the wild without revoking
@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 
 from app.artifacts.reader_auth import (
     CSRF_COOKIE,
-    GUEST_HEADER,
     PASSWORD_HEADER,
     unlock_cookie_name,
 )
@@ -207,86 +206,51 @@ def test_unlock_is_rate_limited_per_ip(shared_app, publications_on, reader_state
     assert 429 in statuses, statuses
 
 
-# -- guests -----------------------------------------------------------------
+# -- no guests ----------------------------------------------------------------
+#
+# Guest invitations were removed (migration 0130): external sharing is a public
+# link with an optional password. The old guest header and routes must be inert.
 
 
 @pytest.fixture
-def invited(reader_state, publication):
+def instance_only(reader_state, publication):
     publication["visibility"] = "instance"
-    guest = {"id": "pin_1", "name": "Dana from Acme", "expires_at": "2026-12-01T00:00:00+00:00"}
-    reader_state["service"].guests[("pin_1", "s3cret")] = guest
-    reader_state["repo"].invitations = [{"id": "pin_1", "name": "Dana from Acme"}]
-    return guest
+    return publication
 
 
-def _guest(secret: str = "s3cret") -> dict:
-    return {GUEST_HEADER: f"pin_1.{secret}"}
-
-
-def test_a_guest_reads_an_instance_publication(reader_client, invited):
-    assert reader_client.get(f"/p/{SHARE}", headers=_guest()).status_code == 200
-    # Without the header, the same link is the sign-in gate.
-    assert reader_client.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False).status_code == 401
-
-
-def test_guest_identity_route_reports_the_invitation(reader_client, invited):
-    response = reader_client.get(f"/p/{SHARE}/guest", headers=_guest())
-    assert response.status_code == 200
-    assert response.json()["name"] == "Dana from Acme"
-
-
-def test_a_wrong_or_revoked_guest_secret_is_one_indistinguishable_no(reader_client, invited, publication):
-    """``resolve_guest`` answers ``None`` identically for unknown, revoked,
-    expired and wrong-secret, so a refusal is not a reconnaissance oracle.
-
-    Read on a PUBLIC publication so the visibility gate does not answer
-    first: this isolates the guest resolution itself.
-    """
-    publication["visibility"] = "public"
-    for header in (_guest("wrong"), {GUEST_HEADER: "pin_unknown.s3cret"}, {GUEST_HEADER: "malformed"}):
-        response = reader_client.get(f"/p/{SHARE}/guest", headers=header)
-        assert response.status_code == 401
-        assert response.json()["error"] == "not_a_guest"
-
-
-def test_a_bad_guest_secret_on_an_instance_publication_looks_like_no_secret(reader_client, invited):
-    """And on an INSTANCE publication the visibility gate answers first, so a
-    bad invitation is indistinguishable from bringing none at all."""
+def test_a_guest_header_grants_nothing(reader_client, instance_only):
     as_json = {"Accept": "application/json"}
-    anonymous = reader_client.get(f"/p/{SHARE}", headers=as_json).json()
-    refused = reader_client.get(f"/p/{SHARE}", headers={**as_json, **_guest("wrong")}).json()
-    assert refused["error"] == anonymous["error"] == "authentication_required"
-    # The Markdown instructions an agent gets are byte-identical too.
-    assert reader_client.get(f"/p/{SHARE}", headers=_guest("wrong")).text == reader_client.get(f"/p/{SHARE}").text
+    anonymous = reader_client.get(f"/p/{SHARE}", headers=as_json)
+    with_header = reader_client.get(f"/p/{SHARE}", headers={**as_json, "X-Publication-Guest": "pin_1.s3cret"})
+    assert anonymous.status_code == with_header.status_code == 401
+    assert with_header.json()["error"] == "authentication_required"
 
 
-def test_guest_secret_is_not_accepted_from_the_query_string(reader_client, invited):
-    """The review page reads it from the URL *fragment* and sends a header.
-    A query parameter would land in access logs and Referer headers, so the
-    resolver does not read one at all."""
-    response = reader_client.get(f"/p/{SHARE}?guest=pin_1.s3cret", headers=_browser(), follow_redirects=False)
-    assert response.status_code == 401
-    assert "Sign in to read this artifact" in response.text
+def test_the_guest_routes_are_gone(reader_client, publication):
+    publication["visibility"] = "public"
+    assert reader_client.get(f"/p/{SHARE}/guest").status_code in (404, 405)
+    assert reader_client.post(f"/p/{SHARE}/guest/session").status_code in (404, 405)
 
 
-def test_a_guest_may_comment_and_the_row_records_it(reader_client, invited, reader_state):
+def test_an_anonymous_public_reader_may_not_comment(reader_client, publication, reader_state):
+    """A public link opens the document to anyone, but a comment needs an
+    Agnes identity — there is no one to attribute it to otherwise."""
+    publication["visibility"] = "public"
     response = reader_client.post(
-        f"/p/{SHARE}/comments",
-        headers=_guest(),
-        json={"version": 1, "exact": "Hello world", "body": "is this right?"},
+        f"/p/{SHARE}/comments", json={"version": 1, "exact": "Hello world", "body": "is this right?"}
     )
-    assert response.status_code == 201
+    assert response.status_code == 403
+    assert reader_state["service"].comment_calls == []
 
 
-def test_external_access_deny_shuts_guests_and_public_links(shared_app, reader_state, invited, monkeypatch, tmp_path):
+def test_external_access_deny_shuts_public_links(shared_app, reader_state, monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PUBLIC_URL", _fx.MAIN_URL)
     monkeypatch.setattr(
         "app.instance_config.publications_config",
-        lambda: {"enabled": True, "host": HOST, "external_access": "deny", "invitation_ttl_days": 90},
+        lambda: {"enabled": True, "host": HOST, "external_access": "deny"},
     )
     client = TestClient(shared_app, base_url=BASE_URL)
-    assert client.get(f"/p/{SHARE}", headers=_guest()).status_code == 401
     reader_state["publication"]["visibility"] = "public"
     assert client.get(f"/p/{SHARE}").status_code == 401
 
@@ -294,24 +258,24 @@ def test_external_access_deny_shuts_guests_and_public_links(shared_app, reader_s
 # -- Origin: null -----------------------------------------------------------
 
 
-def test_origin_null_never_authorises_a_mutation(reader_client, invited):
+def test_origin_null_never_authorises_a_mutation(reader_client, publication):
     """``Origin: null`` is what a sandboxed iframe and a ``data:`` document
     send — both reachable from author-controlled content on this very host —
     so a write is refused under it whatever credential came along
     (checklist §21.7)."""
     response = reader_client.post(
         f"/p/{SHARE}/comments",
-        headers={**_guest(), "Origin": "null"},
+        headers={"Origin": "null"},
         json={"version": 1, "exact": "Hello world", "body": "hi"},
     )
     assert response.status_code == 403
     assert response.json()["error"] == "origin_not_allowed"
 
 
-def test_origin_null_still_allows_a_read(reader_client, invited):
+def test_origin_null_still_allows_a_read(reader_client, publication):
     """Reads are not refused: a sandboxed frame legitimately loads the review
     document, and refusing GETs would break the review page itself."""
-    assert reader_client.get(f"/p/{SHARE}", headers={**_guest(), "Origin": "null"}).status_code == 200
+    assert reader_client.get(f"/p/{SHARE}", headers={"Origin": "null"}).status_code == 200
 
 
 def test_unlock_refuses_origin_null_even_with_a_valid_csrf_token(locked_client):

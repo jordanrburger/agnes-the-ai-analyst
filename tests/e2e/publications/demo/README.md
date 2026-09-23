@@ -2,7 +2,7 @@
 
 Seeds the local Publications compose stack (`tests/e2e/publications/`) with demo
 data, people, groups, a service account and one artifact per life situation, so
-every Artifacts wave-2 behaviour (live data, row policies, public links, guests,
+every Artifacts wave-2 behaviour (live data, row policies, public links, comments,
 readership, webhooks, the audience rule) can be clicked through by hand.
 The walkthrough itself is [`LIFE_SITUATIONS.md`](LIFE_SITUATIONS.md), a
 step-by-step test script; the seed publishes it as the artifact **"Artifacts —
@@ -44,7 +44,7 @@ What it creates:
 | Groups | Finance, Sales, Leadership |
 | Users | alice@example.com (Finance), bob@example.com and carol@example.com (Sales) |
 | Service account | `artifacts-demo` (member of Finance), artifact audience Finance + Leadership |
-| Artifacts | A. Finance dashboard, B. Sales rep view, C. Public report, D. Guest review, E. Access analytics + webhook, F. Over-sharing guard (a board pack with live numbers under the service account; the seed runs its first refresh, then tries the two changes the audience rule must refuse), plus the life-situations guide |
+| Artifacts | A. Finance dashboard, B. Sales rep view, C. Public report, D. Review with comments, E. Access analytics + webhook, F. Over-sharing guard (a board pack with live numbers under the service account; the seed runs its first refresh, then tries the two changes the audience rule must refuse), plus the life-situations guide |
 
 The app container keeps `/data` in its own layer, not a volume: if the
 container is recreated, the extract disappears while Postgres keeps the
@@ -86,10 +86,9 @@ window per person:
 3. To switch person, close the private window and start a new one.
 
 The reader-host session view-as produces is read-only, like view-as itself:
-reads, live data and a viewer-mode refresh work, while comments, proposals and
+reads, live data and a viewer-mode refresh work, while comments and
 a refresh of a shared dashboard answer `403 view_as_read_only`. It expires
-with the view-as ticket (30 minutes). Make those writes as yourself (the admin)
-or as a guest.
+with the view-as ticket (30 minutes). Make those writes as yourself (the admin).
 
 **Anonymous:** a fresh private window opening the reader link directly (no
 view-as). A public artifact reads; an instance-only one sends you to sign in,

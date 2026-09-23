@@ -26,9 +26,6 @@ class _FakeRepo:
     def get(self, publication_id: str) -> dict | None:
         return dict(self._pub) if publication_id == self._pub["id"] else None
 
-    def invitations_for(self, publication_id: str) -> list[dict]:
-        return [{"id": "pin_1", "name": "External reviewer"}]
-
 
 class _FakeReads:
     def __init__(self, *, record_result: bool = True) -> None:
@@ -49,7 +46,6 @@ class _FakeReads:
         return [
             {
                 "user_id": "u1",
-                "guest_id": None,
                 "anonymous": False,
                 "opens": 3,
                 "last_read_at": "2026-09-22T10:00:00+00:00",
@@ -57,15 +53,6 @@ class _FakeReads:
             },
             {
                 "user_id": None,
-                "guest_id": "pin_1",
-                "anonymous": False,
-                "opens": 1,
-                "last_read_at": "2026-09-22T09:00:00+00:00",
-                "version_number": 1,
-            },
-            {
-                "user_id": None,
-                "guest_id": None,
                 "anonymous": True,
                 "opens": 5,
                 "last_read_at": "2026-09-22T08:00:00+00:00",
@@ -73,7 +60,6 @@ class _FakeReads:
             },
             {
                 "user_id": "u_gone",
-                "guest_id": None,
                 "anonymous": False,
                 "opens": 1,
                 "last_read_at": "2026-09-21T08:00:00+00:00",
@@ -128,7 +114,6 @@ def test_record_read_records_when_enabled():
             "publication_id": "pub_1",
             "version_number": 1,
             "user_id": "u1",
-            "guest_id": None,
             "anonymous": False,
             "source": "page",
             "window_s": 900,
@@ -142,7 +127,7 @@ def test_record_read_of_a_duplicate_in_the_window_does_not_notify(monkeypatch):
     reads = _FakeReads(record_result=False)
     svc = _service(_pub(readership_enabled=True), reads=reads)
     notified: list[str] = []
-    monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind: notified.append(kind))
+    monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind, **_kw: notified.append(kind))
 
     recorded = svc.record_read(publication_id="pub_1", version_number=1, user_id="u1")
 
@@ -154,7 +139,7 @@ def test_record_read_of_a_new_read_notifies_the_read_kind(monkeypatch):
     reads = _FakeReads(record_result=True)
     svc = _service(_pub(readership_enabled=True), reads=reads)
     notified: list[str] = []
-    monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind: notified.append(kind))
+    monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind, **_kw: notified.append(kind))
 
     svc.record_read(publication_id="pub_1", version_number=1, user_id="u1")
 
@@ -168,7 +153,7 @@ def test_record_read_is_anonymous_for_a_caller_with_no_identity():
     svc.record_read(publication_id="pub_1", version_number=1, anonymous=True, source="raw")
 
     assert reads.calls[0]["user_id"] is None
-    assert reads.calls[0]["guest_id"] is None
+    assert "guest_id" not in reads.calls[0]
     assert reads.calls[0]["anonymous"] is True
     assert reads.calls[0]["source"] == "raw"
 
@@ -204,7 +189,7 @@ def test_reads_summary_shape():
 
 def test_reads_summary_names_each_reader(monkeypatch):
     """Access analytics lists people, not ids: a user by name and email, a
-    guest by the name on their invitation, a public-link visitor as
+    public-link visitor as
     "Anonymous" — and a user who no longer exists by their id rather than
     a blank row."""
 
@@ -219,7 +204,6 @@ def test_reads_summary_names_each_reader(monkeypatch):
 
     assert [(r["kind"], r["name"], r["email"]) for r in readers] == [
         ("user", "Ada Lovelace", "ada@example.com"),
-        ("guest", "External reviewer", None),
         ("anonymous", "Anonymous", None),
         ("user", "u_gone", None),
     ]

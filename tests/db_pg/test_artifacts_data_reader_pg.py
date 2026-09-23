@@ -126,7 +126,6 @@ def stack(pg_engine, tmp_path, monkeypatch):
         "default_visibility": "instance",
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
-        "invitation_ttl_days": 90,
     }
     repo = PublicationsPgRepository(pg_engine)
     data_repo = ArtifactDataPgRepository(pg_engine)
@@ -163,8 +162,7 @@ def stack(pg_engine, tmp_path, monkeypatch):
         content={"html": "<p>hi</p>"},
         visibility="instance",
         instance_audience="everyone",
-        accept_versions_mode="off",
-        comments_mode="off",
+        comments_open=False,
         reader_menu=True,
         password=None,
         design_system_ref=None,

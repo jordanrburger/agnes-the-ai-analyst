@@ -2424,8 +2424,8 @@ studio:
 # --- Artifacts (optional, off by default) ---------------------------------
 #
 # Self-contained HTML/Markdown documents published at a stable link on a
-# DEDICATED host (`artifacts.host`), with versions, proposals, inline
-# comments, guest invitations, passwords and design systems. Blobs live in
+# DEDICATED host (`artifacts.host`), with versions, comments (Reader /
+# Commenter / Editor roles), passwords and design systems. Blobs live in
 # an S3-compatible bucket (GCS through its S3-interop endpoint works);
 # metadata in Postgres (PG-only feature). Both `host` and
 # `object_store.bucket` are REQUIRED when `enabled: true` — the server
@@ -2437,11 +2437,10 @@ studio:
 # artifacts:
 #   enabled: false                    # env AGNES_ARTIFACTS_ENABLED
 #   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST; a name under your wildcard DNS + TLS
-#   external_access: allow            # allow | deny — public links AND guest invitations together
+#   external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
-#   invitation_ttl_days: 90
 #   summaries:
 #     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
 #     # version is published without an author summary. Sends the document's
@@ -2464,10 +2463,8 @@ studio:
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
 #     max_live_versions: 50
-#     max_proposed_versions: 50
 #     max_concurrent_streams: 32
 #     max_exports_per_hour: 20
-#     max_invitations_per_publication: 20
 #     diff_max_bytes: 2097152
 #   design_systems:
 #     max_bundle_bytes: 2097152

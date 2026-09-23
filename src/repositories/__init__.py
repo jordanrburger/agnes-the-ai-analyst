@@ -235,7 +235,6 @@ __all__ = [
     "artifact_reads_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
-    "artifact_feedback_repo",
     "artifact_watches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
@@ -846,7 +845,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
     },
     # Publications — the publication row, its versions, above-read grants,
-    # guest invitations, quota counters and the blob-deletion outbox
+    # quota counters and the blob-deletion outbox
     # (migration 0122_publications) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state tables, no DuckDB backend.
     "publications": {
@@ -874,11 +873,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY, A3 ratchet: brand-new app-state table, no DuckDB backend.
     "artifact_user_tags": {
         PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
-    },
-    # Artifact feedback (migration 0127_artifact_feedback) — POSTGRES-ONLY,
-    # A3 ratchet: brand-new app-state table, no DuckDB backend.
-    "artifact_feedback": {
-        PG: ("src.repositories.artifact_feedback_pg", "ArtifactFeedbackPgRepository"),
     },
     # Artifact watches (migration 0128_artifact_watches) — POSTGRES-ONLY,
     # A3 ratchet: brand-new app-state table, no DuckDB backend.
@@ -1507,11 +1501,6 @@ def artifact_webhooks_repo() -> Any:
 def artifact_user_tags_repo() -> Any:
     """Private per-user artifact tags (PG-only)."""
     return _build("artifact_user_tags")
-
-
-def artifact_feedback_repo() -> Any:
-    """Document-level artifact feedback (PG-only)."""
-    return _build("artifact_feedback")
 
 
 def artifact_watches_repo() -> Any:

@@ -47,8 +47,7 @@ def test_every_panel_header_is_a_collapse_toggle_with_a_status(web_client, owner
     for section_id, key in (
         ("pd-access", "artifact-access"),
         ("pd-versions", "artifact-versions"),
-        ("pd-feedback-section", "artifact-feedback"),
-        ("pd-invitations", "artifact-invitations"),
+        ("pd-comments-section", "artifact-comments"),
         ("pd-settings", "artifact-settings"),
         ("pd-data", "artifact-data"),
         ("pd-analytics", "artifact-analytics"),
@@ -64,12 +63,14 @@ def test_every_panel_header_is_a_collapse_toggle_with_a_status(web_client, owner
         head = _section_tag(text, section_id)
         assert 'aria-expanded="true"' in head and "is-collapsed" not in head, section_id
     # Collapsed by default while there is nothing to show.
-    for section_id in ("pd-settings", "pd-notifications", "pd-analytics", "pd-invitations"):
+    for section_id in ("pd-settings", "pd-notifications", "pd-analytics"):
         head = _section_tag(text, section_id)
         assert "is-collapsed" in head and 'aria-expanded="false"' in head, section_id
     # The one-line status a collapsed row keeps.
     assert "1 · head v1" in _section_tag(text, "pd-versions")
-    assert "none active" in _section_tag(text, "pd-invitations")
+    assert "none open" in _section_tag(text, "pd-comments-section")
+    assert "Draft" in _section_tag(text, "pd-settings") and "reader menu" not in _section_tag(text, "pd-settings")
+    assert 'id="pd-invitations"' not in text
     assert "No live data" in _section_tag(text, "pd-data")
 
 
@@ -134,18 +135,6 @@ def test_a_reader_gets_no_row_menu(web_client, viewer_headers, fake_service, fak
     _add_versions(fake_repo, pub["id"], [2])
     body = _section(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text, "pd-versions")
     assert "pd-rowmenu" not in body and 'data-pub-action="compare"' in body
-
-
-def test_guest_invitations_page_after_ten(web_client, owner_headers, fake_service):  # noqa: F811
-    pub = _make_pub(fake_service, "Guests doc")
-    for i in range(12):
-        fake_service.create_invitation(actor={"id": "analyst1"}, publication_id=pub["id"], name=f"Guest {i}")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    body = _section(text, "pd-invitations")
-    assert body.count("data-paged-out") == 2
-    assert 'data-pager-for="pd-invitations-tbody"' in body and "Show all (12)" in body
-    head = _section_tag(text, "pd-invitations")
-    assert "12 active" in head and "is-collapsed" not in head
 
 
 def test_script_filled_lists_page_through_the_shared_helper():

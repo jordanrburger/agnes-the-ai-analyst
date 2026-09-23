@@ -205,9 +205,9 @@ def collect(changes: list[dict], user: dict) -> list[dict]:
             if change.get("watch_id"):
                 repo.record_watch_status(change["watch_id"], "skipped", reason)
             continue
-        # Feedback, proposals and reads are for the owner and managers only
-        # — dropped here too, for a change queued before a demotion.
-        change["kinds"] = w.visible_kinds(change["kinds"], level)
+        # Only the kinds a watch may carry — a change queued before 0130
+        # may still name a retired kind.
+        change["kinds"] = [k for k in change["kinds"] if k in w.WATCH_EVENTS]
         if not change["kinds"]:
             continue
         head = change.get("head_version") or pub.get("head_version")

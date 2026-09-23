@@ -6,7 +6,7 @@ that left one of those behind produces a page that looks right and links
 nowhere, which no other test in this task would notice. So this file pins the
 rewrite, the copy rule ("publication", never "artifact"), the escaping, and
 the two invariants of the client scripts: ``review-helper.js`` posts only to
-its ``data-origin``, and ``review.js`` keeps the guest secret out of URLs.
+its ``data-origin``, and ``review.js`` builds every node without HTML parsing.
 """
 
 from __future__ import annotations
@@ -43,7 +43,6 @@ def _rendered_pages() -> dict[str, str]:
             "Quarterly report",
             [{"number": 1, "state": "live", "title": "Quarterly report", "html_bytes": 10}],
             1,
-            accept_versions=True,
             protected=False,
             base_url=BASE_URL,
         ),
@@ -53,7 +52,6 @@ def _rendered_pages() -> dict[str, str]:
             version=1,
             comments_open=True,
             signed_in=False,
-            guest_hint=True,
             base_url=BASE_URL,
         ),
         "visual_diff": pages.visual_diff_page(SHARE, 1, 2, added=3, removed=1),
@@ -118,7 +116,6 @@ def test_versions_page_links_versions_and_diffs():
             {"number": 1, "state": "live", "title": "one"},
         ],
         2,
-        accept_versions=False,
         protected=True,
         base_url=BASE_URL,
     )
@@ -126,17 +123,17 @@ def test_versions_page_links_versions_and_diffs():
     assert f'href="/p/{SHARE}/diff/1..2?format=html"' in body
     assert f'href="/p/{SHARE}/diff/1..2?format=visual"' in body
     assert "password protected" in body
-    assert "owner only" in body
+    assert "proposed" not in body
 
 
 def test_review_page_embeds_the_sandboxed_frame_and_nothing_else():
     body = pages.review_page(
-        SHARE, "T", version=3, comments_open=True, signed_in=True, guest_hint=False, base_url=BASE_URL
+        SHARE, "T", version=3, comments_open=True, signed_in=True, base_url=BASE_URL
     )
     assert f'src="/p/{SHARE}/review/frame?v=3"' in body
     # `allow-scripts` WITHOUT `allow-same-origin` is what makes the frame an
     # opaque origin (spec §8.4); adding the latter would hand author script
-    # the review page's DOM and the guest secret with it.
+    # the review page's DOM and the reader's session with it.
     assert 'sandbox="allow-scripts"' in body
     assert "allow-same-origin" not in body
     assert 'src="/_static/review.js"' in body
@@ -158,7 +155,6 @@ def test_pages_escape_author_controlled_text():
         nasty,
         [{"number": 1, "state": "live", "title": nasty, "note": nasty}],
         1,
-        accept_versions=False,
         protected=False,
     )
     assert "<script>alert(1)" not in body
@@ -174,15 +170,12 @@ def test_a_share_id_from_the_url_is_attribute_escaped():
 
 
 def test_reader_menu_tag_is_one_script_with_its_data_attributes():
-    tag = pages.reader_menu_script_tag(SHARE, accept_versions_mode="anyone")
-    assert tag == (
-        '<script src="/_static/reader-menu.js" data-share="sharE1" '
-        'data-accept-versions="anyone" data-readership="0"></script>'
-    )
+    tag = pages.reader_menu_script_tag(SHARE)
+    assert tag == '<script src="/_static/reader-menu.js" data-share="sharE1" data-readership="0"></script>'
 
 
 def test_reader_menu_tag_discloses_readership_when_enabled():
-    tag = pages.reader_menu_script_tag(SHARE, accept_versions_mode="off", readership_enabled=True)
+    tag = pages.reader_menu_script_tag(SHARE, readership_enabled=True)
     assert 'data-readership="1"' in tag
 
 
@@ -262,12 +255,19 @@ def test_review_js_never_renders_a_message_as_html():
         assert forbidden not in js, f"review.js must not use {forbidden}"
 
 
-def test_review_js_keeps_the_guest_secret_in_the_header_only():
+def test_review_js_carries_no_guest_credential():
+    """Guest invitations are gone: nothing on the review page reads a URL
+    fragment or sends a guest header."""
     js = _code(STATIC / "review.js")
-    assert 'out["X-Publication-Guest"] = guest' in js
-    assert "history.replaceState" in js  # the fragment is cleared from the bar
-    # The secret must never reach a path or a query string.
-    assert "guest=" not in js.replace("if (guest)", "")
+    assert "X-Publication-Guest" not in js
+    assert "invite=" not in js
+
+
+def test_review_js_shows_document_comments_and_statuses():
+    js = _code(STATIC / "review.js")
+    assert 'thread.kind === "document"' in js or 'thread.kind !== "document"' in js
+    assert '"/status"' in js
+    assert "addressed_in_version" in js
 
 
 def test_review_js_calls_the_reader_host_comment_routes():
@@ -346,7 +346,8 @@ def test_a_malformed_diff_spec_is_a_400(reader_client):
 def test_llms_txt_and_context_describe_the_real_routes(reader_client):
     text = reader_client.get("/llms.txt").text
     assert "/p/<share_id>" in text
-    assert "X-Publication-Guest" in text
+    assert "X-Publication-Guest" not in text
+    assert "document comment" in text
     assert "artifact" in text.lower()
 
     manifest = reader_client.get("/context").json()
@@ -388,34 +389,12 @@ def test_download_redirects_to_a_presigned_url(reader_client):
     assert response.headers["location"].startswith("https://signed.example/")
 
 
-def test_a_proposal_is_not_readable_by_a_plain_link_holder(reader_client, reader_state):
-    """Spec §7: a proposal is somebody's draft revision, and its existence is
-    itself information — hence 404, not 403."""
-    reader_state["repo"].versions.append(_fx.make_version(2, state="proposed"))
+def test_a_reserved_version_is_not_readable(reader_client, reader_state):
+    """Only a live version is served; an upload still in flight is a 404."""
+    reader_state["repo"].versions.append(_fx.make_version(2, state="reserved"))
     assert reader_client.get(f"/p/{SHARE}/v/2").status_code == 404
-    listed = reader_client.get(f"/p/{SHARE}/versions").json()["versions"]
-    assert [row["number"] for row in listed] == [1]
-
-
-def test_a_proposals_source_and_export_are_hidden_like_the_version_view(reader_client, reader_state):
-    """``?v=N`` on the text routes must not be a side door around the
-    proposal visibility rule the version view enforces."""
-    reader_state["repo"].versions.append(_fx.make_version(2, state="proposed"))
     assert reader_client.get(f"/p/{SHARE}/source?v=2").status_code == 404
     assert reader_client.get(f"/p/{SHARE}/export/markdown?v=2").status_code == 404
-    # The head (no ?v=) and a live version stay readable.
+    listed = reader_client.get(f"/p/{SHARE}/versions").json()["versions"]
+    assert [row["number"] for row in listed] == [1]
     assert reader_client.get(f"/p/{SHARE}/source").status_code == 200
-    assert reader_client.get(f"/p/{SHARE}/export/markdown?v=1").status_code == 200
-
-
-def test_a_manager_may_read_a_proposals_source_and_export(reader_client, reader_state):
-    from starlette.requests import Request
-
-    from app.api import artifacts_reader
-    from app.artifacts.reader_auth import ReaderContext
-
-    reader_state["repo"].versions.append(_fx.make_version(2, state="proposed"))
-    ctx = ReaderContext(publication=reader_state["publication"], actor={"id": "m1", "level": "manage"}, level="manage")
-    assert artifacts_reader.source(v=2, ctx=ctx).status_code == 200
-    request = Request({"type": "http", "headers": [], "client": ("127.0.0.1", 1)})
-    assert artifacts_reader.export_markdown(request, v=2, ctx=ctx).status_code == 200

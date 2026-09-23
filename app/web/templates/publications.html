@@ -23,7 +23,7 @@
      one meta line under it), Owner, Reach (link axis + sharing in one
      badge), Opens (readership, when on and visible to you), Updated
      (relative; exact time and age in `title`) and one Activity cell
-     (head version, open comments, open proposals — zero parts omitted).
+     (head version, open comments — zero parts omitted).
      Fixed-layout table that never scrolls sideways; the tag folders fold
      into a strip above the table and the rows into cards as the page
      narrows (container queries on `.art-list`).
@@ -430,18 +430,18 @@
             <span class="art-reach__link">{{ _link }}</span><span class="art-reach__sep" aria-hidden="true">·</span>
             {{- detail.visibility_chip(_sv,
                  share={'type': 'publication', 'id': p.id, 'title': p.title,
-                        'note': 'Groups here can read this Artifact; give one Contribute or Manage for more.'}
+                        'note': 'Groups here are Readers of this Artifact; make one a Commenter or an Editor for more.'}
                         if p.can_share else None) -}}
           </span>
         </td>
         {# Opens counts every open, anonymous readers of a public link
-           included; people counts distinct signed-in or guest readers — so
+           included; people counts distinct signed-in readers — so
            "1 open" with nobody identifiable reads "anonymous only", never
            the old "1 / 0 people". #}
         <td data-label="Opens">
           {% if p.opens_total is not none %}
           {%- set _n = p.opens_total or 0 -%}{%- set _u = p.opens_unique or 0 -%}
-          <span class="art-opens" title="{{ _n }} {{ 'open' if _n == 1 else 'opens' }} in total, anonymous readers of a public link included; {{ _u }} distinct signed-in or guest {{ 'person' if _u == 1 else 'people' }}">
+          <span class="art-opens" title="{{ _n }} {{ 'open' if _n == 1 else 'opens' }} in total, anonymous readers of a public link included; {{ _u }} distinct signed-in {{ 'person' if _u == 1 else 'people' }}">
             <span class="art-opens__n{{ ' art-muted' if not _n }}">{{ _n }} {{ 'open' if _n == 1 else 'opens' }}</span>
             {%- if _u %}<small>{{ _u }} {{ 'person' if _u == 1 else 'people' }}</small>{% elif _n %}<small>anonymous only</small>{% endif %}
           </span>
@@ -454,15 +454,14 @@
           <time datetime="{{ p.updated_at.isoformat() }}" data-hydrated="1" title="Updated {{ p.updated_at.isoformat()[:16] | replace('T', ' ') }} UTC{% if p.created_at %} · Created {{ p.age_label }} ({{ p.created_at.isoformat()[:16] | replace('T', ' ') }} UTC){% endif %}">{{ p.updated_label }}</time>
           {%- else %}—{% endif -%}
         </td>
-        {# Activity: head version, open comments, open proposals — a zero part
+        {# Activity: head version and open comments — a zero part
            is omitted rather than printed. #}
         <td data-label="Activity">
-          {%- set _c = p.open_comments or 0 -%}{%- set _pr = p.open_proposals or 0 -%}
-          {%- if p.head_version or _c or _pr -%}
+          {%- set _c = p.open_comments or 0 -%}
+          {%- if p.head_version or _c -%}
           <span class="art-activity">
             {%- if p.head_version %}<span title="Current version">v{{ p.head_version }}</span>{% endif -%}
             {%- if _c %}{% if p.head_version %}<span class="art-activity__sep" aria-hidden="true">·</span>{% endif %}<span class="art-activity__has">{{ _c }} {{ 'comment' if _c == 1 else 'comments' }}</span>{% endif -%}
-            {%- if _pr %}{% if p.head_version or _c %}<span class="art-activity__sep" aria-hidden="true">·</span>{% endif %}<span class="art-activity__has">{{ _pr }} {{ 'proposal' if _pr == 1 else 'proposals' }}</span>{% endif -%}
           </span>
           {%- else %}<span class="art-muted">—</span>{% endif -%}
         </td>

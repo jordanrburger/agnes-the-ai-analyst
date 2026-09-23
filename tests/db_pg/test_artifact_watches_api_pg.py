@@ -237,14 +237,19 @@ def test_watch_from_the_list_uses_the_default_channel(state_backend, seeded_app_
     assert made.status_code == 201 and made.json()["channel_id"] == second["id"]
 
 
-def test_a_reader_cannot_ask_for_feedback_or_proposals(state_backend, seeded_app_both):
+def test_a_watch_refuses_retired_and_owner_only_kinds(state_backend, seeded_app_both):
+    """A watch carries versions and comments only — `feedback`/`proposal`
+    are gone and `read` is for the owner's URL webhooks — whoever asks."""
     _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     pub = _create(c, owner)
     _channel(c, reader)
-    r = c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "hook", "events": ["feedback"]}, headers=reader)
-    assert r.status_code == 400 and r.json()["detail"]["error"] == "invalid_content"
+    for kind in ("feedback", "proposal", "read"):
+        r = c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "hook", "events": [kind]}, headers=reader)
+        assert r.status_code == 422, (kind, r.text)
     _channel(c, owner, name="mine")
-    ok = c.post(f"/api/artifacts/{pub['id']}/watches", json={"channel": "mine", "events": ["feedback", "proposal"]}, headers=owner)
+    ok = c.post(
+        f"/api/artifacts/{pub['id']}/watches", json={"channel": "mine", "events": ["version", "comment"]}, headers=owner
+    )
     assert ok.status_code == 201, ok.text

@@ -25,7 +25,8 @@ Skills are excluded on purpose — an approved store entity is already visible
 to every authenticated user, so a grant row on one would be read by nothing.
 
 ``publication`` is the one type with a second, finer-grained axis on top of
-the ordinary read grant: ``levels`` (group_id -> ``contribute``|``manage``,
+the ordinary read grant: ``levels`` (group_id -> ``contribute``|``manage``
+— the Commenter and Editor roles; the role names are accepted as aliases —
 spec §7, ``app/artifacts/access.py::LEVEL_ORDER``). It rides the same
 PUT/GET pair — ``levels`` is accepted and returned only for
 ``resource_type == "publication"``; every other type ignores it. Applying it
@@ -79,30 +80,36 @@ logger = logging.getLogger(__name__)
 _PUBLICATION_GRANT_LEVELS = ("contribute", "manage")
 
 #: What a caller may send in `levels` (case-insensitive): the three sharing
-#: levels of docs/artifacts.md. `read` is the plain sharing grant, not a
-#: `publication_grants` row.
+#: levels of docs/artifacts.md, or their role names (Reader / Commenter /
+#: Editor — `app.artifacts.access.normalize_level`). `read` is the plain
+#: sharing grant, not a `publication_grants` row.
 _PUBLICATION_SHARE_LEVELS = ("read", *_PUBLICATION_GRANT_LEVELS)
+_PUBLICATION_ROLE_NAMES = ("reader", "commenter", "editor")
 
 
 def _normalize_publication_levels(levels: dict[str, str]) -> tuple[dict[str, str], list[str]]:
     """Split a `levels` payload into ``(finer grants, read-only groups)``.
 
-    Names are matched case-insensitively. ``read`` needs no finer grant: the
+    Names are matched case-insensitively, and the role names ``Reader`` /
+    ``Commenter`` / ``Editor`` stand for ``read`` / ``contribute`` /
+    ``manage``. ``read`` needs no finer grant: the
     group is simply shared with (merged into ``group_ids`` by the caller). An
     out-of-vocabulary level is a malformed request, so ``422``, never the
     ``403`` a permission refusal would read as.
     """
     finer: dict[str, str] = {}
     read_groups: list[str] = []
+    from app.artifacts.access import normalize_level
+
     for group_id, raw in levels.items():
-        level = str(raw or "").strip().lower()
-        if level not in _PUBLICATION_SHARE_LEVELS:
+        level = normalize_level(raw)
+        if level is None:
             raise HTTPException(
                 status_code=422,
                 detail={
                     "error": "invalid_level",
                     "level": raw,
-                    "allowed": list(_PUBLICATION_SHARE_LEVELS),
+                    "allowed": [*_PUBLICATION_SHARE_LEVELS, *_PUBLICATION_ROLE_NAMES],
                 },
             )
         if level == "read":
@@ -185,7 +192,8 @@ class ShareStateResponse(BaseModel):
     # always empty for resource types outside the approval-gated set
     # (currently only `agent`). A group here is NOT in `group_ids` yet.
     pending_group_ids: list[str] = Field(default_factory=list)
-    # Publications only: group_id -> "contribute"|"manage" (spec §7). The
+    # Publications only: group_id -> "contribute"|"manage" (Commenter /
+    # Editor, spec §7). The
     # sharing grant above controls read; this is the finer-grained level a
     # publication owner may hand a group on top of that.
     levels: dict[str, str] | None = None
@@ -203,8 +211,9 @@ class SetSharesRequest(BaseModel):
     levels: dict[str, str] | None = Field(
         default=None,
         description=(
-            'Publications only: group_id -> "read"|"contribute"|"manage" (case-insensitive; "read" '
-            "shares the group without a finer grant). Ignored for every other resource type."
+            'Publications only: group_id -> "read"|"contribute"|"manage", or the role names '
+            '"reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer '
+            "grant). Ignored for every other resource type."
         ),
     )
     # Data-app sharing guardrail (issue #2554) — see `_guard_data_app_broad_

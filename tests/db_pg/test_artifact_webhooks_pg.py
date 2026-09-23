@@ -32,7 +32,7 @@ def repos(pg_engine):
 def _add(hooks, pub_id, **over):
     kwargs = {
         "url": "https://example.com/hook",
-        "secret_hash": "sha256:deadbeef",
+        "signing_key": "k-deadbeef",
         "events": ["artifact.changed"],
         "created_by": "u1",
     }
@@ -70,18 +70,17 @@ def test_list_of_an_artifact_with_no_webhooks_is_empty(repos):
     assert hooks.list(_mk(pubs)["id"]) == []
 
 
-def test_only_the_secret_hash_is_ever_stored(repos, pg_engine):
-    """The signing secret is shown once at creation and never again — no
-    column here can reconstruct it."""
+def test_the_signing_key_is_the_only_secret_column(repos, pg_engine):
+    """Deliveries are HMAC-signed with ``signing_key`` (0128 renamed the old
+    ``secret_hash``); no other column carries a secret."""
     pubs, hooks = repos
     pub = _mk(pubs)
-    row = _add(hooks, pub["id"], secret_hash="sha256:abc123")
+    row = _add(hooks, pub["id"], signing_key="k-abc123")
 
-    assert row["secret_hash"] == "sha256:abc123"
-    assert "secret" not in {k for k in row if k != "secret_hash"}
+    assert row["signing_key"] == "k-abc123"
     with pg_engine.connect() as conn:
         columns = {c[0] for c in conn.execute(sa.text("SELECT * FROM artifact_webhooks LIMIT 0")).cursor.description}
-    assert "secret" not in columns
+    assert "secret" not in columns and "secret_hash" not in columns
 
 
 def test_delete_is_scoped_to_its_artifact(repos):

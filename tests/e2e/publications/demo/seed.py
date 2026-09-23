@@ -52,7 +52,7 @@ LOCAL_WEBHOOK_URL = "http://host.docker.internal:8765/hook"
 T_FINANCE = "Demo: Finance dashboard"
 T_SALES = "Demo: Sales rep view"
 T_PUBLIC = "Demo: Public report"
-T_GUEST = "Demo: Guest review"
+T_REVIEW = "Demo: Review with comments"
 T_ANALYTICS = "Demo: Access analytics + webhook"
 T_OVERSHARE = "Demo: Over-sharing guard"
 T_GUIDE = "Artifacts — life situations"
@@ -252,7 +252,8 @@ def upsert_artifact(c, state: dict, title: str, content: dict, create_extra: dic
 
 
 def share(c, art_id: str, levels: dict[str, str]) -> None:
-    """`levels` maps group id -> read | contribute | manage. On the wire,
+    """`levels` maps group id -> read | contribute | manage (Reader /
+    Commenter / Editor; the role names work too). On the wire,
     read is implied by `group_ids`; the `levels` map carries only the
     elevated ones (`read` is accepted too, and simply shares the group)."""
     elevated = {g: lvl for g, lvl in levels.items() if lvl != "read"}
@@ -309,7 +310,7 @@ def seed_finance(c, state, groups, sa) -> dict:
         state,
         T_FINANCE,
         {"html": pages.FINANCE_HTML, "queries": pages.FINANCE_QUERIES},
-        {"visibility": "instance", "instance_audience": "shared", "comments_mode": "shared"},
+        {"visibility": "instance", "instance_audience": "shared", "comments_open": False},
     )
     share(c, art["id"], {groups["Finance"]: "read", groups["Leadership"]: "read"})
     data_settings(c, art["id"], data_mode="shared", data_identity_user_id=sa["id"], refresh_min_interval_s=60)
@@ -352,40 +353,23 @@ def seed_public(c, state, groups) -> dict:
     return art
 
 
-def seed_guest(c, state, groups) -> tuple[dict, str | None]:
+def seed_review(c, state, groups) -> dict:
+    """Situation D: a draft a colleague reviews with comments.
+
+    Instance-only, shared with Sales as Commenters (Bob and Carol may comment
+    even though "Anyone who can open it may comment" is off) and with
+    everyone else as Readers. Guest invitations are gone: someone outside
+    Agnes reads through a public link (situation C) and cannot comment."""
     art = upsert_artifact(
         c,
         state,
-        T_GUEST,
-        {"markdown": pages.GUEST_MARKDOWN},
-        {"visibility": "public", "comments_mode": "anyone"},
+        T_REVIEW,
+        {"markdown": pages.REVIEW_MARKDOWN},
+        {"visibility": "instance", "instance_audience": "everyone", "comments_open": False},
     )
-    # Public, not instance: a browser guest's first request carries no
-    # credential (the invitation lives in the URL fragment), so on an
-    # instance-only artifact the reader host bounces it to the main-origin
-    # sign-in before the page can read the fragment. See LIFE_SITUATIONS.md d.
-    make_public(c, art)
-    invitations = dc.expect(c.get(f"/api/artifacts/{art['id']}/invitations"), 200).get("data", [])
-    live = [i for i in invitations if not i.get("revoked_at") and i.get("name") == "Demo guest reviewer"]
-    link = state.get(f"guest_link:{art['id']}")
-    # The remembered link must still point at an OPEN invitation: someone may
-    # have revoked it while testing (the guide asks them to), and printing a
-    # dead link is worse than minting a fresh one.
-    stored_id = (link or "").split("#invite=", 1)[-1].split(".", 1)[0] if link else ""
-    if not live or not link or stored_id not in {i["id"] for i in live}:
-        for inv in live:  # the secret is shown once; mint a fresh one rather than print a stale link
-            c.delete(f"/api/artifacts/{art['id']}/invitations/{inv['id']}")
-        inv = dc.expect(
-            c.post(
-                f"/api/artifacts/{art['id']}/invitations",
-                json={"name": "Demo guest reviewer", "may_propose": True},
-            ),
-            200,
-            201,
-        )
-        link = inv.get("url") or f"{art['review_url']}#invite={inv['id']}.{inv['secret']}"
-        state[f"guest_link:{art['id']}"] = link
-    return art, link
+    dc.expect(c.patch(f"/api/artifacts/{art['id']}", json={"comments_open": False, "comments_visible": True}), 200)
+    share(c, art["id"], {groups["Sales"]: "commenter"})
+    return art
 
 
 def seed_analytics(c, state) -> tuple[dict, str]:
@@ -394,7 +378,7 @@ def seed_analytics(c, state) -> tuple[dict, str]:
         state,
         T_ANALYTICS,
         {"html": pages.ANALYTICS_HTML},
-        {"visibility": "instance", "instance_audience": "everyone", "comments_mode": "anyone"},
+        {"visibility": "instance", "instance_audience": "everyone"},
     )
     dc.expect(c.patch(f"/api/artifacts/{art['id']}", json={"readership_enabled": True}), 200)
 
@@ -406,7 +390,7 @@ def seed_analytics(c, state) -> tuple[dict, str]:
         created = dc.expect(
             c.post(
                 f"/api/artifacts/{art['id']}/webhooks",
-                json={"url": url, "events": ["read", "version", "comment", "proposal"]},
+                json={"url": url, "events": ["read", "version", "comment"]},
             ),
             200,
             201,
@@ -417,7 +401,7 @@ def seed_analytics(c, state) -> tuple[dict, str]:
         )
     refused = c.post(
         f"/api/artifacts/{art['id']}/webhooks",
-        json={"url": LOCAL_WEBHOOK_URL, "events": ["read", "version", "comment", "proposal"]},
+        json={"url": LOCAL_WEBHOOK_URL, "events": ["read", "version", "comment"]},
     )
     if refused.status_code < 400:
         dc.die("the SSRF guard accepted a local http webhook URL - that is an app bug", refused)
@@ -487,7 +471,6 @@ def seed_guide(c, state, rows: list[tuple[str, str, str, str]], links: dict[str,
                     "markdown": _GUIDE_STUB,
                     "visibility": "instance",
                     "instance_audience": "everyone",
-                    "comments_mode": "anyone",
                 },
             ),
             200,
@@ -521,7 +504,7 @@ def seed_guide(c, state, rows: list[tuple[str, str, str, str]], links: dict[str,
             "summary": "A step-by-step walkthrough of Artifacts on this demo stack, one life situation at a time.",
             "keywords": ["artifacts-guide", "demo", "walkthrough"],
         },
-        {"visibility": "instance", "instance_audience": "everyone", "comments_mode": "anyone"},
+        {"visibility": "instance", "instance_audience": "everyone"},
     )
 
 
@@ -547,8 +530,8 @@ def main() -> None:
     step(f"b. {T_SALES}: viewer mode, shared with Sales + Finance")
     public = seed_public(c, state, groups)
     step(f"c. {T_PUBLIC}: public link, viewer-mode panel")
-    guest, guest_link = seed_guest(c, state, groups)
-    step(f"d. {T_GUEST}: guest invitation with may_propose")
+    review = seed_review(c, state, groups)
+    step(f"d. {T_REVIEW}: Sales are Commenters, everyone else reads")
     analytics, hook_msg = seed_analytics(c, state)
     step(f"e. {T_ANALYTICS}: readership on; {hook_msg}")
     overshare, refusals = seed_overshare(c, state, groups, sa)
@@ -562,7 +545,7 @@ def main() -> None:
         ("A. Finance dashboard", page(finance), finance["url"], "admin, alice (Finance); bob is kept out"),
         ("B. Sales rep view", page(sales), sales["url"], "bob, carol (own rows); alice (all)"),
         ("C. Public report", page(public), public["url"], "anonymous; bob (EU only); alice (all)"),
-        ("D. Guest review", page(guest), guest_link or guest["review_url"], "a guest: the invitation link"),
+        ("D. Review with comments", page(review), review["review_url"], "Bob, Carol comment; everyone reads"),
         ("E. Access analytics + webhook", page(analytics), analytics["url"], "bob, carol; admin reads stats"),
         ("F. Over-sharing guard", page(overshare), overshare["url"], "admin, alice (Finance)"),
     ]
@@ -573,11 +556,9 @@ def main() -> None:
         "B_READER": sales["url"],
         "C_PAGE": page(public),
         "C_READER": public["url"],
-        "D_PAGE": page(guest),
-        "D_GUEST_LINK": guest_link or guest["review_url"],
-        "D_HEAD": str(guest.get("head_version") or 1),
-        "D_SHARE": guest["url"].rstrip("/").rsplit("/", 1)[-1],
-        "D_INVITE": (guest_link or "").split("#invite=", 1)[-1] or "<invitation>",
+        "D_PAGE": page(review),
+        "D_REVIEW": review["review_url"],
+        "D_ID": review["id"],
         "E_PAGE": page(analytics),
         "E_READER": analytics["url"],
         "F_PAGE": page(overshare),
