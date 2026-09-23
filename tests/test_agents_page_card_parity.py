@@ -20,9 +20,9 @@ renders the same page — this is the review's Important 3 fix.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -100,20 +100,21 @@ def rendered() -> dict:
         ]
     )
 
-    tmp_harness = FIXTURE_DIR / "_after_harness.js"
-    tmp_rows = FIXTURE_DIR / "_after_rows.json"
-    tmp_harness.write_text(harness, encoding="utf-8")
-    tmp_rows.write_text(json.dumps(_rows_with_card()), encoding="utf-8")
-    try:
+    # A directory of this process's own, not a fixed name under FIXTURE_DIR:
+    # the fixture is module-scoped, so under xdist every worker built and
+    # deleted the SAME two files and one worker's node ran against another's
+    # `os.remove` ("Cannot find module _after_harness.js").
+    with tempfile.TemporaryDirectory(prefix="agents_page_parity_") as tmp:
+        tmp_harness = Path(tmp) / "after_harness.js"
+        tmp_rows = Path(tmp) / "after_rows.json"
+        tmp_harness.write_text(harness, encoding="utf-8")
+        tmp_rows.write_text(json.dumps(_rows_with_card()), encoding="utf-8")
         result = subprocess.run(
             ["node", str(tmp_harness), str(tmp_rows)],
             capture_output=True,
             text=True,
             check=True,
         )
-    finally:
-        os.remove(tmp_harness)
-        os.remove(tmp_rows)
     return json.loads(result.stdout)
 
 
