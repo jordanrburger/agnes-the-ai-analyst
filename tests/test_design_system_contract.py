@@ -1215,19 +1215,7 @@ def raw_hex_light_background_offenders(css: str) -> list[tuple[str, str, float]]
 
 # File-level exception: every hex hit in the file is left alone. Keyed by
 # path relative to app/web/static/.
-_RAW_HEX_BG_ALLOWLIST_FILES: dict[str, str] = {
-    "css/metric_modal.css": (
-        "orphaned — no template loads metric_modal.css/.js; /catalog/semantics "
-        "is the only page that ever used this modal and explicitly builds its "
-        "own accordion instead (test_catalog_semantics_page.py asserts "
-        "metric_modal.css is NOT in that page's body). The dark-mode "
-        "invisible-text bug this guard targets cannot manifest because "
-        "nothing renders the file. A correct per-rule conversion would still "
-        "require touching ~20 non-flagged text-color declarations across "
-        "~700 lines for background/ink consistency — disproportionate to a "
-        "raw-hex sweep for a file with zero live call sites."
-    ),
-}
+_RAW_HEX_BG_ALLOWLIST_FILES: dict[str, str] = {}
 
 # Selector-level exceptions: everything else in the file is swept; these
 # specific rules are not. Keyed by (path relative to app/web/static/, selector
