@@ -1150,8 +1150,8 @@ class IssueReportsPgRepository:
                 {"id": upload_id, "err": error},
             )
 
-    def abandon_unsent_uploads(self, comment_id: str, *, error: str) -> int:
-        """Stamp every file on a comment that has just gone without it.
+    def mark_uploads_left_out(self, comment_id: str, *, named: list[str] | None, error: str) -> int:
+        """Stamp every file on a SENT comment that the comment does not carry.
 
         Called only AFTER the comment is recorded as sent, never before: a
         file is given up when the comment has actually left, not when it was
@@ -1159,15 +1159,24 @@ class IssueReportsPgRepository:
         is out the stamp is simply the truth — the receiver draws files at
         comment write time, so nothing sent from here on could reach the
         thread.
+
+        ``named`` is the ids the comment went out with, and a file is left out
+        when its id is not among them — **not** merely when it has no id. The
+        queue drain can put a file on the tracker while the comment is being
+        sent without it, so "has an id" does not mean "is in the thread".
+        ``None`` means the caller does not know what the comment named (a file
+        that landed after the comment had already gone), and then only files
+        with no id at all are certain to be outside it.
         """
+        where = "comment_id = :id AND external_error IS NULL AND (external_attachment_id IS NULL"
+        params: dict[str, Any] = {"id": comment_id, "err": error}
+        if named is not None:
+            where += " OR NOT (external_attachment_id = ANY(:named))"
+            params["named"] = list(named)
         with self._engine.begin() as conn:
             return int(
                 conn.execute(
-                    sa.text(
-                        "UPDATE issue_comment_uploads SET external_error = :err "
-                        "WHERE comment_id = :id AND external_attachment_id IS NULL AND external_error IS NULL"
-                    ),
-                    {"id": comment_id, "err": error},
+                    sa.text(f"UPDATE issue_comment_uploads SET external_error = :err WHERE {where})"), params
                 ).rowcount
                 or 0
             )

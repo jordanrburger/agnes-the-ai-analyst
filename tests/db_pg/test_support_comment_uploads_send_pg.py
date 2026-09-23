@@ -516,3 +516,88 @@ def test_unlinking_releases_the_stamps_on_an_unsent_comments_files(
 
     (up,) = _uploads(comment["id"])
     assert up["external_error"] is None and up["attempts"] == 0
+
+
+# ---------------------------------------------------------------------------
+# A file that is not in the thread is always recorded as such
+# ---------------------------------------------------------------------------
+
+
+class TestNothingSitsUnmarked:
+    def test_a_file_uploaded_after_its_comment_went_is_recorded_as_left_out(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """The route still answers 201 (a chip's retry, an API caller that
+        announced nothing), but the receiver cannot draw a file into a comment
+        it has already written — so without a stamp the row would sit unsent
+        and unmarked for ever, and the queue would never look at it."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=0)
+        assert _comment_row(comment["id"])["external_comment_id"] == "120388", "sent at its own 201"
+
+        late = _upload(c, tok, row["id"], comment["id"])
+
+        assert wire.files() == [], "nothing to send it into"
+        (up,) = _uploads(comment["id"])
+        assert up["id"] == late["id"] and "after the comment" in (up["external_error"] or "")
+
+    def test_a_file_the_drain_sent_while_the_comment_went_without_it_is_stamped(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """ "Has an id" is not "is in the thread": the drain can land a file
+        between the comment reading its files and the comment going out."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        up = _upload(c, tok, row["id"], comment["id"])
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comment_uploads SET attempts = :n WHERE id = :id"),
+                {"n": wire.sender._UPLOAD_HOLD_ATTEMPTS, "id": up["id"]},
+            )
+
+        real_comment = wire.sender.post_comment
+
+        def _drain_wins_meanwhile(cm, attachment_ids=()):
+            _repo().mark_upload_external(up["id"], external_attachment_id="26999")
+            return real_comment(cm, attachment_ids=attachment_ids)
+
+        monkeypatch.setattr(wire.sender, "post_comment", _drain_wins_meanwhile)
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is True
+
+        assert wire.comment_ids[-1] == []
+        (stored,) = _uploads(comment["id"])
+        assert stored["external_attachment_id"] == "26999"
+        assert "not in the thread" in (stored["external_error"] or "")
+
+    def test_a_failure_recording_the_files_does_not_unsend_the_comment(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """The comment is already marked sent; reporting it failed would stall
+        its thread over bookkeeping."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+        _upload(c, tok, row["id"], comment["id"])
+        _make_uploads_due()
+        wire2 = _Wire(monkeypatch)
+        repo_cls = type(_repo())
+
+        def _boom(self, *a, **kw):
+            raise RuntimeError("database went away")
+
+        monkeypatch.setattr(repo_cls, "mark_uploads_left_out", _boom)
+
+        assert wire2.sender.deliver_comment(_comment_row(comment["id"])) is True
+        assert _comment_row(comment["id"])["external_comment_id"] == "120388"

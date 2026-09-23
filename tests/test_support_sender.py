@@ -630,7 +630,7 @@ class TestACommentWaitsForItsUploads:
             def mark_comment_external(self, comment_id, *, external_comment_id):
                 self.marked = (comment_id, external_comment_id)
 
-            def abandon_unsent_uploads(self, comment_id, *, error):
+            def mark_uploads_left_out(self, comment_id, *, named, error):
                 return 0
 
         monkeypatch.setattr(sender, "_repo", lambda: _Repo())
@@ -728,7 +728,9 @@ class TestPhaseOneCarriesOneFile:
         data = _stored(up)
         sent = _capture(
             monkeypatch,
-            _FakeResponse(200, {"ok": True, "issue_key": "SUP-7", "external_attachment_id": "26872", "replayed": False}),
+            _FakeResponse(
+                200, {"ok": True, "issue_key": "SUP-7", "external_attachment_id": "26872", "replayed": False}
+            ),
         )
 
         result = sender.post_comment_attachment(up)
@@ -759,17 +761,18 @@ class TestPhaseOneCarriesOneFile:
         assert "/" not in name and "\\" not in name
         assert name.endswith("run.txt")
 
-    def test_an_id_that_is_not_digits_is_not_a_delivery(self, monkeypatch, _stored):
+    def test_an_id_that_is_not_digits_is_refused_for_good(self, monkeypatch, _stored):
         """``op: "comment"`` refuses any ``attachment_ids`` entry that is not
-        1 to 128 digits, permanently. Recording one would strand the COMMENT,
-        which is a far worse trade than retrying the file."""
+        1 to 128 digits, permanently, so recording one would strand the
+        COMMENT. And retrying cannot help: the receiver replays the same id
+        for the same upload."""
         up = _upload()
         _stored(up)
         _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "att-26872"}))
 
         result = sender.post_comment_attachment(up)
 
-        assert not result.ok and result.permanent_error is None and result.attempted
+        assert not result.ok and result.permanent_error
 
     def test_digits_means_ascii_digits(self, monkeypatch, _stored):
         """The receiver's check is JavaScript's ``\\d``, which is ASCII only;
@@ -827,6 +830,16 @@ class TestPhaseTwoNamesTheFiles:
         result = sender.post_comment(_comment(), attachment_ids=["26872", "26873"])
 
         assert result.ok
+        assert result.dropped_attachment_ids == ("26873",)
+
+    def test_numeric_dropped_ids_are_not_thrown_away(self, monkeypatch):
+        _capture(
+            monkeypatch,
+            _FakeResponse(200, {"ok": True, "external_comment_id": "120388", "dropped_attachment_ids": [26873]}),
+        )
+
+        result = sender.post_comment(_comment(), attachment_ids=["26873"])
+
         assert result.dropped_attachment_ids == ("26873",)
 
     def test_a_malformed_dropped_list_is_not_believed_into_a_crash(self, monkeypatch):

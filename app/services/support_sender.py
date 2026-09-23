@@ -540,7 +540,10 @@ def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) ->
         # and a malformed report about its pictures must not turn a delivery
         # into an exception that leaves it queued to be posted twice.
         if isinstance(dropped, list):
-            result = replace(result, dropped_attachment_ids=tuple(str(d) for d in dropped if isinstance(d, str)))
+            # Strings on the wire today; a number is accepted too, since the
+            # ids are numeric and a JSON encoder may one day say so.
+            ids = tuple(str(d) for d in dropped if isinstance(d, str | int) and not isinstance(d, bool))
+            result = replace(result, dropped_attachment_ids=ids)
     return result
 
 
@@ -641,11 +644,15 @@ def post_comment_attachment(upload: dict[str, Any]) -> SendResult:
         _post(payload, op="comment_attachment"), "external_attachment_id", op="comment_attachment", ref=upload["id"]
     )
     if result.ok and not _TRACKER_ATTACHMENT_ID_RE.match(str(result.external_id)):
+        # Permanent, not retried: the receiver keys this operation's
+        # idempotency on THIS instance's upload id, so every retry is answered
+        # with a replay of the same unusable id. Retrying only re-sends the
+        # whole file to be told the same thing.
         logger.warning(
-            "support comment_attachment for %s returned an id the comment operation would refuse; will retry",
+            "support comment_attachment for %s returned an id the comment operation would refuse; stamping it",
             upload["id"],
         )
-        return SendResult()
+        return SendResult(permanent_error="the tracker returned an attachment id the comment cannot name")
     return result
 
 
@@ -896,7 +903,7 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
 #:
 #: **Reaching it does not abandon the file.** It is tried once more, schedule
 #: notwithstanding, right before the comment goes, and stamped only once the
-#: comment HAS gone (``abandon_unsent_uploads``). During an outage the comment
+#: comment HAS gone (``mark_uploads_left_out``). During an outage the comment
 #: fails as well and nothing is stamped, so an outage alone never costs a
 #: picture; what costs one is a tracker that takes the words and keeps
 #: refusing the file.
@@ -1015,10 +1022,25 @@ def _record_comment_files(comment: dict[str, Any], repo: Any, named: list[str], 
     * **Dropped by the receiver** (``dropped_attachment_ids``). The tracker
       holds the file but did not draw it. The two sides disagree, and this
       is the only record of it.
-    * **Never sent**: the comment went without it after the hold gave up.
-      Stamped now, and not earlier, so an outage that failed the comment as
-      well abandoned nothing.
+    * **Not named**: the comment went without it — the hold gave up, the cap
+      cut it, or the queue drain put it on the tracker while the comment was
+      already on its way. Stamped now, and not earlier, so an outage that
+      failed the comment as well abandoned nothing.
+
+    **Never raises.** The comment is already recorded as sent; a failure here
+    must not turn a delivered comment into a failed one and stall its thread.
+    It costs the stamps, which is said loudly rather than swallowed.
     """
+    try:
+        _stamp_left_out_files(comment, repo, named, result)
+    except Exception:
+        logger.exception(
+            "comment %s was sent, but recording which of its files are not in it failed; those rows are unstamped",
+            comment.get("id"),
+        )
+
+
+def _stamp_left_out_files(comment: dict[str, Any], repo: Any, named: list[str], result: SendResult) -> None:
     comment_id = str(comment["id"])
     dropped = [d for d in result.dropped_attachment_ids if d in named]
     if result.dropped_attachment_ids:
@@ -1033,11 +1055,11 @@ def _record_comment_files(comment: dict[str, Any], repo: Any, named: list[str], 
             dropped,
             error="the tracker holds this file but dropped it from the comment (dropped_attachment_ids)",
         )
-    abandoned = repo.abandon_unsent_uploads(
-        comment_id, error="not in the thread: the comment was sent without it after its sends kept failing"
+    left_out = repo.mark_uploads_left_out(
+        comment_id, named=named, error="not in the thread: the comment was sent without it"
     )
-    if abandoned:
-        logger.warning("comment %s went without %d file(s) that never reached the tracker", comment_id, abandoned)
+    if left_out:
+        logger.warning("comment %s went without %d of its file(s)", comment_id, left_out)
 
 
 def _deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) -> bool:
@@ -1154,6 +1176,37 @@ def _deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) 
 def deliver_report(issue_id: str) -> bool:
     """:func:`_deliver_report`, with the batch boundary."""
     return _guarded("file", issue_id, lambda: _deliver_report(issue_id))
+
+
+def deliver_comment_after_upload(comment_id: str) -> bool:
+    """The upload route's trigger: deliver one comment, read fresh.
+
+    **By id, not by the route's row**, because that row was read before the
+    upload and a worker tick may have sent the comment since. A stale row
+    passes every "already sent" check and re-sends the comment and all its
+    files.
+
+    **A file that landed after its comment went is recorded as left out.**
+    The upload route accepts it — a retry on a failed chip, an API caller
+    that announced nothing — and the queue will never send it, because the
+    receiver can no longer draw it into a comment that is already written.
+    Without the stamp that row would sit unsent and unmarked for ever.
+    """
+
+    def _one() -> bool:
+        repo = _repo()
+        comment = repo.get_comment(comment_id)
+        if comment is None:
+            return False
+        if comment.get("external_comment_id"):
+            if repo.mark_uploads_left_out(
+                comment_id, named=None, error="not in the thread: uploaded after the comment had been sent"
+            ):
+                logger.warning("comment %s had already been sent when a file was uploaded onto it", comment_id)
+            return True
+        return _deliver_comment(comment)
+
+    return _guarded("comment", comment_id, _one)
 
 
 def deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) -> bool:

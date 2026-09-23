@@ -1029,10 +1029,11 @@ async def post_comment_upload(
     # reply carrying a picture would wait a whole worker interval to reach
     # support. Scheduled for every upload: whether the set is complete is
     # `_uploads_still_coming`'s question, and every upload but the last is
-    # answered "not yet" by it at the cost of one count.
-    from app.services.support_sender import deliver_comment
+    # answered "not yet" by it at the cost of one count. By id, so the send
+    # reads the comment as it is now rather than as this route found it.
+    from app.services.support_sender import deliver_comment_after_upload
 
-    background.add_task(deliver_comment, comment)
+    background.add_task(deliver_comment_after_upload, comment_id)
     return upload
 
 
