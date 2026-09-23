@@ -1372,7 +1372,8 @@ function _positionPopover(popover, anchor, centered) {
   }
 
   // Try below the anchor first, else flip above.
-  let top = popH <= spaceBelow ? rect.bottom + POPOVER_GAP : rect.top - POPOVER_GAP - popH;
+  const placedBelow = popH <= spaceBelow;
+  let top = placedBelow ? rect.bottom + POPOVER_GAP : rect.top - POPOVER_GAP - popH;
   top = Math.max(VIEWPORT_PAD, Math.min(top, vh - popH - VIEWPORT_PAD));
 
   // Horizontal: align to the anchor's left edge — right for an anchor with room
@@ -1401,6 +1402,33 @@ function _positionPopover(popover, anchor, centered) {
 
   popover.style.top = `${top}px`;
   popover.style.left = `${left}px`;
+  // A card that lands on the step's SECOND ringed target (`extraSpotlight`)
+  // hides the very thing its copy points at: on the Marketplace, "Add it to
+  // your agents" flipped above a card's Add button by a few pixels and sat on
+  // the "Agents use it" filter it had just ringed. When that happens and the
+  // other side of the anchor has room for a readable card, take that side and
+  // let the body scroll (`.tour-popover-body`, tour.css) — the same trade the
+  // no-room branch above already makes. Kept AFTER the horizontal block, which
+  // a test lifts verbatim and runs on its own.
+  const extras = (_active && _active.extraSpotlights) || [];
+  if (extras.length) {
+    const covers = (t, h) => extras.some((el) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom > t && r.top < t + h && r.right > left && r.left < left + popW;
+    });
+    if (covers(top, popH)) {
+      const otherSpace = placedBelow ? spaceAbove : spaceBelow;
+      if (otherSpace >= MIN_POPOVER_HEIGHT) {
+        const h = Math.min(popH, otherSpace);
+        let t2 = placedBelow ? rect.top - POPOVER_GAP - h : rect.bottom + POPOVER_GAP;
+        t2 = Math.max(VIEWPORT_PAD, Math.min(t2, vh - h - VIEWPORT_PAD));
+        if (!covers(t2, h)) {
+          popover.style.maxHeight = `${h}px`;
+          popover.style.top = `${t2}px`;
+        }
+      }
+    }
+  }
 }
 
 // ── Reflow listeners (resize + scroll) ──────────────────────────────────────
