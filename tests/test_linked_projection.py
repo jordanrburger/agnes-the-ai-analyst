@@ -464,3 +464,15 @@ def test_a_host_whose_id_is_not_the_rows_own_id_yields_no_name():
     # with no data_app_id on the row the trailing digits are all there is to go on
     raw = {"id": "a1", "url": "https://sales-dash-99.hub.example.com"}
     assert keboola_adapter.map_row(raw).name == "Sales dash"
+
+
+def test_an_id_suffix_alone_does_not_make_a_hosted_url():
+    """The row's own id on the end of a host's first label is not proof of a
+    Keboola-hosted app: only ``<slug>-<data_app_id>.hub.<stack>`` is that shape.
+    ``sales-7.example.com`` with ``data_app_id`` 7 used to become "Sales"."""
+    from src.data_apps import keboola_adapter
+
+    raw = {"id": "a1", "data_app_id": "7", "url": "https://sales-7.example.com"}
+    assert keboola_adapter.map_row(raw).name == ""
+    raw = {"id": "a1", "data_app_id": "7", "url": "https://sales-7.hub.example.com"}
+    assert keboola_adapter.map_row(raw).name == "Sales"

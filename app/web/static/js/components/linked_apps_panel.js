@@ -145,7 +145,7 @@
   function create(o) {
     var st = {
       fetching: false, fetched: false, err: null,
-      apps: [], chosen: {}, skipped: 0, columns: [],
+      apps: [], chosen: {}, skipped: 0, linked: 0, columns: [],
       map: {}, mapDraft: {}, savingMap: false,
     };
     var repaint = o.onChange || function () {};
@@ -184,6 +184,12 @@
              skipped row is a column-naming problem, and the admin cannot
              fix a naming problem without seeing the names. */
           st.columns = (res && res.linked_projection && res.linked_projection.columns) || [];
+          /* What THIS read linked. `st.apps` below is the CATALOGUE, and the
+             projection's safety valve keeps existing linked rows when a run
+             links nothing, so the listing after a fully skipped re-read is not
+             empty. Only the projection result says how this read went. */
+          var lp = (res && res.linked_projection) || {};
+          st.linked = (lp.created || 0) + (lp.updated || 0);
           st.map = (res && res.linked_projection && res.linked_projection.projection_map) || {};
           st.mapDraft = Object.assign({}, st.map);
           /* `/materialize` answers 200 with an `errors[]` body when the run
@@ -304,8 +310,9 @@
         /* Grants are keyed by the app's slug and the slug is derived from its id, so
            moving the id to another column is not a relabel: it hides every catalogued
            row with its grants and creates new rows with none. */
-        '<div class="ag-note">Pointing the app id at a different column re-keys the apps: the rows already ' +
-          'catalogued are hidden together with their grants, and the new ones need granting again.</div>' +
+        '<div class="ag-note">Moving the app id to another column re-keys the apps. So does choosing auto, when ' +
+          'Agnes would guess a different column than the one stored: the rows already catalogued are hidden ' +
+          'together with their grants, and the new ones need granting again.</div>' +
         '<button type="button" class="ag-addrow" data-la-map-save' + (st.savingMap || st.fetching ? ' disabled' : '') + '>' +
           (st.savingMap ? 'Saving…' : 'Save the mapping and read again') + '</button>';
     }
@@ -339,9 +346,14 @@
       return Promise.all(calls).then(function (results) { return results.filter(Boolean); });
     }
 
+    /* This read listed rows and linked none of them. Keyed on the projection
+       result, never on how many rows the catalogue holds. */
+    function fullySkipped() { return st.skipped > 0 && st.linked === 0; }
+
     function summary() {
       if (!st.fetched) return 'not read yet';
-      if (!st.apps.length) return st.skipped ? st.skipped + ' listed, none readable' : 'none listed';
+      if (fullySkipped()) return st.skipped + ' listed, none readable';
+      if (!st.apps.length) return 'none listed';
       return chosen().length + ' of ' + st.apps.length;
     }
 
@@ -398,27 +410,32 @@
             'Library for the groups you grant. Reading it writes the catalog; nothing is shared until you grant.</p>' +
           '</div>' + chooser + refresh + fetchBtn;
       }
+      /* Skipped rows are the one thing these branches must not hide. The count
+         exists so that "0 new, 0 updated" over N dropped rows sends the reader at
+         the columns rather than upstream (#1373) — and with EVERY row dropped
+         there is no row list for a note to hang under, so the live case (a
+         project with one running app, read through a lister that names its id
+         column its own way) rendered as an empty upstream. Say what was listed,
+         what could not be read, and which columns were on offer to map instead.
+         When an earlier read left rows in the catalogue, say that too: they are
+         not this read's result. */
+      function skippedVerdict(withEarlier) {
+        var n = st.skipped;
+        var cols = st.columns.length
+          ? ' Columns offered: ' + st.columns.map(function (c) { return '<code>' + esc(c) + '</code>'; }).join(', ') + '.'
+          : '';
+        return '<div class="ag-slot">' +
+            '<p class="ag-slot-head">The server listed ' + n + ' app' + (n > 1 ? 's' : '') +
+              ', but none could be read.</p>' +
+            '<p class="ag-slot-body">' + n + ' row' + (n > 1 ? 's' : '') + ' could not be read — the columns ' +
+              'did not match what Agnes expects of an app (an id and a URL).' + cols +
+              (withEarlier ? ' What is listed below was catalogued by an earlier read and left as it was.' : '') +
+            '</p>' +
+          '</div>';
+      }
+      var fully = fullySkipped();
       if (!st.apps.length) {
-        /* Skipped rows are the one thing this branch must not hide. The count
-           exists so that "0 new, 0 updated" over N dropped rows sends the
-           reader at the columns rather than upstream (#1373) — and with EVERY
-           row dropped there is no row list for the note to hang under, so
-           the live case (a project with one running app, read through a
-           lister that names its id column its own way) rendered as an empty
-           upstream. Say what was listed, what could not be read, and which
-           columns were on offer to map instead. */
-        if (st.skipped) {
-          var n = st.skipped;
-          var cols = st.columns.length
-            ? ' Columns offered: ' + st.columns.map(function (c) { return '<code>' + esc(c) + '</code>'; }).join(', ') + '.'
-            : '';
-          return '<div class="ag-slot">' +
-              '<p class="ag-slot-head">The server listed ' + n + ' app' + (n > 1 ? 's' : '') +
-                ', but none could be read.</p>' +
-              '<p class="ag-slot-body">' + n + ' row' + (n > 1 ? 's' : '') + ' could not be read — the columns ' +
-                'did not match what Agnes expects of an app (an id and a URL).' + cols + '</p>' +
-            '</div>' + chooser + refresh + fetchBtn + mappingHtml();
-        }
+        if (st.skipped) return skippedVerdict(false) + chooser + refresh + fetchBtn + mappingHtml();
         return '<div class="ag-slot">' +
             '<p class="ag-slot-head">The server listed no apps.</p>' +
             '<p class="ag-slot-body">It answered, and the list was empty.</p>' +
@@ -433,11 +450,14 @@
             (on ? '✓ On' : 'Off') + '</button>' +
         '</div>';
       }).join('');
-      var skipped = st.skipped
+      /* Fully skipped: the verdict, above rows that belong to an earlier read.
+         Partly skipped: the ordinary note under the rows this read did link. */
+      var skipped = (!fully && st.skipped)
         ? '<div class="ag-note ag-note--warn">' + st.skipped + ' row' + (st.skipped > 1 ? 's' : '') +
           ' could not be read — the columns did not match what Agnes expects of an app.</div>'
         : '';
-      return '<div class="ag-rows">' + rows + '</div>' + skipped + chooser + refresh + fetchBtn + mappingHtml();
+      return (fully ? skippedVerdict(true) : '') + '<div class="ag-rows">' + rows + '</div>' + skipped +
+        chooser + refresh + fetchBtn + mappingHtml();
     }
 
     /* One click handler for the whole panel. Returns true when it acted, so a
@@ -473,7 +493,7 @@
            reason `setSource` does: a list read through one tool, shown under
            another tool's name, is the bug that would replace this one. */
         o.toolId = tid;
-        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0; st.columns = [];
+        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0; st.linked = 0; st.columns = [];
         st.map = {}; st.mapDraft = {};
         repaint();
       }
@@ -494,7 +514,7 @@
         o.sourceId = sourceId || null;
         o.toolId = toolId || null;
         o.candidates = candidates || [];
-        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0; st.columns = [];
+        st.apps = []; st.chosen = {}; st.fetched = false; st.err = null; st.skipped = 0; st.linked = 0; st.columns = [];
         st.map = {}; st.mapDraft = {};
       },
       sourceId: function () { return o.sourceId; },
@@ -505,7 +525,8 @@
          array — and those need different things said about them. A fresh
          object each call: the internals stay the panel's. */
       state: function () {
-        return { fetched: st.fetched, fetching: st.fetching, total: st.apps.length, skipped: st.skipped, err: st.err };
+        return { fetched: st.fetched, fetching: st.fetching, total: st.apps.length, skipped: st.skipped,
+                 linked: st.linked, err: st.err };
       },
     };
   }

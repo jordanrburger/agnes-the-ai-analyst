@@ -198,6 +198,8 @@ def test_changing_the_id_column_says_it_re_keys_the_apps():
     html = _run(_materialize(1, {"id": "data_app_id"}), [])["html"]
     assert "hidden" in html
     assert "grant" in html.lower()
+    # the one-click hazard is choosing "auto", which resolves to configuration_id
+    assert "auto" in html.split("re-keys")[1].split("</div>")[0], "the note does not say that auto counts"
 
 
 _HOLD_HARNESS = """

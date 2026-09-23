@@ -94,30 +94,31 @@ def _name_from_hosted_url(raw: dict[str, Any], url: str) -> str:
     only human label on offer. Without it every linked row landed nameless and
     every surface fell back to ``kbc-<configuration_id>-<hash>``.
 
-    Derived only from a host that really is that shape. When the row carries a
-    ``data_app_id`` the first label has to end in ``-<that id>``: a host that
-    ends in a different id is not this app's host and yields nothing. When the
-    row carries none, the host has to sit directly under a ``hub`` label and
-    the first label end in ``-<digits>``. Either way what is left in front must
-    contain a letter. Anything else says nothing about the app's name, and
-    inventing one (``analytics.hub…`` → "Analytics", ``<id>.hub…`` → the id)
-    would be worse than the slug. The name is lossy by construction: the slug
-    is lowercase with its punctuation gone.
+    Derived only from a host that really is that shape: directly under a
+    ``hub`` label, with a first label that ends in the app's id. When the row
+    carries a ``data_app_id`` that has to be the id — a host ending in a
+    different one is not this app's host, and an id on the end of some other
+    host (``sales-7.example.com``) is no proof of anything. When the row
+    carries none, ``-<digits>`` is all there is to go on. Either way what is
+    left in front must contain a letter. Anything else says nothing about the
+    app's name, and inventing one (``analytics.hub…`` → "Analytics",
+    ``<id>.hub…`` → the id) would be worse than the slug. The name is lossy by
+    construction: the slug is lowercase with its punctuation gone.
     """
     try:
         host = urlsplit(url).hostname or ""
     except ValueError:
         return ""
     labels = host.split(".")
-    if len(labels) < 3:
+    if len(labels) < 3 or labels[1] != "hub":
         return ""
-    label, parent = labels[0], labels[1]
+    label = labels[0]
     app_id = str(raw.get("data_app_id") or "").strip()
     stem = ""
     if app_id:
         if label.endswith("-" + app_id):
             stem = label[: -len(app_id) - 1]
-    elif parent == "hub":
+    else:
         tail = re.fullmatch(r"(.+)-\d+", label)
         stem = tail.group(1) if tail else ""
     stem = stem.strip("-")

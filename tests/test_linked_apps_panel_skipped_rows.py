@@ -43,6 +43,12 @@ _ALL_SKIPPED = {
 }
 
 
+#: A row an EARLIER read catalogued. The projection's safety valve keeps existing
+#: linked rows when a run yields nothing linkable, so the listing the panel GETs
+#: after a fully skipped re-read is not empty — and says nothing about THIS read.
+_CATALOGUED = [{"id": "app_1", "slug": "kbc-1-abc", "name": "Sales", "external_url": "https://example.com/a"}]
+
+
 def _read_then_render(materialize_response: dict, apps: list) -> dict:
     """Run one read through the shipped panel and return what it renders.
 
@@ -130,13 +136,42 @@ def test_the_standalone_pages_preview_does_not_call_a_fully_skipped_read_empty()
     assert body, "previewBody moved — re-point this guard"
     body = body.group(1)
     # A source-level check, and only as strong as one can be: the state it reads
-    # is proven as behavior above, so this pins that the EMPTY branch asks it,
-    # and asks BEFORE it says "lists no apps" — a skipped case moved behind that
-    # return, or a condition that can no longer be reached, is what it must catch.
-    block = re.search(r"\n    if \(!progress\.total\) \{\n(.*?)\n    \}\n", body, re.DOTALL)
-    assert block, "the empty branch of previewBody moved — re-point this guard"
-    inner = block.group(1)
-    assert "if (progress.skipped) {" in inner, "the empty branch never asks about skipped rows"
-    assert inner.index("if (progress.skipped) {") < inner.index("That server lists no apps"), (
-        "the skipped case is answered after the empty verdict has already returned"
-    )
+    # is proven as behavior above, so this pins that the page asks it, keys the
+    # verdict on what THIS read linked (not on how many rows the catalogue holds,
+    # which a fully skipped re-read leaves untouched), and asks BEFORE either the
+    # empty or the rows verdict can return.
+    verdict = re.search(r"if \(progress\.skipped && !progress\.linked\) \{(.*?)\n    \}\n", body, re.DOTALL)
+    assert verdict, "the preview has no fully-skipped verdict keyed on progress.linked"
+    assert "return previewNothing(" in verdict.group(1)
+    at = body.index("if (progress.skipped && !progress.linked) {")
+    assert at < body.index("if (!progress.total) {"), "the empty verdict can return first"
+    assert at < body.index("thePanel().chosen()"), "the rows verdict can return first"
+
+
+def test_a_fully_skipped_reread_is_not_hidden_behind_what_an_earlier_read_catalogued():
+    """The projection keeps existing linked rows when a run links nothing, so the
+    listing GET after such a re-read is NOT empty. ``st.apps.length`` describes the
+    catalogue, not this read, and a panel that keys the verdict on it shows an
+    earlier read's rows as the current result: a source that catalogued Sales, then
+    changed its schema so its one row skips, read as "1 of 1"."""
+    got = _read_then_render(_ALL_SKIPPED, _CATALOGUED)
+    html = got["html"]
+    assert "The server listed 1 app, but none could be read" in html
+    assert "earlier read" in html, "the rows left over are not said to be from an earlier read"
+    assert "Sales" in html, "the catalogued rows an admin may still publish vanished"
+    assert "none readable" in got["summary"]
+    assert got["state"]["skipped"] == 1
+    assert got["state"]["linked"] == 0
+    assert got["state"]["total"] == 1
+
+
+def test_a_partly_skipped_read_is_not_called_fully_skipped():
+    """Two rows linked, one did not: that is the ordinary partial note under the
+    rows, not the "none could be read" verdict."""
+    partial = json.loads(json.dumps(_ALL_SKIPPED))
+    partial["linked_projection"].update({"created": 1, "updated": 1})
+    got = _read_then_render(partial, _CATALOGUED)
+    assert "none could be read" not in got["html"]
+    assert "1 row could not be read" in got["html"]
+    assert "none readable" not in got["summary"]
+    assert got["state"]["linked"] == 2

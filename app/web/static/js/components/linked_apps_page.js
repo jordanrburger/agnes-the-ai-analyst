@@ -290,16 +290,20 @@
       return previewNothing('Not read yet',
         'Read ' + picked.name + '’s app list in step 2. What you leave on will appear here.');
     }
+    /* A read that listed rows and linked none of them is not the same news as an
+       empty upstream — and it is keyed on what THIS read linked, not on how many
+       rows the catalogue holds: the projection keeps existing linked rows when a
+       run links nothing, so the listing after a fully skipped re-read is not
+       empty and the rows below would read as the current result. */
+    if (progress.skipped && !progress.linked) {
+      var kept = progress.total;
+      return previewNothing('None of them could be read',
+        picked.name + ' listed ' + progress.skipped + ' app' + (progress.skipped > 1 ? 's' : '') +
+        ', but the columns did not match what Agnes expects.' +
+        (kept ? ' ' + (kept > 1 ? kept + ' apps' : 'One app') + ' from an earlier read ' + (kept > 1 ? 'stay' : 'stays') + ' catalogued.' : '') +
+        ' Step 2 has the details.');
+    }
     if (!progress.total) {
-      /* A fully-skipped read is not the same news as a genuinely empty
-         upstream — see linked_apps_panel.js's own branch on this. Answered
-         here too, or this pane and the panel beside it tell two different
-         stories about the same read. */
-      if (progress.skipped) {
-        return previewNothing('None of them could be read',
-          picked.name + ' listed ' + progress.skipped + ' app' + (progress.skipped > 1 ? 's' : '') +
-          ', but the columns did not match what Agnes expects. Step 2 has the details.');
-      }
       return previewNothing('That server lists no apps',
         picked.name + ' answered, but with nothing in it. There is nothing to publish from here.');
     }
