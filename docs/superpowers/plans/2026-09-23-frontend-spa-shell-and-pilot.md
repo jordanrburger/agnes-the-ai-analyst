@@ -24,7 +24,7 @@
 - **Design system.** The compiled `@keboola/design` stylesheet is imported only to prove it does not bleed into the legacy chrome; `.tailwindcss-preflight` goes **only** on the Radix portal div; no `ThemeProvider` is mounted. Brand tokens reach the SPA through `brand_spa_tokens_css(get_brand())` scoped to `#agnes-spa, [data-agnes-spa-portal]` — emitted only when an operator brand is active or the instance theme is `paper`; the bundled default is generated from paper and must not repaint an explicit `blue`/`navy`/`dark`.
 - **Generated vs built.** The Vite bundle (`app/web/static/spa/`) is never committed (built in CI and in the image). The generated TypeScript files `web/src/api/schema.d.ts` and `web/src/routeTree.gen.ts` **are** committed and guarded by a CI drift check.
 - **`/_legacy<path>` is permanent.** Every flipped page keeps its Jinja twin reachable there for the parity gates and for rollback (`spa: false` in the route list restores the old page without a deploy of the bundle).
-- **Security posture unchanged.** No CSP change (`app/middleware/security_headers.py` has no `script-src`). The bootstrap JSON escapes `<` as `<`. The SPA sends `X-CSRF-Token` from the bootstrap on every same-origin mutating call — never on GET, never to another origin — with `credentials: 'same-origin'`. Every new GET route declares its audit posture in `src/audit_posture.py`.
+- **Security posture tightened, never relaxed.** No CSP change (`app/middleware/security_headers.py` has no `script-src`). The bootstrap JSON escapes `<` as `<`. Cookie-authenticated mutations on `/api/**` are already refused on positive cross-origin evidence by `app/middleware/csrf_origin.py` (`CsrfOriginMiddleware`, `Sec-Fetch-Site` / `Origin`); the SPA adds the double-submit layer on top: it sends `X-CSRF-Token` from the bootstrap on every same-origin mutating call — never on GET, never to another origin — with `credentials: 'same-origin'`, and Task 2 makes the digest API **validate** that header against the `web_csrf` cookie for cookie-authenticated callers (`require_web_csrf`), so the header is a check, not decoration. Every new GET route declares its audit posture in `src/audit_posture.py`.
 - **Desktop client is out of scope.** `clients/macos/` is not touched by Plans A–C — this is web only, by owner decision. Census §4 stays as a factual record.
 - **Repo conventions.** ruff line length 120; run pytest from an activated `.venv`; tests use `shared_app` / `seeded_app`, never `create_app()` per test; every user-visible change ships a `changelog.d/<slug>.md` fragment.
 - **Value per task and a stop rule.** Every task ends with something a user or a developer can see (fewer dead files + a guard, typed responses, a brandable shell, a flipped page with gates). If a task's parity fixes exceed about one day of agent work, stop, write down why in the task's PR, and reassess before continuing.
@@ -120,7 +120,10 @@ Ordered by value; each item is a wave under the same gates. Nothing here touches
 | Path | Responsibility | Task |
 |---|---|---|
 | `tests/test_web_asset_reachability.py` | Guard: every template/JS/CSS under `app/web/` is named somewhere | 1 |
-| `app/api/knowledge_digests.py` | `response_model` on the four digest routes | 2 |
+| `app/api/knowledge_digests.py` | `response_model` on the four digest routes; `require_web_csrf` on the three mutating ones | 2 |
+| `app/auth/csrf.py` | Create. `require_web_csrf` — double-submit `X-CSRF-Token` check for cookie-authenticated JSON mutations | 2 |
+| `app/web/templates/admin_knowledge_digests.html` | Send `X-CSRF-Token` from the three legacy `fetch` mutations | 2 |
+| `app/web/router.py` | `admin_knowledge_digests_page` mints and sets the `web_csrf` cookie (Task 2); `/_legacy` decorator (Task 3) | 2, 3 |
 | `tests/test_api_knowledge_digests_openapi.py` | OpenAPI `$ref` assertions for the digest routes | 2 |
 | `app/web/spa.py` | Route list loader, manifest reader, bootstrap, shell renderer, `spa_router` | 3 |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | Jinja shells (admin chrome / plain chrome) | 3 |
@@ -347,13 +350,16 @@ git commit -m "chore(web): prune nine orphaned web assets and guard reachability
 ### Task 2: Typed responses for `/api/admin/knowledge-digests`
 
 **Files:**
-- Modify: `app/api/knowledge_digests.py` (imports :24–37; routes :202, :212, :244, :257)
+- Modify: `app/api/knowledge_digests.py` (imports :24–37; routes :202, :212, :244, :257, :297)
+- Modify: `app/web/router.py` (`admin_knowledge_digests_page` :12618–:12630 mints the `web_csrf` cookie), `app/web/templates/admin_knowledge_digests.html` (`fetch` calls :368, :376, :403 send `X-CSRF-Token`)
 - Modify: `tests/snapshots/openapi.json` (via `make update-openapi-snapshot`)
+- Create: `app/auth/csrf.py`, `tests/test_auth_csrf.py`
 - Create: `tests/test_api_knowledge_digests_openapi.py`
 
 **Interfaces:**
-- Produces: Pydantic models `KnowledgeDigestDetail`, `KnowledgeDigestPreview`, `KnowledgeDigestList`, `KnowledgeDigestRef`; OpenAPI components with those names. Task 4's `pnpm gen:api` turns them into `components['schemas']['KnowledgeDigestList']` etc. in `web/src/api/schema.d.ts`.
-- Wire format is **unchanged** — the models describe what `_serialize` / `_serialize_preview` already return.
+- Consumes (router.py): `_web_csrf_ok(request, supplied) -> bool` :8300 (timing-safe compare of a supplied token against the `web_csrf` cookie), `_WEB_CSRF_COOKIE`.
+- Produces: Pydantic models `KnowledgeDigestDetail`, `KnowledgeDigestPreview`, `KnowledgeDigestList`, `KnowledgeDigestRef`; OpenAPI components with those names. Task 4's `pnpm gen:api` turns them into `components['schemas']['KnowledgeDigestList']` etc. in `web/src/api/schema.d.ts`. `app.auth.csrf.require_web_csrf(request) -> None` — a FastAPI dependency for the three mutating digest routes (POST :212, PUT :257, DELETE :297); Task 5's React page and the legacy Jinja page both satisfy it.
+- Wire format is **unchanged** — the models describe what `_serialize` / `_serialize_preview` already return. The one behavioural change is the 403 below, which no legitimate caller can hit: bearer/PAT callers are exempt, and every browser caller either sends the header (SPA, Task 4 `csrfMiddleware`) or gets it added to the legacy page in Step 2b.
 
 - [ ] **Step 1: Add the models**
 
@@ -415,6 +421,162 @@ class KnowledgeDigestRef(BaseModel):
 
 Leave `@router.delete("/{digest_id}", status_code=204)` as is. Do **not** change `_serialize` — if a validation error appears on a field type, widen the field on the model; the wire format must not move.
 
+- [ ] **Step 2b: Validate `X-CSRF-Token` on the mutating digest routes**
+
+The SPA client (Task 4 `csrfMiddleware`) sends `X-CSRF-Token`, but nothing on the API has ever read it: the digest routes are cookie-authenticated (`require_admin` accepts the `access_token` cookie) and protected only by `CsrfOriginMiddleware`'s origin evidence. That gate is deliberately fail-open for a request with neither `Sec-Fetch-Site` nor `Origin`, so the double-submit token is the layer that closes it — the header must be *checked*. Create `app/auth/csrf.py`:
+
+```python
+"""Double-submit CSRF dependency for cookie-authenticated JSON mutations.
+
+Project: Agnes — platform for analyzing structured data with extraction,
+  facts, and semantic search; operates offline, in-app.
+Module: app/auth/csrf.py
+Deps:   fastapi, app.web.router (_web_csrf_ok, _WEB_CSRF_COOKIE)
+Tested: tests/test_auth_csrf.py
+
+Key responsibilities:
+- ``require_web_csrf``: for a request authenticated by the session cookie,
+  require an ``X-CSRF-Token`` header equal to the ``web_csrf`` cookie
+  (timing-safe, via the web router's ``_web_csrf_ok``); 403
+  ``csrf_token_invalid`` otherwise.
+
+Design constraints:
+- Bearer / PAT callers (``Authorization`` header present) are exempt: explicit
+  auth is not a CSRF target, and the CLI, MCP and agent API never hold the
+  cookie. Same rule ``app/middleware/csrf_origin.py`` applies.
+- Complements, never replaces, ``CsrfOriginMiddleware``: origin evidence is
+  checked first (middleware), the token second (this dependency). A request
+  with no origin evidence at all passes the middleware and is stopped here.
+- Only ever attached to state-changing routes; a GET must never mutate, so it
+  has nothing to protect.
+"""
+
+from __future__ import annotations
+
+from fastapi import HTTPException, Request
+
+CSRF_HEADER = "X-CSRF-Token"
+
+
+def require_web_csrf(request: Request) -> None:
+    """FastAPI dependency: enforce the double-submit token for cookie sessions."""
+    if request.headers.get("authorization"):
+        return
+    from app.web.router import _WEB_CSRF_COOKIE, _web_csrf_ok
+
+    if _WEB_CSRF_COOKIE not in request.cookies:
+        # No session-cookie CSRF token was ever minted for this client — the
+        # request cannot be a same-origin page's fetch. Refuse like a mismatch.
+        raise HTTPException(status_code=403, detail={"error": "csrf_token_invalid"})
+    if not _web_csrf_ok(request, request.headers.get(CSRF_HEADER, "")):
+        raise HTTPException(status_code=403, detail={"error": "csrf_token_invalid"})
+```
+
+Attach it to the three mutating routes in `app/api/knowledge_digests.py` (the GETs are untouched):
+
+```python
+from app.auth.csrf import require_web_csrf
+```
+
+```python
+@router.post("", status_code=201, response_model=KnowledgeDigestDetail, dependencies=[Depends(require_web_csrf)])
+```
+
+```python
+@router.put("/{digest_id}", response_model=KnowledgeDigestDetail | KnowledgeDigestRef, dependencies=[Depends(require_web_csrf)])
+```
+
+```python
+@router.delete("/{digest_id}", status_code=204, dependencies=[Depends(require_web_csrf)])
+```
+
+The legacy Jinja page (`app/web/templates/admin_knowledge_digests.html`, the `fetch` calls at :368, :376 and :403) must keep working — it is the `/_legacy` twin the parity gates compare against and the rollback target. `_build_context` only *reads* an existing `web_csrf` cookie (router.py :489–:491); it does not mint one, so a first visit would render an empty token. Mint it in the page handler (`admin_knowledge_digests_page`, router.py :12618–:12630) exactly as `semantic_layer_detail` does at :5885–:5888 — this is the same handler Task 3 stacks the `/_legacy` decorator on, so the twin is covered too:
+
+```python
+    ctx = _build_context(request, user=user)
+    csrf_token = _get_or_mint_web_csrf(request)
+    ctx["csrf_token"] = csrf_token
+    response = templates.TemplateResponse(request, "admin_knowledge_digests.html", ctx)
+    _set_web_csrf_cookie(response, request, csrf_token)
+    return response
+```
+
+Then add the header to the three mutating `fetch` calls in the template:
+
+```js
+headers: { "Content-Type": "application/json", "X-CSRF-Token": {{ csrf_token | tojson }} },
+```
+
+and on the DELETE, which has no body:
+
+```js
+headers: { "X-CSRF-Token": {{ csrf_token | tojson }} },
+```
+
+Then write `tests/test_auth_csrf.py`:
+
+```python
+"""require_web_csrf: cookie sessions need a matching X-CSRF-Token; bearer callers do not."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+PREFIX = "/api/admin/knowledge-digests"
+BODY = {"slug": "csrf-probe", "title": "t", "instructions": "i", "source_corpus_ids": []}
+
+
+@pytest.fixture
+def cookie_client(monkeypatch, seeded_app) -> tuple[TestClient, str]:
+    """The seeded TestClient logged in through the cookie path, plus the minted web_csrf token."""
+    monkeypatch.setenv("AGNES_KNOWLEDGE_DIGESTS_ENABLED", "1")
+    client: TestClient = seeded_app["client"]
+    client.cookies.set("access_token", seeded_app["admin_token"])
+    page = client.get("/admin/knowledge-digests")
+    assert page.status_code == 200, page.text
+    token = client.cookies.get("web_csrf")
+    assert token, "the admin page did not mint a web_csrf cookie"
+    return client, token
+
+
+def test_cookie_session_without_header_is_refused(cookie_client) -> None:
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY)
+    assert r.status_code == 403
+    assert r.json()["detail"] == {"error": "csrf_token_invalid"}
+
+
+def test_cookie_session_with_wrong_header_is_refused(cookie_client) -> None:
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"X-CSRF-Token": "not-the-cookie"})
+    assert r.status_code == 403
+
+
+def test_cookie_session_with_matching_header_passes(cookie_client) -> None:
+    client, token = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"X-CSRF-Token": token})
+    assert r.status_code == 201, r.text
+    r = client.delete(f"{PREFIX}/{r.json()['id']}", headers={"X-CSRF-Token": token})
+    assert r.status_code == 204
+
+
+def test_get_routes_do_not_require_the_token(cookie_client) -> None:
+    client, _ = cookie_client
+    assert client.get(PREFIX).status_code == 200
+
+
+def test_bearer_caller_is_exempt(seeded_app) -> None:
+    client: TestClient = seeded_app["client"]
+    r = client.post(PREFIX, json=BODY, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
+    assert r.status_code == 201, r.text
+```
+
+`seeded_app` is a dict — `seeded_app["client"]` and `seeded_app["admin_token"]`, the shape `tests/test_admin_knowledge_digests_page.py` already uses. A JWT is accepted both as `Authorization: Bearer` and as the `access_token` cookie (`app/auth/dependencies.py::get_current_user` :346–:352), which is what lets one token drive both halves of the test. `TestClient` sends no `Origin`/`Sec-Fetch-Site`, so `CsrfOriginMiddleware` passes these requests and the 403s come from `require_web_csrf` alone — exactly the header-less hole the dependency exists for.
+
+Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_auth_csrf.py tests/test_api_knowledge_digests.py tests/test_admin_knowledge_digests_page.py -q --tb=short`
+Expected: PASS. If `tests/test_api_knowledge_digests.py` sets the cookie without a header, switch those requests to `Authorization: Bearer` — the CLI path is the one they exercise.
+
 - [ ] **Step 3: Write the OpenAPI assertion test**
 
 `tests/test_api_knowledge_digests_openapi.py`:
@@ -469,8 +631,9 @@ Expected: PASS; `git diff --stat tests/snapshots/openapi.json` shows only the fo
 - [ ] **Step 5: Commit**
 
 ```bash
-git add app/api/knowledge_digests.py tests/test_api_knowledge_digests_openapi.py tests/snapshots/openapi.json
-git commit -m "feat(api): typed response models for knowledge digests"
+git add app/api/knowledge_digests.py app/auth/csrf.py app/web/router.py app/web/templates/admin_knowledge_digests.html \
+  tests/test_auth_csrf.py tests/test_api_knowledge_digests_openapi.py tests/snapshots/openapi.json
+git commit -m "feat(api): typed response models and CSRF token check for knowledge digests"
 ```
 
 ---
@@ -2674,7 +2837,12 @@ RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN pnpm build
+# vite.config.ts writes to ../app/web/static/spa — the parent does not exist
+# in this stage (only web/ was copied), and Vite's outDir is created but its
+# parents are not guaranteed, so create the tree first and prove the manifest
+# landed before the stage is trusted.
+RUN mkdir -p /src/app/web/static && pnpm build \
+ && test -f /src/app/web/static/spa/.vite/manifest.json
 ```
 
 `pnpm build` writes to `../app/web/static/spa` relative to `/src/web`, i.e. `/src/app/web/static/spa` (Task 4 `vite.config.ts` `outDir`). Under `FROM base AS app` (:251), after the existing `COPY`/`RUN` lines and before the final `CMD`/`ENTRYPOINT`, add:
@@ -2694,7 +2862,12 @@ RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN pnpm build
+# vite.config.ts writes to ../app/web/static/spa — the parent does not exist
+# in this stage (only web/ was copied), and Vite's outDir is created but its
+# parents are not guaranteed, so create the tree first and prove the manifest
+# landed before the stage is trusted.
+RUN mkdir -p /src/app/web/static && pnpm build \
+ && test -f /src/app/web/static/spa/.vite/manifest.json
 ```
 
 and, right after its `COPY . .` into `/app`:
@@ -2703,7 +2876,7 @@ and, right after its `COPY . .` into `/app`:
 COPY --from=web /src/app/web/static/spa /app/app/web/static/spa
 ```
 
-Verify the e2e image the same way as the release image:
+The `test -f` line is the stage's own check — a `pnpm build` that wrote somewhere else, or produced no manifest, fails the image build instead of shipping a shell that renders the `failed` panel. Verify the e2e image the same way as the release image:
 
 ```bash
 docker compose -f tests/e2e/docker-compose.e2e.yml build && \

@@ -60,7 +60,7 @@
 
 **Interfaces:**
 - Consumes: `app.main.create_app()`; FastAPI `APIRoute.response_class` (an `HTMLResponse` subclass or a `DefaultPlaceholder` wrapping one), `APIRoute.endpoint.__module__`.
-- Produces: `html_page_paths(app) -> list[str]` (sorted), `merged_manifest(current: dict | None, paths: list[str]) -> dict`, `drift(current: dict, paths: list[str]) -> tuple[list[str], list[str]]` (`added`, `removed`), constants `PAGES_JSON: Path`, `DEFAULT_MAX_DIFF_RATIO = 0.001`, `EXCLUDED_PREFIXES = ("/_legacy/",)`; CLI `python scripts/list_web_routes.py [--write]`. Manifest shape consumed by Tasks 3–4: `{"viewport": {"width": 1280, "height": 800}, "globalMasks": [str], "pages": [{"path": str, "maxDiffRatio": float, "masks": [str], "skip"?: str, "reason"?: str, "settleMs"?: int, "waitFor"?: str, "seed"?: str}]}`.
+- Produces: `html_page_paths(app) -> list[str]` (sorted), `merged_manifest(current: dict | None, paths: list[str]) -> dict`, `drift(current: dict, paths: list[str]) -> tuple[list[str], list[str]]` (`added`, `removed`), constants `PAGES_JSON: Path`, `DEFAULT_MAX_DIFF_RATIO = 0.001`, `EXCLUDED_PREFIXES = ("/_legacy/",)`, `REDIRECT_ONLY_PATHS = frozenset({"/"})`; CLI `python scripts/list_web_routes.py [--write]`. Manifest shape consumed by Tasks 3–4: `{"viewport": {"width": 1280, "height": 800}, "globalMasks": [str], "pages": [{"path": str, "maxDiffRatio": float, "masks": [str], "skip"?: str, "reason"?: str, "settleMs"?: int, "waitFor"?: str, "legacyWaitFor"?: str, "legacySettleMs"?: int, "seed"?: str}]}`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -99,7 +99,7 @@ SCRIPT = REPO / "scripts" / "list_web_routes.py"
 FIX = "run: .venv/bin/python scripts/list_web_routes.py --write  (then review and commit web/gates/pages.json)"
 # 308 aliases kept for old bookmarks. They have no response_class and render
 # nothing; their targets are gated under their own names.
-REDIRECT_ONLY_ROUTES = ("/activity-center", "/admin/usage")
+REDIRECT_ONLY_ROUTES = ("/", "/activity-center", "/admin/usage")
 
 
 @pytest.fixture(scope="module")
@@ -152,7 +152,21 @@ def test_redirect_only_aliases_are_routes_but_not_pages(routes_mod, shared_app) 
     pages = set(routes_mod.html_page_paths(shared_app))
     for path in REDIRECT_ONLY_ROUTES:
         assert path in declared, f"{path} no longer exists — drop it from REDIRECT_ONLY_ROUTES"
-        assert path not in pages, f"{path} is a redirect-only alias; screenshot its target, not the 308"
+        assert path not in pages, f"{path} is a redirect-only route; screenshot its target, not the redirect"
+
+
+def test_root_is_still_a_pure_redirect(shared_app) -> None:
+    """``GET /`` is on REDIRECT_ONLY_PATHS because it always answers 302
+    (``/login`` or the post-login page) despite ``response_class=HTMLResponse``.
+    The day it renders HTML, the allowlist entry must go, or the gate would
+    silently stop covering the front door."""
+    from fastapi.testclient import TestClient
+
+    response = TestClient(shared_app).get("/", follow_redirects=False)
+    assert response.status_code in (302, 303, 307, 308), (
+        f"GET / answered {response.status_code}; it is no longer redirect-only — remove '/' from "
+        "REDIRECT_ONLY_PATHS in scripts/list_web_routes.py and from REDIRECT_ONLY_ROUTES here"
+    )
 
 
 def test_merge_keeps_tuning_and_drops_dead_pages(routes_mod) -> None:
@@ -201,7 +215,8 @@ Key responsibilities:
   ``web/gates/lib/render.ts`` would fail them for landing elsewhere anyway.
 - ``--write``: merge those paths into ``web/gates/pages.json``, keeping each
   surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``reason``,
-  ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
+  ``settleMs``, ``waitFor``, ``legacyWaitFor``, ``legacySettleMs``, ``seed``)
+  and dropping pages that no longer exist.
 - Default mode: report drift and exit 1 so a stale manifest is a visible
   failure, never a silently un-gated page.
 
@@ -211,11 +226,19 @@ Design constraints:
   ``app.web.*`` too and must be gated the same way.
 - ``/_legacy/`` mirrors are excluded — they are the *reference* side of the
   legacy comparison, not pages of their own.
-- The ``HTMLResponse`` check is the only thing keeping redirect-only aliases
-  out; a route declared ``response_class=HTMLResponse`` that redirects at
-  runtime (a feature switch off, no session) IS listed, and the gate's
+- The ``HTMLResponse`` check keeps the *undeclared* redirect aliases out. A
+  route declared ``response_class=HTMLResponse`` that redirects at runtime
+  (a feature switch off, no session) IS listed, and the gate's
   ``assertLanded`` is what catches that case — so do not "fix" a redirecting
   page by dropping its ``response_class``.
+- ``REDIRECT_ONLY_PATHS`` is the one exception to that rule: ``GET /``
+  (``app/web/router.py`` ``index``) is declared ``HTMLResponse`` but *always*
+  answers a 302 — ``/login`` without a session, the post-login page with one
+  — so it can never land and would fail ``assertLanded`` on every run. It is
+  excluded by an explicit allowlist, not by metadata sniffing, and
+  ``tests/test_web_pages_manifest.py`` proves it still redirects so the entry
+  cannot outlive the behaviour. Add to the allowlist only a route the test
+  can prove redirect-only the same way.
 - A ``DefaultPlaceholder`` wraps ``response_class`` when the route did not set
   one; unwrap via ``.value`` before the ``issubclass`` check.
 - Same env bootstrap as ``scripts/generate_openapi.py`` so the app builds
@@ -242,6 +265,10 @@ DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
 DEFAULT_GLOBAL_MASKS = ["#toast-stack"]
 WEB_MODULE_PREFIX = "app.web."
 EXCLUDED_PREFIXES = ("/_legacy/",)
+# Declared ``HTMLResponse`` but never renders — see the module docstring.
+REDIRECT_ONLY_PATHS = frozenset({"/"})
+# Per-page tuning kept across ``--write`` runs (everything but ``path``).
+TUNING_KEYS = ("maxDiffRatio", "masks", "skip", "reason", "settleMs", "waitFor", "legacyWaitFor", "legacySettleMs", "seed")
 
 
 def html_page_paths(app: Any) -> list[str]:
@@ -253,7 +280,7 @@ def html_page_paths(app: Any) -> list[str]:
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
-        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES) or route.path in REDIRECT_ONLY_PATHS:
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -273,8 +300,8 @@ def merged_manifest(current: dict[str, Any] | None, paths: list[str]) -> dict[st
     existing = {entry["path"]: entry for entry in current.get("pages", [])}
     pages = []
     for path in paths:
-        entry = dict(existing.get(path, {}))
-        entry = {**_default_entry(path), **entry, "path": path}
+        kept = {k: v for k, v in existing.get(path, {}).items() if k in TUNING_KEYS}
+        entry = {**_default_entry(path), **kept, "path": path}
         pages.append(entry)
     return {
         "viewport": current.get("viewport", DEFAULT_VIEWPORT),
@@ -332,7 +359,7 @@ Expected: `wrote N pages to web/gates/pages.json` with N in the tens (the web ro
 - [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_web_pages_manifest.py -q -p no:randomly`
-Expected: 6 passed.
+Expected: 7 passed.
 
 - [ ] **Step 6: Commit**
 
@@ -580,7 +607,19 @@ export interface PageEntry {
   reason?: string;
   settleMs?: number;
   waitFor?: string;
+  /** Overrides for the /_legacy twin when its "filled" selector differs from the React one. */
+  legacyWaitFor?: string;
+  legacySettleMs?: number;
   seed?: string;
+}
+
+/** The entry to render the Jinja twin with: same tuning, legacy wait overrides applied. */
+export function legacyEntryOf(entry: PageEntry): PageEntry {
+  return {
+    ...entry,
+    waitFor: entry.legacyWaitFor ?? entry.waitFor,
+    settleMs: entry.legacySettleMs ?? entry.settleMs,
+  };
 }
 
 export interface Manifest {
@@ -773,7 +812,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest';
-import { renderOnce, runSeed } from './lib/render';
+import { legacyEntryOf, renderOnce, runSeed } from './lib/render';
 import { comparePng } from './lib/compare';
 
 const manifest = loadManifest();
@@ -827,7 +866,7 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
       test.skip(Boolean(entry!.skip), entry!.skip);
       await runSeed(page, entry!, manifest);
       const react = await renderOnce(page, route.path, entry!, manifest);
-      const legacy = await renderOnce(page, `/_legacy${route.path}`, entry!, manifest);
+      const legacy = await renderOnce(page, `/_legacy${route.path}`, legacyEntryOf(entry!), manifest);
       const result = comparePng(react, legacy);
       const slug = `legacy-${slugForPath(route.path)}`;
       const where = saveTriplet(slug, react, legacy, result.diff);
@@ -850,6 +889,7 @@ Expected on the first run: the compare-pipeline test passes; most selftests pass
 |---|---|
 | A relative timestamp, a live counter, a randomly ordered list | `"masks": ["<selector>"], "reason": "<what it is>"` — the narrowest selector that covers it |
 | A table that is filled by `fetch` after load and was not there yet | `"waitFor": "<selector of the filled state>"` or `"settleMs": 1000`, with `"reason"` |
+| The legacy parity test times out waiting for `waitFor`, or the Jinja twin is captured half-loaded | the React page and its Jinja twin fill different selectors: add `"legacyWaitFor": "<selector on the Jinja page>"` (and `"legacySettleMs"` if needed) — `legacyEntryOf` applies them to the `/_legacy` render only; a `waitFor` that exists in both twins needs no override |
 | A page that redirects (`assertLanded` names the target, usually `/`) | a feature switch is off: add its `AGNES_*_ENABLED=1` to `web/gates/serve.sh`; or the page cannot render on this server (Postgres-only, needs an external service): `"skip": "<why, and what would unblock it>"`. Never let the gate audit the redirect target under this route's name |
 | A page that cannot render without data or an external service in dev mode | `"skip": "<why, and what would unblock it>"` |
 | A legacy alias such as `/activity-center` or `/admin/usage` is not in the manifest | expected — a redirect-only route (no `response_class`, 308 to the renamed page) is not a page; its target is gated under its own name. Never add the alias by hand |
@@ -1292,6 +1332,7 @@ regeneration, dead pages are dropped.
 | `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
+| `legacySettleMs`, `legacyWaitFor` | The same two, applied only when the `/_legacy` twin is rendered in the legacy parity test — for a Jinja page whose "filled" selector is not the React one. Fall back to `settleMs` / `waitFor`. |
 | `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. `runSeed` prepares the page first, so the seed runs in the dev-mode session on a deterministic page — use `page.request` for API seeding or `page.goto` for UI-driven seeding. |
 | `globalMasks` | Applied to every page (`#toast-stack` by default). |
 
@@ -1376,6 +1417,6 @@ git commit -m "docs: frontend gates reference, sync-map rows, changelog fragment
 
 **Placeholder scan:** no "TBD"/"similar to Task N". The one intentionally generated text (`RECORDED_REASON`) is data in the allowlist with an explicit removal rule, not a plan step. `maxDiffRatio` values for flipped routes are measured in Plan C, stated as such.
 
-**Type consistency:** `PageEntry` fields (`path`, `maxDiffRatio`, `masks`, `skip`, `reason`, `settleMs`, `waitFor`, `seed`) match the Python `merged_manifest` defaults and the shape test in Task 1; `loadSpaRoutes` reads `{routes:[{path,spa}]}` — Plan C must write exactly that. `keyOf` is `"<id>::<target>"` in both `allowlist.ts` and the spec. `serve.sh start|stop|url` is used verbatim in Task 5 and the docs. Action SHAs match the Global Constraints list.
+**Type consistency:** `PageEntry` fields (`path`, `maxDiffRatio`, `masks`, `skip`, `reason`, `settleMs`, `waitFor`, `legacyWaitFor`, `legacySettleMs`, `seed`) match the Python `TUNING_KEYS` that `merged_manifest` preserves and the shape test in Task 1; `REDIRECT_ONLY_PATHS` (`scripts/list_web_routes.py`) and `REDIRECT_ONLY_ROUTES` (the test) agree on `/`; `loadSpaRoutes` reads `{routes:[{path,spa}]}` — Plan C must write exactly that. `keyOf` is `"<id>::<target>"` in both `allowlist.ts` and the spec. `serve.sh start|stop|url` is used verbatim in Task 5 and the docs. Action SHAs match the Global Constraints list.
 
 **Known limits stated, not hidden:** the workflow is not a required check until an admin adds it; Chromium only (WebKit/Firefox parity is not a goal — users' browsers see the same DOM and CSS either way, and the diff of interest is React-vs-Jinja, not browser-vs-browser); the selftest cannot see differences that only appear with data, which is what the `seed` hook is for.
