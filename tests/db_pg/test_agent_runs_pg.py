@@ -237,6 +237,17 @@ class TestListing:
         assert [r["id"] for r in repo.list_for_agent("ag_1", status="failed")] == ["run_sched"]
         assert [r["id"] for r in repo.list_for_agent("ag_1", trigger_kind="manual")] == ["run_manual"]
 
+    def test_chat_turns_do_not_drown_out_what_ran_unattended(self, repo):
+        """#2594 made a chat turn a run, which is most of the rows on a busy
+        instance. The kind is what keeps "what did my agents do overnight" a
+        question this table can still answer."""
+        _open(repo, "run_chat", kind="chat", session_id="chat_abc")
+        _open(repo, "run_sched", kind="schedule")
+        assert [r["id"] for r in repo.list_for_agent("ag_1", trigger_kind="chat")] == ["run_chat"]
+        assert [r["id"] for r in repo.list_for_agent("ag_1", trigger_kind="schedule")] == ["run_sched"]
+        # The transcript stays reachable from the chat run.
+        assert repo.get("run_chat")["session_id"] == "chat_abc"
+
     def test_keyset_paging_does_not_drop_a_row_when_a_run_opens_mid_scroll(self, repo):
         # The reason this is keyset and not OFFSET: with OFFSET, a run opened
         # between page 1 and page 2 shifts every later row down one and the

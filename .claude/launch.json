@@ -23,7 +23,9 @@
       "runtimeArgs": [
         "LOCAL_DEV_MODE=1",
         "TESTING=1",
+        "DEBUG=0",
         "AGNES_CHAT_ENABLED=true",
+        "AGNES_CLI_DIST_DIR=dist",
         ".venv/bin/uvicorn",
         "app.main:app",
         "--host",

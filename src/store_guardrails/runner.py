@@ -515,17 +515,46 @@ def default_api_key_loader() -> str:
     Returns ``""`` (a documented sentinel, not an error) when the instance
     is configured for Vertex — that mode has no static key at all; the
     review call-sites build a VertexExtractor when they see it.
+
+    The configured PROVIDER is asked first, before any key is read. This
+    used to run the other way round, so an instance on ``ai.provider:
+    vertex`` that also had an ANTHROPIC_API_KEY set — unused by every other
+    LLM path there — sent guardrail review to the direct Anthropic API, and
+    a review died on that workspace's spend cap while the rest of the
+    instance ran fine on Vertex. ``vertex_config_or_none`` is the single
+    owner of that precedence ("explicit config wins"; a static key decides
+    only when there is no ``ai:`` block at all), so deferring to it means
+    this path no longer re-decides and cannot disagree.
     """
+    from connectors.llm.factory import (
+        assert_vertex_configured,
+        configured_provider,
+        vertex_config_or_none,
+    )
+
+    # Ask what was SELECTED before asking what is usable. `vertex_config_or_none`
+    # returns None both for "another provider" and for "vertex, but its settings
+    # are incomplete" — it never raises — so keying only on it let a broken
+    # Vertex instance with a stale ANTHROPIC_API_KEY fall through to the direct
+    # Anthropic API, which is the very substitution this loader exists to stop
+    # (Devin Review on #2434).
+    if configured_provider() == "vertex":
+        # Raises ValueError naming the missing setting, exactly as
+        # `create_vertex_extractor` does for the same configuration — a
+        # selected-but-broken Vertex setup must fail loudly, never quietly
+        # become a different provider.
+        assert_vertex_configured()
+        return ""
+
+    if vertex_config_or_none():
+        return ""
+
     key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not key:
         # Fall back to LLM_API_KEY for parity with the factory's
         # backward-compat resolution path.
         key = os.environ.get("LLM_API_KEY", "").strip()
     if not key:
-        from connectors.llm.factory import vertex_config_or_none
-
-        if vertex_config_or_none():
-            return ""
         raise RuntimeError(
             "Guardrail LLM review requires ANTHROPIC_API_KEY (or LLM_API_KEY) "
             "in the environment — or ai.provider: vertex in instance.yaml. "

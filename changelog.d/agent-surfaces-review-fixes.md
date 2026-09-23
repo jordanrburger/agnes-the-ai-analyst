@@ -18,7 +18,7 @@
 - A schedule on the default agent showed a monogram reading `DE`, and one named
   only with an emoji showed an empty coloured tile. The Activity table resolves
   the mark the same way every other surface does.
-- `agent_runs` gained the two indexes the activity reads need (migration 0122);
+- `agent_runs` gained the two indexes the activity reads need (migration 0148);
   both were sequential scans over the one table here that grows without bound.
 
 ### Changed

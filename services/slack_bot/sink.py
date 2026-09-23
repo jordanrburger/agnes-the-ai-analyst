@@ -57,12 +57,25 @@ class SlackSinkBridge:
         chat_id: str = "",
         owner: str = "",
         web_base: str = "",
+        is_dm: bool = True,
     ) -> None:
         self._channel = channel
         self._thread_ts = thread_ts
         self._chat_id = chat_id
         self._owner = owner
         self._web_base = web_base
+        # A plain-text reply only reaches the runner from a DM
+        # (`services.slack_bot.events.dispatch_event` routes a bare
+        # "message" event to `_handle_dm`, which requires `channel_type ==
+        # "im"`); a public channel thread needs an `app_mention` instead
+        # (`_handle_mention`). `_post_confirmation_required`'s "reply
+        # `continue`" instruction is only actionable when this bridge is
+        # backing a DM session — a channel-thread session needs the
+        # mention-based instruction instead (review on #2460).
+        # Defaults True (a DM) rather than raising on a missing kwarg:
+        # every pre-#2460 caller of this constructor is in fact a DM path,
+        # so the default preserves their behavior unchanged.
+        self._is_dm = is_dm
         self._closed = asyncio.Event()
         # ts of the current turn's button-bearing post, if any. Set on the
         # first assistant_message of a turn; cleared when the button is
@@ -73,6 +86,11 @@ class SlackSinkBridge:
         # matching approval_resolved closes the loop (and an approval
         # answered on the web without a nudge stays silent here).
         self._pending_approvals: set[str] = set()
+        #: Of those, the ones that were PLAN exits. The resolution frame
+        #: carries no plan of its own, so without this the thread would
+        #: close a plan card with "(denied)" — true but useless, where
+        #: "still planning" tells the reader what happens next.
+        self._plan_approvals: set[str] = set()
 
     def _turn_blocks(self, content: str) -> list[dict]:
         """Reply section + Stop + Continue-on-web (if web_base) + New-session.
@@ -129,6 +147,8 @@ class SlackSinkBridge:
             await self._post_question_request(data)
         elif t == "question_resolved":
             await self._post_question_resolved(data)
+        elif t == "confirmation_required":
+            await self._post_confirmation_required(data)
         elif t == "done":
             await self._strip_stop_button()
         # ready, runner_ready, token, tool_call, tool_result: silently ignored
@@ -142,22 +162,34 @@ class SlackSinkBridge:
         stamps ``attended`` (see ``ChatManager._pump_subprocess_to_ws``):
         when a web client is already showing the card, stay quiet rather
         than nagging a user who is looking at the buttons.
+
+        A plan exit carries a ``plan`` and gets its own copy: "this command
+        needs your approval" in front of a plan is simply wrong about what
+        is being decided. The branch is on the FIELD, not the tool name.
         """
         if data.get("attended"):
             return
-        self._pending_approvals.add(str(data.get("request_id", "")))
+        request_id = str(data.get("request_id", ""))
+        self._pending_approvals.add(request_id)
+        plan = str(data.get("plan", "")).strip()
         command = str(data.get("command", "")).strip()
         reason = str(data.get("reason", "")).strip()
-        lines = [":lock: *This command needs your approval*"]
-        if command:
-            # Fenced, and bounded well under Slack's per-block text cap —
-            # the runner already truncates to 2000 chars, still far more
-            # than belongs in a thread reply. Backticks are stripped first:
-            # the command is agent-authored text, and one containing ``` would
-            # otherwise close the fence and render the rest as live mrkdwn
-            # (a crafted command could forge link text in the nudge the user
-            # is about to act on).
-            lines.append("```{}```".format(command[:400].replace("`", "'")))
+        # Fenced, and bounded well under Slack's per-block text cap — the
+        # runner already bounds both (a command is cut at 2 000 characters,
+        # a plan over `_PLAN_MAX_CHARS` never reaches a card at all), but
+        # either is still far more than belongs in a thread reply. Backticks
+        # are stripped first: this is agent-authored text, and text
+        # containing ``` would otherwise close the fence and render the
+        # rest as live mrkdwn (crafted content could forge link text in the
+        # nudge the user is about to act on).
+        if plan:
+            self._plan_approvals.add(request_id)
+            lines = [":clipboard: *Agnes has a plan that needs your approval*"]
+            lines.append("```{}```".format(plan[:400].replace("`", "'")))
+        else:
+            lines = [":lock: *This command needs your approval*"]
+            if command:
+                lines.append("```{}```".format(command[:400].replace("`", "'")))
         if reason:
             lines.append(reason)
         # Only promise a web hand-off when there IS one. Without a configured
@@ -193,14 +225,29 @@ class SlackSinkBridge:
         if request_id not in self._pending_approvals:
             return
         self._pending_approvals.discard(request_id)
+        is_plan = request_id in self._plan_approvals
+        self._plan_approvals.discard(request_id)
         decision = str(data.get("decision", ""))
-        text = {
-            "allow": "_(approved)_",
-            "allow_session": "_(approved for this session)_",
-            "deny": "_(denied)_",
-            "timeout": "_(approval expired — the command was not run)_",
-            "unattended": "_(nobody could approve it — the command was not run)_",
-        }.get(decision, "_(approval closed)_")
+        outcomes = (
+            {
+                "allow": "_(plan approved)_",
+                # The runner never remembers a plan for the session, so this
+                # can only be a forged decision degrading to a plain allow.
+                "allow_session": "_(plan approved)_",
+                "deny": "_(plan denied — still planning)_",
+                "timeout": "_(plan approval expired — nothing was implemented)_",
+                "unattended": "_(nobody could approve the plan — nothing was implemented)_",
+            }
+            if is_plan
+            else {
+                "allow": "_(approved)_",
+                "allow_session": "_(approved for this session)_",
+                "deny": "_(denied)_",
+                "timeout": "_(approval expired — the command was not run)_",
+                "unattended": "_(nobody could approve it — the command was not run)_",
+            }
+        )
+        text = outcomes.get(decision, "_(approval closed)_")
         await send_thread_reply(self._channel, self._thread_ts, text)
 
     async def _post_question_request(self, data: dict) -> None:
@@ -253,6 +300,51 @@ class SlackSinkBridge:
             "unattended": "_(nobody could answer — the agent continued without an answer)_",
         }.get(decision, "_(question closed)_")
         await send_thread_reply(self._channel, self._thread_ts, text)
+
+    async def _post_confirmation_required(self, data: dict) -> None:
+        """The runner stopped the turn at its per-turn tool-call budget.
+
+        A web client renders a visible system note asking the user to send a
+        message to resume (see `app/web/static/js/chat.js`); a Slack-only
+        thread has no such note, so without this the turn would just park
+        forever waiting on a "continue" nobody knew to send — the silent
+        stall a heavy multi-tool-call task can hit well before anyone
+        notices anything is wrong. Silent when a live web sink is already
+        showing it (`attended`), the same posture as the approval/question
+        nudges above.
+
+        The plain-text instruction only works for a DM (review on
+        #2460): `services.slack_bot.events.dispatch_event` only forwards a
+        bare "message" event to a session-resuming handler when
+        `channel_type == "im"` — a public channel thread's session only
+        ever hears from a user via an `app_mention`, so telling one to
+        "reply `continue`" describes an instruction that silently does
+        nothing there. `self._is_dm` (set at construction — see
+        `services.slack_bot.events._handle_dm` vs `_handle_mention`)
+        branches the wording; the "Continue on web" link, when configured,
+        works either way and is offered on both.
+        """
+        if data.get("attended"):
+            return
+        budget = data.get("budget")
+        suffix = f" ({budget})" if budget else ""
+        lines = [f"This task needs more tool calls than the default per-turn budget{suffix}."]
+        if self._is_dm:
+            lines.append("Reply `continue` to keep going.")
+        else:
+            lines.append("A plain reply here won't reach me — mention me in this thread with `continue` instead.")
+        link = continue_on_web_block(web_base=self._web_base, chat_id=self._chat_id)
+        if link is None:
+            await send_thread_reply(self._channel, self._thread_ts, "\n".join(lines))
+        else:
+            lines.append("Or continue on the web.")
+            text = "\n".join(lines)
+            await post_thread_reply_with_blocks(
+                self._channel,
+                self._thread_ts,
+                text,
+                [{"type": "section", "text": {"type": "mrkdwn", "text": text}}, link],
+            )
 
     async def _strip_stop_button(self) -> None:
         """Edit the turn's button-bearing post to remove the Stop button.

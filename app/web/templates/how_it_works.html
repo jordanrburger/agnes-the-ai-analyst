@@ -1,7 +1,6 @@
 {% extends "base_ds.html" %}
 {% block title %}How {{ instance_brand }} works{% endblock %}
 
-{% import "_components.html" as ds %}
 {% import "macros/_icon.html" as ico %}
 {% import "macros/_agnes_orb.html" as orb %}
 
@@ -110,10 +109,25 @@
 .aic-mode-panel > .hiw-lede { margin: 0; }
 
 /* ── Beginner tutorial (collapsed) — install Claude Code first ────── */
-.aic-tut > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 34px 1fr 20px; gap: 13px; align-items: center; }
+/* The aside is a SIDE DOOR, and collapsed it should cost one row. It used
+   to render a 121px card: 24px padding around a 17px title (a step's size,
+   so it competed with them) plus two lines of prose nobody needs until
+   they open it. Collapsed: title + what it costs, on one line. Open: the
+   prose comes back above the walkthrough. */
+.aic-tut > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 1fr auto 20px; gap: 13px; align-items: center; }
+.aic-tut > summary .aic-sec-title { font-size: 15px; }
+.aic-tut > summary .aic-sec-desc { margin-top: 5px; font-size: 13px; }
+.aic-tut:not([open]) > summary .aic-sec-desc { display: none; }
+.aic-tut:not([open]) { padding: 15px 20px; }
+.aic-tut[open] { padding: 20px; }
+.aic-tut-meta { font-size: 12px; color: var(--ds-text-muted); white-space: nowrap; }
+/* Anything that exists for one platform only rides the tab's switch, so
+   the promise in the OS bar holds for EVERY command on the page — not
+   just the ones that happen to have both shapes. */
+#cli[data-os="unix"] [data-os-only="windows"],
+#cli[data-os="windows"] [data-os-only="unix"] { display: none; }
 .aic-tut > summary::-webkit-details-marker { display: none; }
 .aic-tut > summary:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 3px; border-radius: 8px; }
-.aic-tut-sum-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-primary); }
 .aic-tut-body { margin-top: 20px; }
 /* OS toggle — one segmented control; choice applies to every step via [data-os] */
 .aic-tut-os { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface-dim); margin-bottom: 16px; }
@@ -121,6 +135,41 @@
 .aic-tut-os-btn:hover { color: var(--ds-text-primary); }
 .aic-tut-os-btn.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .aic-tut-os-btn:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
+/* Step 1's masked credential command. `user-select: none` is the first
+   line of defence (the JS copy/cut suppression is the fallback): the
+   visible text is bullets, so copying it by hand yields a broken line —
+   the working one only ever exists in memory inside
+   launchClaudeWithToken(). Long single lines wrap here rather than
+   scrolling, since the reader never needs to read to the end of it. */
+.install-cmd-masked { user-select: none; -webkit-user-select: none; }
+/* Two classes on purpose: `.aic-term-body` (declared below) is `white-space: pre`
+   inside an `overflow-x: hidden` frame, which CLIPPED the long masked line with
+   no way to scroll or select it back. This block is the one terminal body on the
+   page nobody needs to read to the end of, so it wraps instead. */
+.aic-term-body.install-cmd-masked { white-space: pre-wrap; overflow-wrap: anywhere; }
+.install-cmd-masked:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+/* Install steps run in ONE column under the card head. `.aic-sub`'s 34px
+   icon gutter is right for the MCP tab, where three sibling sub-steps each
+   have a title to sit beside the mark — but in these two cards it indented
+   every control 34px past the step's own heading, and step 1's mark ended up
+   a decorative glyph beside a button that already carries one. */
+.aic-step-body { min-width: 0; }
+.aic-step-body + .aic-step-body { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--ds-border); }
+/* The tab's one OS switch, above the first command. It carries a label:
+   a bare pair of platform pills at the top of a page reads as navigation
+   until you have already guessed wrong once. */
+.hiw-osbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* `.aic-mode-panel` is a 24px-gap flex column and `.aic-card + .aic-card`
+   adds 14 on top, so every boundary on this tab measured the same 38px:
+   intro, aside and steps all equally far apart, which is no hierarchy at
+   all. The three steps now read as one sequence — a hairline with equal
+   air either side — and the intro sits tight to the control it owns. */
+#cli > .hiw-lede + .hiw-osbar { margin-top: -12px; }
+#cli > .aic-card + .aic-card { margin-top: 0; }
+#cli > .aic-card:not(.aic-tut) + .aic-card:not(.aic-tut) { padding-top: 24px; border-top: 1px solid var(--ds-border); }
+#cli > .aic-tut + .aic-card { margin-top: 6px; }
+.hiw-osbar-label { font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ds-text-muted); }
+.hiw-os-tabs { margin-bottom: 0; }
 /* CSS-driven OS switch: hide the command block that doesn't match the toggle */
 .aic-tut[data-os="unix"] .aic-term[data-os="windows"],
 .aic-tut[data-os="windows"] .aic-term[data-os="unix"] { display: none; }
@@ -185,7 +234,7 @@
 /* Neutral pointer to the token fallback (/mcp-connect) — deliberately muted,
    not a callout: warning colours would over-signal an ordinary alternative
    path. */
-.aic-token-fallback { font-size: 13px; color: var(--ds-text-muted); margin: 14px 0 0; }
+.aic-token-fallback { font-size: 12.5px; color: var(--ds-text-muted); margin: 18px 0 0; }
 .aic-oneclick-error { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ds-accent-warn-line, var(--ds-border)); border-left-width: 3px; border-radius: 8px; background: var(--ds-accent-warn-bg, var(--ds-surface-dim)); color: var(--ds-accent-warn-ink, var(--ds-text-primary)); font-size: 13px; }
 
 /* Collapsible preview / manual aside — shared summary affordance */
@@ -333,7 +382,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    the same level paint in DOM order, so the hub and its two rings painted
    THROUGH the open panel: ring strokes crossing the labels, over an opaque
    backdrop. The panel is a flyout and must own the top layer. */
-.hiw-toc { display: block; position: sticky; top: 24px; font-size: 13px; height: 0; z-index: 20; }
+.hiw-toc { display: block; position: sticky; top: calc(var(--app-header-height, 0px) + 24px); font-size: 13px; height: 0; z-index: 20; }
 .hiw-toc-inner { position: absolute; top: 0; right: 0; display: flex; flex-direction: column; align-items: stretch; padding: 8px 9px; border: 1px solid transparent; border-radius: 10px; transition: background var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), border-color var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), box-shadow var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 /* Open state — a floating layer over the gutter. Backdropped because on a
    narrow window the labels reach across the content column's right margin,
@@ -527,6 +576,10 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
      one word per line. */
   .aic-mode-tabs { flex-direction: column; }
   .aic-mode-tab + .aic-mode-tab { border-left: 0; border-top: 1px solid var(--ds-border); }
+  /* The aside's cost hint is a nicety; at this width its `auto` column was
+     squeezing the title onto three lines, which is not. */
+  .aic-tut-meta { display: none; }
+  .aic-tut:not([open]) { padding: 14px 16px; }
 }
 </style>
 {% endblock %}
@@ -575,7 +628,10 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
          neither has a nav entry under the rail chrome, and this page was the
          only thing in the product still linking them. #}
       <div class="hiw-toc-foot">
-        <a href="/chat"><span class="hiw-toc-label">Start a chat &rarr;</span></a>
+        {# Gated on the same predicate as the rail's own chat row: on an
+           instance with chat off this link sent the reader in a circle, back
+           to the page they were already reading. #}
+        {% if can_chat %}<a href="/chat"><span class="hiw-toc-label">Start a chat &rarr;</span></a>{% endif %}
         <a href="/library"><span class="hiw-toc-label">Your Library &rarr;</span></a>
         {# Same `can_agent_profiles` gate as the topnav dropdown, the rail row and
            the command palette: with the flag off `GET /agents` redirects home, so
@@ -668,7 +724,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           <div>
             <p class="aic-eyebrow">Your workspace</p>
             <h2>What {{ instance_brand_short }} knows</h2>
-            <p class="hiw-lede">Four kinds of company knowledge, curated by your team. Everything you are granted is reachable in chat here <em>and</em> by any tool you connect below &mdash; and nothing you aren't.</p>
+            {# The third claim of the same kind, one section up from the two
+               above: with chat off, "reachable in chat here" names the one
+               route this instance does not have. What is "here" without chat
+               is the Library — which is what this section is about. #}
+            <p class="hiw-lede">Four kinds of company knowledge, curated by your team. Everything you are granted is reachable {% if can_chat %}in chat here{% else %}in your Library here{% endif %} <em>and</em> by any tool you connect below &mdash; and nothing you aren't.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
@@ -726,8 +786,12 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         <div class="hiw-surface is-here">
           <p class="hiw-surface-ey">No setup &middot; you're here</p>
           <h3>Here, in {{ instance_brand_short }}</h3>
-          <p>Ask in chat, browse your Library, build agents. Everything below this card is optional.</p>
-          <a href="/chat">Start a chat &rarr;</a>
+          {# The card describes what this surface offers, so its list has to
+             match what the instance actually has. With chat off it named web
+             chat first and the reader had no way to open it — the gated link
+             below removed the door but left the promise. #}
+          <p>{% if can_chat %}Ask in chat, browse{% else %}Browse{% endif %} your Library{% if can_agent_profiles %}, build agents{% endif %}. Everything below this card is optional.</p>
+          {% if can_chat %}<a href="/chat">Start a chat &rarr;</a>{% endif %}
         </div>
         {% if can_mcp_connector_ui %}
         <div class="hiw-surface">
@@ -790,7 +854,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
          that tax is most of why this page felt heavy. The choice is made
          above; this line now carries only what is new — that it is optional,
          and that each route ends in a check. #}
-            <p class="hiw-lede">Optional &mdash; chat above already works. Pick your route below and follow it end to end; each one finishes with a check you can run to confirm the connection.</p>
+            {# "chat above already works" is only true where chat exists; on an
+               instance with it switched off the sentence told the reader a
+               route was live that the page itself cannot open. The optional-ness
+               is the part that is true either way, so that is what stays. #}
+            <p class="hiw-lede">Optional{% if can_chat %} &mdash; chat above already works{% endif %}. Pick your route below and follow it end to end; each one finishes with a check you can run to confirm the connection.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
@@ -841,247 +909,20 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       </div>
 
       <div class="aic-tabs" role="tablist" aria-label="Choose your AI tool">
-        <button type="button" class="aic-tab is-active" role="tab" aria-selected="true" data-tab="claude-code"><img src="{{ static_url('img/tools/claude-code.ico') }}" alt="" width="18" height="18"> Claude Code</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="claude-desktop">Claude Desktop</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="claude-web">Claude.ai</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="cursor"><img src="{{ static_url('img/tools/cursor.ico') }}" alt="" width="18" height="18"> Cursor</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="vscode"><img src="{{ static_url('img/tools/vscode.ico') }}" alt="" width="18" height="18"> VS Code</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="chatgpt">ChatGPT</button>
+        {% for agent in connect_agents %}
+        <button type="button" class="aic-tab{% if loop.first %} is-active{% endif %}" role="tab"
+                aria-selected="{{ 'true' if loop.first else 'false' }}" data-tab="{{ agent.id }}">{% if agent.icon %}<img src="{{ static_url(agent.icon) }}" alt="" width="18" height="18"> {% endif %}{{ agent.label }}</button>
+        {% endfor %}
       </div>
 
-      {# ---------- Claude Code ---------- #}
-      <div class="aic-panel is-active" data-panel="claude-code" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the server</h3>
-            <p class="aic-sub-desc">Requires the Claude Code CLI installed, signed in to your Claude account. Run this once in a terminal — the <span class="aic-code">--scope user</span> flag makes it available in every folder.</p>
-            <div class="aic-term">
-              <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cc-cmd">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="cc-cmd">claude mcp add --scope user --transport http agnes <span class="aic-term-url">{{ server_url }}/api/mcp/http</span></pre>
-            </div>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>The server only appears after restarting Claude Code — not in the session you run the command in.</span></div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <p class="aic-sub-desc">After adding the server, restart Claude Code and complete sign-in.</p>
-            <ol class="aic-checklist">
-              <li>Fully quit and relaunch Claude Code.</li>
-              <li>Run <span class="aic-code">/mcp</span> in Claude Code.</li>
-              <li>Choose <strong>agnes</strong> and select <strong>Authenticate</strong>.</li>
-              <li>Approve access in your browser after signing in to {{ instance_brand }}.</li>
-            </ol>
-            <div class="aic-callout">{{ ico.icon('link', 16) }}<span>One setup covers both your terminal and the Claude Code app — they share config.</span></div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">Once you've authenticated, try asking your assistant:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
+      {# One panel per registered connector guide — the body lives in
+         _connect/<agent id>.html so a new tool is one registry entry plus
+         one partial, never a second hand-written list. #}
+      {% for agent in connect_agents %}
+      <div class="aic-panel{% if loop.first %} is-active{% endif %}" data-panel="{{ agent.id }}" role="tabpanel">
+        {% include agent.connect_guide %}
       </div>
-
-      {# ---------- Claude Desktop ---------- #}
-      <div class="aic-panel" data-panel="claude-desktop" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the connector</h3>
-            <p class="aic-sub-desc">Requires the Claude Desktop app (macOS or Windows), signed in.</p>
-            <ol class="aic-checklist">
-              <li>Open <strong>Settings → Connectors</strong> and click <strong>Add custom connector</strong>.</li>
-              <li>Paste the connector URL above and click <strong>Add</strong>.</li>
-            </ol>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>Don't search the directory — {{ instance_brand }} isn't a listed app. Use <strong>Add custom connector</strong>.</span></div>
-            <div class="aic-callout">{{ ico.icon('warning', 16) }}<span>On <strong>Team or Enterprise</strong> plans, only a workspace admin can add a custom connector. If you don't see the option, ask your admin to add it once for the whole workspace.<span class="aic-admin-row"><button type="button" class="btn btn-secondary btn-sm" data-copy="#aic-admin-msg">Copy request for your admin</button></span></span></div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <ol class="aic-checklist">
-              <li>Claude opens a browser window automatically.</li>
-              <li>Sign in to {{ instance_brand }} with your usual identity provider.</li>
-              <li>Click <strong>Allow</strong> on the consent screen.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">In a new conversation, try asking:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
-
-      {# ---------- Claude.ai ---------- #}
-      <div class="aic-panel" data-panel="claude-web" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the connector</h3>
-            <p class="aic-sub-desc">Requires a Claude.ai plan that supports custom connectors.</p>
-            <ol class="aic-checklist">
-              <li>Go to <strong>Settings → Connectors</strong> and choose <strong>Add custom connector</strong>.</li>
-              <li>Paste the connector URL above and confirm.</li>
-            </ol>
-            <div class="aic-callout">{{ ico.icon('warning', 16) }}<span>On <strong>Team or Enterprise</strong> plans, only a workspace admin can add a custom connector. If you don't see the option, ask your admin to add it once for the whole workspace.<span class="aic-admin-row"><button type="button" class="btn btn-secondary btn-sm" data-copy="#aic-admin-msg">Copy request for your admin</button></span></span></div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <ol class="aic-checklist">
-              <li>Complete the browser sign-in and approve the consent screen.</li>
-              <li>Enable the connector in a chat to expose the tools to Claude.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">In a chat with the connector enabled, try asking:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
-
-      {# ---------- Cursor ---------- #}
-      <div class="aic-panel" data-panel="cursor" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the server</h3>
-            <p class="aic-sub-desc">Requires a recent Cursor build with MCP support. Create or edit <span class="aic-code">.cursor/mcp.json</span> (per-project) or <span class="aic-code">~/.cursor/mcp.json</span> (global):</p>
-            <div class="aic-codeblock">
-              <div class="aic-codeblock-head"><span class="aic-codeblock-file">.cursor/mcp.json</span><button type="button" class="btn btn-secondary btn-sm" data-copy="#cu-json">Copy</button></div>
-              <pre id="cu-json">{
-  "mcpServers": {
-    "agnes": {
-      "url": "{{ server_url }}/api/mcp/http"
-    }
-  }
-}</pre>
-            </div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <ol class="aic-checklist">
-              <li>Open <strong>Settings → MCP</strong>; the <strong>agnes</strong> server appears in the list.</li>
-              <li>Click the sign-in / refresh action next to it — a browser opens for the {{ instance_brand }} login.</li>
-              <li>Approve access; the tools become available in Agent and Composer.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">In Agent or Composer, try asking:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
-
-      {# ---------- VS Code ---------- #}
-      <div class="aic-panel" data-panel="vscode" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the server</h3>
-            <p class="aic-sub-desc">Requires VS Code 1.101+ with the GitHub Copilot Chat extension (native MCP with OAuth).</p>
-            <p class="aic-substep">Option A — Command Palette (recommended)</p>
-            <ol class="aic-checklist">
-              <li>Run <strong>MCP: Add Server</strong> from the Command Palette (<span class="aic-code">⇧⌘P</span> / <span class="aic-code">Ctrl+Shift+P</span>).</li>
-              <li>Choose <strong>HTTP</strong>, paste the connector URL, and name it <strong>agnes</strong>.</li>
-              <li>Sign in to {{ instance_brand }} in the browser and click <strong>Allow</strong>.</li>
-            </ol>
-            <p class="aic-substep">Option B — commit to the workspace</p>
-            <div class="aic-codeblock">
-              <div class="aic-codeblock-head"><span class="aic-codeblock-file">.vscode/mcp.json</span><button type="button" class="btn btn-secondary btn-sm" data-copy="#vs-json">Copy</button></div>
-              <pre id="vs-json">{
-  "servers": {
-    "agnes": {
-      "type": "http",
-      "url": "{{ server_url }}/api/mcp/http"
-    }
-  }
-}</pre>
-            </div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Use it in Copilot</h3>
-            <ol class="aic-checklist">
-              <li>Open <strong>Copilot Chat</strong> and switch the mode selector to <strong>Agent</strong>.</li>
-              <li>Click the tools icon and enable <strong>agnes</strong>.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">With the agent in Agent mode, try asking:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
-
-      {# ---------- ChatGPT ---------- #}
-      <div class="aic-panel" data-panel="chatgpt" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the connector</h3>
-            <p class="aic-sub-desc">Requires a ChatGPT plan that supports custom / remote MCP connectors.</p>
-            <ol class="aic-checklist">
-              <li>Open the connector settings and choose to add a <strong>remote MCP server</strong>.</li>
-              <li>Paste the connector URL above.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <ol class="aic-checklist">
-              <li>ChatGPT opens the browser for sign-in.</li>
-              <li>Approve the consent screen to finish.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">Try asking the assistant:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
+      {% endfor %}
 
     {# Token fallback — OAuth above is the happy path; clients that can't do
        the browser sign-in (or locked-down setups) need a static PAT instead,
@@ -1104,74 +945,43 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
        rather than moving to an explainer block — it mints a real
        credential. Default-active when the MCP tab is hidden (#1024) — it is
        then the only route, so it must not start on a blank tablist. #}
-    <div class="aic-mode-panel{% if not can_mcp_connector_ui %} is-active{% endif %}" id="cli" role="tabpanel" aria-labelledby="aic-mode-cli" data-mode-panel="cli">
-      {# Was a near-verbatim repeat of the #surfaces "Your terminal" card. This
-         line now carries the PREREQUISITE instead, which is the thing a reader
-         who lands on this tab most often does not know and which used to be
-         buried in a collapsed card below the button that needs it. #}
-      <p class="hiw-lede">Needs Claude Code on your machine. Don't have it yet? Start with the walkthrough at the bottom of this tab, then come back to the button below.</p>
-      <div class="aic-card" aria-label="Set up the {{ instance_brand }} CLI">
-        <div class="aic-sec-head">
-          <h2 class="aic-sec-title"><span class="aic-sec-num">1.</span>Install the {{ instance_brand }} CLI on this machine</h2>
-          <p class="aic-sec-desc">Connect your terminal and Claude Code to {{ instance_brand }}. One click mints a 90-day token and copies a complete setup script to your clipboard — paste it into Claude Code to finish.</p>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Quick install</h3>
-            <p class="aic-sub-desc">The <span class="aic-code">agnes</span> CLI runs {{ instance_brand }} from your terminal — query data with <span class="aic-code">agnes query</span>, sync parquets with <span class="aic-code">agnes pull</span>, and drive the local Claude Code data agent.</p>
-            <button type="button" id="setupClaudeBtn" class="aic-oneclick" onclick="setupNewClaude(this)">{{ ico.icon('doc', 16) }} Set up a new Claude Code</button>
-            <p class="aic-oneclick-note">Valid 90 days · token stays in your clipboard only.</p>
-            <div id="setupClaudeError" class="aic-oneclick-error" role="alert" style="display:none;"></div>
+        <div class="aic-mode-panel{% if not can_mcp_connector_ui %} is-active{% endif %}" id="cli" role="tabpanel" aria-labelledby="aic-mode-cli" data-mode-panel="cli">
 
-            <details class="aic-preview" aria-label="Preview of the clipboard payload">
-              <summary><span class="aic-chev">{{ ico.icon('chevron', 16) }}</span> What Claude Code will receive</summary>
-              <p class="aic-preview-sub">Read-only preview. The real token is generated when you click the button above and placed directly in your clipboard — it is never rendered on this page.</p>
-              {% with preview_mode=True %}{% include "_claude_setup_instructions.jinja" %}{% endwith %}
-            </details>
+      {# ── The one OS question ────────────────────────────────────────────
+         Asked ONCE, before the first command, and remembered: the reader's
+         platform is a fact about them, not about a step, and every command
+         on this tab (both masked login lines and the walkthrough's four
+         installs) reads from this switch. It is pre-set from the browser,
+         so the common case is that nobody touches it — but it stays visible
+         at rest, because a Windows user who pastes the bash line gets a
+         cryptic failure and no clue that a choice existed. #}
 
-            <details class="aic-preview" aria-label="Manual install for restricted environments">
-              <summary><span class="aic-chev">{{ ico.icon('chevron', 16) }}</span> Or run manually on a restricted environment</summary>
-              <div class="aic-term">
-                <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
-                <pre class="aic-term-body" id="cli-manual">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
-              </div>
-              <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>If <span class="aic-code">agnes</span> isn't found in a new shell, add <span class="aic-code">~/.local/bin</span> to your <span class="aic-code">PATH</span>.</span></div>
-            </details>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">Once it's installed, run:</p>
-            <div class="aic-term">
-              <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-verify">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="cli-verify">agnes catalog</pre>
-            </div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If your tables list, the CLI is connected to {{ instance_brand }}. One setup also covers the Claude Code app — they share config.</span></div>
-          </div>
-        </div>
-      </div>{# /.aic-card — CLI install #}
+      <p class="hiw-lede">Three steps, about five minutes: mostly copying two commands and pasting them in. Claude Code has to be on this computer first; if it isn't, start with the walkthrough below.</p>
 
-      {# ── Beginner tutorial — install Claude Code first (collapsed) ── #}
-      <details class="aic-card aic-tut" data-os="unix" aria-label="New to Claude Code? Set it up first">
+      <div class="hiw-osbar">
+        <span class="hiw-osbar-label" id="hiw-os-label">Commands on this page are for</span>
+        <div class="aic-tut-os hiw-os-tabs" role="tablist" aria-labelledby="hiw-os-label">
+          <button type="button" role="tab" class="aic-tut-os-btn" data-os="unix" aria-selected="false">macOS / Linux</button>
+          <button type="button" role="tab" class="aic-tut-os-btn" data-os="windows" aria-selected="false">Windows (PowerShell)</button>
+        </div>
+      </div>
+
+      {# The prerequisite comes FIRST. It used to sit under both steps with
+         the lede pointing down at it, so the one reader who needed the most
+         help walked the page backwards. Collapsed, so everyone else pays a
+         single row for it. #}
+<details class="aic-card aic-tut" data-os="unix" aria-label="New to Claude Code? Set it up first">
         <summary>
-          <span class="aic-tut-sum-icon">{{ ico.icon('sparkle', 18) }}</span>
           <div>
             <h2 class="aic-sec-title">Don't have Claude Code yet? Set it up first</h2>
-            <p class="aic-sec-desc" style="margin-top:6px;">A 3-step walkthrough for total beginners — install Claude Code, make a folder, open a terminal. Then use the button above.</p>
+            <p class="aic-sec-desc">Install Claude Code, make a folder for your work, open a terminal &mdash; then step&nbsp;1 below.</p>
           </div>
+          <span class="aic-tut-meta">adds ~5 min</span>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
 
         <div class="aic-tut-body">
           {# OS toggle — one choice applies across every step (CSS-driven) #}
-          <div class="aic-tut-os" role="tablist" aria-label="Operating system">
-            <button type="button" class="aic-tut-os-btn is-active" data-os="unix" aria-selected="true">macOS / Linux</button>
-            <button type="button" class="aic-tut-os-btn" data-os="windows" aria-selected="false">Windows (PowerShell)</button>
-          </div>
-
           {# Step tabs #}
           <div class="aic-step-tabs" role="tablist" aria-label="Setup steps">
             <button type="button" class="aic-step-tab is-active" role="tab" aria-selected="true" data-step="1"><span class="aic-step-tab-num">1</span> Install Claude Code</button>
@@ -1181,7 +991,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 
           {# Step 1 — install Claude Code #}
           <div class="aic-step-panel is-active" role="tabpanel" data-step="1">
-            <p class="aic-sub-desc">Claude Code is the CLI tool that runs Claude on your machine. {{ instance_brand_short }} plugs into it. <strong>~3&nbsp;min.</strong></p>
+            <p class="aic-sub-desc">Claude Code is the app that runs Claude in your terminal &mdash; that is what {{ instance_brand_short }} plugs into. <strong>~3&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-claude-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
               <pre class="aic-term-body" id="tut-claude-unix">curl -fsSL https://claude.ai/install.sh | bash</pre>
@@ -1197,16 +1007,16 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           {# Step 2 — pick a folder #}
           <div class="aic-step-panel" role="tabpanel" data-step="2">
             <p class="aic-sub-desc">This is where {{ instance_brand_short }} — and all your AI projects — will live. <strong>~1&nbsp;min.</strong></p>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Tip: put it on your Desktop.</strong> Easy to find in Finder/Explorer (<span class="aic-code">~/Desktop/{{ workspace_dir }}</span> on macOS, <span class="aic-code">%USERPROFILE%\Desktop\{{ workspace_dir }}</span> on Windows). Your home folder works too — the install runs anywhere.</span></div>
+            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Tip: keep it in your home folder.</strong> <span class="aic-code">~/{{ workspace_dir }}</span> on macOS and Linux, <span class="aic-code">%USERPROFILE%\{{ workspace_dir }}</span> on Windows — the same folder the setup prompt on /home uses. Desktop and Documents are often cloud-synced, and the workspace holds company data.</span></div>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-unix">mkdir -p ~/Desktop/{{ workspace_dir }} &amp;&amp; cd ~/Desktop/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-mkdir-unix">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-win">New-Item -ItemType Directory -Force -Path "$HOME\Desktop\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\Desktop\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-mkdir-win">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>What does <span class="aic-code">mkdir -p</span> do?</strong> It creates a folder (the <span class="aic-code">-p</span> means "don't complain if it already exists"). You'll now have an empty <span class="aic-code">{{ workspace_dir }}</span> folder on your Desktop.</span></div>
+            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>What does <span class="aic-code">mkdir -p</span> do?</strong> It creates a folder (the <span class="aic-code">-p</span> means "don't complain if it already exists"). You'll now have an empty <span class="aic-code">{{ workspace_dir }}</span> folder in your home directory.</span></div>
           </div>
 
           {# Step 3 — open a terminal in the folder #}
@@ -1214,17 +1024,142 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <p class="aic-sub-desc">You need to "be in" the <span class="aic-code">{{ workspace_dir }}</span> folder before you launch Claude. The <span class="aic-code">cd</span> in step 2 already put you there — this is how to get back if you closed the terminal. <strong>~1&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-unix">cd ~/Desktop/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-cd-unix">cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-win">Set-Location "$HOME\Desktop\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-cd-win">Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Prefer drag-and-drop?</strong> Type <span class="aic-code">cd</span> and a space, then drag the <span class="aic-code">{{ workspace_dir }}</span> folder onto the terminal window — it pastes the path. Hit Enter.</span></div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>You're set up. Now use <strong>Set up a new Claude Code</strong> at the top of this tab — paste the copied script into Claude and hit Enter.</span></div>
+            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>Claude Code is ready. Leave this terminal open and carry on with <strong>step&nbsp;1</strong> below.</span></div>
           </div>
         </div>
       </details>
+
+      {# ── Step 1 — the credential ────────────────────────────────────────
+         The install script this page hands out carries NO token by design
+         (`_claude_setup_instructions.jinja` has no token placeholder): it
+         reads its login from `~/.agnes/token`, and its own pre-check STOPS
+         when that file is missing. Until this step existed the page had no
+         way to write it, so the one-click flow dead-ended on a prompt that
+         sent the reader to /home — a page nothing links to (#2328).
+
+         The mint-then-mask contract is the shared one:
+         `.install-cmd-secret[data-os-panel]` panels each carrying an
+         `.install-cmd-masked[data-cmd-template]` element whose {TOKEN}
+         marker (not a secret) `launchClaudeWithToken()` fills in from
+         memory at click time — the real token never enters the DOM. The
+         panels sit inside a closed `<details>`: `activeOsPanel()` reads the
+         `hidden` ATTRIBUTE, not visibility, so folding them away cannot
+         change which shape gets copied. #}
+      <div class="aic-card install-block" aria-label="Sign this machine in">
+        <div class="aic-sec-head">
+          <h2 class="aic-sec-title"><span class="aic-sec-num">1.</span>Log this computer in to {{ instance_brand_short }}{% if home_automode.show %} and start Claude{% endif %}</h2>
+          <p class="aic-sec-desc">Copy the command below, paste it into a <strong>terminal</strong> window, and press Enter. Do that from the folder where you'd like {{ instance_brand_short }} to keep its files &mdash; the walkthrough above shows how.{% if home_automode.show %} <strong>Claude then starts up in that same window</strong>, which is where step&nbsp;2 goes.{% else %} Then start Claude in that window by typing <span class="aic-code">claude</span> &mdash; that is where step&nbsp;2 goes.{% endif %}</p>
+        </div>
+        <div class="aic-step-body">
+          <button type="button" id="launchClaudeBtn" class="aic-oneclick" onclick="launchClaudeWithToken(this)">{{ ico.icon('doc', 16) }} Copy the command</button>
+          <p class="aic-oneclick-note">The command carries your personal {{ instance_brand_short }} key, so it goes straight to your clipboard and is never shown on screen. It works for 90&nbsp;days, then you do this step once more.</p>
+          <div id="launchClaudeError" class="aic-oneclick-error" role="alert" style="display:none;"></div>
+
+          <details class="aic-preview" aria-label="What this command does">
+            <summary><span class="aic-chev">{{ ico.icon('chevron', 16) }}</span> See the command, and what it does</summary>
+            <p class="aic-preview-sub">It saves a login token to a file on this machine (<span class="aic-code">~/.agnes/token</span>){% if home_automode.show %}, then starts Claude{% endif %}. Keep it out of the Claude chat: in your terminal the token goes straight to that file, in a conversation it would stay in the transcript. Step&nbsp;2's script reads the file and stops without it. Tokens are listed and revocable on <a href="/me/profile#tokens">your profile</a>.</p>
+{% if home_automode.show %}
+            {# Launch-and-login, mirroring /home's automode branch: the
+               pasted script expects an auto-mode session with the `agnes`
+               CLI pre-approved, otherwise the reader answers ~20 permission
+               prompts by hand. Write-success gates the launch (`&&` here,
+               `if ($?)` on PowerShell 5.1, which has no `&&`) so nobody
+               lands in a session that silently lacks their login. #}
+            <div class="aic-term install-cmd-secret" role="tabpanel" data-os-panel="unix">
+              <pre class="aic-term-body multiline install-cmd-masked" id="install-cmd-token-unix"
+                   data-cmd-template="umask 077 &amp;&amp; mkdir -p ~/.agnes &amp;&amp; printf '%s' '{TOKEN}' &gt; ~/.agnes/token &amp;&amp; claude --permission-mode auto --allowedTools &quot;Bash(agnes:*)&quot; &quot;Bash(agnes *)&quot; &quot;Bash(uv tool install:*)&quot;"
+                   aria-label="Saves your login token to a file, then launches Claude. The token itself is masked here and never shown on screen."
+                   draggable="false" tabindex="0">umask 077 &amp;&amp; mkdir -p ~/.agnes &amp;&amp; printf '%s' '&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;' &gt; ~/.agnes/token &amp;&amp; claude --permission-mode auto --allowedTools "Bash(agnes:*)" "Bash(agnes *)" "Bash(uv tool install:*)"</pre>
+            </div>
+            <div class="aic-term install-cmd-secret" role="tabpanel" data-os-panel="windows" hidden>
+              <pre class="aic-term-body multiline install-cmd-masked" id="install-cmd-token-windows"
+                   data-cmd-template="New-Item -ItemType Directory -Force &quot;$HOME\.agnes&quot; | Out-Null; [IO.File]::WriteAllText(&quot;$HOME\.agnes\token&quot;, '{TOKEN}'); if ($?) { claude --permission-mode auto --allowedTools &quot;Bash(agnes:*)&quot; &quot;Bash(agnes *)&quot; &quot;Bash(uv tool install:*)&quot; }"
+                   aria-label="Saves your login token to a file, then launches Claude. The token itself is masked here and never shown on screen."
+                   draggable="false" tabindex="0">New-Item -ItemType Directory -Force "$HOME\.agnes" | Out-Null; [IO.File]::WriteAllText("$HOME\.agnes\token", '&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;'); if ($?) { claude --permission-mode auto --allowedTools "Bash(agnes:*)" "Bash(agnes *)" "Bash(uv tool install:*)" }</pre>
+            </div>
+            {% else %}
+            {# Auto mode hidden by the operator (AGNES_HOME_SHOW_AUTOMODE=0)
+               — write the token only, and let the reader start Claude
+               themselves, exactly as /home's non-automode branch does. #}
+            <div class="aic-term install-cmd-secret" role="tabpanel" data-os-panel="unix">
+              <pre class="aic-term-body multiline install-cmd-masked" id="install-cmd-token-unix"
+                   data-cmd-template="umask 077 &amp;&amp; mkdir -p ~/.agnes &amp;&amp; printf '%s' '{TOKEN}' &gt; ~/.agnes/token"
+                   aria-label="Saves your login token to a file. The token itself is masked here and never shown on screen."
+                   draggable="false" tabindex="0">umask 077 &amp;&amp; mkdir -p ~/.agnes &amp;&amp; printf '%s' '&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;' &gt; ~/.agnes/token</pre>
+            </div>
+            <div class="aic-term install-cmd-secret" role="tabpanel" data-os-panel="windows" hidden>
+              <pre class="aic-term-body multiline install-cmd-masked" id="install-cmd-token-windows"
+                   data-cmd-template="New-Item -ItemType Directory -Force &quot;$HOME\.agnes&quot; | Out-Null; [IO.File]::WriteAllText(&quot;$HOME\.agnes\token&quot;, '{TOKEN}')"
+                   aria-label="Saves your login token to a file. The token itself is masked here and never shown on screen."
+                   draggable="false" tabindex="0">New-Item -ItemType Directory -Force "$HOME\.agnes" | Out-Null; [IO.File]::WriteAllText("$HOME\.agnes\token", '&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;')</pre>
+            </div>
+            {% endif %}
+          </details>
+
+          <p class="aic-token-fallback">Already did this on this computer? Go to step&nbsp;2.</p>
+        </div>
+      </div>{# /.aic-card — step 1 #}
+
+      {# ── Step 2 — hand the rest to Claude ───────────────────────────── #}
+      <div class="aic-card" aria-label="Let Claude finish the setup">
+        <div class="aic-sec-head">
+          <h2 class="aic-sec-title"><span class="aic-sec-num">2.</span>Let Claude set everything up</h2>
+          <p class="aic-sec-desc">Claude is running in that terminal window now, so this one goes to <strong>Claude</strong>: paste it in and press Enter. It installs the {{ instance_brand_short }} tools, prepares your folder and downloads the data you have access to. Answer its questions as they come &mdash; that is the whole job.</p>
+        </div>
+        <div class="aic-step-body">
+          <button type="button" id="setupClaudeBtn" class="aic-oneclick" onclick="setupNewClaude(this)">{{ ico.icon('doc', 16) }} Copy install script to clipboard</button>
+          <p class="aic-oneclick-note">No key inside &mdash; safe to copy again any time.</p>
+          <div id="setupClaudeError" class="aic-oneclick-error" role="alert" style="display:none;"></div>
+
+          <details class="aic-preview" aria-label="Preview of the clipboard payload">
+              <summary><span class="aic-chev">{{ ico.icon('chevron', 16) }}</span> What Claude Code will receive</summary>
+              <p class="aic-preview-sub">The exact text that lands in your clipboard. It contains no login &mdash; the script reads the file step&nbsp;1 wrote.</p>
+              {% with preview_mode=True %}{% include "_claude_setup_instructions.jinja" %}{% endwith %}
+            </details>
+
+          <details class="aic-preview" aria-label="Manual install for restricted environments">
+              <summary><span class="aic-chev">{{ ico.icon('chevron', 16) }}</span> Or run manually on a restricted environment</summary>
+              {# There is no `/cli/install.ps1` — `app/api/cli_artifacts.py`
+                 serves the shell installer only — so this fold used to hand a
+                 Windows reader a bash one-liner labelled "terminal" while the
+                 switch above promised PowerShell. Rather than invent an
+                 untested PowerShell equivalent (the wheel has to keep its
+                 PEP 427 filename for `uv tool install` to read its metadata,
+                 which a naive `Invoke-WebRequest -OutFile` breaks), say what
+                 is actually true on each platform. #}
+              <div class="aic-term" data-os-only="unix">
+                <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
+                <pre class="aic-term-body" id="cli-manual">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
+              </div>
+              <p class="aic-preview-sub" data-os-only="windows">There is no one-line installer for Windows. Install <span class="aic-code">uv</span> first (<span class="aic-code">winget install --id=astral-sh.uv</span>), then use step&nbsp;2 &mdash; the script downloads and installs the tools for you.</p>
+              <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>If <span class="aic-code">agnes</span> isn't found in a new shell, add <span class="aic-code">~/.local/bin</span> to your <span class="aic-code">PATH</span>.</span></div>
+            </details>
+        </div>
+      </div>{# /.aic-card — step 2 #}
+
+      {# ── Step 3 — the end state ──────────────────────────────────────
+         Was a sub-block inside step 2, which buried the only thing that
+         tells a reader they are finished. #}
+      <div class="aic-card" aria-label="Check it worked">
+        <div class="aic-sec-head">
+          <h2 class="aic-sec-title"><span class="aic-sec-num">3.</span>Check it worked</h2>
+          <p class="aic-sec-desc">When Claude says it has finished, type <span class="aic-code">/exit</span> to leave it &mdash; you are back at the terminal &mdash; then run:</p>
+        </div>
+        <div class="aic-step-body">
+            <div class="aic-term">
+              <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-verify">{{ ico.icon('doc', 13) }} Copy</button></div>
+              <pre class="aic-term-body" id="cli-verify">agnes catalog</pre>
+            </div>
+            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>A list of your tables? You're set up. Start Claude again with <span class="aic-code">claude</span> whenever you want to ask {{ instance_brand_short }} something from this folder.</span></div>
+        </div>
+      </div>{# /.aic-card — step 3 #}
     </div>{# /.aic-mode-panel[cli] #}
     </div>{# /.aic-modecard #}
         </div>{# /.hiw-fold-body #}
@@ -1555,7 +1490,10 @@ FROM agnes_sessions GROUP BY 1"</pre>
     <section class="hiw-sec" id="next">
       <p class="aic-eyebrow">Keep going</p>
       <div class="hiw-next">
-        <a href="/chat">Ask your first question</a>
+        {# Same `can_chat` gate as the TOC foot and the surface card above.
+           With chat off this was the FIRST thing in "Keep going", and it sent
+           the reader back to the page they were already on. #}
+        {% if can_chat %}<a href="/chat">Ask your first question</a>{% endif %}
         <a href="/library">Browse your Library</a>
         {% if can_agent_profiles %}<a href="/agents">Build an agent</a>{% endif %}
         <a href="#connect">Set up your tools</a>
@@ -1576,6 +1514,12 @@ Steps (admin console → Connectors → Add custom connector):
 It's per-user authenticated — each person signs in with their own account, and {{ instance_brand }}'s permissions limit them to only the data they're already allowed to see. It's a network connection to our {{ instance_brand }} server only; it gives Claude no access to anyone's files or computer.
 
 Thanks!</pre>
+
+{# Shared install-CTA behaviour: `setupNewClaude` (token-free script →
+   clipboard) plus `mintAccessToken` / `launchClaudeWithToken` (step 1's
+   mint-then-mask credential hand-off). Included in the body, like /home
+   does, because the partial emits its own <style> + <script>. #}
+{% include "_claude_setup_cta.jinja" %}
 {% endblock %}
 
 {% block scripts %}
@@ -1839,23 +1783,51 @@ Thanks!</pre>
         stepPanels.forEach(function (p) { p.classList.toggle('is-active', p.getAttribute('data-step') === step); });
       });
     });
-    var osBtns = [].slice.call(tut.querySelectorAll('.aic-tut-os-btn'));
-    function showOs(os) {
-      tut.setAttribute('data-os', os);   // CSS shows the matching command blocks
-      osBtns.forEach(function (b) {
-        var on = b.getAttribute('data-os') === os;
-        b.classList.toggle('is-active', on);
-        b.setAttribute('aria-selected', on ? 'true' : 'false');
-      });
-    }
-    osBtns.forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var os = btn.getAttribute('data-os');
-        showOs(os);
-        remember('os', os);   // an explicit choice outranks detection next time
-      });
+  });
+
+  // ── The tab's single OS switch ───────────────────────────────────
+  // One control, above the first command, driving THREE things: the
+  // walkthrough's CSS-driven blocks (`.aic-tut[data-os]`), the masked
+  // login panels (`[data-os-panel]`, toggled by the `hidden` ATTRIBUTE
+  // because `launchClaudeWithToken()` picks the active shape with
+  // `:not([hidden])`, which is what lets them sit inside a closed
+  // `<details>`), and its own buttons' state. This used to be TWO
+  // independent toggles, one per step, asking a question whose answer
+  // never changes between steps and each carrying its own default — so a
+  // Windows reader could answer it in one place and still copy a bash
+  // line from the other.
+  var osBtns = [].slice.call(document.querySelectorAll('.hiw-os-tabs [data-os]'));
+  function showOs(os) {
+    var cli = document.getElementById('cli');
+    if (cli) cli.setAttribute('data-os', os);   // drives [data-os-only] blocks
+    document.querySelectorAll('.aic-tut').forEach(function (t) { t.setAttribute('data-os', os); });
+    osBtns.forEach(function (b) {
+      var on = b.getAttribute('data-os') === os;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    showOs(detectOs());
+    document.querySelectorAll('[data-os-panel]').forEach(function (p) {
+      if (p.getAttribute('data-os-panel') === os) { p.removeAttribute('hidden'); }
+      else { p.setAttribute('hidden', ''); }
+    });
+  }
+  osBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var os = btn.getAttribute('data-os');
+      showOs(os);
+      remember('os', os);   // an explicit choice outranks detection next time
+    });
+  });
+  showOs(detectOs());
+
+  // Masked command blocks show bullets, never the real token, so a
+  // selection could only ever produce a non-functional line; suppress
+  // copy/cut/selection on top of the `user-select: none` in head_extra.
+  document.querySelectorAll('.install-cmd-masked').forEach(function (el) {
+    el.addEventListener('copy', function (ev) { ev.preventDefault(); });
+    el.addEventListener('cut', function (ev) { ev.preventDefault(); });
+    el.addEventListener('selectstart', function (ev) { ev.preventDefault(); });
+    el.setAttribute('draggable', 'false');
   });
 
   // ── Tool tabs — swap content only; not a progress state ──────────
@@ -1878,10 +1850,16 @@ Thanks!</pre>
       if (showTool(key)) remember('tool', key);
     });
   });
-  // Restore last visit's tool. Falls through to the markup default
-  // (Claude Code) when there is nothing stored or the stored tool no longer
-  // exists — a removed tab must not leave every panel hidden.
-  showTool(recall('tool'));
+  // Open the tool the reader asked for (`?tool=<id>`, e.g. from /home's
+  // connector card), else last visit's, else the markup default. A removed
+  // or unknown id must not leave every panel hidden.
+  var requestedTool = null;
+  try { requestedTool = new URLSearchParams(window.location.search).get('tool'); } catch (e) { /* no URL API */ }
+  if (requestedTool && showTool(requestedTool)) {
+    remember('tool', requestedTool);
+  } else {
+    showTool(recall('tool'));
+  }
 
   // ── Plugin packages download list ────────────────────────────────
   var coworkList = document.getElementById('cowork-plugin-list');
@@ -1920,98 +1898,22 @@ Thanks!</pre>
       });
   }
 
-  // ── CLI quick-install: one-click "Set up a new Claude Code" ──────
-  // Mints a 90-day PAT via /auth/tokens, renders the shared setup script
-  // (same template as /setup and /dashboard), and copies it to the
-  // clipboard. The token is never written into the DOM.
-  function copyBig(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      return navigator.clipboard.writeText(text);
-    }
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.left = '-9999px';
-    document.body.appendChild(ta);
-    ta.focus(); ta.select();
-    return new Promise(function (resolve, reject) {
-      try { document.execCommand('copy') ? resolve() : reject(); }
-      finally { document.body.removeChild(ta); }
-    });
-  }
+  // ── CLI quick-install ────────────────────────────────────────────
+  // `setupNewClaude()`, `launchClaudeWithToken()`, `mintAccessToken()`
+  // and the clipboard-blocked fallback modal all come from the shared
+  // `_claude_setup_cta.jinja` partial (included at the end of the content
+  // block), which is also what /home renders — so the clipboard payload
+  // and the mint flow cannot drift between the two pages.
+  //
+  // This page used to carry its OWN fork of setupNewClaude() that minted
+  // a PAT and then called `renderSetupInstructions(origin, token)`. That
+  // renderer takes ONE argument and the script template carries no token
+  // placeholder at all, so the second argument was silently dropped: the
+  // button burned a live 90-day credential on every click, handed the
+  // reader a script with no login in it, and its own pre-check then
+  // stopped for a missing `~/.agnes/token`. The token now travels the
+  // supported way — step 1's masked command writes the file.
 
-  // Template + renderer shared with /setup and /dashboard so the clipboard
-  // payload stays identical across surfaces.
-  {% include "_claude_setup_instructions.jinja" %}
-
-  function defaultTokenName() {
-    var stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    return 'Claude Code — ' + stamp;
-  }
-
-  function showSetupFallback(instructions) {
-    var overlay = document.createElement('div');
-    overlay.className = 'setup-fallback-overlay';
-    overlay.innerHTML =
-      '<div class="setup-fallback-modal" role="dialog" aria-modal="true" aria-labelledby="setupFallbackTitle">' +
-        '<h4 id="setupFallbackTitle">Copy these setup instructions</h4>' +
-        '<p>Your browser blocked automatic clipboard access. Select all, copy, then paste into Claude Code.</p>' +
-        '<textarea readonly></textarea>' +
-        '<div class="setup-fallback-actions">' +
-          '<button type="button" data-action="close">Close</button>' +
-          '<button type="button" class="primary" data-action="select">Select all</button>' +
-        '</div>' +
-      '</div>';
-    document.body.appendChild(overlay);
-    var ta = overlay.querySelector('textarea');
-    ta.value = instructions; ta.focus(); ta.select();
-    overlay.addEventListener('click', function (ev) { if (ev.target === overlay) document.body.removeChild(overlay); });
-    overlay.querySelector('[data-action="close"]').addEventListener('click', function () { document.body.removeChild(overlay); });
-    overlay.querySelector('[data-action="select"]').addEventListener('click', function () { ta.focus(); ta.select(); });
-  }
-
-  window.setupNewClaude = async function setupNewClaude(btn) {
-    var errEl = document.getElementById('setupClaudeError');
-    if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
-    var origHTML = btn.innerHTML;
-    btn.disabled = true;
-    btn.textContent = 'Generating token…';
-    try {
-      var resp = await fetch('/auth/tokens', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: defaultTokenName(), expires_in_days: 90 }),
-      });
-      if (resp.status === 401) {
-        window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname);
-        return;
-      }
-      if (!resp.ok) {
-        var detail = 'HTTP ' + resp.status;
-        try { var body = await resp.json(); if (body && body.detail) detail = body.detail; } catch (_) {}
-        throw new Error(detail);
-      }
-      var data = await resp.json();
-      if (!data || !data.token) throw new Error('Server did not return a token.');
-      var instructions = renderSetupInstructions(window.location.origin, data.token);
-      try {
-        await copyBig(instructions);
-        btn.textContent = 'Copied! Paste into Claude Code';
-        btn.classList.add('copied');
-        setTimeout(function () { btn.innerHTML = origHTML; btn.classList.remove('copied'); btn.disabled = false; }, 3000);
-      } catch (clipErr) {
-        btn.innerHTML = origHTML; btn.disabled = false;
-        showSetupFallback(instructions);
-      }
-    } catch (err) {
-      btn.innerHTML = origHTML; btn.disabled = false;
-      if (errEl) {
-        errEl.textContent = 'Setup failed: ' + (err && err.message ? err.message : err);
-        errEl.style.display = 'block';
-      }
-    }
-  };
 })();
 </script>
 {% endblock %}

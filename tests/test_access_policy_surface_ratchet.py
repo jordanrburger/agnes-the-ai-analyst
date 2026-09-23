@@ -84,6 +84,16 @@ _SCAN_ROOTS = (
     # `catalog_view.table_columns` is where the column list's
     # `effective_schema` filter lives now (#2258).
     REPO_ROOT / "app" / "web" / "catalog_view.py",
+    # `library_page`'s row-gathering body (incl. its `get_accessible_tables`
+    # call, see the EXEMPT entry below) moved here wholesale -- the same
+    # "extraction must not silently leave this ratchet's view" reasoning as
+    # `catalog_view.py` above (desktop-web IA parity, task 1).
+    REPO_ROOT / "app" / "library_model.py",
+    # `app/services/` holds the query-reach rule the chat landing and the
+    # memory follow-up chip share (`chat_reach.queryable_tables`, spec
+    # 2026-09-16 §2.3) — extracted out of `router.py`, so it is scanned for
+    # the same reason `catalog_view.py` above is.
+    REPO_ROOT / "app" / "services",
     REPO_ROOT / "services",
     REPO_ROOT / "app" / "worker",
     REPO_ROOT / "app" / "chat",
@@ -453,6 +463,15 @@ EXEMPT: frozenset[str] = frozenset(
         # 13 entry already covers (which suppresses profile stats for a
         # non-admin caller once a policy IS attached).
         "app/api/admin.py::policy_builder_columns",
+        # `_profile_table_on_demand_bg` -- the on-demand background profile
+        # `policy_builder_columns` (already EXEMPT above) fires when it finds
+        # no saved profile. Same writes-only shape as `app/api/sync.py::
+        # _run_sync`'s own post-sync profile loop: it WRITES the raw
+        # profile via `profile_repo().save(...)` for later, RBAC-gated reads
+        # to consume, and returns nothing to any HTTP caller -- it runs as a
+        # FastAPI `BackgroundTask`, detached from the request/response cycle
+        # by the time it executes.
+        "app/api/admin.py::_profile_table_on_demand_bg",
         # POST /api/query/hybrid -- spec §8 names this one explicitly: "out
         # of scope by §12's admin bypass, not by omission". K2 (RLS review
         # #1979) sharpened what that admin bypass means here: this
@@ -514,7 +533,13 @@ EXEMPT: frozenset[str] = frozenset(
         "app/api/semantic_model_builder.py::_table_candidates",
         "app/api/sync.py::_build_manifest_for_user",
         "app/web/router.py::_chat_capability_snapshot",
-        "app/web/router.py::library_page",
+        # Was "app/web/router.py::library_page" -- the row-gathering body
+        # (incl. this `get_accessible_tables` hit, part of the Definitions
+        # strip's metric-visibility filter, same catalog-metadata shape as
+        # the surfaces just above) moved into `build_library_model` when the
+        # route was extracted (desktop-web IA parity, task 1); the route
+        # itself now only calls the model and renders page chrome.
+        "app/library_model.py::build_library_model",
         # knowledge_search's table hits are catalog cards built by
         # `src/search/unified.py::_table_scores` (id/name/description/
         # pivot_hint) -- `columns_json` (admin-authored doc metadata, not a
@@ -562,6 +587,28 @@ EXEMPT: frozenset[str] = frozenset(
         # take a `table_id` and produce a relation/SQL/schema for reading that
         # table's content, and this node reads no table.
         "app/web/router.py::_registry_href_for_metric",
+        # The chat landing's metric FALLBACK — the suggested questions it
+        # offers when no data package in reach has an authored one. Same shape
+        # as `_registry_href_for_metric` above and for the same reason: it
+        # calls `get_accessible_tables` only to resolve table IDS, deciding
+        # whether a data package's questions or a metric DEFINITION may be
+        # offered to this caller at all before either goes on the page. It
+        # reads no row, no column list and not even the metric's SQL — the
+        # resolver's four functions each take a `table_id` and produce a
+        # relation/SQL/schema for reading that table's content, and this node
+        # reads no table.
+        #
+        # Was `_chat_default_starters`, which made the call inline. The chat
+        # landing has two gates that both owe this question (the authored
+        # questions and the metric fallback), so it moved into one helper they
+        # share — the exemption follows the call, and the reasoning is
+        # unchanged because what the call is FOR did not change. It moved
+        # once more (spec 2026-09-16 §2.3) out of `router.py` into
+        # `app/services/chat_reach.py`, where the memory follow-up chip under
+        # a chat answer applies the same reach gate; `router.py::
+        # _chat_queryable_tables` is now a thin delegate with no call of its
+        # own.
+        "app/services/chat_reach.py::queryable_tables",
         # ── estimate-only: a BQ dry-run byte/row/cost NUMBER, never row
         # content or a column list. select/where/order_by are validated
         # against `build_schema`'s (COVERED) effective schema via

@@ -274,6 +274,26 @@ class TestPaginationAndFormat:
         assert web_id in thread_ids
         assert slack_session.id not in thread_ids
 
+    def test_a_system_identity_session_is_not_in_the_corpus(self, pg_client, pg_engine):
+        """The semantic drafter's headless auto-draft turns are Agnes talking
+        to itself; the corpus is what people said. Left out in the query
+        (``list_completed_between``), never by dropping rows from a page."""
+        from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+
+        ensure_semantic_drafter_user()
+        drafter_id = _seed_session(pg_engine, index=31, user_email=SEMANTIC_DRAFTER_USER_EMAIL, surface="api")
+        person_id = _seed_session(pg_engine, index=32)
+
+        resp = pg_client["client"].get(
+            _EXPORT,
+            params={"since": "2026-01-01T00:00:00+00:00", "until": "2026-02-01T00:00:00+00:00", "limit": 50},
+            headers=_auth(pg_client["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        thread_ids = {json.loads(ln)["thread_id"] for ln in resp.text.splitlines() if ln.strip()}
+        assert person_id in thread_ids
+        assert drafter_id not in thread_ids
+
 
 class TestCostStatusEndToEnd:
     def test_ledger_when_an_llm_calls_row_exists_else_unavailable(self, pg_client, pg_engine):

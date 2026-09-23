@@ -50,8 +50,8 @@ import os
 import re
 import uuid
 from collections.abc import Iterator
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -136,7 +136,7 @@ class AgentResponseRequest(BaseModel):
     input: str
     background: bool = False
     timeout_s: int = _DEFAULT_TIMEOUT_S
-    metadata: Optional[Dict[str, Any]] = None
+    metadata: dict[str, Any] | None = None
     #: Structured-output request — `{"type": "json_schema", "schema": {...}}`.
     #: When present, `schema_directive()`'s text is appended to `input`
     #: before the run (prompt-steering, see `app.chat.structured_output`'s
@@ -144,7 +144,7 @@ class AgentResponseRequest(BaseModel):
     #: schema afterward (`validate()`) before the response is built. See
     #: `create_agent_response` below for the 200-with-`parsed` /
     #: 422-`schema_validation_failed` split.
-    response_format: Optional[Dict[str, Any]] = None
+    response_format: dict[str, Any] | None = None
 
     @field_validator("input")
     @classmethod
@@ -256,15 +256,15 @@ def require_agent_usage_principal(
     return AgentRuntimePrincipal(user=user, agent=agent)
 
 
-def _job_payload_owner_id(job: dict) -> Optional[str]:
+def _job_payload_owner_id(job: dict) -> str | None:
     return (job.get("payload_json") or {}).get("owner_user_id")
 
 
-def _job_payload_agent_id(job: dict) -> Optional[str]:
+def _job_payload_agent_id(job: dict) -> str | None:
     return (job.get("payload_json") or {}).get("agent_id")
 
 
-def _serialize_error(raw_error: Optional[str]) -> Any:
+def _serialize_error(raw_error: str | None) -> Any:
     """`jobs.error` is a plain string for every kind (see
     `src/repositories/jobs.py::fail`) — for `agent_response` specifically, a
     `ConcurrencyCapHit` re-raised from `app/worker/kinds.py::_run_agent_response`
@@ -295,7 +295,7 @@ def _serialize_job(job: dict) -> dict:
     payload = job.get("payload_json") or {}
     result = payload.get("result")
 
-    def _iso(v: Any) -> Optional[str]:
+    def _iso(v: Any) -> str | None:
         return v.isoformat() if v is not None else None
 
     return {
@@ -359,7 +359,7 @@ def _trigger_kind_for_request(request: Request) -> str:
     return "manual" if typ in _INTERACTIVE_TOKEN_TYPES else "api"
 
 
-def _abandon_run(run_id: Optional[str], error_code: str, message: str) -> None:
+def _abandon_run(run_id: str | None, error_code: str, message: str) -> None:
     """Close a run whose request was refused before any work began.
 
     The row is opened before dispatch on purpose (a turn that never returns
@@ -411,11 +411,11 @@ def _bind_run_to_job(run_id: str, job_id: str) -> None:
 
 
 def _open_response_run(
-    agent: Dict[str, Any],
-    user: Dict[str, Any],
+    agent: dict[str, Any],
+    user: dict[str, Any],
     prompt: str,
     trigger_kind: str,
-) -> Optional[str]:
+) -> str | None:
     """Open an ``agent_runs`` row for a ``POST /responses`` call; return its id.
 
     ``None`` on any failure, and the caller treats that as "no run to
@@ -434,7 +434,7 @@ def _open_response_run(
             trigger_kind=trigger_kind,
             prompt=prompt,
             triggered_by_user_id=user.get("id"),
-            started_at=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
         )
         return run_id
     except Exception:
@@ -443,7 +443,7 @@ def _open_response_run(
 
 
 @contextlib.contextmanager
-def _abandon_run_on_dispatch_failure(run_id: Optional[str]) -> Iterator[None]:
+def _abandon_run_on_dispatch_failure(run_id: str | None) -> Iterator[None]:
     """Never let a run survive its own dispatch as a phantom.
 
     The run row is opened BEFORE dispatch so queued work is visible at once,
@@ -480,11 +480,11 @@ def _run_repo_best_effort(what: str, fn: Any, *args: Any, **kwargs: Any) -> None
 
 def _close_sync_run(
     run_id: str,
-    agent: Dict[str, Any],
-    run_result: Dict[str, Any],
-    usage: Dict[str, int],
+    agent: dict[str, Any],
+    run_result: dict[str, Any],
+    usage: dict[str, int],
     status_code: int,
-    result_body: Dict[str, Any],
+    result_body: dict[str, Any],
 ) -> None:
     """Close the run for a synchronous turn that completed in-request.
 
@@ -626,7 +626,21 @@ async def _create_agent_response_impl(
             )
             status_code = 202
             result_body: dict = {"job_id": job["id"]}
+            # `run_id` rides along whenever the row could be opened (Postgres
+            # app-state only, see `_open_response_run`) — it hands a NON-admin
+            # caller a handle on the RUN: `agent_run_get` /
+            # `GET /api/v1/agents/{slug}/runs/{run_id}` are owner-or-runnable-
+            # grantee scoped, unlike the admin-only generic `GET
+            # /api/jobs/{job_id}` (#2493). It is not the answer path — this
+            # run kind closes with a capped `summary` and leaves
+            # `outcome_json` null (`app/chat/agent_run_close.py`), so the
+            # result itself comes from the owner-scoped
+            # `GET /api/v1/jobs/{job_id}` (MCP `agent_job_get`). Included even
+            # if the bind below fails and abandons the run — the row still
+            # exists, and its `error_code` then explains why it went no
+            # further.
             if run_id:
+                result_body["run_id"] = run_id
                 _bind_run_to_job(run_id, job["id"])
         else:
             manager = get_current_chat_manager()
@@ -670,7 +684,11 @@ async def _create_agent_response_impl(
                 )
                 status_code = 202
                 result_body = {"job_id": job["id"]}
+                # See the `body.background` branch above for why `run_id`
+                # rides along here too (#2493) — same non-admin run handle,
+                # this time for the sync-timeout degrade.
                 if run_id:
+                    result_body["run_id"] = run_id
                     _bind_run_to_job(run_id, job["id"])
             else:
                 # Either the turn genuinely completed, OR the wait timed out but
@@ -772,13 +790,13 @@ _PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 def _current_year_month() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m")
+    return datetime.now(UTC).strftime("%Y-%m")
 
 
 @router.get("/agents/{slug}/usage")
 async def get_agent_usage(
     slug: str,
-    period: Optional[str] = None,
+    period: str | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_usage_principal),
 ) -> dict:
     """Per-agent monthly token usage against its budget (Task 8, `agnes
@@ -869,7 +887,7 @@ async def get_agent_usage(
 # needs me" spans an owner's agents rather than belonging to any one of them.
 
 
-def _serialize_run(row: Dict[str, Any]) -> Dict[str, Any]:
+def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -904,7 +922,7 @@ def _serialize_run(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _encode_cursor(row: Dict[str, Any]) -> str:
+def _encode_cursor(row: dict[str, Any]) -> str:
     """Opaque keyset cursor. The endpoint owns the encoding so the repo's
     pagination stays explicit `(before_started_at, before_id)` params."""
     raw = f"{row['started_at'].isoformat()}|{row['id']}"
@@ -922,7 +940,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         raise HTTPException(status_code=400, detail={"code": "invalid_cursor"}) from exc
 
 
-def _load_own_run(agent: Dict[str, Any], run_id: str) -> Dict[str, Any]:
+def _load_own_run(agent: dict[str, Any], run_id: str) -> dict[str, Any]:
     """Fetch a run, 404ing when it belongs to a different agent.
 
     404 rather than 403 for a run that exists under someone else's agent —
@@ -938,11 +956,11 @@ def _load_own_run(agent: Dict[str, Any], run_id: str) -> Dict[str, Any]:
 @router.get("/agents/{slug}/runs")
 async def list_agent_runs(
     slug: str,
-    status: Optional[str] = None,
-    trigger_kind: Optional[str] = None,
-    trigger_ref: Optional[str] = None,
+    status: str | None = None,
+    trigger_kind: str | None = None,
+    trigger_ref: str | None = None,
     limit: int = 50,
-    cursor: Optional[str] = None,
+    cursor: str | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
 ) -> dict:
     """This agent's runs, newest first — every trigger in one list.
@@ -1103,4 +1121,18 @@ async def get_agent_job(
     if pat_agent_id is not None and pat_agent_id != _job_payload_agent_id(job):
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
+    # Self-audited rather than left to AuditFallbackMiddleware: PAT
+    # resolution can independently write its own `token.first_use_new_ip`
+    # row earlier in this same request
+    # (MCP transport auth records no client IP, so the localhost self-call
+    # `agent_job_get` makes looks like a new IP to the token) -- relying on
+    # AuditFallbackMiddleware alone would then see a nonzero counter and
+    # silently skip this route's declared `agent.job_read` action exactly for
+    # the PAT-over-MCP path this tool exists for. Writing it here makes the
+    # disclosure audit unconditional on what else fired first.
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.job_read",
+        resource=f"/api/v1/jobs/{{job_id}} job_id={job_id}",
+    )
     return _serialize_job(job)

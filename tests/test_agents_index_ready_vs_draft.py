@@ -31,22 +31,28 @@ def markup() -> str:
 
 @pytest.fixture(scope="module")
 def render_list(markup: str) -> str:
-    block = re.search(r"function renderList\(\) \{(.*?)\n  \}\n", markup, re.S)
+    block = re.search(r"function renderList\(\) \{(.*?)\n  \}\n", markup, re.DOTALL)
     assert block, "renderList not found"
     return block.group(1)
 
 
 @pytest.fixture(scope="module")
 def agent_card(markup: str) -> str:
-    block = re.search(r"function agentCard\(a\) \{(.*?)\n  \}\n", markup, re.S)
+    block = re.search(r"function agentCard\(a\) \{(.*?)\n  \}\n", markup, re.DOTALL)
     assert block, "agentCard not found"
     return block.group(1)
 
 
 class TestTheListIsGroupedByState:
     def test_ready_and_drafts_are_split_into_two_bands(self, render_list):
-        assert "a.status === 'ready'" in render_list
-        assert "a.status !== 'ready'" in render_list
+        # Reads the server's own `card.status` projection (spec §5.7,
+        # `app.agents_model.build_agent_card`), not a client-derived guess —
+        # the same field `GET /api/v1/agents` and `agnes agent list --json`
+        # answer, so this split can never disagree with them. `cardOf`
+        # (review fix round 1, Minor 8) is a defensive `a.card` fallback,
+        # not a second source of truth for the status itself.
+        assert "cardOf(a).status === 'ready'" in render_list
+        assert "cardOf(a).status !== 'ready'" in render_list
 
     def test_ready_comes_first(self, render_list):
         """Ready agents are the ones you came to use; drafts are housekeeping."""
@@ -54,7 +60,7 @@ class TestTheListIsGroupedByState:
 
     def test_an_empty_band_renders_nothing_at_all(self, markup):
         """A "Drafts" heading over no drafts reads as a rendering bug."""
-        block = re.search(r"function group\(title, sub, list, lead\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function group\(title, sub, list, lead\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert block and "if (!list.length) return '';" in block.group(1)
 
     def test_new_agent_is_the_first_card_not_a_toolbar_button(self, render_list, markup):
@@ -74,11 +80,11 @@ class TestTheListIsGroupedByState:
         assert "cc-btn--primary" not in render_list.replace(empty, ""), "no primary button outside the zero state"
         # The card is a real cell of the grid, inside `group()`'s own container.
         assert "newCard()" in render_list
-        block = re.search(r"function group\(title, sub, list, lead\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function group\(title, sub, list, lead\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert "(lead || '')" in block.group(1), "the lead cell rides inside .ag-grid"
         # Ready leads when it renders; Drafts inherits the card when it does not.
         assert "readyHtml ? '' : newCard()" in render_list
-        card = re.search(r"function newCard\(\) \{(.*?)\n  \}", markup, re.S)
+        card = re.search(r"function newCard\(\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert card, "newCard not found"
         assert "data-ag-new" in card.group(1), "it must share the create path"
         assert 'class="ag-new"' in card.group(1)

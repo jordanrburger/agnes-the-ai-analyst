@@ -1178,6 +1178,308 @@ def test_workspace_agent_overlay_defaults_to_nothing(seeded_app, kai_env):
     assert baseline == agented
 
 
+def _seed_required_memory(item_id: str, *, audience=None) -> None:
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    KnowledgeRepository(conn).create(
+        id=item_id,
+        title=f"Rule {item_id}",
+        content=f"Body of {item_id}",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    if audience is not None:
+        conn.execute("UPDATE knowledge_items SET audience = ? WHERE id = ?", [audience, item_id])
+    conn.close()
+
+
+def test_workspace_carries_the_callers_corporate_memory(seeded_app, kai_env):
+    """#2293: this provider mounts nothing, so the tarball is the only channel
+    a `.claude/rules/km_*.md` can take. Without it an item an admin marked
+    *required* reached a docker sandbox and not this one — and before the same
+    change, neither."""
+    import tarfile as _tarfile
+
+    _seed_required_memory("ki_kai1")
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200
+
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        assert ".claude/rules/km_ki_kai1.md" in tar.getnames()
+        rule = tar.extractfile(".claude/rules/km_ki_kai1.md").read().decode("utf-8")
+    assert "Body of ki_kai1" in rule
+    assert "corporate memory" in rule, "the provenance header rides along, not just the note"
+
+
+def test_workspace_corporate_memory_respects_the_callers_audience(seeded_app, kai_env):
+    """The selection is the bundle endpoint's, so an item addressed to a group
+    the caller is not in cannot arrive by this channel either."""
+    import tarfile as _tarfile
+
+    _seed_required_memory("ki_kai_mine")
+    _seed_required_memory("ki_kai_theirs", audience="group:Finance")
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert ".claude/rules/km_ki_kai_mine.md" in names
+    assert ".claude/rules/km_ki_kai_theirs.md" not in names
+
+
+def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_app, kai_env, monkeypatch):
+    """The approved tier is confidence×recency-ranked and the engine re-fetches
+    this archive on every SDK respawn, so the clock is pinned to the session's
+    start — an unpinned rank could reorder the rollup at a UTC date rollover
+    and churn the whole sandbox tree over a tie-break."""
+    import datetime as _dt
+
+    import app.chat.memory_rules as memrules
+
+    seen = {}
+    started = _dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=_dt.UTC)
+
+    def _spy(user_email, **kwargs):
+        seen.update({"user_email": user_email, **kwargs})
+        return {}
+
+    monkeypatch.setattr(memrules, "render_memory_rule_files", _spy)
+
+    class _Session:
+        user_email = "analyst@test.com"
+        is_co_session = False
+        started_at = started
+
+    from app.api.kai import _memory_rule_members
+
+    assert _memory_rule_members(_Session()) == {}
+    assert seen == {"user_email": "analyst@test.com", "principal": None, "conn": None, "now": started}
+
+
+def test_workspace_corporate_memory_narrows_a_scoped_agent(seeded_app, kai_env, monkeypatch):
+    """The rules file is delivered CONTENT, so it resolves for the session's
+    EFFECTIVE identity — the same `content_principal` the marketplace overlay
+    beside it uses. A scoped agent that started its turn holding every rule its
+    caller can reach has already been handed what its scope exists to withhold,
+    whatever the tool seams enforce afterwards. (Devin Review on this PR.)"""
+    from types import SimpleNamespace
+
+    import src.repositories as repos
+    from app.api import kai as kai_mod
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+    from src.repositories.memory_domains import MemoryDomainsRepository
+
+    conn = get_system_db()
+    domain_id = MemoryDomainsRepository(conn).create(
+        name="Finance", slug="kai-fin", description=None, icon=None, color=None, created_by="admin1"
+    )
+    KnowledgeRepository(conn).create(
+        id="ki_kai_fin",
+        title="Finance rule",
+        content="Body of ki_kai_fin",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    # Audience-gated so the DOMAIN grant is what decides who receives it.
+    conn.execute("UPDATE knowledge_items SET audience = 'group:Everyone' WHERE id = 'ki_kai_fin'")
+    MemoryDomainsRepository(conn).add_item(domain_id, "ki_kai_fin", added_by="admin1")
+    conn.close()
+
+    owner = {"id": "admin1", "email": "admin@test.com"}
+    scoped_agent = {
+        "id": "ag_s",
+        "deleted_at": None,
+        "owner_user_id": "admin1",
+        "tables_mode": "all",
+        "plugins_mode": "all",
+        "connections_mode": "all",
+        "memory_mode": "selected",
+    }
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped_agent))
+    monkeypatch.setattr(repos, "users_repo", lambda: SimpleNamespace(get_by_id=lambda _i: owner, get_by_email=lambda _e: owner))
+
+    def _agent_session():
+        return SimpleNamespace(
+            id="s-scoped", agent_id="ag_s", user_email="admin@test.com", is_co_session=False, started_at=None
+        )
+
+    # Scoped to the domain → the rule rides along.
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_agent_authority",
+        lambda _a, *_args, **_kw: {"memory_domain": frozenset({domain_id})},
+    )
+    assert ".claude/rules/km_ki_kai_fin.md" in kai_mod._memory_rule_members(_agent_session(), None, owner)
+
+    # Scoped away from it → it does not, even though the CALLER can reach it.
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_agent_authority",
+        lambda _a, *_args, **_kw: {"memory_domain": frozenset()},
+    )
+    assert kai_mod._memory_rule_members(_agent_session(), None, owner) == {}
+
+    plain = SimpleNamespace(
+        id="s-plain", agent_id=None, user_email="admin@test.com", is_co_session=False, started_at=None
+    )
+    assert ".claude/rules/km_ki_kai_fin.md" in kai_mod._memory_rule_members(plain, None, owner)
+
+
+def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, kai_env):
+    """An agent session whose caller cannot be resolved has no identity to
+    narrow AGAINST. Falling back to the session user's own grants there is the
+    precise shape of the bug, so it ships nothing instead."""
+    from types import SimpleNamespace
+
+    from app.api import kai as kai_mod
+
+    _seed_required_memory("ki_kai_noowner")
+    session = SimpleNamespace(
+        id="s-x", agent_id="ag_x", user_email="analyst@test.com", is_co_session=False, started_at=None
+    )
+    assert kai_mod._memory_rule_members(session, None, None) == {}
+
+
+def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env):
+    """A co-drive session links no personal workspace by design, and "the
+    caller's granted memory" has no single answer for a session several people
+    drive — they reach the library through the intersection-gated
+    `knowledge_search` instead."""
+    from app.api.kai import _memory_rule_members
+
+    _seed_required_memory("ki_kai_co")
+
+    class _Solo:
+        user_email = "analyst@test.com"
+        is_co_session = False
+        started_at = None
+
+    class _Co(_Solo):
+        is_co_session = True
+
+    assert _memory_rule_members(_Solo()), "a solo session is the case that must work"
+    assert _memory_rule_members(_Co()) == {}
+
+
+def _write_upload(seeded_app, name: str, payload: bytes) -> "Path":
+    """Put a file where ``POST /api/chat/uploads`` would put it for the seeded
+    analyst — through the same helper the endpoint resolves, so the test
+    cannot pass against a directory the product does not use."""
+    from app.chat.workdir import user_uploads_dir
+
+    uploads = user_uploads_dir("analyst@test.com")
+    uploads.mkdir(parents=True, exist_ok=True)
+    path = uploads / name
+    path.write_bytes(payload)
+    return path
+
+
+def test_workspace_carries_the_callers_chat_uploads(seeded_app, kai_env):
+    """The bug #2589 reported: the upload succeeded, the toast named
+    ``uploads/<name>``, the composer put that path in the user's own message,
+    and the tarball — this provider's whole project scope — had no such
+    member, so the model correctly reported the path did not exist.
+
+    The docker provider gets this from ``WORKSPACE_LINK_ENTRIES``; the arcname
+    here is the same ``uploads/<name>`` that symlink makes true, because it is
+    the path the composer already promised.
+    """
+    import tarfile as _tarfile
+
+    _write_upload(seeded_app, "quarterly.csv", b"region,revenue\nCZ,42\n")
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+    assert resp.status_code == 200
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        member = tar.getmember("uploads/quarterly.csv")
+        assert tar.extractfile(member).read() == b"region,revenue\nCZ,42\n"
+
+
+def test_workspace_uploads_leave_out_the_derived_table_registration(seeded_app, kai_env):
+    """``extract.duckdb`` is built for ``agnes query``, and this sandbox has no
+    ``agnes`` CLI — shipping it would spend megabytes of every SDK spawn on a
+    file nothing there can open."""
+    import tarfile as _tarfile
+
+    _write_upload(seeded_app, "sales.csv", b"a,b\n")
+    _write_upload(seeded_app, "extract.duckdb", b"\x00" * 2048)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert "uploads/sales.csv" in names
+    assert "uploads/extract.duckdb" not in names
+
+
+def test_serving_the_workspace_records_which_uploads_it_carried(seeded_app, kai_env):
+    """The turn path reads this back (``app/chat/sandbox_uploads.py``). Without
+    it the two channels into one sandbox contradict each other: the turn
+    re-sends what the payload was built with, and calls a file it cannot carry
+    undeliverable while the agent is reading it."""
+    from app.chat.sandbox_uploads import archive_uploads
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    try:
+        path = _write_upload(seeded_app, "deck.pptx", b"slides")
+        body = _mint_session(seeded_app)
+        credential = _claims(body["token"])["downstream_credential"]
+
+        assert archive_uploads(body["chat_id"]) is None, "no record before the engine fetches"
+        seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+        stat = path.stat()
+        assert archive_uploads(body["chat_id"]) == {"deck.pptx": (stat.st_size, stat.st_mtime_ns, stat.st_ino)}
+    finally:
+        reset_coordination_for_tests()
+
+
+def test_workspace_carries_no_uploads_for_a_co_session(seeded_app, kai_env):
+    """``prepare_ephemeral_session_dir`` links no workspace entries at all, so
+    a co-drive sandbox has never had the owner's uploads — and a session
+    several people drive must not be where they start arriving."""
+    from types import SimpleNamespace
+
+    from app.api.kai import _uploads_dir_for
+
+    _write_upload(seeded_app, "private.txt", b"mine")
+    solo = SimpleNamespace(user_email="analyst@test.com", is_co_session=False)
+    co = SimpleNamespace(user_email="analyst@test.com", is_co_session=True)
+
+    assert _uploads_dir_for(solo) is not None, "a solo session is the case that must work"
+    assert _uploads_dir_for(co) is None
+
+
+def test_workspace_upload_budget_ships_the_newest(seeded_app, kai_env, monkeypatch):
+    """A 20 MiB per-file cap times a workspace's accumulated uploads would
+    walk into the engine's 100 MiB ceiling and turn a slow first token into a
+    failed turn. What the user just attached is what they are asking about."""
+    import os as _os
+    import tarfile as _tarfile
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_ARCHIVE_UPLOAD_BYTES", 16)
+    old = _write_upload(seeded_app, "old.bin", b"o" * 12)
+    _os.utime(old, (old.stat().st_atime, old.stat().st_mtime - 600))
+    _write_upload(seeded_app, "new.bin", b"n" * 12)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = [n for n in tar.getnames() if n.startswith("uploads/")]
+    assert names == ["uploads/new.bin"]
+
+
 def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkeypatch):
     """The flattened marketplace overlay must resolve for the session's
     EFFECTIVE identity: a scoped agent takes the intersection-filtered

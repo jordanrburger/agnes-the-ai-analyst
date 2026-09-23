@@ -10,7 +10,7 @@ platform diagram, the analyst loop, and query routing, in
 ```
 agnes-the-ai-analyst/
 ├── src/                  Core engine (db, orchestrator, rbac, profiler, repositories)
-├── connectors/           Pluggable data connectors (keboola, bigquery, jira, llm)
+├── connectors/           Pluggable data connectors (keboola, bigquery, jira, databricks, snowflake, sharepoint, mcp, internal, llm)
 ├── app/                  FastAPI application (API + web UI)
 │   ├── api/              REST API routers
 │   ├── auth/             Auth providers (JWT, Google OAuth, email magic link, password)
@@ -117,6 +117,72 @@ The orchestrator installs/loads the extension, reads the token from the environm
 ATTACHes the external source so remote views resolve correctly. This mechanism is generic —
 any connector can use it. Auth credentials are never stored in `extract.duckdb`.
 
+**`table_registry` gates the replay, not the file** (`src/remote_attach_gate.py`).
+A `_remote_attach` row is only obeyed for a `source_type` that still has at least
+one registered `query_mode='remote'` table. The extract directory is derived state
+and outlives the registration: unregistering every table of a source (and clearing
+its `data_source.<source>` connection) used to leave the row behind, and every
+`rebuild()`, every read-only connection open on the legacy analytics backend, and
+every app start kept logging into the external warehouse with the stored credential
+and running catalog discovery (#2587). An orphan is now skipped with one warning
+naming the directory; the gate fails **closed** when the registry cannot be read —
+except in the startup extension prewarm, which only `INSTALL`s and sends no
+credential anywhere.
+
+**Revocation reaches an ATTACH that already exists.** The DuckLake reader holds
+its attaches for the life of the process, so a check that only guarded a *new*
+attach would leave a disconnected source queryable — with its credential —
+until a restart (CWE-613). Every row is checked on every pass, and a refused
+alias that is still attached is `DETACH`ed. To keep that off the per-request
+budget the registry view is cached process-wide for
+`AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30; `0` revalidates every
+query) rather than the check being skipped — the rebuild, the ownership
+pre-scan and the prewarm always read fresh, so registering a table still takes
+effect on the very next rebuild. `TableRegistryRepository.register` / `unregister` (both backends) invalidate
+that cache, so any registry write — a registration and a `query_mode` flip as much
+as a delete, `register` being an upsert — takes effect immediately in its own
+process and within the TTL elsewhere; there is no cross-process invalidation
+bus yet. It lives on the repository rather than on each handler because the
+writers are spread across four modules and one that forgets is the coupling
+failure this whole issue was about.
+
+A remote `_meta` row no registry row backs is dropped from three more surfaces
+in the same pass, because each would otherwise keep treating it as live: the
+master view, the `sync_state` row (`_build_manifest_for_user` defaults a
+registry-less sync_state row to `query_mode='local'`, so it would advertise a
+parquet to `agnes pull` that does not exist) and the `view_ownership` claim
+(which would park the view name so no live source could ever take it). A
+`sync_state` row an earlier rebuild already wrote is left alone: this stops the
+orphan being *republished*, it does not delete bookkeeping. Deleting it needs
+provenance on the row to be safe, and that provenance now exists:
+`sync_state.key_kind` (#2606) records whether `table_id` is a registry id or a
+bare name, so an orphan can be told from a live table's row instead of guessed
+at — see "Sync state key provenance" below. This
+applies on both analytics backends — the legacy `_attach_and_create_views` and
+the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
+names its own pre-scan had just released. Local and materialized rows in the
+same extract are untouched. An unreadable registry releases **no** ownership —
+that refusal means "unknown", not "gone", so it goes through
+`_scan_meta_pairs`'s existing `clean=False` valve and skips reconcile entirely.
+
+Note the two grains. The ATTACH decision (`RemoteAttachGate.allows`) is
+per-**source**, because an ATTACH is; one live remote table is reason enough to
+log in, and refusing it would take the survivors down too. Everything above is
+per-**table** (`allows_table`), because `_meta` rows are. They come apart on a
+*partial* unregistration: drop one of a source's two remote tables and the
+source stays registered, while nothing rebuilds a Snowflake or Databricks
+extract on unregistration the way `unregister_table` does a BigQuery one — so
+the dropped table's row would sit there being republished. Gating per row makes
+the rebuild correct on its own instead of depending on a connector having re-run.
+
+What stops the orphan existing is the connector side: each
+`rebuild_from_registry` strips the row
+(`src/remote_attach_cleanup.py::disarm_remote_attach`) on the nothing-to-build
+branches instead of returning `skipped` with the file untouched. The extract
+*directory* is deliberately never removed by the unregister handler — that
+races a concurrent registration of another table under the same source, and a
+wrong delete costs an operator their parquets while a wrong keep costs disk.
+
 ---
 
 ## SyncOrchestrator
@@ -134,6 +200,7 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 3. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
 4. For each source: `ATTACH '{db_file}' AS {source_name} (READ_ONLY)`.
 5. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
+   Skipped for a source with no registered `query_mode='remote'` row (see above).
 6. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
 7. Update `sync_state` in `system.duckdb` (mtime-based hash, no full file read).
 8. `CHECKPOINT` and close the temp connection.
@@ -151,6 +218,114 @@ see below.
 
 Both `source_name` and `table_name` are checked against `^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`
 before being interpolated into SQL. Invalid names are skipped with a warning.
+
+### Sync state key provenance
+
+`sync_state.table_id` (and `sync_history.table_id`) holds **either** a
+`table_registry.id` **or** a bare table name. `src/sync_state_key.py` is the
+one place a writer decides which: the registry id when the table's name
+resolves to a registered row, otherwise the name unchanged, so an unregistered
+or since-renamed table keeps its bookkeeping instead of losing it.
+
+The two meanings collide whenever one table's **name** equals another table's
+**id**, and for a long time the row recorded nothing about which of them it
+carried. A leftover row named `sales`, from a source that is no longer
+connected, was resolved id-first onto a live table registered as `Sales`
+(id `sales`) — so the manifest advertised that table with the stale row's hash
+and a parquet stem that does not exist, and `/api/admin/registry`,
+`agnes catalog`, the package pages, the access-policy mapping probe and the
+distribution mirror all reported the same row as its status (#2606). Nothing
+at the reader or in a cleanup could fix it: from the row alone, deleting it
+costs a live table its manifest entry and keeping it mis-advertises.
+
+`sync_state.key_kind` is that provenance — `'id'`, `'name'`, or `'unknown'`:
+
+- **Writers** get it from `resolve_sync_state_key_and_kind(name, registry_row)`,
+  which returns the key and the branch it took together. It cannot be
+  recomputed later from the stored value, which is the whole point: both
+  branches can produce the same string.
+- **Readers** never index `table_registry` themselves. Row -> table goes
+  through `registry_row_for_sync_state_row`, table -> row through
+  `sync_state_row_for_registry_row`; both keep the historical
+  id-first/name-second lookup and simply refuse a hit the row's own `key_kind`
+  contradicts.
+- **`'unknown'`** is a row written before the column existed, and every row on
+  the frozen DuckDB app-state backend — the column is Postgres-only under the
+  A3 ratchet (`docs/migrations.md` -> "Extending an EXISTING (frozen pre-A3)
+  pair"). Such a row keeps the exact pre-#2606 resolution, so this is not a
+  flag day; its next sync stamps it authoritatively.
+- **Orphan policy.** A row that DECLARES a kind and that no registry row
+  answers to is an orphan: its table is absent from the catalog, so it has no
+  `query_mode`, no `source_type` and no RBAC gate of its own.
+  `_build_manifest_for_user` omits it (one warning per build naming the keys)
+  and the distribution mirror skips it, rather than serving a download the
+  registry never authorised. Both kinds count — an id-keyed row whose id is
+  gone is what a failed unregister cleanup leaves behind — and an `'unknown'`
+  row is never called an orphan, having made no claim to contradict
+  (`is_orphan_sync_state_row`).
+- **The one shape it cannot decide.** An unstamped row keyed by the `id` of a
+  differently-named table is either that table's own row or an orphan named
+  after its id, and nothing on the row tells them apart. It keeps being served
+  (the recoverable direction the issue chose: withholding costs a live table
+  its manifest entry until a sync that a rebuild will not trigger), but the
+  manifest build now names the collision in a warning so an operator can end
+  it deliberately — syncing that table rewrites its row with real provenance.
+  `id == name` rows are not ambiguous and are not reported.
+- **Writes, not just reads.** `key_kind` moves only *upwards* on an upsert
+  (`key_kind_upsert_sql`): `'id'` always wins because it is a proof (a
+  resolver found the registry row), `'name'` is taken only over `'unknown'`
+  because it is the absence of that proof. Both directions of one collision
+  force the asymmetry — a live table's first failure can land on a key an
+  orphan holds, and leaving it `'name'` makes every reader refuse it so the
+  failure is invisible; letting `'name'` win the other way lets a writer whose
+  lookup missed downgrade a healthy resolved row. Unregistering a table
+  likewise clears a key only when no still-registered table resolves to the
+  row under it — `clear_for_table` drops the whole `sync_history` trail, and
+  the id and name namespaces overlap. That verdict and its DELETE run under
+  the per-table registry write lock **for the key being cleared**, not the one
+  the registry drop took, so a replacement registration cannot sync between
+  them and lose its fresh row. A `'name'` -> `'id'` upgrade is treated as an
+  identity replacement, not a status update: the row's whole snapshot
+  (`last_sync`, `rows`, sizes, `columns`, `hash`, `parts`) is cleared, because
+  preserving it — which is right while a row stays one table's — would hand
+  the new owner the previous one's hash and timestamp. Its `sync_history`
+  goes with it, since that trail carries no provenance of its own and would
+  otherwise show the previous table's runs as the new owner's. The mirror
+  case is refused outright: a write from the NAME branch (which is what the
+  branch means — no registry row carried that name) never lands on a row
+  already claimed as some table's `'id'`, because `key_kind_upsert_sql` would
+  keep the `'id'` while the rest of the write replaced that table's hash,
+  timestamp and status, and no reader could tell. Both decisions are taken
+  under a transaction-scoped advisory lock on the key rather than a row lock:
+  `FOR UPDATE` protects only a row that exists, so on a key neither writer had
+  created yet both passed the verdict and Postgres serialized them at the
+  primary key with no second check.
+- **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
+  the same collision on a quieter surface — the registry list refuses the
+  orphan and then the table page renders it. So the detail views (catalog page,
+  chat citation panel), the diagnostics (support bundle, `/api/v2` sample 404
+  detail), the Tables lens delivery map, the incremental-sync **watermark**
+  read and both **cadence gates** (`filter_due_tables` for the connector path,
+  the materialized pass's own) all go through the same two helpers. The last
+  three matter most: those are not display surfaces. A foreign `last_sync`
+  moves `changedSince` forward and silently skips rows, or suppresses the sync
+  outright so the table is never synced at all.
+
+The migration's backfill (`0129_sync_state_key_kind`) stamps `'name'` only
+where the label cannot attach the row to anything: a key matching **neither** a
+`table_registry.id` **nor** a `table_registry.name`. Such a row is an orphan
+under either reading, which is what the omit-an-orphan policy keys on.
+Everything else stays `'unknown'` and keeps the resolution it has today,
+because neither branch is provable: a key matching an id is the ambiguous case
+itself, and a key matching a *name* is not provably name-keyed either — a table
+registered with `id != name` writes an id-keyed row, and `unregister_table` used
+to clear `sync_state` by name alone, so that row could outlive its registration.
+(It no longer can: unregister clears by both keys.)
+
+The parquet **filename** is a separate, unrelated convention: the extractor and
+the materialize pass name files after `table_registry.name`, never the id, so a
+reader that needs the actual bytes resolves the registry row and uses its
+`name`. `key_kind` does not touch that.
 
 ---
 
@@ -266,12 +441,12 @@ POST /api/sync/trigger (admin)
 
 ### Jira — Real-Time Push
 
-`connectors/jira/webhook.py` → `incremental_transform.py` → `extract_init.py`
+`app/api/jira_webhooks.py` → `connectors/jira/service.py` → `incremental_transform.py` → `extract_init.py`
 
 ```
 Jira Cloud webhook (issue created/updated/deleted)
-  → POST /api/jira/webhook  (HMAC-SHA256 verification)
-  → connectors/jira/webhook.py  (validate, persist raw JSON)
+  → POST /webhooks/jira  (HMAC-SHA256 verification, app/api/jira_webhooks.py)
+  → connectors/jira/service.py  (refetch issue, persist raw JSON)
   → connectors/jira/incremental_transform.py  (update monthly parquet shards)
   → extract_init.py  (update _meta)
   → SyncOrchestrator().rebuild_source('jira')
@@ -286,7 +461,7 @@ Background supplements:
 - `jira-sla-poll` — refreshes SLA fields for open tickets every 45 min.
 - `jira-consistency` — detects and backfills missing issues every 30 min.
 
-Files NOT to modify: `connectors/jira/file_lock.py`, `connectors/jira/transform.py`.
+Files NOT to modify: `connectors/jira/file_lock.py`.
 
 ---
 
@@ -343,7 +518,7 @@ other.
 
 ### system.duckdb — `{DATA_DIR}/state/system.duckdb`
 
-Current schema version: **123** (auto-migrated from any earlier version on startup — see `src/db.py`; the authoritative constant is `SCHEMA_VERSION` there).
+Current schema version: **124** (auto-migrated from any earlier version on startup — see `src/db.py`; the authoritative constant is `SCHEMA_VERSION` there).
 
 | Table | Purpose |
 |-------|---------|
@@ -399,7 +574,7 @@ validates the JWT and loads the user from `users` in `system.duckdb`.
 | Provider | Available when | Flow |
 |----------|---------------|------|
 | `google.py` | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set | Google OAuth 2.0 / OIDC (Authlib). Domain restriction via `allowed_domains` in `instance.yaml`. Callback issues JWT cookie. |
-| `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Authentication only (no Graph group sync); users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
+| `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`), off by default (`auth.microsoft.group_sync_enabled`); without it users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
 | `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.setup_token`; `POST /auth/email/verify` exchanges it for a JWT. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
 | `password.py` | Always registered | Email + password with hashed credentials. |
 
@@ -438,19 +613,17 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 | `admin` | `/api/admin` | `GET /discover-tables`, `GET /registry`, `POST /register-table`, `PUT /registry/{id}`, `DELETE /registry/{id}` |
 | `catalog` | `/api/catalog` | Data catalog: table list, profiles, metric definitions |
 | `users` | `/api/users` | User CRUD (admin), self-service profile |
-| `permissions` | `/api/permissions` | Dataset permission grants (admin) |
-| `access_requests` | `/api/access-requests` | Request + review workflow |
 | `scripts` | `/api/scripts` | Deploy, list, run, delete Python notification scripts |
 | `settings` | `/api/settings` | Instance and user settings |
 | `memory` | `/api/memory` | Corporate memory CRUD and voting |
 | `upload` | `/api/upload` | File upload (CSV, parquet) |
 | `telegram` | `/api/telegram` | Telegram account link/unlink |
-| `jira_webhooks` | `/api/jira` | Jira webhook receiver (HMAC-SHA256 verified) |
+| `jira_webhooks` | `/webhooks` | `POST /jira` — Jira webhook receiver (HMAC-SHA256 verified), `GET /jira/health` |
 | `health` | `/api/health` | Service health, sync status, disk |
 
 ### Auth routes (`app/auth/`)
 
-`POST /auth/token`, `GET /auth/me`, `POST /auth/logout`,
+`POST /auth/token`, `POST /auth/logout`,
 `GET /auth/google/login`, `GET /auth/google/callback`,
 `POST /auth/email/send-link`, `POST /auth/email/verify`,
 `POST /auth/password/login`
@@ -509,11 +682,17 @@ Docker Compose service.
 
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
-| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: `POST /api/sync/trigger` every 15 min, `GET /api/health` every 5 min, `POST /api/admin/run-session-collector` every 10 min, `POST /api/admin/run-verification-detector` every 15 min, `POST /api/admin/run-corporate-memory` every 17 min, `POST /api/marketplaces/sync-all` daily 03:00. Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
+| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min), `corporate-memory` (every 17 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`; `GET /api/health` every 5 min; `POST /api/admin/run-session-processor?processor=verification` every 15 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
 | `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
 | `corporate_memory` | (driven by scheduler) | Every 17 min | Scans `CLAUDE.local.md` files in **both** layouts — `<HOME_BASE>/<user>/` (bare VM, analysts working on the server; root overridable via `CORPORATE_MEMORY_HOME_BASE`) and `${DATA_DIR}/user_local_md/` (laptop analysts, uploaded by `agnes push`) — extracts knowledge via LLM (Claude Haiku), writes to `knowledge_items` in system.duckdb. Inline contradiction detection runs after each new item: one batched Haiku structured-output call returns judgments + structured resolution suggestions for every same-domain candidate (no SQL keyword pre-filter — see [ADR Decision 4](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
 | `verification_detector` | (driven by scheduler) | Every 15 min | Scans unprocessed analyst session JSONLs, extracts corrections / confirmations / unprompted definitions via Haiku structured outputs. Confidence is computed in code from `(source_type, detection_type)` — never trusted from the LLM. Each verification persists a `verification_evidence` row carrying `user_quote` + `detection_type` ([ADR Decision 3](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
+| `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
+| `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
+| `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
+| `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
+| `teams_bot` | library only | — | Bot Framework request-signature verification (`services/teams_bot/sigverify.py`); no Teams route is wired in `app/` yet. |
+| `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
 **Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
 
@@ -540,6 +719,50 @@ coordination fabric. Full operator-facing detail — the gate-lift
 condition, and why N single-worker replicas beat `UVICORN_WORKERS > 1` on
 a gateway — lives in [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Multi-process →
 Multi-replica chat HA*.
+
+**Suggested actions ↔ corporate memory.** The `next_actions` chips the web
+chat draws under an answer are measured — sending one records a
+`chat.next_action.accept` usage event, read back at `GET
+/api/admin/telemetry/next-actions` — and can be fed by corporate memory: a
+knowledge item's *follow-ups* (typed catalog refs, `app/chat/
+next_actions_memory.py`) become a third, badged chip under an answer whose
+`sources` block cites one of them, and the daily `next-action-mining` worker
+job proposes new follow-ups into the review queue from what readers actually
+sent. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
+
+### Per-user session status stream
+
+The chat WebSocket above is per-CONVERSATION: the browser holds exactly
+one, to the session it has open, and closes it on every switch. A session
+left behind keeps running, and an approval or question card raised on it
+stays pending for the gate's whole timeout — so a second, per-USER channel
+carries the one thing a browser needs to know about conversations it is
+not watching: what state each of them is in.
+
+- **Derivation** (`app/chat/session_status.py`): a live session is
+  `awaiting_approval` (a pending approval card), else `awaiting_answer` (a
+  pending question card), else `running` (a turn in flight), else `idle`.
+  An `idle` status also names what ended the last turn — `completed`,
+  `error`, `cancelled` or `budget` (a tool-call-budget stall) — and that
+  `outcome` is `null` for every other state.
+- **Publication**: `ChatManager._publish_status` runs at every site where
+  a turn starts or ends and wherever a pending card appears or clears. It
+  publishes only on a CHANGE of `(state, outcome)`, so the
+  `assistant_message` and the `done` behind it — which both end the same
+  turn — produce one frame, not two. Publishing is best-effort: a
+  coordination outage is logged and the turn continues.
+- **Transport**: pub/sub channel `chat-status:{user_email}` carries
+  `{"type": "session_status", "chat_id", "state", "outcome", "turn_id",
+  "at"}`; the same payload (minus the envelope type) is written to the
+  coordination KV under `chat-status:{chat_id}` with a 7-day TTL as a
+  snapshot. `GET /api/chat/sessions` returns that snapshot per row as
+  `status` (first paint), and `POST /api/chat/status/ticket` →
+  `WS /api/chat/status/stream?ticket=…` streams the live changes (the
+  same one-shot, 60 s, coordination-backed ticket the chat socket uses,
+  under its own key prefix; `{"type": "ping"}` → `{"type": "pong"}` keeps
+  proxies from reaping an idle socket). Delivery is bounced onto the
+  socket's own event loop, because the redis backend's listener runs on
+  its own thread.
 
 ### Corporate-memory privacy boundary
 
@@ -862,7 +1085,7 @@ fails verification gets `422 invalid_viewer_assertion` — never a silent
 anonymous row.
 
 **Postgres-only.** Declarations, stats and column lists live in the
-`data_app_tables` table (migration `0116`,
+`data_app_tables` table (migration `0120_data_app_tables`,
 `src/repositories/data_app_tables_pg.py`) — there is no DuckDB app-state
 sibling (A3 ratchet). On an instance still running the DuckDB app-state
 backend every route under `/api/data-apps/{slug}/tables*` answers the typed

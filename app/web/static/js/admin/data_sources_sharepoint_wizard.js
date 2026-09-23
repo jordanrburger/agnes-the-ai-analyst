@@ -1,4 +1,10 @@
-/* Extracted from admin_data_sources.html (perf follow-up, 2026-09-03) — was inlined on every page load (uncacheable); now a normal cached static asset, versioned by static_url()'s ?v=<mtime> cache-buster. */
+/* Extracted from admin_data_sources.html (perf follow-up, 2026-09-03) — was inlined on every page load (uncacheable); now a normal cached static asset, versioned by static_url()'s ?v=<mtime> cache-buster.
+
+   Also loaded by the package builder for the Add-data wizard it shares with
+   this page (#2516) — which does NOT render this file's own overlay
+   (`#sp-wizard-overlay` and everything inside it), so every top-level
+   `getElementById(...).addEventListener` below is guarded with `?.` rather
+   than assumed to find its element. */
 const SP_CONN_API = "/api/admin/source-connections";
 const SP_API = "/api/admin/sharepoint/connections";
 const SP_GROUPS_API = "/api/admin/groups";
@@ -43,7 +49,7 @@ async function spCertFilePicked(inputEl, targetId, statusId) {
   status.style.color = verdict.ok ? "" : "var(--ds-accent-danger-ink)";
   try { inputEl.value = ""; } catch (e) { /* re-picking the same file must still fire change */ }
 }
-document.getElementById("spw-cert-file").addEventListener("change", (e) => {
+document.getElementById("spw-cert-file")?.addEventListener("change", (e) => {
   spCertFilePicked(e.target, "spw-cert-pem", "spw-cert-status");
 });
 
@@ -314,7 +320,7 @@ function spSetCertChoice(choice) {
   document.getElementById("spw-cert-env").style.display = choice === "env" ? "" : "none";
   document.getElementById("spw-cert-secret").style.display = choice === "secret" ? "" : "none";
 }
-document.getElementById("spw-cert-choice").addEventListener("change", (e) => spSetCertChoice(e.target.value));
+document.getElementById("spw-cert-choice")?.addEventListener("change", (e) => spSetCertChoice(e.target.value));
 
 function spConnectErr(msg) {
   const el = document.getElementById("spw-connect-error");
@@ -322,7 +328,7 @@ function spConnectErr(msg) {
   el.style.display = "block";
 }
 
-document.getElementById("spw-existing-btn").addEventListener("click", () => {
+document.getElementById("spw-existing-btn")?.addEventListener("click", () => {
   // While bound the picker is hidden, so its value is whatever the listing
   // happened to preselect — the connection this drawer was opened for is
   // the only right answer.
@@ -337,7 +343,7 @@ document.getElementById("spw-existing-btn").addEventListener("click", () => {
   spLoadScopesThenTree();
 });
 
-document.getElementById("spw-connect-btn").addEventListener("click", () => {
+document.getElementById("spw-connect-btn")?.addEventListener("click", () => {
   const tenant = document.getElementById("spw-tenant").value.trim();
   const client = document.getElementById("spw-client").value.trim();
   document.getElementById("spw-connect-error").style.display = "none";
@@ -656,8 +662,8 @@ function spAddSiteByUrl() {
     });
 }
 
-document.getElementById("spw-site-by-url-btn").addEventListener("click", spAddSiteByUrl);
-document.getElementById("spw-site-by-url").addEventListener("keydown", (e) => {
+document.getElementById("spw-site-by-url-btn")?.addEventListener("click", spAddSiteByUrl);
+document.getElementById("spw-site-by-url")?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); spAddSiteByUrl(); }
 });
 
@@ -804,7 +810,7 @@ function spRenderTree(level) {
   });
 }
 
-document.getElementById("spw-tree-filter").addEventListener("input", (e) => {
+document.getElementById("spw-tree-filter")?.addEventListener("input", (e) => {
   spTreeFilterQuery = e.target.value;
   spRenderTree(spCurrentLevel());
 });
@@ -1053,12 +1059,12 @@ function spRunSearch() {
       }
     });
 }
-document.getElementById("spw-search-btn").addEventListener("click", spRunSearch);
-document.getElementById("spw-search-q").addEventListener("keydown", (e) => {
+document.getElementById("spw-search-btn")?.addEventListener("click", spRunSearch);
+document.getElementById("spw-search-q")?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); spRunSearch(); }
 });
 
-document.getElementById("spw-scope-continue-btn").addEventListener("click", () => {
+document.getElementById("spw-scope-continue-btn")?.addEventListener("click", () => {
   spGoStep(3);
   spLoadShare();
 });
@@ -1191,7 +1197,7 @@ function spRenderShare(items) {
   });
 }
 
-document.getElementById("spw-finish-btn").addEventListener("click", () => {
+document.getElementById("spw-finish-btn")?.addEventListener("click", () => {
   spShareErr("");
   const btn = document.getElementById("spw-finish-btn");
   btn.disabled = true;
@@ -1235,9 +1241,9 @@ document.getElementById("spw-finish-btn").addEventListener("click", () => {
   });
 });
 
-document.getElementById("spw-done-btn").addEventListener("click", closeSpWizard);
-document.getElementById("sp-wizard-close").addEventListener("click", closeSpWizard);
-document.getElementById("spw-cancel").addEventListener("click", closeSpWizard);
+document.getElementById("spw-done-btn")?.addEventListener("click", closeSpWizard);
+document.getElementById("sp-wizard-close")?.addEventListener("click", closeSpWizard);
+document.getElementById("spw-cancel")?.addEventListener("click", closeSpWizard);
 document.querySelectorAll("#sp-wizard-overlay [data-spw-close]").forEach((el) => {
   el.addEventListener("click", closeSpWizard);
 });
@@ -1252,5 +1258,7 @@ document.querySelectorAll("#sp-wizard-overlay [data-spw-step]").forEach((b) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (document.getElementById("sp-wizard-overlay").classList.contains("show")) closeSpWizard();
+  // This listener is document-level, so it fires on every Escape press on
+  // the package builder too, which has no `#sp-wizard-overlay` of its own.
+  if (document.getElementById("sp-wizard-overlay")?.classList.contains("show")) closeSpWizard();
 });

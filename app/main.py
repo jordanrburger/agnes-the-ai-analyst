@@ -333,12 +333,25 @@ def _chat_harness_ok(chat_config) -> bool:
 def _chat_docker_rails_url_ok(chat_config) -> bool:
     """Refuse ``chat.provider=docker`` without a container-reachable rails URL.
 
-    ``agnes_server_url()`` falls back to ``http://127.0.0.1:8000`` when neither
-    ``SERVER_URL`` nor ``AGNES_INTERNAL_URL`` is set. Inside a container's own
-    network namespace that address is the *sandbox*, not Agnes, so every
-    brokered call (the sandbox's only network dependency) would fail with a
-    connection error deep inside a user's chat. Never silently default around
-    it — fail at boot with the fix in the log line.
+    ``sandbox_rails_url("docker")`` falls back to ``http://127.0.0.1:8000`` when
+    neither ``AGNES_INTERNAL_URL`` nor ``SERVER_URL`` is set. Inside a
+    container's own network namespace that address is the *sandbox*, not
+    Agnes, so every brokered call (the sandbox's only network dependency)
+    would fail with a connection error deep inside a user's chat. Never
+    silently default around it — fail at boot with the fix in the log line.
+
+    The same holds, and used to be only a warning, for a rails URL the sandbox
+    network cannot reach: under ``chat.docker_egress_mode: none`` — the secure
+    default — the sandbox's only network is an ``internal: true`` bridge with
+    no route off the host and no external DNS, so a public origin is not
+    merely suboptimal, it is unreachable by construction. That is the exact
+    shape a domain instance lands in (``SERVER_URL=https://<domain>``), and it
+    produced a healthy-looking instance whose every chat turn died with
+    ECONNRESET (#2418). It is a refusal now. ``allowlist`` is deliberately NOT
+    refused: its proxy sidecar is dual-homed and can reach a public host, so
+    that deployment is recoverable by allowlisting it — it gets the warning
+    from ``egress_compose_mismatches`` instead. ``open`` puts the sandbox on a
+    routable bridge, where a public origin is simply fine.
 
     Returns True when chat is disabled or the provider is not ``docker``.
     """
@@ -348,12 +361,17 @@ def _chat_docker_rails_url_ok(chat_config) -> bool:
         return True
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
         return True
-    url = (os.environ.get("SERVER_URL") or os.environ.get("AGNES_INTERNAL_URL") or "").strip()
+    from app.chat import config as chat_config_mod
+    from app.chat.config import rails_source_env_var, sandbox_can_reach_directly, sandbox_rails_url
+
     log = logging.getLogger("app.main")
-    if not url:
+    # Resolve through the one function that decides what actually ships, so
+    # this gate can never judge a different URL than the sandbox receives.
+    url = sandbox_rails_url("docker")
+    if not rails_source_env_var("docker"):
         log.error(
-            "chat.enabled=true with provider=docker requires SERVER_URL or "
-            "AGNES_INTERNAL_URL to be set to a URL the sandbox container can "
+            "chat.enabled=true with provider=docker requires AGNES_INTERNAL_URL "
+            "(or SERVER_URL) to be set to a URL the sandbox container can "
             "reach (e.g. AGNES_INTERNAL_URL=http://app:8000 under compose, or "
             "http://host.docker.internal:8000 on a bare host); refusing to "
             "spawn ChatManager",
@@ -371,6 +389,45 @@ def _chat_docker_rails_url_ok(chat_config) -> bool:
             url,
         )
         return False
+    if getattr(chat_config, "docker_egress_mode", "none") == "none" and not sandbox_can_reach_directly(host):
+        # `sandbox_can_reach_directly` is lexical and conservative, which is
+        # right where it decides a NO_PROXY entry (being wrong is fail-safe)
+        # and wrong as the sole basis for a refusal: Docker's embedded DNS
+        # resolves network aliases, and an alias may contain dots, so an
+        # operator whose Agnes is attached to the sandbox network as
+        # `agnes.internal` has a WORKING topology this rule reads as public.
+        # A refusal needs positive evidence, so ask DNS. Resolving public is
+        # that evidence (the domain-instance case this gate exists for);
+        # resolving private is a container/alias address and fine; not being
+        # able to tell is a warning, never a refusal (Devin Review on #2418).
+        scope = chat_config_mod.resolved_host_scope(host)
+        if scope == "public":
+            log.error(
+                "chat.enabled=true with provider=docker but the sandbox rails URL "
+                "resolves from %s to %r, a PUBLIC address sandboxes cannot reach: "
+                "chat.docker_egress_mode=none puts them on an internal bridge with "
+                "no route off the host and no external DNS, so every turn would "
+                "fail with a connection error. Set AGNES_INTERNAL_URL to a "
+                "container-reachable address (e.g. http://app:8000 under compose, "
+                "http://host.docker.internal:8000 on a bare host) — it takes "
+                "precedence over SERVER_URL for the chat rails, so the public "
+                "origin stays as it is; refusing to spawn ChatManager",
+                rails_source_env_var("docker"),
+                host,
+            )
+            return False
+        if scope == "unknown":
+            log.warning(
+                "provider=docker: the sandbox rails URL resolves from %s to %r, "
+                "which does not look like a container-reachable address and which "
+                "this host could not resolve either. Under "
+                "chat.docker_egress_mode=none the sandbox has no route off the "
+                "host and no external DNS, so if that name is not a Docker "
+                "network alias every turn will fail — verify it, or set "
+                "AGNES_INTERNAL_URL to e.g. http://app:8000",
+                rails_source_env_var("docker"),
+                host,
+            )
     if url.lower().startswith("https://"):
         # Not a refusal — a public-CA cert verifies fine from the sandbox —
         # but the common self-hosted shape (reverse proxy with a private-CA
@@ -607,6 +664,7 @@ from app.api.upload import router as upload_router
 from app.api.scripts import router as scripts_router
 from app.api.settings import router as settings_router
 from app.api.catalog import router as catalog_router
+from app.api.library import router as library_router
 from app.api.telegram import router as telegram_router
 from app.api.access import router as access_router, me_router as me_access_router
 from app.api.me import router as me_router
@@ -623,6 +681,7 @@ from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
 from app.api.cli_artifacts import router as cli_artifacts_router
+from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
 from app.api.tokens import router as tokens_router, admin_router as tokens_admin_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
@@ -720,10 +779,12 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.issues import router as issues_router
+from app.api.support import router as support_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_sessions import router as admin_sessions_router
+from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.conversations_export import router as conversations_export_router
@@ -1987,11 +2048,12 @@ async def lifespan(app):
                 from app.chat.manager import ChatManager, agnes_server_url
                 from app.version import APP_VERSION as _APP_VERSION_CHAT
 
-                # Same fallback chain as the sandbox env (AGNES_SERVER in
-                # manager.py): SERVER_URL → AGNES_INTERNAL_URL → loopback.
-                # Plain-HTTP deployments that keep SERVER_URL unset get their
-                # workspace seed pointed at the same rails URL the CLI uses.
-                _server_url = agnes_server_url()
+                # Same resolution as the sandbox env (AGNES_SERVER in
+                # manager.py), including the provider — the workspace seed
+                # names the rails URL the in-sandbox CLI will actually use, so
+                # resolving it with a different precedence here would hand the
+                # agent a server address its own transport disagrees with.
+                _server_url = agnes_server_url(getattr(app.state.chat_config, "provider", ""))
 
                 def _render_workspace_prompt(user_email: str) -> Optional[str]:
                     """Render the analyst CLAUDE.md for the chat sandbox.
@@ -2064,6 +2126,32 @@ async def lifespan(app):
                         if conn is not None:
                             conn.close()
 
+                def _materialize_memory_rules(user_email: str, workspace: Path) -> int:
+                    """Write the user's granted corporate memory into the chat
+                    workspace as `.claude/rules/km_*.md` — the same channel
+                    `agnes pull` writes on a laptop, so an item marked
+                    *required* is required on the web chat too (#2293).
+
+                    Delegates for the same reason `_render_workspace_prompt`
+                    does: the embedded `kai-agent` engine ships these files
+                    inside its workspace tarball (`app/api/kai.py`) and must
+                    not drift from what the native sandbox gets.
+
+                    Conn resolution mirrors the two hooks above — handed in
+                    under DuckDB, None on Postgres, where opening the system
+                    DuckDB is a forbidden invariant.
+                    """
+                    from app.chat.memory_rules import materialize_memory_rules
+                    from src.db import get_system_db
+                    from src.repositories import use_pg
+
+                    conn = None if use_pg() else get_system_db()
+                    try:
+                        return materialize_memory_rules(user_email, workspace, conn=conn)
+                    finally:
+                        if conn is not None:
+                            conn.close()
+
                 workdir_mgr = WorkdirManager(
                     data_dir=_chat_data_dir,
                     repo=app.state.chat_repo,
@@ -2075,6 +2163,7 @@ async def lifespan(app):
                     fetch_template_zip=_fetch_local_template_zip,
                     render_workspace_prompt=_render_workspace_prompt,
                     export_marketplace=_export_marketplace,
+                    materialize_memory_rules=_materialize_memory_rules,
                     marketplace_sha_debounce_seconds=app.state.chat_config.marketplace_sha_debounce_seconds,
                 )
                 if app.state.chat_config.provider == "docker":
@@ -3165,6 +3254,7 @@ def create_app() -> FastAPI:
     app.include_router(scripts_router)
     app.include_router(settings_router)
     app.include_router(catalog_router)
+    app.include_router(library_router)
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(admin_bigquery_test_router)
@@ -3182,6 +3272,8 @@ def create_app() -> FastAPI:
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)
     app.include_router(cli_artifacts_router)
+    # /llms.txt: root-level, unauthenticated setup doc — must precede web_router's catch-all.
+    app.include_router(llms_txt_router)
     app.include_router(cli_auth_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
@@ -3326,6 +3418,10 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    # Inbound receiver for the external support tracker. Sits beside
+    # `issues_router` because it writes the same two tables; gated by the
+    # push secret in its own handler, never by a session or PAT.
+    app.include_router(support_router)
     # Block 3 of #1707: the ONE scheduled refresh over registered
     # `semantic_sources` (git/upload/connection kinds). The Keboola and
     # Databricks refresh endpoints it replaced are gone; their sources are
@@ -3335,6 +3431,7 @@ def create_app() -> FastAPI:
     app.include_router(observability_router)
     app.include_router(admin_user_sessions_router)
     app.include_router(admin_sessions_router)
+    app.include_router(admin_session_analysis_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
@@ -3817,7 +3914,15 @@ def create_app() -> FastAPI:
                     original = request.scope.get("agnes_data_app_original_path") or "/"
                     back = quote(str(request.url.replace(path=original)), safe="")
                     return RedirectResponse(url=f"{main_host}/login?next={back}", status_code=302)
-            next_param = quote(request.url.path, safe="")
+            # Path AND query: a page reached by link carries its state there
+            # (`/me/issues?report=42` from a notification, `/chat?session=…`
+            # from a bookmark), and dropping it here returned the reader to a
+            # page missing the one thing the link was for. `safe_next_path`
+            # has always accepted `/foo?bar=baz`; the truncation was only ever
+            # on this side. Still a path on this origin, so the open-redirect
+            # guard at the far end is unaffected.
+            target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            next_param = quote(target, safe="")
             return RedirectResponse(url=f"/login?next={next_param}", status_code=302)
 
         if not path_is_api and _wants_html(request):

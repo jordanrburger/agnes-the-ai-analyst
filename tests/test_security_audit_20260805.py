@@ -439,6 +439,14 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (r'"\{\}"', "empty JSON object as a literal default / json.loads fallback"),
     (r'\.replace\("\{', "template placeholder substitution, not SQL"),
     (
+        r'cd "\{path\}"',
+        "agnes onboard hand-off: the shell-quoted workspace path in the `cd … && claude` line, not a SQL identifier",
+    ),
+    (
+        r'First question to try: "\{_FIRST_QUESTION\}"',
+        "agnes onboard hand-off: the suggested first chat question printed in quotes, not a SQL identifier",
+    ),
+    (
         r'"\{server_url\}"',
         "install-prompt click-time placeholder literal (compared/filtered as a string), not SQL",
     ),

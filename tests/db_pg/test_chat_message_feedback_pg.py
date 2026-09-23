@@ -29,6 +29,20 @@ def repo(pg_engine):
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
     command.upgrade(cfg, "head")
 
+    # `chat_message_feedback.session_id` is a real FK since migration 0130
+    # (ON DELETE CASCADE — a rating must not outlive its conversation), so
+    # the session these rows hang off has to exist. It did not before, which
+    # only worked because nothing enforced the reference.
+    import sqlalchemy as sa
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived) "
+                "VALUES ('s1', 'u@x.com', 'web', now(), 0, FALSE) ON CONFLICT (id) DO NOTHING"
+            )
+        )
+
     from src.repositories.chat_message_feedback_pg import ChatMessageFeedbackPgRepository
 
     return ChatMessageFeedbackPgRepository(pg_engine)

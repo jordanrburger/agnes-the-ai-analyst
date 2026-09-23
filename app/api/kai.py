@@ -85,6 +85,8 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_resource_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
+from app.chat import sandbox_uploads
+from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
@@ -1053,6 +1055,13 @@ def _is_workspace_junk(arcname: str) -> bool:
 #: template is enormous — better a clear error here than a failed turn there.
 _MAX_WORKSPACE_ARCHIVE_BYTES = 100 * 1024 * 1024
 
+#: Held back from that ceiling when sizing the uploads that may join a
+#: payload: tar member headers and padding, and the slack between a file's
+#: size when it is measured and when it is read. The engine rejects the whole
+#: payload on either bound, and the cost of being wrong is every turn of that
+#: chat failing, so the margin is generous rather than tight.
+_WORKSPACE_ARCHIVE_HEADROOM_BYTES = 8 * 1024 * 1024
+
 
 def _workspace_template_root() -> "Path":
     """The tree to pack. See :func:`_workspace_source`."""
@@ -1271,6 +1280,134 @@ def _agent_workspace_members(session: Any) -> Dict[str, bytes]:
         return {}
 
 
+def _memory_rule_members(
+    session: Any,
+    conn: Any = None,
+    owner: Optional[Dict[str, Any]] = None,
+) -> Dict[str, bytes]:
+    """The corporate-memory rules for this session's tarball, keyed by arcname
+    — ``.claude/rules/km_*.md``, the directory Claude Code loads as project
+    rules.
+
+    The native providers get these from the session workdir, which
+    ``ChatManager`` converges before spawn (``app/chat/workdir.py`` for the
+    user's own workspace, ``_narrow_session_memory_rules`` for a session whose
+    identity narrows). This provider mounts nothing — the tarball IS its
+    project scope — so without this the same admin-granted, *required* item
+    would reach a docker sandbox and not this one. That asymmetry is the bug
+    class #1552 was, and #2293 is the same bug one directory over: before it,
+    the item reached NEITHER chat surface.
+
+    Resolved for the session's EFFECTIVE identity, exactly as the marketplace
+    overlay beside it is (``app.chat.session_identity.content_principal``): a
+    plain solo session gets its user's own grants, while a scoped agent or a
+    co-session resolves through a restricted principal. An agent scoped to one
+    memory domain must not begin its turn holding every rule its caller can
+    reach — the tool seams would still refuse the wider authority at call
+    time, but the rules file IS the delivered content, and text its scope
+    exists to withhold has already been handed over by the time anything is
+    called. (Devin Review on #2552, against a first version that shipped the
+    caller's own set to every session kind.)
+
+    Fail-closed like ``_marketplace_components``: an identity that cannot be
+    resolved (deleted agent, unresolvable owner, a co-session with no live
+    participants) ships NO memory rules, never the un-narrowed caller's.
+
+    The clock is PINNED to the session's start for the same reason the prompt
+    render is: the approved tier is confidence×recency-ranked, and the engine
+    re-fetches this archive on every SDK respawn, so an unpinned rank could
+    reorder the rollup at a UTC date rollover and churn the whole sandbox tree
+    over it.
+
+    ``conn`` is the route's own request-scoped DuckDB connection (``None`` on
+    Postgres, where the repository factory resolves instead) — threaded like
+    ``_marketplace_components``'s rather than opening a second one mid-request.
+
+    Best-effort like every other overlay here — the renderer never raises, and
+    an empty bundle contributes nothing.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        # A co-drive session links no personal workspace on the native side by
+        # design, and "the caller's granted memory" has no single answer for a
+        # session several people drive. Kept OUT here too rather than shipping
+        # the participant intersection, so the two surfaces agree; they reach
+        # the library through the intersection-gated `knowledge_search`.
+        return {}
+    user_email = getattr(session, "user_email", None)
+    if not user_email:
+        return {}
+
+    from app.chat.memory_rules import RULES_SUBDIR, render_memory_rule_files
+    from app.chat.session_identity import content_principal, narrows_the_caller
+
+    principal = None
+    if getattr(session, "agent_id", None):
+        if owner is None:
+            # No identity to narrow AGAINST. Falling back to the session
+            # user's own grants here is the precise shape of the bug this
+            # branch exists to prevent, so ship nothing instead.
+            return {}
+        principal = content_principal(session, owner)
+        if not narrows_the_caller(principal, owner):
+            principal = None  # a passthrough agent of its own owner
+        elif principal is None:
+            return {}  # deleted agent / unresolvable owner — fail closed
+
+    files = render_memory_rule_files(
+        user_email,
+        principal=principal,
+        conn=conn,
+        now=getattr(session, "started_at", None),
+    )
+    return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
+
+
+def _uploads_dir_for(session: Any) -> "Path | None":
+    """Where this session's chat uploads live, or ``None`` for a session that
+    has none. They are packed at ``uploads/<name>``, the path the composer's
+    own message names.
+
+    The native providers get these from the session workdir: ``uploads`` is in
+    ``WORKSPACE_LINK_ENTRIES``, so it is symlinked at the live workspace
+    directory and a file pasted mid-session is simply there. This provider
+    mounts nothing — the tarball IS its project scope — so without this the
+    upload surface 1.0.0 shipped as a headline reached a docker sandbox and
+    not this one, and the failure was invisible until the answer arrived: the
+    upload succeeded, the toast said ``uploads/<name>``, and the model
+    correctly reported that no such path existed (#2589). Same bug class as
+    #2567 one directory over, and the one member of that family the user
+    creates by hand.
+
+    Spawn-scoped, like the whole archive — the engine fetches it once per SDK
+    process spawn — so this is what a sandbox is BUILT with. A file that
+    appears afterwards rides the turn instead
+    (``app/chat/sandbox_uploads.py``); the two channels are complementary and
+    that module holds the reasoning. What goes in here is recorded for the
+    turn path to read (once the pack has succeeded — see
+    ``_build_workspace_archive``), which is what keeps the two from re-sending
+    each other's work or contradicting each other about what the sandbox
+    holds.
+
+    Skipped for a co-session, matching ``_memory_rule_members`` beside it and
+    the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
+    workspace entries at all, so a co-drive sandbox has never had the owner's
+    uploads and must not start now.
+
+    Budgeted (``MAX_ARCHIVE_UPLOAD_BYTES``) and newest-first: a per-file cap
+    of 20 MiB times a workspace's accumulated uploads would otherwise walk
+    into the engine's 100 MiB ceiling and turn a slow first token into a
+    failed turn.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return None
+    user_email = getattr(session, "user_email", None)
+    if not user_email:
+        return None
+    from app.chat.workdir import user_uploads_dir
+
+    return user_uploads_dir(user_email)
+
+
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
 #: have to end up, since this shape has no installed plugin to carry them.
 _SETTINGS_ARCNAME = ".claude/settings.json"
@@ -1280,81 +1417,17 @@ _MCP_ARCNAME = ".mcp.json"
 
 
 def _marketplace_identity(session: Any, owner: Optional[Dict[str, Any]]) -> Any:
-    """The identity the marketplace overlay is resolved FOR: the session user,
-    narrowed to a restricted principal when the session is not a plain solo
-    conversation.
+    """The identity the marketplace overlay is resolved FOR — see
+    :func:`app.chat.session_identity.content_principal`, which is the whole of
+    it and is shared with the corporate-memory overlay below (#2293) so two
+    kinds of delivered TEXT cannot disagree about who a session is.
 
-    Mirrors ``_mint_identity_jwt``'s decision exactly. A co-session resolves
-    through a ``SessionPrincipal`` carrying the live participant
-    grant-intersection — the stored owner's full stack must not ship
-    skill/command TEXT into a guest-driven turn, the same reason the prompt
-    renderer downgrades and the MCP mint refuses that session kind. An agent
-    that is not explicitly all-``'all'`` (``agent_is_passthrough``) — or
-    whose session user is not its owner (a Slack channel binding: the
-    mentioner) — resolves through an ``AgentPrincipal``, or the flattened
-    tarball would ship a scoped agent every plugin its caller holds: text
-    the agent's scope deliberately withholds, even though the tool seams
-    would still enforce the narrower authority. Both principal paths land in
-    ``src.marketplace_filter._resolve_principal_marketplace``.
-
-    Fail-closed like its callers: any resolution failure (agent row gone,
-    owner unresolvable, no live participants) answers ``None``, which
-    ``_marketplace_components`` reads as "no marketplace content" — never
-    the un-narrowed caller.
+    Fail-closed like its caller: ``None`` means ``_marketplace_components``
+    ships no marketplace content, never the un-narrowed caller's.
     """
-    if session is None or owner is None:
-        return owner
-    if getattr(session, "is_co_session", False):
-        try:
-            from app.auth.session_principal import SessionPrincipal
-            from src.grant_intersection import compute_grant_intersection
-            from src.repositories import chat_session_participants_repo
+    from app.chat.session_identity import content_principal
 
-            # The same construction the co-session token resolver performs
-            # (`app.auth.pat_resolver`): live participants are the whole
-            # authority, no single owner.
-            participants = chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
-            participants = [p for p in participants if getattr(p, "left_at", None) is None]
-            if not participants:
-                return None
-            emails = [p.user_email for p in participants]
-            return SessionPrincipal(
-                session_id=getattr(session, "id", ""),
-                participant_user_ids=[p.user_id for p in participants],
-                participant_emails=emails,
-                intersection=compute_grant_intersection(emails),
-            )
-        except Exception:
-            logger.warning("kai workspace: co-session marketplace narrowing failed — shipping none", exc_info=True)
-            return None
-    agent_id = getattr(session, "agent_id", None)
-    if not agent_id:
-        return owner
-    try:
-        from app.auth.session_principal import AgentPrincipal
-        from src.agent_scope_intersection import agent_is_passthrough, resolve_agent_authority
-        from src.repositories import agents_repo, users_repo
-
-        agent = agents_repo().get_by_id(agent_id)
-        if agent is None or agent.get("deleted_at") is not None:
-            return None
-        if agent_is_passthrough(agent) and str(owner.get("id")) == str(agent.get("owner_user_id")):
-            return owner
-        agent_owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
-        if agent_owner is None:
-            return None
-        return AgentPrincipal(
-            session_id=getattr(session, "id", ""),
-            agent_id=agent_id,
-            owner_user_id=agent_owner["id"],
-            owner_email=agent_owner["email"],
-            intersection=resolve_agent_authority(agent_id),
-            caller_user_id=owner.get("id"),
-            caller_email=owner.get("email"),
-        )
-    except Exception:
-        logger.warning("kai workspace: agent marketplace narrowing failed — shipping none", exc_info=True)
-        return None
+    return content_principal(session, owner)
 
 
 def _marketplace_components(
@@ -1536,12 +1609,23 @@ def _build_workspace_archive(
     with ``_materialize_profile``), the identity skill, and the agent's
     active memories at ``.claude/agent-memory.md``.
 
+    Every solo session also gets the caller's corporate memory as
+    ``.claude/rules/km_*.md`` (:func:`_memory_rule_members`) — the same files
+    ``agnes pull`` writes on a laptop and ``WorkdirManager`` now converges into
+    a native sandbox's workspace, so an item marked *required* is required on
+    every surface (#2293).
+
     ...except in override mode, where the git template's ``CLAUDE.md`` is
     authoritative verbatim and the admin Workspace Prompt is mutually exclusive
     with it by design (``run_init``'s OVERRIDE MODE branch in
     ``app/chat/workdir.py``, and ``docs/initial-workspace-override.md``).
     Overwriting there would make the engine the only surface that merges two
     override mechanisms the platform deliberately keeps apart.
+
+    Every solo session also gets the caller's chat uploads as
+    ``uploads/<name>`` (:func:`_upload_members`) — the directory the docker
+    provider symlinks into its session dir, and the path the composer's own
+    message names when a file is attached.
 
     The caller's RBAC-filtered marketplace skills are overlaid into
     ``.claude/skills/<name>/`` on top of the template
@@ -1622,6 +1706,14 @@ def _build_workspace_archive(
     # replacing it, so an operator's settings survive; a synthesized arcname
     # wins over a same-named tree/overlay file at pack time.
     synthesized: Dict[str, bytes] = dict(agent_members)
+    # Corporate memory: distinct arcnames from every other overlay (the
+    # `km_*.md` namespace is server-managed and nothing else writes it), so
+    # order against the agent overlay does not matter. The template's own
+    # `km_*.md`, if an operator's override repo vendors any, is dropped rather
+    # than shipped alongside: the native surface prunes that namespace on every
+    # convergence, and "server-managed" has to mean the same thing here.
+    paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
+    synthesized.update(_memory_rule_members(session, conn, owner))
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: Dict[str, Any] = dict(hooks)
@@ -1649,6 +1741,37 @@ def _build_workspace_archive(
         approved = _with_approved_mcp_servers(base_bytes, sorted(mcp_servers))
         if approved is not None:
             synthesized[_SETTINGS_ARCNAME] = approved
+
+    # The caller's own uploads go LAST, and against whatever extracted-size
+    # allowance the rest of the tree leaves. The engine applies its 100 MiB
+    # ceiling to the summed member sizes BEFORE extraction as well as to the
+    # wire bytes, so a compressible tree can slip past a compressed-only check
+    # and then have the whole payload rejected — which fails every turn, not
+    # just the uploads. Uploads are the only member set a user grows without
+    # bound, so they are the ones that yield; a base tree that alone exceeds
+    # the ceiling is an operator problem and is raised as one, here, rather
+    # than as an opaque engine-side failure per turn.
+    base_bytes = sum(len(payload) for payload in synthesized.values())
+    for arcname, path in paths.items():
+        if arcname in synthesized or _is_workspace_junk(arcname):
+            continue
+        try:
+            base_bytes += path.stat().st_size
+        except OSError:
+            continue
+    if base_bytes > _MAX_WORKSPACE_ARCHIVE_BYTES:
+        raise HTTPException(status_code=500, detail="kai_workspace_too_large")
+    upload_entries = sandbox_uploads.selected_archive_uploads(
+        _uploads_dir_for(session),
+        budget_bytes=min(
+            sandbox_uploads.MAX_ARCHIVE_UPLOAD_BYTES,
+            _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - base_bytes,
+        ),
+    )
+    # They are the user's file at the path the user's own message names, so
+    # they win any collision with a template or marketplace member spelled
+    # `uploads/...`.
+    paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
 
     names = sorted(n for n in {*paths, *synthesized} if not _is_workspace_junk(n))
 
@@ -1694,6 +1817,16 @@ def _build_workspace_archive(
     archive = buffer.getvalue()
     if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
+    # Tell the turn path what this payload carries, now that it demonstrably
+    # does. It cannot work that out for itself — the engine alone decides
+    # whether a turn materializes a payload or reconnects to a process that
+    # already read one, and a pre-warm can do it before Agnes holds a handle
+    # for the chat at all — so without this record a turn either re-sends a
+    # file the sandbox was built with or calls one undeliverable that the
+    # payload carried. AFTER the pack, and re-verified there, so a file
+    # replaced mid-pack is left out of the record rather than recorded under
+    # bytes the tarball did not take.
+    sandbox_uploads.record_archive_uploads(str(getattr(session, "id", "") or ""), upload_entries)
     # The engine re-fetches this on every SDK process spawn, and everything
     # downstream of the fetch scales with what is in here: the upload into the
     # sandbox, the `tar` listing it is validated against, the extraction and
@@ -1750,7 +1883,11 @@ async def kai_workspace(
     rendered document carries a date and is therefore pinned to
     ``started_at``. That stability is what the engine's re-fetch on every SDK
     respawn relies on; a stack change (a plugin subscribed or dropped) is a
-    configuration change and is meant to move the bytes.
+    configuration change and is meant to move the bytes. So is an upload: the
+    caller's ``uploads/`` rides this payload, and a file they attached is
+    content they expect the next sandbox to hold, not churn. Stability is
+    per-STATE, not per-session-forever — two packs of the same workspace are
+    byte-identical however far apart, which is all the re-fetch needs.
     """
 
     # One hop off the event loop for the whole payload: rendering the prompt is

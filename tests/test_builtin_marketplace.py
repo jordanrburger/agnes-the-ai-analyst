@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 # ---------------------------------------------------------------------------
 # Bundled content structure
 # ---------------------------------------------------------------------------
@@ -79,14 +78,44 @@ def test_builtin_plugin_skills_are_discoverable():
     from src.marketplace_listing import list_inner_skills
 
     expected = {
-        # agnes-web-guide is the marketplace mirror of the bundled chat skill;
-        # tests/test_web_guide_skill_sync.py pins it byte-identical.
-        "agnes-analyst": ["agnes-analyst", "agnes-web-guide"],
+        # agnes-web-guide is a marketplace mirror of a bundled chat skill
+        # (tests/test_web_guide_skill_sync.py pins it byte-identical).
+        # agnes-data-apps-handoff has no bundled counterpart by design — it
+        # is local-workspace-only (see the "not bundled into the hosted chat
+        # template" guard below).
+        "agnes-analyst": ["agnes-analyst", "agnes-data-apps-handoff", "agnes-web-guide"],
         "agnes-operator": ["agnes-operator"],
     }
     for slug, skills in expected.items():
         plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug
         assert list_inner_skills(plugin_dir) == skills
+
+
+def test_data_apps_handoff_skill_is_not_bundled_into_the_hosted_chat_template():
+    """The hand-off skill (issue #2554) targets the analyst's LOCAL Claude
+    Code workspace — it walks the analyst through pulling a data app's
+    declared package(s) into their OWN stack via `agnes stack add` / `agnes
+    pull`, none of which exist in a hosted chat sandbox. `agnes init`/`agnes
+    update` never seeds a skills tree for a laptop directly — the only path
+    that reaches one is the built-in marketplace's `agnes-analyst` plugin,
+    which `agnes refresh-marketplace` installs — so this skill lives ONLY
+    there.
+
+    Regression guard for Devin Review on #2599 ("Local-only skill aborts
+    hosted chats"): an earlier revision also bundled this skill under
+    `app/initial_workspace_default/`, which `app/chat/workdir.py`'s
+    `WorkdirManager` copies into every hosted chat sandbox unconditionally.
+    Its own body tells the agent to detect it has no local Agnes CLI stack
+    and stop — exactly what a hosted sandbox has, so a normal hosted
+    question like "dig into the data behind this app" aborted instead of
+    following the hosted workflow (`agnes app show`, catalog, server-side
+    queries) that `app/initial_workspace_default/CLAUDE.md` already
+    documents for that case.
+    """
+    bundled = Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-handoff")
+    assert not bundled.exists(), f"{bundled} must not exist — see this test's docstring"
+    mirror = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-data-apps-handoff/SKILL.md")
+    assert mirror.is_file(), f"{mirror} is missing — the local-only skill must still live in the marketplace"
 
 
 # ---------------------------------------------------------------------------
@@ -114,7 +143,7 @@ def test_seed_builtin_marketplace_idempotent(tmp_path, monkeypatch):
     # Route all repos to this single DuckDB connection.
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
 
     seed_builtin_marketplace()
     seed_builtin_marketplace()  # second call must not raise or duplicate
@@ -143,7 +172,7 @@ def test_seed_builtin_marketplace_clears_stale_last_error(tmp_path, monkeypatch)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     seed_builtin_marketplace()
@@ -197,7 +226,7 @@ def test_seed_builtin_marketplace_populates_plugin_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
 
     seed_builtin_marketplace()
 
@@ -219,7 +248,7 @@ def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
 
     seed_builtin_marketplace()
 
@@ -388,7 +417,7 @@ def test_boot_seed_clears_a_stale_sync_error(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
     from src.repositories import marketplace_registry_repo
 
     seed_builtin_marketplace()
@@ -415,8 +444,8 @@ def test_contributed_registry_row_seed_clears_a_stale_sync_error(tmp_path, monke
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.skill_contribution import _ensure_registry_row, CONTRIBUTED_MARKETPLACE_SLUG
     from src.repositories import marketplace_registry_repo
+    from src.skill_contribution import CONTRIBUTED_MARKETPLACE_SLUG, _ensure_registry_row
 
     _ensure_registry_row(registered_by="test")
     marketplace_registry_repo().update_sync_status(
@@ -490,8 +519,7 @@ def test_sync_facts_call_a_failed_attempt_an_attempt():
         "timestamp 'Last synced' — it is stamped on failed attempts too"
     )
     assert "Last synced" in helper and "Last attempt" in helper, (
-        "both wordings must exist: a success says 'Last synced', a failure "
-        "says 'Last attempt ... failed'"
+        "both wordings must exist: a success says 'Last synced', a failure says 'Last attempt ... failed'"
     )
 
 
@@ -509,8 +537,7 @@ def test_failed_attempt_hands_the_error_to_a_tooltip_not_the_sentence():
     helper = _sync_schedule_helper()
     failure = helper.split("Last attempt")[1].split("Last synced")[0]
     assert 'title="${esc(m.last_error)}"' in failure, (
-        "the full error belongs in a title attribute, hoverable like the "
-        "table row's badge"
+        "the full error belongs in a title attribute, hoverable like the table row's badge"
     )
     assert "failed: ${esc(m.last_error)}" not in helper, (
         "the error must not be inlined into the visible sentence — it runs "
@@ -546,12 +573,9 @@ def test_edit_modal_states_the_sync_schedule():
     template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
     edit_modal = template.split('id="edit-modal"')[1].split("<!-- Sync result modal -->")[0]
     assert 'id="edit-sync-schedule"' in edit_modal, (
-        "the Edit modal must state the sync schedule — that is the surface "
-        "#1956 item 15 names"
+        "the Edit modal must state the sync schedule — that is the surface #1956 item 15 names"
     )
-    assert 'id="edit-sync-help"' in edit_modal, (
-        "the next run and last-sync status belong with the field"
-    )
+    assert 'id="edit-sync-help"' in edit_modal, "the next run and last-sync status belong with the field"
 
 
 def test_edit_modal_sync_schedule_is_not_editable_and_never_submitted():
@@ -567,15 +591,10 @@ def test_edit_modal_sync_schedule_is_not_editable_and_never_submitted():
     template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
     edit_modal = template.split('id="edit-modal"')[1].split("<!-- Sync result modal -->")[0]
     field = edit_modal.split('id="edit-sync-schedule"')[1].split(">")[0]
-    assert "disabled" in field, (
-        "the sync-schedule input must be disabled until the cadence is "
-        "actually configurable"
-    )
+    assert "disabled" in field, "the sync-schedule input must be disabled until the cadence is actually configurable"
 
     payload = template.split("const payload = {")[1].split("};")[0]
-    assert "edit-sync-schedule" not in payload, (
-        "the read-only schedule must never be read into the PATCH payload"
-    )
+    assert "edit-sync-schedule" not in payload, "the read-only schedule must never be read into the PATCH payload"
 
 
 def test_both_modals_read_the_sync_schedule_from_one_helper():
@@ -608,6 +627,7 @@ def test_both_modals_read_the_sync_schedule_from_one_helper():
 # aligned the two function signatures and let this branch's body serve as
 # the continuation for both, so main's assertions never reached the
 # merge output for any resolution to choose.
+
 
 def test_plugin_availability_is_one_control_with_two_positions():
     """This page answers ONE question, and it is not "who gets it".
@@ -657,8 +677,8 @@ def test_no_user_facing_control_says_system():
     # the history of a retired control is exactly the thing worth keeping in
     # the source. A guard that cannot tell copy from commentary would push the
     # next author to delete the explanation instead of the string.
-    visible = re.sub(r"<!--.*?-->|\{#.*?#\}|/\*.*?\*/", "", template, flags=re.S)
-    visible = re.sub(r"^\s*//.*$", "", visible, flags=re.M)
+    visible = re.sub(r"<!--.*?-->|\{#.*?#\}|/\*.*?\*/", "", template, flags=re.DOTALL)
+    visible = re.sub(r"^\s*//.*$", "", visible, flags=re.MULTILINE)
     for banned in ("Mark as system", "Unmark system", ">SYSTEM<"):
         assert banned not in visible, f"user-facing copy still says: {banned}"
 
@@ -679,8 +699,7 @@ def test_availability_control_carries_a_discoverable_explanation():
     help_text = template.split("reachHelpText =")[1].split(";")[0]
     assert "this instance" in help_text
     assert "even from groups granted it" in help_text, (
-        "an admin must be told Off overrides a grant — it is the only way this "
-        "switch can surprise them"
+        "an admin must be told Off overrides a grant — it is the only way this switch can surprise them"
     )
     assert "Access" in help_text, "it must name the page that decides who gets it"
     # And it must NOT reintroduce the retired word.

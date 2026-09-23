@@ -13,7 +13,10 @@ user sees there, and when to send them.
 - `/library` — the one browse surface for everything the user can have or
   already has: uploaded files & artifacts, data packages, corporate-memory
   domains, marketplace plugins, recipes, skills, agents, and items shared
-  with them. An *In stack only* toggle narrows the list to what they
+  with them. The navigation's **Marketplace**, **Data Packages** and
+  **Memory** entries all open this page — Marketplace with the *Not in
+  stack yet* filter applied (and the heading says so), the other two scrolled
+  to their band. An *In stack only* toggle narrows the list to what they
   subscribed to, the *Not in stack yet* filter (in the Filter menu) shows
   what they could add, and each row's *Add* pill subscribes it. The *+ Add*
   menu is for creating things — build a skill/plugin/agent template, new
@@ -98,7 +101,11 @@ user sees there, and when to send them.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
 - `/how-it-works` — the product explainer; owns the "connect an AI client"
-  walkthrough and links the setup pages.
+  walkthrough and links the setup pages. Its **Terminal & data agent** tab
+  (`#cli`) is where a user gets their login token onto a machine: step 1
+  mints one and copies a line that writes `~/.agnes/token`, step 2 hands the
+  rest to Claude Code. Send anyone asking "how do I set up the CLI / a second
+  machine / where is my token" here — not to `/home`, which no page links to.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
 - `/news` — in-app news and announcements. **Hidden by default**

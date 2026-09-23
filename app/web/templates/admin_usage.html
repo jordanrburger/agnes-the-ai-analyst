@@ -30,11 +30,16 @@
   background: var(--surface, #fff); font: inherit; }
 /* `.obs-btn` rules deleted — buttons render via `ds.button(variant=
    'secondary', size='sm')` carrying canonical .btn family. */
-.obs-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.obs-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
+@media (max-width: 1100px) { .obs-kpis { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 620px)  { .obs-kpis { grid-template-columns: repeat(2, 1fr); } }
 .obs-kpi { text-align: left; padding: 14px 16px; border: 1px solid var(--border, #e5e7eb);
   border-radius: 8px; background: var(--surface, #fff); cursor: pointer;
   transition: border-color 0.15s, background 0.15s; display: flex; flex-direction: column; gap: 4px; }
 .obs-kpi:hover { border-color: var(--ds-primary); background: var(--border-light, #f3f4f6); }
+/* The Cost card reports; it does not filter the table the others filter. */
+.obs-kpi--static { cursor: default; }
+.obs-kpi--static:hover { border-color: var(--border, #e5e7eb); background: var(--surface, #fff); }
 .obs-kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px;
   color: var(--text-secondary, #6b7280); }
 .obs-kpi-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -161,6 +166,18 @@
       <span class="obs-kpi-value" id="ukpi-errors">—</span>
       <span class="obs-kpi-sub" id="ukpi-errors-sub">—</span>
     </button>
+    {# Reports, never filters — the four buttons beside it narrow the event
+       table on click and this one has nothing to narrow it by. A <div>, so it
+       is not a control that looks like the others and then does nothing. #}
+    <div class="obs-kpi obs-kpi--static">
+      <span class="obs-kpi-label">Cost</span>
+      <span class="obs-kpi-value" id="ukpi-cost">—</span>
+      {# Says the scope out loud: the filters below narrow every other KPI in
+         this row, and this one is instance-wide for the window. Without it the
+         card reads as though a filter applied to it too (Devin Review on
+         #2375). #}
+      <span class="obs-kpi-sub">LLM spend in window · all usage, unfiltered</span>
+    </div>
   </section>
 
   <section class="obs-filters" aria-label="Filter usage">
@@ -363,7 +380,17 @@
     if (s == null) return '';
     return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
-  function fmtN(n) { return (n == null ? '—' : Number(n).toLocaleString()); }
+  function fmtN(n) { return (n == null ? '\u2014' : Number(n).toLocaleString()); }
+  // Dollars, the way /me/activity already renders them: `null` means "could
+  // not be computed", which is NOT the same as free, and anything under a
+  // cent says so instead of rounding down to $0.00.
+  function fmtUsd(v){
+    if (v == null) return '\u2014';
+    if (v === 0) return '$0.00';
+    if (v < 0.01) return '<$0.01';
+    return '$' + v.toFixed(2);
+  }
+
   function winLabel(m) {
     if (m <= 1440) return 'last 24h';
     if (m <= 10080) return 'last 7d';
@@ -430,6 +457,7 @@
     $('ukpi-tools').textContent  = fmtN(d.distinct_tools);
     $('ukpi-errors').textContent = (d.error_rate * 100).toFixed(2) + '%';
     $('ukpi-errors-sub').textContent = fmtN(d.errors) + ' of ' + fmtN(d.events_total) + ' tool events';
+    $('ukpi-cost').textContent = fmtUsd(d.cost_usd);
     renderNarrative(d);
   }
   function renderNarrative(d) {
@@ -648,7 +676,7 @@
   }
 
   // --- KPI quick filters --------------------------------------------------
-  document.querySelectorAll('.obs-kpi').forEach(b => {
+  document.querySelectorAll('.obs-kpi[data-quick]').forEach(b => {
     b.addEventListener('click', () => {
       const k = b.dataset.quick;
       if (k === 'errors') {

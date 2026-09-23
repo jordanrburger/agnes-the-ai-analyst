@@ -27,8 +27,8 @@ import json
 import secrets
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import quote, urlencode
 
 import duckdb
@@ -91,26 +91,34 @@ def _cli_auth_repo(conn):
         owned.close()
 
 
-def _create_cli_auth_code(conn, code_hash: str, user_id: str, email: str) -> None:
+def _create_cli_auth_code(conn, code_hash: str, user_id: str, email: str, ttl: timedelta | None = None) -> None:
     """Persist a freshly minted CLI-auth code.
 
     Storage strategy for this site: ``coordination.backend=redis`` writes the
     code straight to the coordination KV (prefix ``cli-auth:``, TTL =
-    ``_CODE_TTL``) and never touches DuckDB. The zero-config ``memory``
+    ``ttl``) and never touches DuckDB. The zero-config ``memory``
     backend (default) keeps today's ``cli_auth_codes`` DuckDB path unchanged
     (system db on DuckDB-state instances, the dedicated ``operational.duckdb``
     fallback on Postgres-state instances — see ``_cli_auth_repo``).
 
+    ``ttl`` defaults to ``_CODE_TTL`` (the ~2-minute browser-loopback
+    window) but callers minting a different flavor of code through this
+    SAME single-use store — e.g. ``POST /api/me/setup-code``'s 15-minute
+    "paste into your agent" code — pass their own lifetime. The store
+    itself (``cli_auth_codes`` / the redis KV) is TTL-per-entry, not
+    fixed, so this is just plumbing the caller's choice through.
+
     FLUSHALL story: a code lost mid-flight (coordination backend loses state
     between mint and exchange) just fails that one exchange attempt — the
-    user re-runs ``agnes auth login``. Acceptable for a ~2-minute-TTL,
-    single-use code.
+    caller re-runs the mint step. Acceptable for a short-TTL, single-use code.
     """
+    if ttl is None:
+        ttl = _CODE_TTL  # resolved at call time so a patched _CODE_TTL is honoured
     if resolve_backend_name() == "redis":
         coordination().kv_set(
             f"{_CLI_AUTH_KV_PREFIX}{code_hash}",
             json.dumps({"user_id": user_id, "email": email}),
-            ttl_s=int(_CODE_TTL.total_seconds()),
+            ttl_s=int(ttl.total_seconds()),
         )
         return
     with _cli_auth_repo(conn) as _repo:
@@ -118,11 +126,11 @@ def _create_cli_auth_code(conn, code_hash: str, user_id: str, email: str) -> Non
             code_hash=code_hash,
             user_id=user_id,
             email=email,
-            expires_at=datetime.now(timezone.utc) + _CODE_TTL,
+            expires_at=datetime.now(UTC) + ttl,
         )
 
 
-def _consume_cli_auth_code(conn, code_hash: str) -> Optional[dict[str, Any]]:
+def _consume_cli_auth_code(conn, code_hash: str) -> dict[str, Any] | None:
     """Atomically claim a CLI-auth code exactly once.
 
     Mirrors ``_create_cli_auth_code``'s backend strategy: redis mode does an
@@ -162,7 +170,7 @@ async def start(
     request: Request,
     port: int = Query(...),
     state: str = Query(...),
-    user: Optional[dict] = Depends(get_optional_user),
+    user: dict | None = Depends(get_optional_user),
 ):
     """Render the authorize-CLI confirmation page (or bounce through login)."""
     _validate_loopback(port, state)
@@ -173,7 +181,7 @@ async def start(
         nxt = "/cli/auth/start?" + urlencode({"port": port, "state": state})
         return RedirectResponse(url="/login?next=" + quote(nxt, safe=""), status_code=302)
 
-    from app.web.router import templates, _build_context
+    from app.web.router import _build_context, templates
 
     ctx = _build_context(
         request,
@@ -216,13 +224,13 @@ async def confirm(
 
 class ExchangeRequest(BaseModel):
     code: str
-    name: Optional[str] = None
+    name: str | None = None
 
 
 class ExchangeResponse(BaseModel):
     token: str
     email: str
-    expires_at: Optional[str]
+    expires_at: str | None
 
 
 @router.post("/exchange", response_model=ExchangeResponse)
@@ -260,7 +268,7 @@ async def exchange(
         expires_delta=expires_delta,
         extra_claims={"scope": "cli-login"},
     )
-    expires_at = datetime.now(timezone.utc) + expires_delta
+    expires_at = datetime.now(UTC) + expires_delta
     prefix = token_id.replace("-", "")[:8]
     token_hash = hashlib.sha256(jwt_token.encode()).hexdigest()
     access_token_repo().create(
@@ -297,7 +305,7 @@ class RescopeSurfaceResponse(BaseModel):
     token: str
     email: str
     surface: str
-    expires_at: Optional[str]
+    expires_at: str | None
 
 
 @router.post("/rescope-surface", response_model=RescopeSurfaceResponse)
@@ -340,7 +348,7 @@ async def rescope_surface(
         expires_delta=expires_delta,
         extra_claims={"scope": "cli-login"},
     )
-    expires_at = datetime.now(timezone.utc) + expires_delta
+    expires_at = datetime.now(UTC) + expires_delta
     access_token_repo().create(
         id=token_id,
         user_id=user["id"],

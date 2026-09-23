@@ -164,7 +164,7 @@ prod_instance = {
 }
 ```
 
-Then create a DNS A-record pointing `agnes.<customer>.com` → `prod_ip`. Caddy will auto-issue a Let's Encrypt cert (`CADDY_TLS=tls <ops-email>`; the A-record must exist and ports 80 + 443 must be open *before* first start, or issuance loops). Corporate-CA certs and the self-signed lab mode are the other two regimes — see [DEPLOYMENT.md § TLS](DEPLOYMENT.md#tls-optional) for the full matrix, including why a publicly-trusted cert makes the analyst install prompt drop its TLS-trust step automatically.
+Then create a DNS A-record pointing `agnes.<customer>.com` → `prod_ip`. Caddy will auto-issue a Let's Encrypt cert (`CADDY_TLS=tls <ops-email>`; the A-record must exist and ports 80 + 443 must be open *before* first start, or issuance loops). If the zone belongs to someone else (the customer's own domain), read [DEPLOYMENT.md § Custom domain: when someone else holds the DNS zone](DEPLOYMENT.md#custom-domain-when-someone-else-holds-the-dns-zone) before asking for the record. Corporate-CA certs and the self-signed lab mode are the other two regimes — see [DEPLOYMENT.md § TLS](DEPLOYMENT.md#tls-optional) for the full matrix, including why a publicly-trusted cert makes the analyst install prompt drop its TLS-trust step automatically.
 
 ## 8. Smoke test
 
@@ -233,8 +233,8 @@ Two things this deliberately does *not* do: it never embeds the analyst's token
 in the prompt text (the token is written to `~/.agnes/token` in step 2 and read
 via `--token-file`), and it does not set up data-source connectors. Connectors
 are conversational and come later — an analyst asks Claude Code to "set up Jira"
-in the workspace, or lists what is available with `agnes connectors list` /
-`agnes connectors show <slug>`.
+in the workspace, or lists what is available with `agnes tools list` /
+`agnes tools show <slug>`.
 
 To verify the path end-to-end yourself, run it once on your own machine against
 the fresh instance: the run should end with `agnes diagnose` healthy, and — on a

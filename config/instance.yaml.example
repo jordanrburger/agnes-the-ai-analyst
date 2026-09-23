@@ -38,33 +38,18 @@ instance:
                                      # When it differs from `brand`, the /home hero appends
                                      # "Call me <brand_short>." after the title. Defaults to
                                      # `brand`. Env override: AGNES_INSTANCE_BRAND_SHORT.
-  # experience: "redesign"          # ONE-LINE experience preset. Retired as a CHOICE
-                                     # (Wave 0, 2026-08): "redesign" is the only valid
-                                     # value now, and the default even when this key is
-                                     # absent — the old "classic" value (or any other
-                                     # unrecognised string) falls back to "redesign",
-                                     # with a one-time startup warning naming the
-                                     # ignored setting. Kept only so an older
-                                     # instance.yaml with `experience: classic` still
-                                     # boots without error.
-                                     # Historically flipped the DEFAULTS of the coupled
-                                     # knobs (theme=paper, features.stack_auto_membership
-                                     # =true — `ui_layout` was dropped from the coupling
-                                     # when the rail chrome became the only chrome); any
-                                     # per-knob setting below (env or yaml) still wins.
-                                     # Env override: AGNES_INSTANCE_EXPERIENCE.
   # theme: "blue"                    # UI palette: paper (default) | blue | navy | dark |
                                      # auto. `paper` (warm paper canvas, emerald accent,
                                      # pill CTAs) became the default in Wave 0 (2026-08);
                                      # set "blue" (or any other value) explicitly to opt
                                      # out — an explicit theme choice always wins. Env
                                      # override: AGNES_INSTANCE_THEME.
-  # ui_layout: "rail"                # RETIRED, no-op (Wave 0, 2026-08): the rail chrome
-                                     # (fixed left sidebar) is the only chrome now —
-                                     # `topnav` no longer exists. Setting this key (or
-                                     # AGNES_UI_LAYOUT) to anything is ignored, with a
-                                     # one-time startup warning; kept only so an older
-                                     # instance.yaml still boots.
+  # nav_style: "rail"                # Nav-chrome variant: rail (default, fixed left
+                                     # sidebar) | topbar (horizontal bar). Independent of
+                                     # the retired `ui_layout` (frozen at "rail", and
+                                     # not reopened by this knob) — a typo or any other
+                                     # unrecognised value falls back to "rail". Env
+                                     # override: AGNES_NAV_STYLE.
   # workspace_dir: "FoundryAI"       # Filesystem-safe folder name for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from
                                      # `brand` by stripping non-alphanumerics ("Foundry AI" ->
@@ -124,11 +109,6 @@ instance:
   #                                  # Empty/unset = default prompt unchanged. Env override:
   #                                  # AGNES_INSTANCE_CUSTOM_PREAMBLE.
   # sync_interval: "1 hour"          # Cadence shown in analyst CLAUDE.md (e.g., "1 hour", "30 minutes", "daily")
-  # admin_email: "ops@acme.com"      # Operator contact shown on /home GWS connector tile as
-                                     # an "Email admin" mailto button (analysts whose operator
-                                     # hasn't pre-provisioned a shared OAuth app can request
-                                     # one without leaving the workspace). Empty/unset hides
-                                     # the button. Env override: AGNES_INSTANCE_ADMIN_EMAIL.
   # home:                            # Per-instance toggles for /home content blocks.
   #   show_automode: true            # Render Step-3 auto-accept-mode block. Default true.
   #                                  # Env: AGNES_HOME_SHOW_AUTOMODE.
@@ -159,10 +139,12 @@ instance:
   #       </script>
 
 # --- Server ---
-server:
-  hostname: ""                    # DNS name (e.g., "data.acme.com")
-  host: ""                        # IP address
-  # public_url: ""                # Absolute base URL, e.g. "https://data.acme.com".
+# server:
+#   hostname: ""                  # DNS name the Telegram bot names in its verification
+#                                 # message ("Enter this code on your dashboard at ...").
+#                                 # Read ONLY by the telegram-bot process, from this static
+#                                 # file at import time — the web app never reads it.
+#   public_url: ""                # Absolute base URL, e.g. "https://data.acme.com".
                                   # Used to build absolute links from request-less
                                   # surfaces — notably the Slack bot's /slack/bind
                                   # magic links. The PUBLIC_URL env var overrides this.
@@ -223,15 +205,13 @@ deployment:
                                     # env var overrides this.
 
 # --- Authentication ---
-# At minimum, set allowed_domain and webapp_secret_key.
+# At minimum, set allowed_domain.
 # Password sign-in works out of the box (no external service needed).
-# Google OAuth is optional - add credentials to enable it.
+# Google OAuth is optional; its credentials are env-only (GOOGLE_CLIENT_ID /
+# GOOGLE_CLIENT_SECRET), as are the session and JWT signing secrets
+# (SESSION_SECRET / JWT_SECRET_KEY). None of them has an instance.yaml key.
 auth:
   allowed_domain: ""              # Email domain(s) for login, comma-separated (e.g., "acme.com" or "acme.com, partner.org")
-  webapp_secret_key: "${WEBAPP_SECRET_KEY}"
-  # Optional: Google OAuth (if not set, only password sign-in is offered)
-  google_client_id: "${GOOGLE_CLIENT_ID}"
-  google_client_secret: "${GOOGLE_CLIENT_SECRET}"
 
   # providers: [google, email, password, keboola, microsoft]
   #                                 # Which login methods this instance offers.
@@ -399,6 +379,9 @@ auth:
 #   # need every row of. Sampling exists only for high-volume, low-stakes
 #   # reads (a routine chat tool call, a catalog list) — never for the
 #   # actions that record who changed what.
+#   # NOT WIRED YET: `src/audit_helpers.py::should_sample()` implements the
+#   # counter, but no audit write consults it — setting `sampling` changes
+#   # nothing today.
 #   sampling:
 #     chat.tool_call: 0.1   # keep 1 in 10 chat tool-call rows
 
@@ -458,6 +441,86 @@ auth:
 #     surfaces: []          # optional allowlist (web, slack_dm, api, ...);
 #                           # empty = every surface
 
+# --- On-instance conversation facet extraction (optional) ---
+# Distils every conversation into structured, PII-free facets — what the user
+# wanted, whether it worked, why it failed — and surfaces the aggregate at
+# /admin/session-analysis. Off unless `enabled: true`. Unlike
+# observability.conversation_export above, the analysis stays ON the instance:
+# the only outbound call is to the LLM provider already configured under `ai`.
+#
+# session_analysis:
+#   enabled: false
+#   model: ""              # blank = the instance's own ai.model, which may
+#                          # be a frontier model — NOT a cheap default.
+#                          # One call per conversation, so pinning a small
+#                          # structured-extraction model here is the cost
+#                          # control. /admin/session-analysis shows which
+#                          # model actually resolved.
+#                          # Facet extraction is a bounded JSON task; a
+#                          # small model does it well and costs roughly a
+#                          # tenth of a frontier one across a full backfill.
+#   interval: 1 hour       # how often the scheduler runs a pass, as a
+#                          # duration: "1 day", "1 week", "12h", "90m", or a
+#                          # bare number meaning minutes. Clamped 5 minutes
+#                          # to 1 week — past a week the per-tick
+#                          # max_conversations_per_run cap means a busy
+#                          # instance can build a backlog it never drains.
+#                          # `interval_minutes: 60` is the older spelling,
+#                          # still honored; `interval` wins if both are set.
+#                          # SCHEDULER_SESSION_FACETS_INTERVAL (seconds)
+#                          # overrides both for one deployment without a
+#                          # config edit. The scheduler reads its job list
+#                          # once at start-up, so a change here — including
+#                          # turning `enabled` on — takes effect at the next
+#                          # restart. /admin/session-analysis has a "Run now"
+#                          # button that does not wait for either.
+#   corpora: []            # empty = both; else a subset of [chat, analyst]
+#   max_conversations_per_run: 500   # per scheduler tick, per corpus. On the
+#                          # analyst corpus the platform-wide
+#                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
+#                          # applies and the tighter of the two wins.
+#   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
+#                          # analyst corpus is walked one session at a time
+#   clustering:               # leaf topics over facet embeddings (increment 2)
+#     enabled: false          # REQUIRES the agnes[embeddings] extra (the -rich
+#                             # image): bge-small + scikit-learn. On an image
+#                             # without it the feature reports exactly that and
+#                             # the page shows an empty state.
+#     target_topic_size: 200  # k = clamp(round(n / this), 2, max_topics)
+#     min_topic_size: 5       # smaller clusters collapse into a Miscellaneous bucket
+#     min_conversations: 100  # below this, no fit runs at all
+#     max_topics: 500
+#     refit_interval_days: 7
+#     refit_drift_threshold: 0.20   # refit once this fraction of the corpus was
+#                                   # placed by nearest-centroid rather than fitted
+#     random_seed: 42         # same embeddings + seed + k => same topics
+#     max_embed_per_run: 2000 # per assign tick
+#
+# Turning this on registers the scheduler rows for the enabled corpora on the
+# next scheduler restart (hourly by default —
+# SCHEDULER_SESSION_FACETS_INTERVAL, in seconds). Both drivers can also be
+# triggered by hand: POST /api/admin/run-session-processor?processor=facets
+# (analyst) and POST /api/jobs with {"kind": "session-facets"} (chat).
+#
+# Cost: one LLM call per conversation, once, cached on
+# (source, thread_id, conversation_end). Steady-state cost is negligible; the
+# FIRST pass over existing history is not — and enabling the feature IS what
+# starts that pass (it drains at max_conversations_per_run per tick, but the
+# total is the whole corpus). Estimate it FIRST:
+# POST /api/admin/session-analysis/backfill/estimate?conversations=N returns
+# the resolved model, a per-conversation USD rate, how many conversations
+# already have a facet row, and — only when you supply N yourself — N times
+# the rate. It cannot count what is still pending; multiply your own known
+# conversation count by the rate it reports.
+#
+# The conversation_language facet additionally needs the optional
+# agnes[session-analysis] extra (langdetect). The published image installs
+# it; on a build that does not, that one field is always "und" and every
+# other facet is unaffected.
+#
+# Transcripts are sent in full to the LLM provider configured under `ai:`,
+# regardless of observability.content_export — see docs/session-analysis.md.
+
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
 # key below defaults to 0 = keep forever = the daily retention-prune
@@ -485,18 +548,16 @@ auth:
 # --- Feature flags (optional) ---
 # See docs/feature-flags.md for the full inventory and resolution order.
 # features:
-#   stack_auto_membership: false     # Stack membership mode. true (the default, since
-#                                    # Wave 0, 2026-08 — `experience` is always
-#                                    # "redesign" now): auto-membership — every granted
+#   stack_auto_membership: false     # Stack membership mode. true (the default since
+#                                    # Wave 0, 2026-08): auto-membership — every granted
 #                                    # resource is in the stack immediately;
 #                                    # subscribe/unsubscribe only control the local
 #                                    # copy. false: the classic subscribe model —
 #                                    # required plus subscribed grants, all downloaded
 #                                    # by `agnes pull` — still fully supported; an
-#                                    # explicit false always wins over the default. Part
-#                                    # of the redesign pair (theme=paper, this flag) —
-#                                    # set both at once with `instance.experience:
-#                                    # redesign` above. Env override:
+#                                    # explicit false always wins over the default.
+#                                    # Independent of `instance.theme`: set each one
+#                                    # directly. Env override:
 #                                    # AGNES_STACK_AUTO_MEMBERSHIP.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
@@ -560,6 +621,12 @@ auth:
 #                                    # an upgrade never changes who sees data. Analyst
 #                                    # uploads and chat file drops stay private. Env:
 #                                    # AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS
+#   rail_bands: true                 # Draw Marketplace, Data Packages and Memory as their
+#                                    # own rail rows beside Library. Default false — the
+#                                    # three sections stay reachable at /library?scope=
+#                                    # available, ?section=data_package and ?section=
+#                                    # memory_domain either way; off just hides the rail
+#                                    # entry points. Env: AGNES_RAIL_LIBRARY_BANDS
 # store:
 #   verification_enabled: true       # "Request verification" + admin Verify workflow
 
@@ -575,8 +642,7 @@ auth:
 # text_primary -> --ds-text-primary, text_secondary -> --ds-text-secondary,
 # success/warning/error -> --ds-accent-{success,warn,danger}-ink). See
 # THEME_CSS_VAR_MAP in app/instance_config.py for the full mapping;
-# font_primary/radius stay legacy-only (no single --ds-* equivalent) and
-# font_url isn't a CSS variable at all.
+# font_primary/radius stay legacy-only (no single --ds-* equivalent).
 theme:
   # primary: "#0073D1"              # Main brand color (buttons, links, accents)
   # primary_dark: "#005BA3"         # Hover/active state of primary
@@ -587,19 +653,62 @@ theme:
   # surface: "#FFFFFF"              # Card/panel background
   # border: "#E5E7EB"              # Borders and dividers
   # font_primary: "'Inter', system-ui, sans-serif"
-  # font_url: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
   # radius: "6px"                   # Border radius (cards, buttons, inputs)
   # success: "#10B77F"
   # warning: "#F59F0A"
   # error: "#EA580C"
 
 # --- Data source ---
+#
+# PINNING A CREDENTIAL ENDPOINT (#2515). Four of the URL fields below and
+# under `auth:` are where a server-held credential is SENT — the Keboola
+# Storage token, the Keboola OAuth client secret, the Databricks PAT — and
+# they are editable in /admin/server-config, so an admin could otherwise
+# point one at a host they control and collect a secret this file only ever
+# shows as `${VAR}`. Where the value is a fact about the deployment rather
+# than a knob, pin it from the environment:
+#
+#   AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com,\
+#                                auth.keboola.stack_url=https://connection.example.com,\
+#                                auth.keboola.oauth_host=https://connection.example.com,\
+#                                data_source.databricks.host=https://dbc-xxxx.cloud.databricks.com"
+#
+# A pinned leaf wins over anything in this file or the admin overlay, the
+# editor renders it read-only ("Set by deployment (Terraform)") and refuses a
+# save that touches it (409 field_locked_by_deployment). OPT-IN — those are
+# the only four lockable paths, and an instance that sets nothing behaves
+# exactly as it did before. The pin follows the endpoint rather than the
+# file: a `source_connections` row (/admin/connections) whose `stack_url` /
+# `host` contradicts it is refused on save, and any attempt to reach an
+# off-pin endpoint is refused in the connector's client constructor — the one
+# place an endpoint and a credential are paired to make a request. Refused,
+# never rewritten: the registry holds several rows per type on purpose (one
+# per Keboola project), so retargeting one at the pinned host would send its
+# token to a stack it is not for. Pin a type only on a deployment where every
+# connection of that type shares one endpoint. The related-but-different control for
+# `ai.base_url`, which stays editable, is AGNES_LLM_BASE_URL_HOST_ALLOWLIST
+# (see the `ai:` section).
 data_source:
   type: "keboola"                 # keboola | bigquery | local
   keboola:
-    storage_token: "${KEBOOLA_STORAGE_TOKEN}"
+    # The Storage token itself never goes in this file: it is read from the
+    # env var named by `token_env` below, then the datasource-credentials vault.
     stack_url: ""                 # e.g., "https://connection.keboola.com"
-    project_id: ""
+    # token_env: "KEBOOLA_STORAGE_TOKEN"
+    #                               # Name of the env var holding the Storage token (the NAME,
+    #                               # never the token). Default KEBOOLA_STORAGE_TOKEN. Because
+    #                               # this field is editable in /admin/server-config and its
+    #                               # value is sent to `stack_url`, the name must be on the
+    #                               # config-secret allowlist (KEBOOLA_STORAGE_TOKEN, KBC_TOKEN,
+    #                               # KBC_STORAGE_TOKEN, plus AGNES_CONFIG_SECRET_ENVS /
+    #                               # AGNES_REMOTE_ATTACH_TOKEN_ENVS) — any other name is refused
+    #                               # on save and never read. Falls back to KEBOOLA_STORAGE_TOKEN
+    #                               # and then the datasource-credentials vault.
+    # skip_unchanged: true          # Scheduled sync asks Storage (lastImportDate / lastChangeDate)
+    #                               # before downloading a due local table and skips it when nothing
+    #                               # is newer than the parquet on disk. Makes `every 5m` cheap.
+    #                               # Env: AGNES_KEBOOLA_SKIP_UNCHANGED. Explicit triggers always
+    #                               # extract. See docs/feature-flags.md.
   bigquery:
     project: "${BIGQUERY_PROJECT}"       # GCP project hosting the data (used in FROM clause)
     location: "${BIGQUERY_LOCATION}"     # BigQuery location (e.g., "us-central1", "US")
@@ -699,21 +808,22 @@ data_source:
 
 # --- Email delivery (optional, for magic link auth) ---
 # Without SMTP, magic links are shown directly in browser (development mode).
-# For production, configure any SMTP relay (Gmail, Mailgun, SendGrid SMTP, etc.)
+# For production, point any SMTP relay (Gmail, Mailgun, SendGrid SMTP, ...) at
+# the env vars below — the send path reads them straight from the environment.
 email:
   # Sender address. `SMTP_FROM` (or the legacy `EMAIL_FROM_ADDRESS`) wins if
   # set; this value is the fallback.
   from_address: "noreply@example.com"
-  smtp_host: "${SMTP_HOST}"          # e.g., "smtp.gmail.com"
-  smtp_port: 587                     # 587 for STARTTLS, 465 for SSL
-  smtp_user: "${SMTP_USER}"
-  smtp_password: "${SMTP_PASSWORD}"
+  # The relay itself is env-only: SMTP_HOST, SMTP_PORT, SMTP_USER,
+  # SMTP_PASSWORD, SMTP_USE_TLS (no instance.yaml equivalent).
 
 # --- Telegram notifications (optional) ---
+# The bot's credentials are env-only: TELEGRAM_BOT_TOKEN and
+# TELEGRAM_BOT_USERNAME (no instance.yaml key).
 telegram:
-  bot_token: "${TELEGRAM_BOT_TOKEN}"
-  bot_username: ""
-  domain_suffix: ""
+  domain_suffix: ""               # Read by the telegram-bot process from the
+                                  # STATIC config file at import time only — a
+                                  # /admin/server-config save never reaches it.
 
 # --- Operator alerting (optional) ---
 # When a SCHEDULED sync fails, Agnes POSTs a concise {"text": ...} payload to
@@ -737,6 +847,52 @@ notifications:
 issues:
   webhook_url: ""
 
+# --- Support mirror (optional) ---
+# Mirrors issue reports and their replies to an external support tracker over
+# a configured HTTPS endpoint, and applies that tracker's changes back onto
+# the local record. Vendor-neutral by design: Agnes talks to a URL and knows
+# nothing about what is behind it. Leave every key unset and the feature is
+# absent — no outbound job is registered and POST /api/support/changes
+# answers 503. Requires the Postgres app-state backend.
+#
+# THE TWO SECRETS ARE ENVIRONMENT-ONLY and are deliberately not read from
+# this file, because this overlay is admin-writable at runtime through
+# /admin/server-config. Set them in .env:
+#
+#   AGNES_SUPPORT_INTAKE_SECRET   authenticates THIS instance TO the tracker
+#                                 (outbound; sent as a bearer token)
+#   AGNES_SUPPORT_PUSH_SECRET     authenticates the TRACKER to this instance
+#                                 (inbound; checked by /api/support/changes)
+#
+# They are different credentials in opposite directions — never reuse one for
+# both. Writing ${AGNES_SUPPORT_PUSH_SECRET} as a value below also works, but
+# only because config/loader.py resolves it from the environment first.
+#
+# BOTH MUST BE AT LEAST 32 CHARACTERS. A shorter one is treated as unset —
+# the feature stays off and the endpoint answers 503 — with a warning naming
+# the variable. The inbound receiver can rewrite the status and the whole
+# comment thread of every report on the instance and is not rate-limited, so
+# a hand-typed secret is a brute-forceable path into every reporter's
+# conversation. Generate them with:
+#
+#   python -c 'import secrets; print(secrets.token_urlsafe(32))'
+# support:
+#   intake_url: ""                 # HTTPS endpoint reports are mirrored to.
+#                                  # Empty = outbound off (inbound still works).
+#                                  # Env override: AGNES_SUPPORT_INTAKE_URL.
+#   cutover_at: "2026-09-17"       # ISO-8601 date or timestamp. Reports created
+#                                  # BEFORE this are never mirrored, so enabling
+#                                  # the feature on an instance with history does
+#                                  # not raise a ticket (and send a mail) for every
+#                                  # report ever filed. A naive value is read as
+#                                  # UTC, never server-local. Unset or unparseable
+#                                  # = nothing is mirrored.
+#                                  # Env override: AGNES_SUPPORT_CUTOVER_AT.
+#   retry_interval: 900            # Seconds between retry-worker runs. Delivery is
+#                                  # immediate (a background task on the write), so
+#                                  # this only picks up what failed. Default 900.
+#                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
+
 # --- Jira integration (optional) ---
 # NOT configured here. connectors/jira/service.py reads JIRA_* environment
 # variables directly (os.environ) — there is no instance.yaml wiring for this
@@ -757,6 +913,23 @@ ai:
   # base_url: "https://litellm.example.com"  # Required for provider='openai_compat' (LiteLLM,
                                               # OpenRouter, vLLM). Ignored when provider='anthropic'.
                                               # Configurable via /admin/server-config UI.
+  #
+  # CREDENTIAL EGRESS (#2515). `api_key` above is sent to this host as a
+  # bearer token, and both leaves are admin-editable through
+  # /admin/server-config — so the host must be named in
+  # AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the
+  # deployment, or both the editor and the client builder refuse it. The
+  # allowlist is DEFAULT-CLOSED: unset allows nothing. That costs a default
+  # instance nothing, because provider='anthropic' ignores base_url
+  # entirely — only a deployment that deliberately points at a proxy or a
+  # self-hosted endpoint has to name it, once. A private address is NOT the
+  # question here (a LiteLLM host on a private network is the legitimate
+  # case), which is why base_url is exempt from the private-range SSRF check
+  # the other URL fields get.
+  #   AGNES_LLM_BASE_URL_HOST_ALLOWLIST=litellm.example.com,vllm.internal:8443
+  # An entry with a port pins that port; a bare host accepts any. An IPv6
+  # endpoint is written bracketed, `[2001:db8::1]:8443` (a bare `2001:db8::1`
+  # is read as the whole address, never as a host plus port).
   model: "claude-haiku-4-5-20251001"       # any model available on your provider
   # --- Structured output quality control ---
   # AI models can return JSON in three ways, each with different reliability:
@@ -1027,35 +1200,6 @@ ai:
 #     - operations
 #     - infrastructure
 
-# --- User groups for audience targeting (optional) ---
-# Used with Corporate Memory governance to target mandatory knowledge to specific groups.
-#
-# groups:
-#   finance:
-#     label: "Finance & Analytics"
-#     members: ["analyst1@company.com", "analyst2@company.com"]
-#   engineering:
-#     label: "Engineering"
-#     members: ["dev1@company.com", "dev2@company.com"]
-
-# --- User display and permissions ---
-# Corporate Memory avatars + optional km_admin flag for governance.
-# users:
-#   admin@company.com:
-#     display_name: "Admin User"
-#     km_admin: true              # Corporate Memory admin (approve/mandate knowledge)
-#   analyst@company.com:
-#     display_name: "Analyst User"
-users: {}
-
-# --- Optional datasets (sync settings UI) ---
-datasets: {}
-
-# --- Data catalog ---
-catalog:
-  categories: {}
-  order: []
-
 # --- Data profiler (optional) ---
 # profiler:
 #   sample_size: 500000              # If table > this, sample this many rows; otherwise use all
@@ -1069,25 +1213,27 @@ catalog:
 #   alert_high_cardinality: 50       # Alert threshold for high cardinality columns
 
 # --- Remote query (optional) ---
-# Settings for remote BigQuery queries via `python -m src.remote_query`.
-# Used when tables have query_mode: "remote" in data_description.md.
+# Limits for the server-side hybrid query path (POST /api/query/hybrid), which
+# runs BigQuery sub-queries and joins them against local parquet views in one
+# DuckDB session. There is no `python -m src.remote_query` CLI.
 # remote_query:
-#   timeout_seconds: 300              # BQ + DuckDB query timeout
-#   max_result_rows: 100000           # Max rows in final output
-#   max_bq_registration_rows: 500000  # Max rows per --register-bq sub-query
-#   default_format: "table"           # Default output format
-#   output_dir: "/tmp/remote_query"   # Directory for Parquet/CSV exports
+#   max_result_rows: 100000           # Max rows returned by the session
+#   max_bq_registration_rows: 500000  # Max rows per registered BQ sub-query
+#   max_memory_mb: 2048               # Max in-memory Arrow table size (MiB)
+#   timeout_seconds: 300              # Reserved — not enforced yet
 
 # --- v2 API knobs (optional) ---
 # Controls for the /api/v2/{catalog,schema,sample,scan,scan/estimate} endpoints.
-# All values are optional — the defaults shown below are applied if keys are absent.
+# All values are optional; the defaults shown below apply when a key is absent.
+# Mind the NOT-WIRED block near the end of the section.
 #
 # api:
 #   # --- Scan / fetch limits ---
 #   scan:
 #     max_limit: 10000000             # Hard row cap per /api/v2/scan request (default: 10 M)
 #     max_result_bytes: 2147483648    # Hard byte cap on Arrow stream response: 2 GB (default)
-#                                     # If exceeded, partial result returned with X-Agnes-Truncated header.
+#                                     # If exceeded, the stream stops at the cap; the
+#                                     # truncation is silent (no response header).
 #     max_concurrent_per_user: 5      # In-flight /api/v2/scan requests allowed per user (default: 5)
 #                                     # Note: quota is process-local; N replicas → effective N× cap.
 #     max_daily_bytes_per_user: 53687091200  # Per-user daily byte quota: 50 GB (default). Resets at UTC midnight.
@@ -1098,12 +1244,14 @@ catalog:
 #                                     # quota above cannot bound them — this counts statements instead.
 #                                     # BigQuery estimates are dry runs and are not counted here.
 #     bq_cost_per_tb_usd: 5.00        # Cost rate shown in /api/v2/scan/estimate response (default: $5/TB)
-#     request_timeout_seconds: 300    # Server-side timeout for a single scan request (default: 300 s)
-#   # --- Discovery cache TTLs ---
-#   catalog_cache_ttl_seconds: 300    # /api/v2/catalog response cache lifetime (default: 5 min)
-#   schema_cache_ttl_seconds: 3600    # /api/v2/schema/{table_id} cache lifetime (default: 1 h)
-#   sample_cache_ttl_seconds: 3600    # /api/v2/sample/{table_id} cache lifetime (default: 1 h)
-#                                     # Admins can force-refresh via POST /api/v2/sample/{id}?refresh=true
+#   # --- NOT WIRED YET ---------------------------------------------------
+#   # The four knobs below are read by nothing: the scan timeout is not
+#   # enforced, and the three discovery caches hold their TTLs as literals
+#   # (app/api/v2_{catalog,schema,sample}.py). Setting them changes nothing.
+#     request_timeout_seconds: 300    # Intended per-scan server-side timeout
+#   catalog_cache_ttl_seconds: 300    # /api/v2/catalog cache lifetime (hardcoded 5 min)
+#   schema_cache_ttl_seconds: 3600    # /api/v2/schema cache lifetime (hardcoded 1 h)
+#   sample_cache_ttl_seconds: 3600    # /api/v2/sample cache lifetime (hardcoded 1 h)
 
 # --- Materialize concurrency safety (optional) ---
 # Concurrency safety net for the materialize path (BQ + Keboola). When
@@ -1196,7 +1344,8 @@ chat:
   #        Dockerfile's hand-maintained pip list) or shipped some other way.
   # allowlist — the internal network of `none` PLUS the egress-proxy sidecar
   #        (compose profile `chat-docker-egress`): sandboxes get HTTP(S)_PROXY
-  #        pointed at it and may reach only docker_egress_allow_hosts, each
+  #        pointed at it and may reach only the hosts allowlisted on the
+  #        proxy itself (its own EGRESS_ALLOW_HOSTS env var), each
   #        connection re-checked post-DNS against link-local/metadata/private
   #        ranges (DNS-rebinding protection). Ignoring the proxy is not a
   #        bypass — the internal network has no other route out.
@@ -1208,7 +1357,10 @@ chat:
   #        enough there.
   # docker_egress_mode: none
   # Hostnames reachable in allowlist mode (exact or *.suffix wildcards).
-  # Cloud metadata endpoints stay blocked even if listed.
+  # Cloud metadata endpoints stay blocked even if listed. NOTE: this key is
+  # documentation only — the enforcing copy is the egress-proxy's own
+  # EGRESS_ALLOW_HOSTS env var (docker-compose.yml); setting it here only
+  # logs a startup warning pointing at that copy.
   # docker_egress_allow_hosts: [pypi.org, "*.pypi.org", files.pythonhosted.org]
   # Where sandboxes find the proxy (compose service name on the internal net).
   # docker_egress_proxy_url: "http://agnes-egress-proxy:3128"
@@ -1318,6 +1470,9 @@ sessions:
   # transcripts out of the filesystem session store entirely — the prior
   # behavior, where chat_messages was the only copy and had no admin
   # transcript viewer. Env override: AGNES_SESSIONS_INCLUDE_CHAT.
+  # On or off, a session owned by a seeded system identity (the semantic
+  # drafter's headless auto-draft turns) is never exported: Agnes talking
+  # to itself is not an analyst session.
   include_chat: true
 
 # --- Hosted Data Apps (optional) ---
@@ -1820,6 +1975,47 @@ extraction:
     # without one, with a one-time log line, never a crash.
     # AGNES_EXTRACTION_FACTS_LLM_CACHE overrides this at the environment level.
     llm_cache: true
+    # Whether each document's user turn carries a SECOND prompt-cache
+    # breakpoint, at the end of the base user message, so that the ONE
+    # corrective retry's re-send of the same document text is billed as a
+    # cache READ (0.1x) instead of fresh input (1.0x).
+    #
+    # OFF by default, and the default is the point: this is not a free
+    # lever in either direction. The 1.25x cache WRITE is paid on EVERY
+    # document; the 0.1x read is only ever collected on a RETRIED one.
+    # Break-even is a retry rate of 27.8% — above it this saves money, and
+    # below it it costs money on every document of the pass.
+    #
+    # Turn it on when this connection's own run report says so, not on
+    # principle. The number you need is already in every report and needs
+    # no new instrumentation: `facts_retries / docs_extracted`. Above ~0.28,
+    # turn this on; below it, leave it off. (The measurement that produced
+    # the figures above was taken when that ratio was 0.856, BEFORE the
+    # zero-token deterministic quote repair described under `retry_mode`
+    # closed most first-attempt failures — which is exactly why this ships
+    # off rather than on.)
+    #
+    # A single connection can override this — see
+    # `config.extraction.facts.cache_user_turn` on the connection row,
+    # PATCH /api/admin/sharepoint/connections/{id}/extraction/facts-config
+    # or `agnes admin sharepoint facts-config --cache-user-turn` — which is
+    # the point: the break-even is PER CONNECTION, so a fleet mixing a
+    # 40%-retry connection with a 5% one would otherwise charge the second
+    # to pay for the first.
+    #
+    # It is also forced off, whatever is set here, when `retry_mode: off`:
+    # nothing can ever re-send the prefix, so the write would be paid on
+    # every document and never read. That is arithmetic, not policy.
+    #
+    # Note this is the ONLY breakpoint in the request that can cache at all
+    # on the default (Haiku-class) model. The system prompt + ontology
+    # prefix carries one too, but that prefix renders to roughly
+    # 1,900-2,450 tokens against a 4,096-token minimum cacheable length on
+    # that tier, so it caches zero times; the combined system + document
+    # prefix is ~13k tokens and clears it comfortably.
+    # AGNES_EXTRACTION_FACTS_CACHE_USER_TURN overrides this at the
+    # environment level.
+    cache_user_turn: false
     # Which LLM provider carries this stage's calls. `inherit` (default)
     # follows this instance's own `ai.provider` above — vertex when chat/LLM
     # traffic already runs through Google Vertex AI, anthropic otherwise.

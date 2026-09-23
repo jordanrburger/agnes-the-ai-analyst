@@ -657,14 +657,11 @@
                     One click copies the setup script to your clipboard.
                     Paste the result into Claude Code to finish. The script
                     reads your login token from <code>~/.agnes/token</code>
-                    &mdash; save one first via step 4 of the /home install
-                    guide (the step that saves your login token &mdash; its
-                    exact title differs per instance); this page doesn't
-                    create it.
-                    Already finished onboarding (say, setting up a second
-                    machine)? /home hides the guide once setup completes
-                    &mdash; use its "Mark me as offboarded" button at the
-                    bottom to bring the guide (and its token step) back.
+                    and this page doesn't create it &mdash; save one from
+                    step&nbsp;1 of <a href="/how-it-works#cli">the install
+                    guide</a> first. That step stays available whether or not
+                    you have onboarded already, so it is also the way to set
+                    up a second machine.
                 </p>
                 <button type="button"
                         id="setupClaudeBtn"
@@ -777,7 +774,12 @@
             <div class="card-body">
                 <p class="card-sub">
                     Tokens let the CLI, CI jobs, and Claude Code talk to the
-                    server without a browser session.
+                    server without a browser session. For a normal Claude Code
+                    install you do not need this page: step&nbsp;1 of
+                    <a href="/how-it-works#cli">the install guide</a> mints a
+                    token and saves it to <code>~/.agnes/token</code> in one
+                    click. Mint one by hand here when you want a second token
+                    for CI, or a shell-scoped one for the commands below.
                 </p>
                 <a href="/me/profile#tokens" class="btn-cta">
                     Open /me/profile#tokens
@@ -787,7 +789,11 @@
                 </a>
                 <div class="card-section-label">After generating your token</div>
                 <p class="card-sub">
-                    Export it for the current shell and verify the connection:
+                    This exports it for the CURRENT shell only &mdash; useful for
+                    a one-off or a CI step, and not what the pasted install
+                    script reads (that one wants the
+                    <code>~/.agnes/token</code> file from step&nbsp;1 of the
+                    install guide). Export it and verify the connection:
                 </p>
                 <div class="code-block">
                     <span class="prompt">$</span>

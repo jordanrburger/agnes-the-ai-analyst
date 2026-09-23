@@ -91,6 +91,9 @@ default turn, which names the others.
 | `table`            | a 400-row result, to see the preview cap and the "show all rows" route |
 | `fail`             | a tool that fails with `tool-output-error` — red card, its error on the header line |
 | `approval`         | a `tool-approval-request`; the turn blocks until you Allow or Deny |
+| `askuser`          | an `AskUserQuestion` round-trip — the engine parks it on the approval channel and the provider must draw a QUESTION card, not an approval card (#2151); the turn resumes on your answer and ends with a `builder_patch` trailer |
+| `builder`          | the agent builder's turn shape: prose, then the `builder_patch` trailer, then `next_actions`, split across deltas — type it on `/agents` to watch the configuration panel fill in from a streamed reply |
+| `propose`          | the builder's PRIMARY channel: two `agent_builder_propose` tool calls (the second correcting the first) whose arguments the `/agents` page reads off the `tool_call` frames — the panel fills while the turn is still running |
 | `error`            | a mid-turn engine `error` event after partial text             |
 | `markdown`         | a tool returning a markdown table, rendered as a real table    |
 | `tabular`          | a table the MODEL writes, streamed a few characters per delta — the header row must not flash as raw pipes and the table must be styled while it grows (TCRD-288) |
@@ -99,6 +102,8 @@ default turn, which names the others.
 | `doc`              | a DOCUMENT-shaped answer — h1/h2/h3, numbered steps, fenced code, a bullet list, a table, a rule, a quote. Nothing to do with tool calls: it is the message body's own markdown rhythm, only judgeable on a real document |
 | `preview`          | text → data-app preview tool → text → credentials tool → text, each result a render directive inside an MCP envelope — the split-pane / shareable-URL path. No card for either call, so the prose must still break at them, and neither may render as "Preview unavailable." |
 | `deliverable`      | a turn that registers `outputs/report.docx` + `outputs/deck.pptx` in the stub's sandbox file store — for the **Files** overlay |
+| `longanswer`       | thirty headed sections, comfortably over `COLLAPSE_THRESHOLD_PX` — the #2497 shape: does the "Show more" toggle actually reach the end of a clipped answer |
+| `manysteps`        | twenty-two consecutive tool calls before the answer — the other #2497 shape: does a long run fold into one collapsed group instead of burying the answer under a wall of expanded cards |
 
 Knobs: `KAI_STUB_STEP_DELAY` (seconds between SSE records, default `0.35` so
 the interleaving is visible to a human), `KAI_STUB_APPROVAL_TIMEOUT`,

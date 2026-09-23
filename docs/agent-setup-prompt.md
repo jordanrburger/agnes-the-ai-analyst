@@ -15,7 +15,8 @@ install steps until an admin configures an override.
 
 Admins configure the banner via:
 
-- **Admin UI:** `/admin/agent-prompt` — Jinja2 HTML editor with a placeholder
+- **Admin UI:** `/admin/agent-prompt` (redirects to the consolidated
+  `/admin/prompts` editor) — Jinja2 HTML editor with a placeholder
   cheatsheet, live preview, and save/reset actions.
 - **REST API:**
   - `GET /api/admin/welcome-template` — returns `{content, updated_at, updated_by}`.

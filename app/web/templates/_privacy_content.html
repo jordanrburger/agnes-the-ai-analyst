@@ -1,0 +1,77 @@
+{#
+  Shared privacy content — the four data-handling guarantees + the "who is
+  responsible" note. Single source of truth, included by both `privacy.html`
+  (the bare, unauthenticated page for crawlers/reviewers — see its own
+  docstring in app/web/router.py) and `_privacy_modal.html` (the in-app
+  dismissible popup). Keeping one partial instead of two copies is the point:
+  the UI audit (issue #2408) exists specifically to catch copy/UI drift, and
+  this content would be a textbook case of it.
+
+  Deliberately NOT the longer `#privacy` section on `how_it_works.html` —
+  that page carries different, longer orientation copy for signed-in readers
+  (see the comment at how_it_works.html around its `#privacy` section); this
+  partial is the short, neutral, "what does the software do" statement.
+
+  Context this partial needs, all universally available via `_chrome_ctx`
+  (see app/web/router.py): `instance_brand`, `config.INSTANCE_NAME`,
+  `config.INSTANCE_SUPPORT`.
+#}
+<p class="pv-eyebrow">Privacy</p>
+<h1 class="pv-title" id="pv-title">Where your data goes</h1>
+<p class="pv-lede">
+  {{ instance_brand }} is self-hosted: this instance runs on infrastructure
+  operated by <strong>{{ config.INSTANCE_NAME or 'the organization that deployed it' }}</strong>.
+  Your rows do not leave that infrastructure to reach a software vendor.
+</p>
+
+<div class="pv-card">
+  <div class="pv-row">
+    <span class="pv-mark" aria-hidden="true">&check;</span>
+    <div><strong>You only ever see what you're granted.</strong> Every request is
+      checked against your groups &mdash; and an agent you build can never exceed
+      your own access.</div>
+  </div>
+  <div class="pv-row">
+    <span class="pv-mark" aria-hidden="true">&check;</span>
+    <div><strong>Query results stay local.</strong> With the CLI, data packages sync
+      to your machine and analysis runs there.</div>
+  </div>
+  <div class="pv-row">
+    <span class="pv-mark is-flow" aria-hidden="true">&rarr;</span>
+    <div><strong>Session transcripts are collected.</strong> Prompts, tool calls and
+      tool responses flow back to the catalog so your team can spot failure
+      patterns and close knowledge gaps. Raw data rows you query locally do not
+      travel.</div>
+  </div>
+  <div class="pv-row">
+    <span class="pv-mark" aria-hidden="true">&check;</span>
+    <div><strong>You can go off the record.</strong> Run <span class="pv-code">/agnes-private</span>
+      in Claude Code to disable telemetry for that session &mdash; nothing from it
+      reaches the catalog.</div>
+  </div>
+</div>
+
+{# The limit of what this page can honestly claim. A vendor cannot write
+   the controller's policy for them, and pretending otherwise is worse
+   than saying so. #}
+<section class="pv-note">
+  <h2 class="pv-h2">Who is responsible for this data</h2>
+  <p>
+    This page describes what the {{ instance_brand }} software does with data.
+    It is not a substitute for the data-protection policy of the organization
+    running this instance &mdash; they decide what is collected here, how long it
+    is kept, and who may see it. For questions about your personal data, or to
+    exercise a right over it, contact that organization.
+  </p>
+  {% if config.INSTANCE_SUPPORT %}
+  <p>Support contact for this instance: {{ config.INSTANCE_SUPPORT | safe }}</p>
+  {% endif %}
+</section>
+{#
+  No <style> here on purpose: this partial now renders in the body of every
+  chrome that carries the footer or the pre-auth popup, and repo convention
+  keeps page CSS out of the body (see the "New web page" playbook). The
+  .pv-* rules live in style-custom.css instead — see its "Privacy content"
+  section — so there's exactly one definition regardless of how many times
+  this partial is included on a page render.
+#}

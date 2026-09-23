@@ -27,6 +27,14 @@ from pathlib import Path
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
     "/documentation/api": ("docs api", "documentation_api"),
+    # The metric registry. Grandfathered until the MCP half existed: REST and
+    # CLI have always been able to read a canonical metric definition, but no
+    # agent surface could, so a chat sandbox without the `agnes` binary had to
+    # guess at metric SQL or go without. `metrics_list`/`metric_get` close it,
+    # so these two leave the baseline — same move `/api/library*` made once its
+    # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
+    "/api/metrics": ("catalog", "metrics_list"),
+    "/api/metrics/{metric_id}": ("catalog", "metric_get"),
     # Fact-graph node types with caller-scoped counts (TCRD-250): the head
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `fact_search` call. Joins its
@@ -219,6 +227,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/contributed-skills/{name}": ("admin skill delete", "delete_contributed_skill"),
     # Web chat slash-menu catalog (issue #780).
     "/api/chat/skills": ("chat skills", "chat_skills"),
+    # Chat empty-state "Suggested for you" starters (spec §5.4, desktop/web
+    # IA parity task 6) — the same server-side selection
+    # (app.chat.suggestions.build_suggestions) the web page now fetches.
+    "/api/chat/suggestions": ("chat suggestions", "chat_suggestions"),
+    # Caller identity + instance offering (spec §5.5, desktop/web IA parity
+    # task 7) — the same composition `agnes whoami --json` and the
+    # desktop's bootstrap read use. `agnes whoami` is a top-level alias of
+    # `agnes auth whoami` (both resolve to the same callback).
+    "/api/me": ("whoami", "whoami"),
     # Chat workspace file upload — any authenticated user can upload data/image/document
     # files into their per-user workspace so Claude sees them in the next session.
     "/api/chat/uploads": ("chat upload", "chat_upload_file"),
@@ -321,6 +338,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/{issue_id}/comments": ("issue comment", "issue_comment"),
     "/api/admin/issues": ("admin issue list", "issue_queue_list"),
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
+    "/api/admin/issues/{issue_id}/unlink-external": ("admin issue unlink", "issue_unlink_external"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
     # get one cohort row each; DELETE and the rows-append POST share their
@@ -329,6 +347,13 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
+    # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
+    # read/write paths join their `stack_browse` / `marketplace_*` siblings on
+    # all three surfaces: an agent asking "what can I draw on" should not have
+    # to know which of four registries a row came from.
+    "/api/library": ("library list", "library_list"),
+    "/api/library/{kind}/{item_id}": ("library show", "library_show"),
+    "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
 }
 
 
@@ -439,6 +464,34 @@ def test_mcp_tools_registered():
         )
 
 
+def test_library_not_exempt_now_that_its_mcp_tools_exist():
+    """task-2-review.md Finding 1's debt is paid: `library_list`/
+    `library_show`/`library_add`/`library_remove` are now registered MCP
+    tools (Task 13) and the three `/api/library*` paths moved to `_COHORT`
+    above. This asserts the migration actually landed — no leftover
+    `_EXEMPT` entry for a path now covered by `_COHORT`.
+
+    This test REPLACES the prior forcing-function pair
+    (`test_library_cohort_migration_is_enforced_once_mcp_tool_lands` +
+    `test_library_cohort_migration_forcing_function_actually_fires`,
+    task-13-review M-5): those existed to force this exact migration and
+    stop working the moment it lands (their own "still exempt" assumption
+    becomes false), so retiring them here is the debt being paid, not a
+    guard being removed."""
+    for path in ("/api/library", "/api/library/{kind}/{item_id}", "/api/library/{kind}/{item_id}/membership"):
+        assert path in _COHORT, f"{path} should be in _COHORT now that its MCP tool is registered"
+        assert path not in _EXEMPT, f"{path} is in both _COHORT and _EXEMPT — remove the stale _EXEMPT entry"
+
+    import asyncio
+
+    from app.api.mcp_http import mcp
+
+    tools = asyncio.run(mcp.list_tools())
+    names = {t.name for t in tools}
+    for tool_name in ("library_list", "library_show", "library_add", "library_remove"):
+        assert tool_name in names, f"MCP tool '{tool_name}' missing — register via `@mcp.tool()`"
+
+
 _BASELINE_PATH = Path(__file__).resolve().parent / "api_triple_surface_grandfathered.txt"
 
 # Endpoints consciously REST-only (admin mutations, internal, webhooks). Reason
@@ -451,6 +504,12 @@ _PROMPTS_REASON = (
     "admin-only managed-prompt editor (#622) — web UI only at /admin/prompts, "
     "no analyst CLI/MCP analogue (mirrors the grandfathered "
     "/api/admin/{welcome,workspace-prompt}-template editors)"
+)
+_AGENT_PROMPT_BINDING_REASON = (
+    "admin-only operator action binding an agent's system prompt to a file in the Initial "
+    "Workspace Template repo — driven by the 'Agent prompts' card on /admin/prompts, with no "
+    "analyst CLI/MCP analogue by design (an analyst must not rebind another user's agent). The "
+    "owner-facing side is the read-only prompt the /agents builder renders from `prompt_binding`."
 )
 _IW_SYNC_IF_CONFIGURED_REASON = (
     "admin-web/scheduler-only nightly auto-sync wrapper (#622 Slice 3 PR-B) — "
@@ -500,6 +559,28 @@ _ISSUE_SCREENSHOT_REASON = (
     "them back for the browser to draw — neither has a JSON analogue for MCP, and the CLI attaches "
     "a file through `agnes issue report --screenshot` against the same PUT (binary-body precedent: "
     "_COLLECTIONS_FILES_REASON / _LIBRARY_RAW_REASON)"
+)
+
+
+_ISSUE_ATTACHMENT_REASON = (
+    "a file that came with a synced support comment: GET streams raw bytes for the browser to "
+    "draw inline in the thread, so there is no JSON analogue for MCP. Nor is there anything for a "
+    "CLI to do with it — the id only exists inside a comment body this instance rendered, and the "
+    "thread that names it is already reachable through `agnes issue show` (binary-body precedent: "
+    "_ISSUE_SCREENSHOT_REASON)"
+)
+
+
+_ISSUE_UPLOAD_REASON = (
+    "a file a reporter attached to their own comment: POST takes the raw bytes with an explicit "
+    "content type (which is what stands in for a CSRF token — see the route's docstring) and GET "
+    "streams them back for the browser to draw in the thread, so neither has a JSON analogue for "
+    "MCP. Nor is there anything for a CLI to do with it: the surface that picks the files is the "
+    "reply box, the id is minted by the POST, and the thread that carries them is already "
+    "reachable through `agnes issue show` (binary-body precedent: _ISSUE_ATTACHMENT_REASON). "
+    "DELETE is the uploader taking back a file that has not left the instance, a control on the "
+    "strip the same reply box painted; with no CLI or MCP way to attach a file there is none to "
+    "take one back either"
 )
 
 
@@ -590,9 +671,13 @@ _AGENT_TOKENS_REASON = (
 _AGENT_JOBS_REASON = (
     "agent-runtime background-job poll (agent-api V1a) — reachable via "
     "`agnes agent ask`'s own polling loop after a 202 degrade, not a "
-    "standalone CLI subcommand. No MCP analogue by design: `agent_ask` is "
-    "deliberately sync-only (see its docstring) and never polls jobs itself — "
-    "a tool call blocking on a poll loop is a poor fit for a chat turn."
+    "standalone CLI subcommand. `agent_ask` itself stays deliberately "
+    "sync-only and never polls jobs in a loop (a tool call blocking on a "
+    "poll loop is a poor fit for a chat turn) — but a single, non-blocking "
+    "status/result read of a job the caller owns IS an MCP tool "
+    "(`agent_job_get`, the non-admin counterpart to `admin_job_get`), so "
+    "this stays _EXEMPT rather than _COHORT only for the missing standalone "
+    "CLI verb, not for a missing MCP surface."
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
@@ -668,12 +753,43 @@ _AGENT_ARTIFACTS_REASON = (
     "No MCP analogue by design: the download route is a binary byte-stream "
     "response (arbitrary file content + Content-Disposition), not a "
     "JSON-shaped tool result an MCP client can consume — mirrors the "
-    "existing `/api/knowledge/artifacts/{corpus_id}/download` exemption. No "
-    "CLI subcommand: unlike the create/messages/cancel legs of "
-    "`/api/v1/sessions/{id}/*` (see _AGENT_SESSION_REASON — `agnes chat` "
-    "does drive those), `agnes chat` never harvests or downloads sandbox "
-    "artifacts through the terminal REPL — this route genuinely has no CLI "
-    "caller."
+    "existing `/api/knowledge/artifacts/{corpus_id}/download` exemption. "
+    "The LIST route has a CLI caller (AG-UI approvals spec, 2026-09-15): "
+    "`agnes chat --jsonl` drives it with an `artifacts` op that GETs it "
+    "after `TURN_END` so a client can discover what the turn produced. It is "
+    "still not `_COHORT`-eligible — like its `/messages` sibling it is one "
+    "leg of a single long-lived session flow rather than a discrete "
+    "subcommand, and there is still no MCP analogue, which `_COHORT` "
+    "requires as well. The DOWNLOAD route stays CLI-unreached and "
+    "MCP-ineligible on its own terms, unaffected by the LIST route's CLI "
+    "leg: a binary byte-stream response is not a JSON-shaped tool result, "
+    "mirroring the existing "
+    "`/api/knowledge/artifacts/{corpus_id}/download` exemption."
+)
+_AGENT_APPROVAL_REASON = (
+    "answering a pending approval card raised inside an agent-API session's "
+    "own in-flight turn (AG-UI approvals spec, 2026-09-15). A HUMAN "
+    "AUTHORIZATION channel, not a discrete query or action: the route exists "
+    "only for the seconds a specific `request_id` is parked on the SSE stream "
+    "a caller is already holding open, and `agnes chat` drives it from "
+    "inside that same stream — the REPL renders the card and reads the "
+    "decision inline, and `agnes chat --jsonl` has an `approve` op — rather "
+    "than as a standalone subcommand, the same shape _AGENT_SESSION_REASON "
+    "already exempts for its `/messages` sibling. No MCP analogue, "
+    "permanently: an agent tool call that could approve its own gated tool "
+    "call is authority widening of exactly the kind _AGENT_TOKENS_REASON and "
+    "_AGENT_SCOPE_REASON exempt."
+)
+_AGENT_QUESTION_REASON = (
+    "answering a pending AskUserQuestion card on an agent-API session "
+    "(AG-UI approvals spec, 2026-09-15). A CLIENT INTERACTION channel, same "
+    "shape as _AGENT_APPROVAL_REASON above: valid only while a specific "
+    "`request_id` is parked on an open SSE stream, and `agnes chat` drives "
+    "it from inside that stream — the REPL renders numbered question cards "
+    "inline, and `agnes chat --jsonl` has an `answer` op — rather than as a "
+    "standalone subcommand. No MCP analogue: an agent answering the "
+    "question it just asked a human is not an interaction, it is the absence "
+    "of one."
 )
 _AGENT_MEMORY_WRITE_REASON = (
     "the 'remember' tool (agent-api V1c Task 4) — an in-sandbox agent's own "
@@ -875,6 +991,129 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    # Session-facet analysis (design 2026-09-14). All seven routes exist to
+    # render and drive ONE admin page (/admin/session-analysis) and nothing
+    # else: two aggregate reads whose only consumer is that page's own fetch,
+    # a cost estimate that spends nothing and mutates nothing, and the
+    # management strip's own status read plus its "run a batch now" button.
+    # There is no
+    # scriptable analyst task here — an analyst cannot see other people's
+    # conversation facets at all — so no CLI verb; and an agent must not be
+    # able to read across every user's conversations, so no MCP tool. The
+    # underlying facts an agent legitimately needs are already reachable per
+    # conversation through the chat surfaces it owns.
+    # The sessions browser's transcript search. CLI-reachable
+    # (`agnes admin sessions search`, like every other verb in that family),
+    # deliberately never MCP-exposed — the same reasoning as the
+    # /api/admin/session-analysis reads below, only sharper: this one returns
+    # SNIPPETS OF CONVERSATION TEXT, keyed on a caller-supplied needle, across
+    # every user on the instance. An agent-invokable form of it is a one-call
+    # cross-user transcript grep, which is exactly the lever a prompt-injected
+    # session would reach for, and the exfiltration is the response body
+    # itself. The rest of the family (`list`, `kpis`, `facets`, the transcript
+    # viewer and the download) is grandfathered CLI-only for the same reason;
+    # exposing the text search alone would be the one MCP door into a surface
+    # whose own listing has none.
+    # Human annotations on a session (stage 4 of #2649). CLI-reachable
+    # (`agnes admin sessions annotate`), deliberately never MCP-exposed: this
+    # is a judgment a person makes WHILE READING the session in the console —
+    # "I looked at this, it is fine" — and an agent-invokable "mark reviewed"
+    # is the rubber-stamping the review queue exists to prevent. A queue every
+    # caller can empty is not a queue. The reads are equally admin-console:
+    # they ride the listing that is itself grandfathered CLI-only.
+    "/api/admin/sessions/{username}/{session_file}/annotation": (
+        "admin-console review workflow behind /admin/sessions: a human's own "
+        "tags, note, review state and good/bad call on someone else's session. "
+        "Reachable from the CLI like the rest of the `agnes admin sessions` "
+        "family; no MCP tool, because an agent that can mark a session "
+        "reviewed can empty the review queue without anybody reading anything "
+        "(same reasoning as the store's publish/verify verbs)"
+    ),
+    # Saved views on the sessions browser (stage 4 of #2649, second half).
+    # A named filter set is a habit of ONE person working in ONE console —
+    # it holds nothing an analyst or an agent could act on elsewhere, and
+    # the filters it names are on a page neither can reach.
+    "/api/admin/sessions/views": (
+        "admin-console convenience behind /admin/sessions: one admin's own "
+        "named filter sets for a page only admins can open. Nothing to script "
+        "and nothing for an agent to invoke — the state it stores is which "
+        "filters a person likes, and applying it needs the page"
+    ),
+    "/api/admin/sessions/views/{view_id}": (
+        "admin-console convenience behind /admin/sessions: deletes one of the "
+        "caller's own saved filter sets (same reasoning as the collection "
+        "above)"
+    ),
+    "/api/admin/sessions/search": (
+        "admin-console cross-user transcript search behind /admin/sessions: "
+        "returns snippets of other users' conversation text for a "
+        "caller-supplied term. Reachable from the CLI like the rest of the "
+        "`agnes admin sessions` family, but an agent must not hold a one-call "
+        "grep over every user's conversations, so no MCP tool — the sibling "
+        "/api/admin/session-analysis reads are exempt on the same grounds"
+    ),
+    "/api/admin/session-analysis/summary": (
+        "admin-console read behind /admin/session-analysis: cross-user "
+        "conversation-facet aggregates that back one page's charts. Not a "
+        "scriptable analyst task (an analyst has no access to other users' "
+        "conversations), and an agent must not hold a lever that reads every "
+        "user's conversation facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/facets": (
+        "admin-console read behind /admin/session-analysis: the drill-through "
+        "row list under the same aggregates, same reasoning as "
+        "/api/admin/session-analysis/summary above"
+    ),
+    "/api/admin/session-analysis/backfill/estimate": (
+        "admin-console cost projection behind /admin/session-analysis: "
+        "reports what a facet backfill would cost and spends nothing. A "
+        "one-off budgeting click taken while deciding whether to enable the "
+        "feature, not a scriptable task, and it exposes no conversation "
+        "content for an agent to want"
+    ),
+    "/api/admin/session-analysis/audit": (
+        "admin-console read behind /admin/session-analysis: Stage-1 quality "
+        "checks over the SAME cross-user facet rows as /summary above — how "
+        "many verdicts the model was unsure of, how many contradict "
+        "themselves, how many the vocabulary could not place. Same reasoning "
+        "as the aggregates it sits beside: not a scriptable analyst task, and "
+        "an agent must not hold a lever that reads every user's conversation "
+        "facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/tools": (
+        "admin-console read behind /admin/session-analysis: which tools the "
+        "analysed conversations called, summed across users. `agnes admin "
+        "usage` already covers scriptable tool telemetry; this one exists to "
+        "draw one bar chart beside the facet aggregates"
+    ),
+    "/api/admin/session-analysis/status": (
+        "admin-console read behind /admin/session-analysis: the management "
+        "strip's own state (enabled, resolved model, corpora, cadence, row "
+        "count) so the page can say what it is about to do. It reports config "
+        "the operator just set on that same page; there is nothing to script "
+        "and no conversation content in it"
+    ),
+    "/api/admin/session-analysis/run": (
+        "admin-console operator action behind /admin/session-analysis: "
+        '"process a batch now" so an operator who just enabled the feature '
+        "sees rows without restarting a service. The scheduled path is the "
+        "real runner -- this is the impatience button beside the toggle, not "
+        "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
+        "must not hold that lever"
+    ),
+    "/api/admin/session-analysis/topics": (
+        "admin-console read behind /admin/session-analysis: the topic mix for "
+        "the active clustering run, same posture as "
+        "/api/admin/session-analysis/summary above"
+    ),
+    "/api/admin/session-analysis/topics/{topic_id}": (
+        "admin-console read behind /admin/session-analysis: per-topic "
+        "drill-through, same posture as /api/admin/session-analysis/facets above"
+    ),
+    "/api/admin/session-analysis/topics/refit": (
+        "admin-console action behind /admin/session-analysis: enqueues the "
+        "clustering fit job, same posture as the backfill estimate above"
+    ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "
         "ANOTHER person's agent when offboarding them (the owner's own delete is "
@@ -1069,6 +1308,18 @@ _EXEMPT: dict[str, str] = {
     # It used to be in both places — an inline prose entry here and the
     # constant there — and a dict keeps the LAST value, so this one was dead
     # text that read like the live justification.
+    "/api/me/setup-code": (
+        "browser-session mint behind the /home universal setup prompt — a signed-in "
+        "person's page asks for a single-use code that the CLI then consumes via "
+        "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
+        "already, so minting a code from there is meaningless"
+    ),
+    "/api/me/onboarding-status": (
+        "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
+        "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
+        "agent runs inside an installed workspace, so it is past onboarding by "
+        "construction — a tool for it would answer a question it cannot ask"
+    ),
     "/api/admin/users/{user_id}/library-preview": (
         "feeds the Simulate lens's Library-shaped preview on /admin/access — "
         "a projection of another person's /library page, meaningful only "
@@ -1148,6 +1399,9 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/collections/{collection_id}/files/{file_id}/move": _LIBRARY_MOVE_REASON,
     "/api/agents/{agent_id}/builder/turn": _AGENTS_BUILDER_TURN_REASON,
+    # The engine-backed half of the same builder: parses the session reply the
+    # page already holds, writes nothing — web-page-only for the same reason.
+    "/api/agents/{agent_id}/builder/engine-reply": _AGENTS_BUILDER_TURN_REASON,
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
@@ -1177,6 +1431,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
+    "/api/v1/sessions/{session_id}/approvals/{request_id}": _AGENT_APPROVAL_REASON,
+    "/api/v1/sessions/{session_id}/questions/{request_id}": _AGENT_QUESTION_REASON,
     "/api/v1/sessions/{session_id}/artifacts": _AGENT_ARTIFACTS_REASON,
     "/api/v1/sessions/{session_id}/artifacts/{artifact_id}": _AGENT_ARTIFACTS_REASON,
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,
@@ -1339,6 +1595,11 @@ _EXEMPT: dict[str, str] = {
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
     ),
+    "/api/admin/telemetry/next-actions": (
+        "admin-only telemetry read with a CLI surface (`agnes admin usage "
+        "next-actions`), same reasoning as chat-cost above: no MCP tool, an "
+        "agent has no business reading every user's chips."
+    ),
     "/api/admin/telemetry/llm-cost": (
         "admin-only cross-workload cost telemetry read (LLM observability "
         "design 2026-09-08), same shape as its sibling `/api/admin/"
@@ -1361,6 +1622,16 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/prompts/{kind}/bind-git": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/preview": _PROMPTS_REASON,
     "/api/admin/prompts/iwt-files": _PROMPTS_REASON,
+    # Binding an agent's prompt to a template-repo file. Deliberately NOT
+    # _PROMPTS_REASON: that reason names an existing /admin/prompts editor,
+    # and no admin page drives these routes yet, so borrowing it would claim
+    # a UI that does not exist. This is a REST-only operator action for now
+    # — an admin binds once per agent with an authenticated request, and the
+    # /admin/prompts card for it is tracked as follow-up work on #2682. The
+    # owner-facing half IS wired: the /agents builder reads `prompt_binding`
+    # and renders the prompt read-only.
+    "/api/admin/agents/{agent_id}/prompt-binding": _AGENT_PROMPT_BINDING_REASON,
+    "/api/admin/agents/prompt-bindings": _AGENT_PROMPT_BINDING_REASON,
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,
@@ -1626,6 +1897,17 @@ _EXEMPT: dict[str, str] = {
         "scheduler-driven sweep renewing Graph drive subscriptions before they expire — "
         "admin/scheduler maintenance op, mirrors the extraction/run-due exemption above; "
         "no analyst CLI/MCP analogue"
+    ),
+    "/api/support/changes": (
+        "inbound receiver for the configured external support tracker — the tracker "
+        "pushes a status/category/comment snapshot back onto issue_reports. "
+        "System-to-system, authenticated by the instance's push secret compared in "
+        "the handler body, never a session/PAT; same webhook carve-out class as "
+        "/api/webhooks/sharepoint/{connection_id} and /webhooks/jira (CONTRIBUTING.md's "
+        "standing 'health checks, webhooks, OAuth callbacks, and internal/SSE routes' "
+        "exemption). No analyst CLI/MCP analogue — the tracker is the only caller, and "
+        "what it writes is already visible through `agnes issue show` / the issue MCP "
+        "tools, which read the same rows"
     ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver (validation handshake + "
@@ -2021,6 +2303,39 @@ _EXEMPT: dict[str, str] = {
         "analyst CLI/MCP analogue — an agent rating its own answers is not a "
         "signal"
     ),
+    # Self-service session cost (TEAG-28) — the caller's own conversation
+    # cost, scoped by ownership, mirroring the admin-only chat-cost route's
+    # shape. Reachable via `agnes chat cost <chat_id>`; no MCP analogue by
+    # design, same reasoning as the admin llm-cost/chat-cost family above
+    # (_EXEMPT further up): a cost readout is a human deciding whether to
+    # keep paying for something, not a lever an agent needs mid-task, and an
+    # agent already knows its own session id without a tool call to ask for
+    # it.
+    "/api/chat/sessions/{chat_id}/cost": (
+        "self-service session cost (TEAG-28) — the caller's own conversation, "
+        "ownership-gated like pin/rename/archive above; reachable via `agnes "
+        "chat cost <chat_id>`; no MCP analogue by design, same reasoning as "
+        "the admin chat-cost/llm-cost family — a cost readout is for a human "
+        "deciding whether continued use is worth it, not a lever an agent "
+        "needs mid-task"
+    ),
+    # The accept signal of the next-actions ↔ corporate-memory loop (spec
+    # 2026-09-16 §1.2): a web-chat telemetry ping keyed on the live turn id.
+    "/api/chat/sessions/{chat_id}/next-actions/accept": (
+        "web-chat telemetry keyed on the live turn id the client learns from "
+        "the WS frames; the admin read side is GET /api/admin/telemetry/"
+        "next-actions with `agnes admin usage next-actions`; an agent "
+        "accepting its own suggestions is not a signal"
+    ),
+    # The memory follow-up chip under an answer (spec 2026-09-16 §2.4): a
+    # web-chat UI affordance keyed on the live turn id; the follow-ups it
+    # serves are authored through the memory item PATCH.
+    "/api/chat/sessions/{chat_id}/next-actions/memory": (
+        "web-chat UI affordance keyed on the live turn id: the memory "
+        "follow-up drawn under an answer; the same follow-ups are authored "
+        "through PATCH /api/memory/admin/{item_id} with `agnes admin memory "
+        "edit --follow-up`"
+    ),
     # Chats page (/chats) archive lifecycle. Same class as pin/title: these
     # manage how the WEB inventory presents the caller's own conversations.
     # Archived is the name the plain DELETE's long-standing soft-archive state
@@ -2197,6 +2512,9 @@ _EXEMPT: dict[str, str] = {
         "CLI subcommand or MCP analogue"
     ),
     "/api/issues/{issue_id}/screenshot": _ISSUE_SCREENSHOT_REASON,
+    "/api/issues/{issue_id}/attachments/{attachment_id}": _ISSUE_ATTACHMENT_REASON,
+    "/api/issues/{issue_id}/comments/{comment_id}/uploads": _ISSUE_UPLOAD_REASON,
+    "/api/issues/{issue_id}/uploads/{upload_id}": _ISSUE_UPLOAD_REASON,
     # Conversation corpus export (design 2026-09-08 §3.12) — CLI-covered
     # (`agnes admin conversations export`), MCP-exempt by design: it is a
     # bulk, admin-only pull of OTHER users' full conversation content (every
@@ -2210,6 +2528,22 @@ _EXEMPT: dict[str, str] = {
         "a live agent a tool that reads back the whole corpus (other users' "
         "conversations, tool call bodies) under the content-export policy is a "
         "bulk admin export, not an agent-facing query"
+    ),
+    # Per-user session status stream (2026-09-16). The ticket exists solely to
+    # open the browser's live status socket (WS /api/chat/status/stream) — the
+    # feed behind the rail's per-row status dots and browser notifications.
+    # Structurally the same kind of route as the grandfathered per-session
+    # ticket (POST /api/chat/sessions/{chat_id}/ticket): an ephemeral,
+    # one-shot, 60 s credential for a socket only a page keeps open. No
+    # terminal client holds a status socket, so there is no CLI verb, and an
+    # agent's view of "what are my conversations doing" is already the
+    # `status` field on GET /api/chat/sessions, so no MCP tool either.
+    "/api/chat/status/ticket": (
+        "one-shot 60 s ticket that only opens the browser's per-user status "
+        "WebSocket (WS /api/chat/status/stream); same kind of route as the "
+        "grandfathered POST /api/chat/sessions/{chat_id}/ticket. No terminal "
+        "client keeps a status socket open (no CLI), and the same facts are "
+        "already on GET /api/chat/sessions as `status` (no MCP tool)"
     ),
 }
 

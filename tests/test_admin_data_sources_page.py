@@ -9,12 +9,13 @@ Covers:
 
 from __future__ import annotations
 
-from tests import _ds_page_source
+from datetime import UTC
 
 import pytest
 from cryptography.fernet import Fernet
 
 from app.secrets_vault import _reset_ephemeral_key_for_tests
+from tests import _ds_page_source
 from tests._admin_data_sources_source import (
     fetch_admin_data_sources_page,
     read_admin_data_sources_source,
@@ -298,16 +299,19 @@ class TestWizardRegisterPayloadContract:
         The pre-fix wizard hardcoded `query_mode: "materialized"` for every
         Keboola row, so live (`remote`) Keboola tables were API-only even
         though the backend accepts them. The payload must read the row's
-        select, defaulting to materialized so an untouched row behaves
-        exactly as before.
+        select.
+
+        Which mode a row STARTS on is the renderer's `defaultMode` argument
+        (default `_DEFAULT_TABLE_MODE`), asserted by running the renderer in
+        `tests/test_add_data_wizard_defaults.py`.
         """
         tpl = self._template_text()
         # The per-row control, rendered inside the bucket-browser row…
         picker_row = tpl.split('data-table-bare="${_esc(bare)}"', 1)[1].split("ds-bucket-group", 1)[0]
         assert "data-kb-mode" in picker_row
-        assert '<option value="materialized" selected>' in picker_row
-        assert '<option value="remote">' in picker_row
-        # …and the payload reads it, keeping the old behavior as fallback.
+        assert "_MODE_OPTIONS.map(" in picker_row
+        # …and the payload reads it, keeping the old behavior as fallback for
+        # a surface that renders no select at all.
         assert 'query_mode: modeSel ? modeSel.value : "materialized"' in tpl
         # The regression: the mode hardcoded in the KEBOOLA register payload
         # specifically — scoped to that one `fetch` body (not the whole
@@ -605,8 +609,8 @@ class TestSourcePipelineStrip:
     def test_strip_is_computed_per_connection(self, seeded_app):
         import uuid
 
-        from src.repositories import source_connections_repo
         from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo
 
         conn_id = f"probe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -633,10 +637,10 @@ class TestSourcePipelineStrip:
         """The strip is per-connector: the Metastore is a Keboola API, so a
         BigQuery source must not render a semantic cell at all (rather than
         an empty or misleading one)."""
-        from src.repositories import source_connections_repo
-        from app.web.router import _source_pipelines
-
         import uuid
+
+        from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo
 
         conn_id = f"bqprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -655,8 +659,8 @@ class TestSourcePipelineStrip:
     def test_a_registered_table_is_attributed_to_its_connection(self, seeded_app):
         import uuid
 
-        from src.repositories import source_connections_repo, table_registry_repo
         from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo, table_registry_repo
 
         conn_id = f"attrprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -694,8 +698,8 @@ class TestSourcePipelineStrip:
         has already synced."""
         import uuid
 
-        from src.repositories import glossary_repo, metric_repo, source_connections_repo
         from app.web.router import _source_pipelines
+        from src.repositories import glossary_repo, metric_repo, source_connections_repo
 
         conn_id = f"semprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -1773,6 +1777,12 @@ class TestSharePointSourceCard:
             # instead, so this is `None` regardless of backend.
             assert fs["graph"] is None
             assert fs["last_run"] is None
+            # `last_crawl` (issue #2595) reads `extraction_runs`, which is
+            # PG-only under the A3 ratchet — on this backend it degrades to
+            # `None` (the card falls back to the live status poll, which
+            # answers its own typed 501 and stops) rather than 500ing the
+            # whole page.
+            assert fs["last_crawl"] is None
             assert fs["queue"] == {"items": 0}
             assert fs["identity"] == {
                 "groups_matched": 0,
@@ -1887,7 +1897,7 @@ class TestSharePointSourceCard:
         (`POST .../extraction/run-due`) and the manual trigger
         (`POST .../extract`) read and write."""
         import uuid
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from app.web.router import _source_inventory
         from src.repositories import source_connections_repo
@@ -1902,7 +1912,7 @@ class TestSharePointSourceCard:
         monkeypatch.setattr("app.instance_config.get_value", _fake_get_value)
 
         conn_id = f"sp-{uuid.uuid4().hex[:8]}"
-        last_run_at = datetime(2026, 8, 29, 8, 0, 0, tzinfo=timezone.utc).isoformat()
+        last_run_at = datetime(2026, 8, 29, 8, 0, 0, tzinfo=UTC).isoformat()
         source_connections_repo().create(
             id=conn_id,
             name="Corp SharePoint",
@@ -2133,8 +2143,8 @@ class TestSharePointSourceCard:
             .issuer_name(issuer)
             .public_key(key.public_key())
             .serial_number(x509.random_serial_number())
-            .not_valid_before(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1))
-            .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=90))
+            .not_valid_before(datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1))
+            .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=90))
             .sign(key, hashes.SHA256())
         )
         cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
@@ -2229,6 +2239,8 @@ class TestSharePointSourceCardRendering:
             self._extract_function(tpl, sig)
             for sig in (
                 "function _esc(s) {",
+                "function _relAge(minutes) {",
+                "function _spLastRunTile(lastCrawl) {",
                 "function _spHeadHtml(row) {",
                 "function _spExtractionReady(row) {",
                 "function _spExtractionUnreadyReasonText(row) {",
@@ -2236,10 +2248,17 @@ class TestSharePointSourceCardRendering:
                 "function _spStateChip(fs, status) {",
                 "function _spPanelHtml(title, toolbarHtml, bodyHtml) {",
                 "function _spScopesPanelHtml(row) {",
+                "const _spScopesView = {",
+                "function _spScopesViewState(connId) {",
+                "function _spScopeGroupKey(s) {",
+                "function _spScopeLeafName(s) {",
+                "function _spScopeUniformColumns(scopes) {",
                 "function _spScopesTableHtml(connId, scopes) {",
+                "function _spScopesListHtml(connId, scopes, uniform) {",
+                "function _spScopesTableShellHtml(connId, scopes, uniform, opts) {",
                 "function _spAccessBadge(s) {",
                 "function _spAnonymizeBadge(s) {",
-                "function _spScopeTableRowHtml(connId, s) {",
+                "function _spScopeTableRowHtml(connId, s, uniform, opts) {",
                 "function _spScopeMinModifiedBadge(s) {",
                 "function _spRunsPanelHtml(row) {",
                 "function _spNotIndexedPanelHtml(row) {",
@@ -2285,16 +2304,20 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
         assert proc.returncode == 0, proc.stdout + proc.stderr
         return json.loads(proc.stdout)
 
-    def test_head_renders_state_chip_and_five_tiles(self):
+    def test_head_renders_state_chip_and_six_tiles(self):
         """Header (§2.1): the state chip is rendered by the generic
         `_sourceHealth`/`.ds-src__health` mechanism (pinned in
-        `TestSourceCardHierarchy`); `_spHeadHtml` renders the FIVE tiles
-        (Indexed, Not indexed, Facts, Shared with, Spent) + the live line
-        slot — replacing the old four-cell pipeline strip."""
+        `TestSourceCardHierarchy`); `_spHeadHtml` renders the SIX tiles
+        (Indexed, Last run, Not indexed, Facts, Shared with, Spent) + the
+        live line slot — replacing the old four-cell pipeline strip.
+        `Last run` joined the head in issue #2595."""
         result = self._run("console.log(JSON.stringify({ html: _spHeadHtml(row) }));")
         html = result["html"]
         assert "Indexed" in html
         assert "9" in html  # extract.indexed
+        assert "Last run" in html
+        assert 'id="sp-tile-lastrun-sp-conn-1"' in html
+        assert "ds-pipe--6" in html
         assert "Not indexed" in html
         # `Facts` is never server-rendered (perf follow-up, 2026-09-03) — the
         # tile shows a loading placeholder with a stable id so
@@ -2690,12 +2713,16 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
                 "function _spScopeMinModifiedBadge(s) {",
                 "function _spAccessBadge(s) {",
                 "function _spAnonymizeBadge(s) {",
-                "function _spScopeTableRowHtml(connId, s) {",
+                "function _spScopeLeafName(s) {",
+                "function _spScopeTableRowHtml(connId, s, uniform, opts) {",
             )
         )
+        # No hoisted columns and the full path: this harness renders ONE row
+        # in isolation, which is what `_spScopeUniformColumns` declines to
+        # collapse anyway (a single scope shares nothing with anything).
         script = f"""
 {fns}
-console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dumps(scope)}) }}));
+console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dumps(scope)}, {{}}, {{}}) }}));
 """
         with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
             f.write(script)
@@ -2737,6 +2764,99 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
         )
         assert "No group yet" in html
         assert "badge-warn" in html
+
+    # ── The scopes list at scale ──────────────────────────────────────────
+    # A live connection carries 388 confirmed scopes, and the table rendered
+    # one six-column row for each — 2 716 controls, five of the six columns
+    # holding the SAME value on every row. These pin the collapse.
+
+    @staticmethod
+    def _scopes(n, *, prefix="Clients/Region One", **over):
+        base = {
+            "collection": {"id": "c", "slug": "s", "name": "Coll"},
+            "no_group_warning": False,
+            "access_mode": "manual",
+            "min_modified": {"value": "2023-12-31", "source": "connection", "own_value": None},
+            "anonymize": False,
+        }
+        return [
+            {**base, "source_scope_id": f"s{i}", "display_path": f"{prefix}/Customer {i}", **over} for i in range(n)
+        ]
+
+    def _scopes_table(self, scopes, body_extra=""):
+        import json
+
+        return self._run(
+            f"const scopes = {json.dumps(scopes)};\n{body_extra}"
+            'console.log(JSON.stringify({ html: _spScopesTableHtml("sp-conn-1", scopes) }));'
+        )["html"]
+
+    def test_columns_identical_on_every_scope_are_stated_once_and_dropped(self):
+        """The readability fix: 8 folders that share Since / Access /
+        Anonymize repeat one fact 24 times. Report each once above the
+        table and drop its column, leaving what actually differs.
+
+        Deliberately a SHORT list, so this asserts the column collapse on
+        its own rather than through a collapsed group with no table in it
+        at all."""
+        html = self._scopes_table(self._scopes(8))
+        assert "Same on all 8 folders" in html
+        assert "since 2023-12-31 (default)" in html
+        assert "You manage" in html
+        # A shared value of "nothing set" is still a fact, and saying it in
+        # words is what keeps a dropped column from looking like a missing
+        # feature.
+        assert "none" in html
+        # The collapsed columns are gone from the header; Folder and
+        # Collection — the ones that differ per row — stay.
+        assert "<th>Since</th>" not in html
+        assert "<th>Access</th>" not in html
+        assert "<th>Anonymize</th>" not in html
+        assert "<th>Folder</th>" in html
+        assert "<th>Collection</th>" in html
+
+    def test_a_column_whose_rows_differ_keeps_its_place(self):
+        """Data-driven, not hardcoded: the moment one scope disagrees, its
+        column has something to say and must survive."""
+        scopes = self._scopes(8)
+        scopes[3]["no_group_warning"] = True  # one row now differs on Access
+        html = self._scopes_table(scopes)
+        assert "<th>Access</th>" in html
+        assert "No group yet" in html
+        # The columns that ARE still uniform collapse regardless.
+        assert "<th>Anonymize</th>" not in html
+
+    def test_a_long_list_groups_under_its_parent_folder_collapsed(self):
+        """388 rows in one flat table is the complaint. Group under the
+        parent folder, collapsed, with a count — so the first paint is a
+        handful of headings, not the whole estate."""
+        scopes = self._scopes(30) + self._scopes(12, prefix="Clients")
+        html = self._scopes_table(scopes)
+        assert "Clients/Region One" in html
+        assert ">30<" in html and ">12<" in html  # the counts
+        assert "<tr>" not in html  # collapsed: no rows yet
+        assert 'aria-expanded="false"' in html
+
+    def test_a_short_list_stays_one_flat_table(self):
+        """Grouping a handful of folders buys nothing and costs a click."""
+        html = self._scopes_table(self._scopes(5))
+        assert "sp-scopes__group-head" not in html
+        # One button per folder — `<tr>` would also count the header row.
+        assert html.count('class="ds-sp-scope-row"') == 5
+
+    def test_filtering_renders_flat_with_full_paths(self):
+        """A search result is already the answer — hiding it inside a group
+        the reader must then open would undo the search, and the full path
+        is what tells two same-named folders apart."""
+        scopes = self._scopes(30)
+        html = self._scopes_table(scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n')
+        assert "sp-scopes__group-head" not in html
+        assert "Clients/Region One/Customer 7" in html
+        assert html.count('class="ds-sp-scope-row"') == 1
+
+    def test_a_filter_matching_nothing_says_so(self):
+        html = self._scopes_table(self._scopes(30), body_extra='_spScopesViewState("sp-conn-1").q = "zzzz";\n')
+        assert "No folder matches" in html
 
     def test_scopes_table_renders_since_with_default_marker(self):
         """The `Since` column (§2.2, #2282's per-scope `min_modified`
@@ -3113,7 +3233,7 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         # not be wired — the SharePoint-specific `testSpConn` is.
         assert "testSpConn('sp-conn-1')" in html
         assert "testConn('sp-conn-1')" not in html
-        assert "openSpSettingsRename('sp-conn-1')" in html
+        assert "openSettingsRename('sp-conn-1')" in html
         assert 'href="/admin/extraction"' in html
         assert "deleteConn('sp-conn-1')" in html
 
@@ -3126,6 +3246,7 @@ console.log(_sourceMenuItems({json.dumps(row)}));
                 "is_default": False,
                 "has_master_secret": False,
                 "has_chat_tools": False,
+                "has_secret": True,
             }
         )
         for item in self._KEBOOLA_ONLY_ITEMS:
@@ -3134,6 +3255,66 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         assert "Manage scopes…" not in html
         assert "Update certificate…" not in html
         assert "testConn('kbc-conn-1')" in html
+
+    def test_keboola_only_items_are_pruned_for_other_source_types(self):
+        """TCRD-347 item 3: Rotate storage token / Semantic-layer token /
+        Make default project / chat tools are Keboola concepts (a Storage
+        API token, a Metastore master token, a multi-project default, and
+        chat tools derived from a Keboola MCP token per
+        `_chatToolsFactHtml`) — a Snowflake row must not offer any of them,
+        the same way the SharePoint branch above prunes its own menu.
+
+        Chat tools was the one item the first cut missed (Devin review on
+        #2732): its button sat right after the `isKeboola ? ... : ""`
+        ternary instead of inside it, so every non-Keboola row still showed
+        "Turn on chat tools" and could POST
+        /api/admin/source-connections/<id>/chat-tools for a connection with
+        no Keboola token to derive tools from."""
+        html = self._run(
+            {
+                "id": "sf-conn-1",
+                "source_type": "snowflake",
+                "name": "Corp Snowflake",
+                "is_default": False,
+                "has_master_secret": False,
+                "has_chat_tools": False,
+            }
+        )
+        for item in (
+            "Rotate storage token",
+            "Set token",
+            "Semantic-layer token",
+            "Make default project",
+            "Turn on chat tools",
+            "Turn off chat tools",
+        ):
+            assert item not in html, f"Keboola-only item {item!r} leaked into the Snowflake menu"
+        assert "toggleChatTools('sf-conn-1'" not in html
+        assert "Add tables…" in html
+        assert "testConn('sf-conn-1')" in html
+        assert "deleteConn('sf-conn-1')" in html
+
+    def test_non_sharepoint_menu_offers_a_generic_rename(self):
+        """TCRD-347 item 2: a half-finished Keboola connection left at its
+        generated "Untitled project <epoch>" name — or any other non-
+        SharePoint connection — must be reachable through Rename, not just
+        Delete. Generalizes the SharePoint-only rename UI rather than
+        duplicating it per source type."""
+        for source_type, conn_id in (("keboola", "kbc-conn-2"), ("snowflake", "sf-conn-2")):
+            html = self._run({"id": conn_id, "source_type": source_type, "name": "Untitled project 1700000000"})
+            assert f"toggleRenameRow('{conn_id}')" in html, f"no generic Rename in the {source_type} menu"
+
+    def test_rotate_storage_token_reads_set_token_when_unset(self):
+        """TCRD-347 item 7: matches the Semantic-layer token row's own
+        set/rotate distinction (hasMaster ? 'Rotate' : 'Set token')."""
+        unset_html = self._run(
+            {"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola", "has_secret": False}
+        )
+        assert "Set token" in unset_html
+        assert "Rotate storage token" not in unset_html
+
+        set_html = self._run({"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola", "has_secret": True})
+        assert "Rotate storage token" in set_html
 
 
 class TestMapSpSiteGroup:
@@ -3338,6 +3519,35 @@ console.log(_connectionCardHtml({json.dumps(row)}));
         html = self._run({"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola"})
         assert "Run now" not in html
         assert 'id="sp-runnow-btn-kbc-conn-1"' not in html
+
+
+class TestGenericRenameOnTheCard(TestManageScopesButtonOnTheCard):
+    """TCRD-347 item 2: a half-finished Keboola connection named e.g.
+    "Untitled project 1700000000" used to be reachable only through
+    Delete — the inline rename row + Save/Cancel pair SharePoint's own
+    Settings panel already had, generalized onto the generic (non-
+    SharePoint, non-derived) card's own Name fact rather than duplicated."""
+
+    def test_a_non_sharepoint_card_has_a_name_fact_with_rename(self):
+        html = self._run({"id": "kbc-conn-3", "source_type": "keboola", "name": "Untitled project 1700000000"})
+        assert "Untitled project 1700000000" in html
+        assert "toggleRenameRow('kbc-conn-3')" in html
+        assert 'id="rename-row-kbc-conn-3"' in html
+        assert 'id="rename-input-kbc-conn-3"' in html
+        assert "saveRename('kbc-conn-3')" in html
+
+    def test_the_sharepoint_card_uses_the_same_generic_functions(self):
+        """Not a parallel implementation: SharePoint's own rename row was
+        renamed onto the same toggleRenameRow/saveRename pair, not kept as
+        a second, SharePoint-only copy."""
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        source = read_admin_data_sources_source()
+        assert "toggleSpRenameRow" not in source
+        assert "openSpSettingsRename" not in source
+        assert "saveSpRename" not in source
+        assert "sp-rename-row-" not in source
+        assert "sp-rename-input-" not in source
 
 
 class TestOpenSpWizardForConnection:
@@ -4504,3 +4714,412 @@ class TestSharePointSplitControl:
         # The overflow-menu item opens the drawer, never the old prompt flow.
         assert "toggleSpConsolidateRow('${id}')" in script
         assert "consolidateSpCollections" not in script
+
+
+class TestSharePointStateChipLadder:
+    """`_spStateChip` — the SharePoint card's one status word (source-card
+    redesign §2.1), executed under node against the real page source.
+
+    Issue #2595: this ladder's only healthy rung read
+    `st.last_completed && st.next_run_at`, and `next_run_at` is `null`
+    whenever the instance-wide sweep (`extraction.schedule`, shipped EMPTY in
+    config/instance.yaml.example) is unconfigured or this connection's own
+    cadence is `off`. On a stock instance the rung was unreachable, so EVERY
+    SharePoint connection fell through to "Never run" — reported on one with
+    292 279 files indexed and an 805 143-fact graph built out of them.
+
+    The whole ladder is pinned here, not just the regression: a fix that
+    makes every card read "Up to date" would be worse than the bug, so the
+    severity order (certificate → failed → stalled → provider limit →
+    running → queued → needs attention → up to date → never run) is asserted
+    rung by rung.
+    """
+
+    _FS = {
+        "certificate": {"origin": "vault", "status": "ok"},
+        "identity": {"groups_matched": 1, "collections_no_group": 0, "collections_total": 1, "group_names": ["G"]},
+        "last_crawl": None,
+    }
+    _DONE_RUN = {"id": "er_1", "outcome": "done", "stored_status": "done", "files_done": 292279}
+
+    def _chip(self, *, fs_overrides=None, status="null") -> dict:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fns = "\n".join(
+            TestSharePointSourceCardRendering._extract_function(tpl, sig)
+            for sig in ("function _spStateChip(fs, status) {",)
+        )
+        fs = {**self._FS, **(fs_overrides or {})}
+        script = f"""
+{fns}
+const fs = {json.dumps(fs)};
+console.log(JSON.stringify(_spStateChip(fs, {status})));
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    # -- the regression itself -------------------------------------------
+
+    def test_completed_crawl_without_a_schedule_is_up_to_date_not_never_run(self):
+        """#2595. The EXACT reported shape: a finished crawl, nothing
+        running, nothing failed, and `next_run_at: null` because the
+        instance-wide sweep is unconfigured (the shipped default)."""
+        import json
+
+        status = json.dumps(
+            {
+                "last_completed": self._DONE_RUN,
+                "running": None,
+                "last_failed": None,
+                "crawl_job": None,
+                "facts_pending_documents": 0,
+                "facts_pass_running": False,
+                "next_run_at": None,
+            }
+        )
+        chip = self._chip(status=status)
+        assert chip == {"tone": "is-ok", "label": "Up to date"}
+
+    def test_completed_crawl_with_a_schedule_is_still_up_to_date(self):
+        """The rung that DID work keeps working — a configured sweep must not
+        regress into a different word."""
+        import json
+
+        status = json.dumps(
+            {
+                "last_completed": self._DONE_RUN,
+                "running": None,
+                "last_failed": None,
+                "next_run_at": "2026-09-17T12:00:00+00:00",
+            }
+        )
+        assert self._chip(status=status) == {"tone": "is-ok", "label": "Up to date"}
+
+    # -- the first paint, before any poll has landed ----------------------
+
+    def test_first_paint_reads_the_server_rendered_last_crawl(self):
+        """`status` is `null` until the first `…/extraction/status` poll
+        lands. The server already knows this connection has run — the card is
+        server-rendered, which is how the reporter read it — so the chip must
+        not claim otherwise for the seconds (or, on a hidden tab, minutes)
+        before the poll."""
+        chip = self._chip(
+            fs_overrides={
+                "last_crawl": {
+                    "id": "er_1",
+                    "status": "done",
+                    "started_at": "2026-09-17T05:00:00+00:00",
+                    "finished_at": "2026-09-17T06:00:00+00:00",
+                    "checkpoint_at": "2026-09-17T06:00:00+00:00",
+                    "files_done": 292279,
+                }
+            }
+        )
+        assert chip == {"tone": "is-ok", "label": "Up to date"}
+
+    def test_first_paint_says_failed_when_the_last_crawl_failed(self):
+        """A seed is not a free pass to "Up to date" — the three outcomes
+        stay tellable apart before the poll, exactly as they are after it."""
+        chip = self._chip(fs_overrides={"last_crawl": {"id": "er_1", "status": "failed"}})
+        assert chip == {"tone": "is-err", "label": "Failed"}
+
+    def test_first_paint_says_running_when_a_crawl_is_open(self):
+        chip = self._chip(fs_overrides={"last_crawl": {"id": "er_1", "status": "running"}})
+        assert chip["label"] == "Running"
+
+    def test_first_paint_with_no_run_at_all_still_says_never_run(self):
+        """ "Never run" must remain sayable and must still mean it."""
+        assert self._chip() == {"tone": "is-muted", "label": "Never run"}
+
+    def test_the_live_poll_overrides_the_seed(self):
+        """Once the poll lands it is the only source read: a seed saying
+        `failed` must not survive a status that says a new run is going."""
+        import json
+
+        status = json.dumps({"running": {"id": "er_2", "outcome": "running"}, "last_failed": None})
+        chip = self._chip(fs_overrides={"last_crawl": {"id": "er_1", "status": "failed"}}, status=status)
+        assert chip["label"] == "Running"
+
+    # -- severity order, rung by rung ------------------------------------
+
+    def test_an_expired_certificate_outranks_a_completed_crawl(self):
+        import json
+
+        status = json.dumps({"last_completed": self._DONE_RUN, "next_run_at": None})
+        chip = self._chip(fs_overrides={"certificate": {"status": "expired"}}, status=status)
+        assert chip == {"tone": "is-err", "label": "Certificate expired"}
+
+    def test_a_failed_run_outranks_a_completed_one(self):
+        import json
+
+        status = json.dumps(
+            {"last_completed": self._DONE_RUN, "last_failed": {"id": "er_2"}, "running": None, "next_run_at": None}
+        )
+        assert self._chip(status=status) == {"tone": "is-err", "label": "Failed"}
+
+    def test_a_stalled_run_outranks_a_completed_one(self):
+        import json
+
+        status = json.dumps(
+            {"last_completed": self._DONE_RUN, "running": {"id": "er_2", "outcome": "stalled"}, "next_run_at": None}
+        )
+        assert self._chip(status=status) == {"tone": "is-warn", "label": "Stalled"}
+
+    def test_a_live_run_the_server_called_failed_reads_failed_not_running(self):
+        """#2623 review. `_derived_outcome` can call a row FAILED while it is
+        still filed under `running` (its owning job failed before the run was
+        finalized). The ladder used to special-case only `stalled` and then
+        treat any `st.running` as Running, so the chip drew a live blue
+        "Running" beside a `Last run` tile that had already gone red off the
+        same derived outcome — one card, two verdicts."""
+        import json
+
+        status = json.dumps(
+            {
+                "running": {"id": "er_2", "outcome": "failed", "stored_status": "running"},
+                "last_failed": None,
+                "next_run_at": None,
+            }
+        )
+        assert self._chip(status=status) == {"tone": "is-err", "label": "Failed"}
+
+    def test_first_paint_says_stalled_when_the_server_derived_it(self):
+        """The seed speaks the same vocabulary as the poll: a row stored
+        `running` whose checkpoint has gone quiet arrives as `stalled`
+        (`_crawl_liveness_status`), and must not draw a live chip."""
+        chip = self._chip(fs_overrides={"last_crawl": {"id": "er_1", "status": "stalled", "stored_status": "running"}})
+        assert chip == {"tone": "is-warn", "label": "Stalled"}
+
+    def test_a_provider_limit_outranks_a_completed_crawl(self):
+        import json
+
+        status = json.dumps({"last_completed": self._DONE_RUN, "provider_limit": {"id": "c1"}, "next_run_at": None})
+        assert self._chip(status=status)["label"] == "Paused — provider limit"
+
+    def test_a_queued_job_outranks_a_completed_crawl(self):
+        import json
+
+        status = json.dumps({"last_completed": self._DONE_RUN, "crawl_job": {"id": "j1"}, "next_run_at": None})
+        assert self._chip(status=status) == {"tone": "is-info", "label": "Queued"}
+
+    def test_needs_attention_outranks_a_completed_crawl(self):
+        """An ungranted scope collection is invisible to everyone — that
+        stays the louder signal, unchanged by #2595."""
+        import json
+
+        status = json.dumps({"last_completed": self._DONE_RUN, "next_run_at": None})
+        chip = self._chip(
+            fs_overrides={
+                "identity": {
+                    "groups_matched": 0,
+                    "collections_no_group": 2,
+                    "collections_total": 2,
+                    "group_names": [],
+                }
+            },
+            status=status,
+        )
+        assert chip == {"tone": "is-warn", "label": "Needs attention"}
+
+    def test_pending_facts_with_no_pass_running_still_needs_attention(self):
+        import json
+
+        status = json.dumps(
+            {
+                "last_completed": self._DONE_RUN,
+                "facts_pending_documents": 40,
+                "facts_pass_running": False,
+                "next_run_at": None,
+            }
+        )
+        assert self._chip(status=status) == {"tone": "is-warn", "label": "Needs attention"}
+
+
+class TestSharePointLastRunTile:
+    """`_spLastRunTile` — the head's `Last run` cell (issue #2595), the file
+    source's answer to every other card's "Sync ✓ 6 min ago".
+
+    ONE formatter for two callers (the server-rendered first paint and the
+    live poll), so a run can never be worded two ways on one card."""
+
+    def _tile(self, last_crawl, *, now_iso: str = "2026-09-17T12:00:00Z") -> dict:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fns = "\n".join(
+            TestSharePointSourceCardRendering._extract_function(tpl, sig)
+            for sig in ("function _relAge(minutes) {", "function _spLastRunTile(lastCrawl) {")
+        )
+        script = f"""
+{fns}
+// Pin the reader's clock: a relative age asserted against the real one is a
+// test that fails at midnight.
+const _FIXED_NOW = new Date({json.dumps(now_iso)}).getTime();
+Date.now = () => _FIXED_NOW;
+console.log(JSON.stringify(_spLastRunTile({json.dumps(last_crawl)})));
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    def test_never_run_says_so(self):
+        tile = self._tile(None)
+        assert tile["text"] == "never"
+        assert tile["tone"] == "is-warn"
+
+    def test_a_finished_run_prints_its_relative_age_with_a_check(self):
+        tile = self._tile(
+            {"status": "done", "started_at": "2026-09-17T10:00:00Z", "finished_at": "2026-09-17T11:54:00Z"}
+        )
+        assert tile["text"] == "✓ 6 min ago"
+        assert tile["tone"] == "is-ok"
+        assert tile["title"]  # the absolute timestamp the relative age rounds
+
+    def test_an_interrupted_run_is_still_a_run(self):
+        """`interrupted` is an outcome, not a failure — the crawl ingested
+        what it ingested and the next run resumes. It reads like a
+        completion here, same as `last_completed` treats it."""
+        tile = self._tile({"status": "interrupted", "finished_at": "2026-09-17T09:00:00Z"})
+        assert tile["text"] == "✓ 3 h ago"
+        assert tile["tone"] == "is-ok"
+
+    def test_a_live_run_says_running_now_and_invents_no_finish(self):
+        tile = self._tile({"status": "running", "started_at": "2026-09-17T11:00:00Z", "finished_at": None})
+        assert tile["text"] == "running now"
+        assert tile["tone"] == ""
+
+    def test_a_failed_run_is_err_toned(self):
+        tile = self._tile({"status": "failed", "finished_at": "2026-09-16T12:00:00Z"})
+        assert tile["text"] == "1 day ago"
+        assert tile["tone"] == "is-err"
+        assert "Failed" in tile["title"]
+
+    def test_a_stalled_run_reports_when_it_last_moved(self):
+        """`stalled` is the poll's DERIVED verdict on a row still stored as
+        `running`. Neither "running now" (it is not moving) nor "✓" (nothing
+        finished) — the honest cell is its last checkpoint."""
+        tile = self._tile(
+            {"status": "stalled", "started_at": "2026-09-17T08:00:00Z", "checkpoint_at": "2026-09-17T10:00:00Z"}
+        )
+        assert tile["text"] == "2 h ago"
+        assert tile["tone"] == "is-warn"
+        assert "No checkpoint since" in tile["title"]
+
+    def test_a_run_with_no_finish_falls_back_to_its_checkpoint_then_its_start(self):
+        assert self._tile({"status": "done", "checkpoint_at": "2026-09-17T11:00:00Z"})["text"] == "✓ 1 h ago"
+        assert self._tile({"status": "done", "started_at": "2026-09-17T11:00:00Z"})["text"] == "✓ 1 h ago"
+
+    def test_an_unparseable_timestamp_says_unknown_rather_than_guessing(self):
+        assert self._tile({"status": "done", "finished_at": "not-a-date"})["text"] == "unknown"
+
+
+class TestTheLedeNamesEveryConnectorType:
+    """TCRD-347 item 17: the page's lede only named two of the seven
+    connector types the picker actually offers (keboola, bigquery,
+    snowflake, databricks, jira, local/csv, sharepoint — see CONNECTOR in
+    admin/data_sources_page.js)."""
+
+    def test_every_connector_type_is_named(self, seeded_app):
+        body = fetch_admin_data_sources_page(seeded_app)
+        for name in ("Keboola", "BigQuery", "Snowflake", "Databricks", "Jira", "SharePoint"):
+            assert name in body, f"lede missing {name}"
+        assert "CSV" in body or "csv" in body
+
+
+class TestFinishWizardStripsTheAddParam:
+    """TCRD-347 item 4: `finishWizard()` reloaded the Snowflake wizard with
+    `window.location.reload()`, which keeps the current query string — so
+    re-entering via `?add=1` (the deep link honoured further down this
+    file) reopened an empty wizard on top of the page the admin had just
+    finished adding a source to."""
+
+    @staticmethod
+    def _extract_function(tpl: str, signature: str) -> str:
+        start = tpl.index(signature)
+        depth = 0
+        started = False
+        for i in range(start, len(tpl)):
+            ch = tpl[i]
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+                if started and depth == 0:
+                    return tpl[start : i + 1]
+        raise AssertionError(f"unbalanced braces extracting {signature!r}")
+
+    def _run(self, href: str, wizard_source: str) -> dict:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fn = self._extract_function(tpl, "async function finishWizard() {")
+        script = f"""
+const calls = {{ replace: [], reload: 0 }};
+async function closeWizard() {{}}
+let _wizardSource = {json.dumps(wizard_source)};
+const window = {{
+  location: {{
+    href: {json.dumps(href)},
+    replace: (url) => {{ calls.replace.push(url); }},
+    reload: () => {{ calls.reload += 1; }},
+  }},
+}};
+{fn}
+finishWizard().then(() => {{ console.log(JSON.stringify(calls)); }});
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    def test_add_param_is_stripped_before_reload(self):
+        calls = self._run("https://example.com/admin/data-sources?add=1", "snowflake")
+        assert calls["reload"] == 0
+        assert len(calls["replace"]) == 1
+        assert "add=1" not in calls["replace"][0]
+        assert calls["replace"][0] == "https://example.com/admin/data-sources"
+
+    def test_no_add_param_still_reloads_plainly(self):
+        calls = self._run("https://example.com/admin/data-sources", "snowflake")
+        assert calls["reload"] == 1
+        assert calls["replace"] == []
+
+    def test_other_wizard_sources_do_not_reload_at_all(self):
+        calls = self._run("https://example.com/admin/data-sources?add=1", "keboola")
+        assert calls["reload"] == 0
+        assert calls["replace"] == []

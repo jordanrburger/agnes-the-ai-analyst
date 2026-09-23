@@ -16,6 +16,12 @@ on:
   push:
     tags:
       - 'infra-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "infra-v* tag to propagate"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -30,11 +36,25 @@ jobs:
         id: guard
         env:
           SECRET_VALUE: ${{ secrets.TEMPLATE_REPO_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           # Belt-and-braces tag-only check (workflow-level filter should handle it,
           # but GitHub occasionally schedules this workflow on adjacent events with
           # 0 jobs — explicit guard keeps the report clean).
-          if [[ ! "$GITHUB_REF" =~ ^refs/tags/infra-v ]]; then
+          #
+          # A dispatch names its tag instead, because a tag published by
+          # release-infra-module.yml carries only the module in its tree and so
+          # has no .github/workflows to trigger a push run from (verified: a tag
+          # on such a tree fires nothing, the same tag on a main commit fires).
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+            if [[ ! "$TAG" =~ ^infra-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::tag must look like infra-vX.Y.Z, got '$TAG'"
+              exit 1
+            fi
+          elif [[ "$GITHUB_REF" =~ ^refs/tags/infra-v ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
             echo "Not an infra-v* tag push (ref=$GITHUB_REF) — nothing to do."
             echo "proceed=false" >> $GITHUB_OUTPUT
             exit 0
@@ -44,14 +64,13 @@ jobs:
             echo "proceed=false" >> $GITHUB_OUTPUT
             exit 0
           fi
-          TAG="${GITHUB_REF#refs/tags/}"
           echo "name=$TAG" >> $GITHUB_OUTPUT
           echo "proceed=true" >> $GITHUB_OUTPUT
           echo "Propagating tag: $TAG"
 
       - name: Checkout template repo
         if: steps.guard.outputs.proceed == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: keboola/agnes-infra-template
           token: ${{ secrets.TEMPLATE_REPO_TOKEN }}
@@ -70,7 +89,7 @@ jobs:
 
       - name: Create PR
         if: steps.guard.outputs.proceed == 'true'
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
         with:
           path: template
           token: ${{ secrets.TEMPLATE_REPO_TOKEN }}

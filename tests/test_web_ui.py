@@ -25,6 +25,7 @@ def web_client(tmp_path, monkeypatch, shared_app):
 @pytest.fixture
 def admin_cookie(web_client, tmp_path, monkeypatch):
     from argon2 import PasswordHasher
+
     from src.db import get_system_db
     from src.repositories.users import UserRepository
     from tests.helpers.auth import grant_admin
@@ -49,6 +50,7 @@ def admin_cookie(web_client, tmp_path, monkeypatch):
 @pytest.fixture
 def analyst_cookie(web_client, tmp_path, monkeypatch):
     from argon2 import PasswordHasher
+
     from src.db import get_system_db
     from src.repositories.users import UserRepository
 
@@ -572,6 +574,7 @@ class TestUnauthenticatedHtmlRedirects:
 
     def test_password_login_honors_next(self, web_client, tmp_path):
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
 
@@ -594,6 +597,7 @@ class TestUnauthenticatedHtmlRedirects:
 
     def test_password_login_rejects_open_redirect(self, web_client, tmp_path):
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
 
@@ -612,23 +616,31 @@ class TestUnauthenticatedHtmlRedirects:
             follow_redirects=False,
         )
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/dashboard"
+        # Freshly created user has never onboarded, so the safe fallback is the
+        # agent picker (/how-it-works#connect), not the operator-configured
+        # home route.
+        assert resp.headers["location"] == "/how-it-works#connect"
 
     @pytest.mark.parametrize(
         "hostile_next,expected_location",
         [
-            ("javascript:alert(1)", "/dashboard"),
-            ("http://evil.example/", "/dashboard"),
-            ("//evil.example/", "/dashboard"),
-            ("dashboard", "/dashboard"),  # missing leading slash
+            # Freshly created user has never onboarded, so the safe fallback for
+            # a rejected `next` is the agent picker (/how-it-works#connect),
+            # not the operator-configured home route.
+            ("javascript:alert(1)", "/how-it-works#connect"),
+            ("http://evil.example/", "/how-it-works#connect"),
+            ("//evil.example/", "/how-it-works#connect"),
+            ("dashboard", "/how-it-works#connect"),  # missing leading slash
             ("/foo?bar=baz", "/foo?bar=baz"),  # valid same-origin with query
         ],
     )
     def test_password_login_sanitizes_next(self, web_client, tmp_path, hostile_next, expected_location):
+        import uuid
+
         from argon2 import PasswordHasher
+
         from src.db import get_system_db
         from src.repositories.users import UserRepository
-        import uuid
 
         password = "TestPass1!"
         uid = f"u-{uuid.uuid4().hex[:8]}"

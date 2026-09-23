@@ -22,8 +22,16 @@
  * and returning its slug.
  *
  * `preview.state` is the pane's model: {session, msgs, busy, err, stream,
- * draft, slug}. Read it, render it, never write it — every mutation happens
- * here and is followed by `onUpdate`.
+ * draft, slug, question, approval}. Read it, render it, never write it —
+ * every mutation happens here and is followed by `onUpdate`.
+ *
+ * The same service also carries the /agents builder CONVERSATION, which is
+ * a session too — on the caller's default agent with the `agent-builder`
+ * profile (`sessionExtras` carries the profile and its context, `sessionKey`
+ * keeps one session per agent, `onAssistant` hands each final reply to the
+ * page for server-side parsing). That is why it knows the two card
+ * round-trips: an AskUserQuestion (`question_request` → `answerQuestion`)
+ * and a tool approval (`approval_request` → `decideApproval`).
  *
  * Answers are rendered by the CALLER, as text. Neither builder page has an
  * HTML sanitizer and an engine answer is model output; see the note in
@@ -35,7 +43,16 @@
 
   function blankState() {
     return { session: null, socket: null, msgs: [], busy: false, err: null,
-             stream: '', draft: '', slug: null, key: null };
+             stream: '', draft: '', slug: null, key: null,
+             /* The card the turn is parked on, if any — an AskUserQuestion
+                (`question_request`) or a tool the engine will not run unasked
+                (`approval_request`). One of each at most: the engine raises
+                the next only once this one is answered. */
+             question: null, approval: null,
+             /* True while `onAssistant` is turning the final reply into what
+                the transcript shows — the turn's `done` must not unlock the
+                pane under a reply that is still being processed. */
+             processing: false };
   }
 
   /* Engine errors arrive as internal kinds (`kai_integration_not_configured`,
@@ -72,12 +89,17 @@
     return (msg.slice(0, open).trim() + ' ' + inner.trim()).trim();
   }
 
-  function errorCopy(raw, kind) {
+  /* `noun` names the thing that failed for the reader — "The preview" on the
+     preview pane, "The assistant" on the builder conversation. Same copy
+     otherwise: the failures are the engine's and read the same either way. */
+  function errorCopy(raw, kind, noun) {
+    var who = noun || 'The preview';
+    var again = who === 'The preview' ? 'the preview' : 'it';
     var msg = String(raw == null ? '' : raw).trim();
     var k = String(kind == null ? '' : kind).trim();
     var both = k + ' ' + msg;
     if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
-      return 'Preview needs a chat engine, and none is configured on this instance — ' +
+      return who + ' needs a chat engine, and none is configured on this instance — ' +
         'an admin sets one up. Your work is saved either way.';
     }
     // Chat switched off, or not granted to this person's groups. The server
@@ -95,13 +117,13 @@
         'cannot run. Ask an admin to add you to a group that has chat. Your work is saved.';
     }
     if (/concurrency_cap/i.test(both)) {
-      return 'Too many sessions are running right now. Try the preview again in a moment.';
+      return 'Too many sessions are running right now. Try ' + again + ' again in a moment.';
     }
     if (/budget|429/i.test(both)) {
       return 'This agent has used its budget for the month. An admin can raise it.';
     }
     if (/runner_not_ready|did not become ready/i.test(both)) {
-      return 'The preview engine did not start in time. The first session on an instance ' +
+      return 'The chat engine did not start in time. The first session on an instance ' +
         'is the slow one (it fetches the sandbox), so trying again usually works — ' +
         'if it keeps failing, an admin should check the chat engine.';
     }
@@ -110,13 +132,13 @@
     // its target at all — connection refused, DNS failure, an abort
     // mid-connect, or a 502/503 while the app container is mid-restart.
     if (/cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|\b50[23]\b/i.test(both)) {
-      return 'The instance is restarting or temporarily unavailable — try the preview again in a minute.';
+      return 'The instance is restarting or temporarily unavailable — try ' + again + ' again in a minute.';
     }
     var detail = unwrapDetail(msg) || k;
-    if (!detail) return 'The preview could not answer, and the engine gave no reason.';
+    if (!detail) return who + ' could not answer, and the engine gave no reason.';
     // Both halves when they differ, so a kind-only frame and a message-only
     // frame both read completely and neither repeats itself.
-    return 'The preview could not answer: ' + detail + (msg && k && k !== msg ? ' (' + k + ')' : '');
+    return who + ' could not answer: ' + detail + (msg && k && k !== msg ? ' (' + k + ')' : '');
   }
 
   function create(opts) {
@@ -129,10 +151,37 @@
     var sessionExtras = opts.sessionExtras || function () { return {}; };
     var onUpdate = opts.onUpdate || function () {};
     var label = opts.label || 'preview';
+    /* `sessionKey`, when given, decides on its own when a session is
+       reusable — instead of the slug + extras key below. The builder
+       conversation sends its whole unsaved draft as a session extra, and a
+       key derived from that would open a NEW session on every turn. */
+    var sessionKey = opts.sessionKey || null;
+    /* `onAssistant(raw)` turns the engine's final reply into what the
+       transcript shows — a Promise of text, or null to show the raw reply.
+       The builder conversation posts the reply to the server, which strips
+       its trailers and returns the patch; a turn is not over until that has
+       happened, so the service stays busy until the promise settles. */
+    var onAssistant = opts.onAssistant || null;
 
-    function closeSocket() {
+    /* The open in flight, if any: `{fail}` settles the `send` that started
+       it. Kept outside the pane state so `reset()` — which swaps that state —
+       can still settle a send made while the socket was connecting. */
+    var pendingOpen = null;
+    function cancelledError() {
+      var e = new Error('The conversation was closed before it connected.');
+      e.kind = 'cancelled';
+      return e;
+    }
+    /* `keep` is the open that is doing the closing (a fresh open replaces
+       the previous socket before it connects its own) — everything else in
+       flight is cancelled. */
+    function closeSocket(keep) {
       if (state.socket) {
         try { state.socket.close(); } catch (e) { /* already gone */ }
+      }
+      if (pendingOpen && pendingOpen !== keep) {
+        var p = pendingOpen; pendingOpen = null;
+        p.fail(cancelledError());
       }
       state.socket = null;
       state.session = null;
@@ -147,11 +196,30 @@
 
     /* Open (or reuse) a session, then run `then`. A session is reusable only
        while it is bound to the SAME slug — otherwise the author would be
-       talking to the previous draft under the new one's name. */
-    function open(then) {
+       talking to the previous draft under the new one's name. `onFail`, when
+       given, receives the error AFTER the pane state has been set from it —
+       for a caller that has somewhere else to go (the builder conversation
+       falls back to its one-shot transport) rather than a caller that only
+       renders. */
+    function open(then, onFail) {
+      /* `own` is the state this open belongs to. `reset()` swaps `state`,
+         so every step after an await checks it is still ours — a late
+         session response must not install a socket into a state that was
+         created after this open began. The cancel handle is installed
+         BEFORE the first await, so a reset during resolveSlug or the
+         session POST settles the send that started this open. */
+      var own = state;
+      var handle = {
+        settled: false,
+        fail: function (e) { if (handle.settled) return; handle.settled = true; if (onFail) onFail(e); },
+        done: function () { handle.settled = true; if (pendingOpen === handle) pendingOpen = null; },
+      };
+      pendingOpen = handle;
+      function gone() { return own !== state; }
       Promise.resolve()
         .then(function () { return resolveSlug(); })
         .then(function (slug) {
+          if (gone()) throw cancelledError();
           /* `null`/`undefined` means "there is nothing to preview"; an EMPTY
              STRING means "no named agent — the caller's default", which is
              how a skill preview runs (the skill is added to a normal session
@@ -162,61 +230,199 @@
              editing it and reusing the session would answer with the previous
              version under the new one's name — the failure is silent, which
              is what makes it worth a key rather than a comment. */
-          var key = slug + '|' + JSON.stringify(sessionExtras() || {});
-          if (state.session && state.socket && state.key === key) { then(); return null; }
-          closeSocket();
-          state.err = null; state.busy = true; onUpdate();
-          return fetch('/api/chat/sessions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'same-origin',
-            body: JSON.stringify(Object.assign(
-              // Omit agent_slug entirely when empty, so the server resolves
-              // the caller's default rather than looking up "".
-              slug ? { surface: 'web', agent_slug: slug } : { surface: 'web' },
-              sessionExtras() || {}
-            )),
-          }).then(function (r) {
-            if (!r.ok) {
-              return r.json().catch(function () { return {}; }).then(function (b) {
-                var d = (b && b.detail) || {};
-                throw new Error(d.hint || (r.status === 403 || r.status === 401
-                  ? 'Chat is not enabled on your account — an admin grants it to your group.'
-                  : 'Could not start a preview session (HTTP ' + r.status + ').'));
-              });
-            }
-            return r.json();
-          }).then(function (session) {
+          var key = sessionKey ? String(sessionKey()) : slug + '|' + JSON.stringify(sessionExtras() || {});
+          if (state.session && state.socket && state.key === key) { handle.done(); then(); return null; }
+          /* The socket that opened this session dropped (an app restart, a
+             network blip). The session — and its engine-side transcript —
+             still exists server-side, so mint a fresh ticket for it rather
+             than start a new conversation under the same visible transcript.
+             A session the server no longer has (404) falls through to a
+             fresh one. */
+          if (state.session && !state.socket && state.key === key) {
+            var sid = state.session.id, prev = state.session;
+            state.err = null; state.busy = true; onUpdate();
+            return fetch('/api/chat/sessions/' + encodeURIComponent(sid) + '/ticket', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+            }).then(function (r) {
+              if (!r.ok) throw new Error('reticket ' + r.status);
+              return r.json();
+            }).then(function (t) {
+              if (gone()) throw cancelledError();
+              attach(Object.assign({}, prev, { ws_url: t.ws_url }));
+            }, function () {
+              if (gone()) throw cancelledError();
+              return fresh();
+            });
+          }
+          return fresh();
+
+          function fresh() {
+            closeSocket(handle);
+            state.err = null; state.busy = true; onUpdate();
+            return fetch('/api/chat/sessions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify(Object.assign(
+                // Omit agent_slug entirely when empty, so the server resolves
+                // the caller's default rather than looking up "".
+                slug ? { surface: 'web', agent_slug: slug } : { surface: 'web' },
+                sessionExtras() || {}
+              )),
+            }).then(function (r) {
+              if (!r.ok) {
+                return r.json().catch(function () { return {}; }).then(function (b) {
+                  var d = (b && b.detail) || {};
+                  var e = new Error(d.hint || (r.status === 403 || r.status === 401
+                    ? 'Chat is not enabled on your account — an admin grants it to your group.'
+                    : 'Could not start a preview session (HTTP ' + r.status + ').'));
+                  /* The status and the server's kind ride on the error: a
+                     caller with a fallback has to tell "you may not chat" and
+                     "chat is off here" (fall back) from "the engine is down"
+                     (say so, keep the transport). */
+                  e.status = r.status; e.kind = d.kind || '';
+                  throw e;
+                });
+              }
+              return r.json();
+            }).then(function (session) {
+              attach(session);
+            });
+          }
+
+          function attach(session) {
+            if (gone()) throw cancelledError();
             state.session = session; state.slug = slug; state.key = key;
             var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
             var ws = new WebSocket(proto + location.host + session.ws_url);
             state.socket = ws;
+            /* Every handler below belongs to THIS socket and the state that
+               owns it. `reset()` swaps the closure's `state`, and a frame the
+               browser had already queued from the old socket must not read
+               the new one — a stale `done` would unlock a turn that is not
+               its own. */
+            function stale() { return own !== state || own.socket !== ws; }
             ws.onmessage = function (ev) {
+              if (stale()) return;
               var frame;
               try { frame = JSON.parse(ev.data); } catch (e) { return; }
               if (frame.type === 'token') {
                 state.stream += (frame.text || ''); onUpdate();
               } else if (frame.type === 'assistant_message') {
-                state.msgs.push({ role: 'assistant', text: frame.content || state.stream || '' });
-                state.stream = ''; state.busy = false; onUpdate();
+                var raw = frame.content || state.stream || '';
+                state.stream = '';
+                if (onAssistant) {
+                  /* `reset()` swaps the closure's `state` for a fresh one; a
+                     reply still being processed must finish against the
+                     state that owned its socket and touch nothing if that
+                     state is gone — or it would push stale text into the
+                     next session and unlock a turn that is not its own. */
+                  var st = state;
+                  st.processing = true;
+                  Promise.resolve(onAssistant(raw)).then(function (shown) {
+                    if (st !== state) return;
+                    st.msgs.push({ role: 'assistant', text: shown == null ? raw : shown });
+                  }, function (e) {
+                    if (st !== state) return;
+                    console.error(label + ': reply processing failed', e);
+                    st.msgs.push({ role: 'assistant', text: raw });
+                  }).then(function () {
+                    if (st !== state) return;
+                    st.processing = false; st.busy = false; onUpdate();
+                  });
+                } else {
+                  state.msgs.push({ role: 'assistant', text: raw });
+                  state.busy = false; onUpdate();
+                }
+              } else if (frame.type === 'done') {
+                /* The turn's terminal frame. Normally the assistant_message
+                   before it already unlocked the pane; a turn stopped before
+                   its first token ends with `done` alone, and without this
+                   the composer stayed locked until a reload. */
+                if (state.busy && !state.processing) {
+                  state.busy = false; state.stream = ''; onUpdate();
+                }
+              } else if (frame.type === 'tool_call') {
+                /* The builder conversation reads its patch off the
+                   `agent_builder_propose` call the moment it streams past —
+                   the panel fills mid-turn rather than at the end. */
+                if (opts.onToolCall) opts.onToolCall(frame);
+              } else if (frame.type === 'question_request') {
+                /* AskUserQuestion. Drawn only with something to draw — the
+                   chat page drops a frame with no questions the same way. */
+                if (frame.request_id && Array.isArray(frame.questions) && frame.questions.length) {
+                  state.question = frame; onUpdate();
+                }
+              } else if (frame.type === 'question_resolved') {
+                if (state.question && state.question.request_id === frame.request_id) {
+                  state.question = null; onUpdate();
+                }
+              } else if (frame.type === 'approval_request') {
+                if (frame.request_id) { state.approval = frame; onUpdate(); }
+              } else if (frame.type === 'approval_resolved') {
+                if (state.approval && state.approval.request_id === frame.request_id) {
+                  state.approval = null; onUpdate();
+                }
               } else if (frame.type === 'error') {
                 // Logged as well as shown: the console keeps the whole frame
                 // for whoever has devtools open, and the pane no longer needs
                 // them to.
                 console.error(label + ': preview engine error', frame);
-                state.err = errorCopy(frame.message, frame.kind);
+                state.err = errorCopy(frame.message, frame.kind, opts.noun);
                 state.stream = ''; state.busy = false; onUpdate();
               }
             };
+            /* A socket that dies BEFORE it opens has to fail the open, not
+               just paint an error: the pending `send` would otherwise never
+               settle (no fallback, no retry), and the dead socket would sit
+               under the session key looking reusable. A socket that dies
+               after opening clears itself so the next send opens afresh. */
+            var opened = false, failed = false;
+            function failOpen() {
+              if (opened || failed) return;
+              failed = true;
+              closeSocket(handle);
+              var e = new Error(state.err || ((opts.noun || 'The preview') + ' could not connect.'));
+              e.kind = 'socket';
+              handle.done(); handle.settled = false; handle.fail(e);
+            }
             ws.onerror = function () {
-              state.err = 'The preview connection dropped.'; state.busy = false; onUpdate();
+              if (stale()) return;
+              state.err = (opts.noun || 'The preview') + ' lost its connection.'; state.busy = false;
+              failOpen(); onUpdate();
             };
-            ws.onopen = function () { state.busy = false; then(); };
-          });
+            ws.onclose = function () {
+              if (stale()) return;
+              if (state.socket === ws && opened) {
+                /* Keep `session` and `key`: the next send re-tickets the
+                   same session (see open) instead of starting a new one. */
+                state.socket = null;
+                if (state.busy) { state.busy = false; state.stream = ''; }
+                /* A card parked on a socket that is gone can never be
+                   answered — its answer needs that socket. Retire it and say
+                   why, or the page sits locked behind a dead question. */
+                if (state.question || state.approval) {
+                  state.question = null; state.approval = null;
+                  state.err = (opts.noun || 'The preview') + ' lost its connection before you could answer — ' +
+                    'send your message again.';
+                }
+              }
+              failOpen(); onUpdate();
+            };
+            ws.onopen = function () { if (stale()) return; opened = true; handle.done(); state.busy = false; then(); };
+          }
         })
         .catch(function (err) {
+          if (pendingOpen === handle) pendingOpen = null;
+          if (gone() || (err && err.kind === 'cancelled')) {
+            /* The pane belongs to someone else now: settle the send, touch
+               nothing on screen. */
+            handle.fail(err && err.kind === 'cancelled' ? err : cancelledError());
+            return;
+          }
           console.error(label + ': preview session failed', err);
           state.err = err.message; state.busy = false; onUpdate();
+          handle.fail(err);
         });
     }
 
@@ -225,27 +431,84 @@
        never sent when the session fails to start — and the failure renders
        right below it, which reads as "it answered with an error" rather than
        "it never got there". */
+    /* Returns a Promise: resolved once the frame is on the socket, rejected
+       with the open error (its `status`/`kind` set, see above) when no
+       session could be started. A caller that only renders can ignore it —
+       the pane state already says what happened. */
     function send(text) {
-      if (!text || state.busy) return;
-      open(function () {
-        if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
-          state.err = 'The preview is not connected.'; state.busy = false; onUpdate();
-          return;
-        }
-        // Frame shape is the web-chat protocol's, not this module's — see
-        // app/api/notifications_ws.py and the chat page's own sender.
-        state.socket.send(JSON.stringify({ type: 'user_msg', text: text }));
-        state.msgs.push({ role: 'user', text: text });
-        state.draft = ''; state.busy = true; state.err = null; state.stream = '';
-        onUpdate();
+      if (!text || state.busy) return Promise.resolve(false);
+      return new Promise(function (resolve, reject) {
+        open(function () {
+          if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+            state.err = 'The preview is not connected.'; state.busy = false; onUpdate();
+            reject(new Error(state.err));
+            return;
+          }
+          // Frame shape is the web-chat protocol's, not this module's — see
+          // app/api/notifications_ws.py and the chat page's own sender.
+          state.socket.send(JSON.stringify({ type: 'user_msg', text: text }));
+          state.msgs.push({ role: 'user', text: text });
+          state.draft = ''; state.busy = true; state.err = null; state.stream = '';
+          onUpdate();
+          resolve(true);
+        }, reject);
       });
+    }
+
+    function sendFrame(frame) {
+      if (!state.socket || state.socket.readyState !== WebSocket.OPEN) return false;
+      state.socket.send(JSON.stringify(frame));
+      return true;
+    }
+
+    /* The two card round-trips, in the web-chat protocol's own frames
+       (app/api/chat.py's WebSocket handler accepts exactly these). The card
+       is cleared here rather than on the engine's `*_resolved` — that frame
+       follows, but a card that stays clickable until it does invites a
+       second answer. */
+    function answerQuestion(requestId, payload) {
+      var ok = sendFrame(Object.assign({ type: 'question_answer', request_id: requestId }, payload || {}));
+      if (ok) { state.question = null; onUpdate(); }
+      return ok;
+    }
+    function decideApproval(requestId, decision) {
+      var ok = sendFrame({ type: 'approval_decision', request_id: requestId, decision: decision });
+      if (ok) { state.approval = null; onUpdate(); }
+      return ok;
+    }
+    /* Stop the turn in flight. The engine answers with its own end-of-turn
+       frames; the pane clears on those, not here. */
+    function cancel() {
+      return sendFrame({ type: 'cancel' });
     }
 
     return {
       get state() { return state; },
       setDraft: function (v) { state.draft = v; },
+      /* Adopt a session the CALLER found rather than opening a new one.
+         A builder conversation now belongs to the draft it is building
+         (`chat_sessions.profile`), so the page can look up the one it left
+         behind and hand it over here — without which reopening a draft
+         started a second conversation beside the first, and the first was
+         reachable only from a chat rail that deliberately no longer lists it.
+
+         No socket is opened: this is exactly the shape `open()`'s reconnect
+         branch handles (a session with no live socket under an unchanged
+         key), so the next send mints a ticket for it — and a session the
+         server no longer has falls through to a fresh one there, which is
+         also what makes an adopted-but-expired id harmless. */
+      adopt: function (session) {
+        if (!session || !session.id) return;
+        closeSocket();
+        state.session = session;
+        state.key = sessionKey ? String(sessionKey()) : null;
+        state.err = null;
+      },
       open: open,
       send: send,
+      answerQuestion: answerQuestion,
+      decideApproval: decideApproval,
+      cancel: cancel,
       reset: reset,
       close: closeSocket,
     };

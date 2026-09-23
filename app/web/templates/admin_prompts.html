@@ -67,6 +67,9 @@
   .prompt-badge.is-synced { background: var(--ds-surface-dim); color: var(--ds-text-muted); }
   .prompt-hint { font-size: 12px; color: var(--ds-text-muted); margin-top: 10px; }
   .prompt-hint a { color: var(--ds-text-link); }
+  .prompt-guidance { margin-top: 10px; font-size: 13px; color: var(--ds-text-secondary); }
+  .prompt-guidance summary { cursor: pointer; }
+  .prompt-guidance li { margin: 4px 0; }
   .hidden { display: none; }
 </style>
 {% endif %}
@@ -97,7 +100,7 @@
      data-iwt-configured="{{ '1' if iwt_configured else '0' }}">
 
   {% for card in [
-      {'kind': 'install', 'title': 'Install prompt', 'sub': 'The /setup bootstrap prompt analysts paste into Claude Code.'},
+      {'kind': 'install', 'title': 'Install prompt', 'sub': 'The setup guide an analyst\'s agent follows. One text, served twice: /setup (signed in, with the person\'s login) and /llms.txt (public, no secrets — what an agent fetches from the two-line prompt on /home).'},
       {'kind': 'workspace', 'title': 'Workspace prompt', 'sub': 'The CLAUDE.md seeded into each analyst workspace.'},
       {'kind': 'facts-extraction', 'title': 'Facts extraction prompt',
        'sub': 'The system prompt the extraction pipeline\'s LLM facts stage sends per crawled document. Plain text (never Jinja-rendered) and not git-bindable — editor only.',
@@ -128,9 +131,22 @@
         <button type="button" class="btn btn-secondary" data-action="reset">Reset to default</button>
         <button type="button" class="btn btn-secondary" data-action="preview">Preview</button>
         <button type="button" class="btn btn-secondary" data-action="copy">Copy rendered</button>
+        {% if card.kind == 'install' %}
+        <button type="button" class="btn btn-secondary" data-action="preview-llms" title="The whole /llms.txt document an agent fetches — anonymous context, fixed preamble and closing section">Preview as /llms.txt</button>
+        {% endif %}
         <span class="prompt-status" data-role="status"></span>
       </div>
       <div class="prompt-meta" data-role="meta"></div>
+      {% if card.kind == 'install' %}
+      <details class="prompt-guidance">
+        <summary>Writing the install prompt</summary>
+        <ul>
+          <li>Write it as <strong>documentation</strong> of what the setup consists of (requirements, what changes on the computer, the steps, how to verify), not as orders to a model. The authority to act comes from the person's own message; text that addresses the model about the person reads as an injection attempt to some agents.</li>
+          <li>On <code>/llms.txt</code> your text replaces the whole middle of the document; the preamble and the "When it is done" section are fixed. Use <em>Preview as /llms.txt</em> to see exactly what an agent fetches.</li>
+          <li>Variables: <code>{{ '{{ server.url }}' }}</code>, <code>{{ '{{ server.hostname }}' }}</code>, <code>{{ '{{ instance.name }}' }}</code>, <code>{{ '{{ today }}' }}</code>. <code>{{ '{{ user }}' }}</code> is set on <code>/setup</code> and empty on <code>/llms.txt</code> — guard it with <code>{{ '{% if user %}' }}</code>. Never write a token placeholder; the CLI exchanges the person's one-time setup code itself.</li>
+        </ul>
+      </details>
+      {% endif %}
     </div>
 
     <!-- Git mode -->
@@ -464,6 +480,16 @@
         setStatus(statusEl, 'Clipboard blocked — use Preview and copy manually', false);
       }
     });
+    var previewLlms = card.querySelector('[data-action="preview-llms"]');
+    if (previewLlms) {
+      previewLlms.addEventListener('click', async function () {
+        const r = await api('POST', base + '/preview', { content: cm.getValue(), surface: 'llms_txt' });
+        if (!r.ok) { setStatus(statusEl, detailHint(r.data), false); return; }
+        const w = window.open('', '_blank');
+        if (w) { w.document.body.innerText = r.data.content; }
+        setStatus(statusEl, 'Preview opened (as /llms.txt)', true);
+      });
+    }
     // Picker → hidden input mirror (the Bind handler reads gitPathInput).
     gitPathSelect.addEventListener('change', function () {
       gitPathInput.value = gitPathSelect.value;

@@ -359,6 +359,65 @@ PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
 routes no marketplace path. Shipping the marketplace as files is what makes the
 install offline, and therefore possible.
 
+### Corporate memory in a chat session
+
+A knowledge item that is approved, marked **required** and whose domain is
+granted to one of the caller's groups reaches their session as
+`.claude/rules/km_<id>.md`, with the optional (approved) tier rolled up into
+`km_approved.md` — the directory Claude Code loads at session start. The
+selection is the body of `GET /api/memory/bundle`
+(`app.api.memory.build_agent_bundle`), so a sandbox never receives an item the
+caller's own `agnes pull` would not, and the rendering is the module
+`agnes pull` renders through (`src/memory_rules.py`), so a note reads
+identically on both surfaces.
+
+| Provider | How |
+|---|---|
+| `docker` | written into the user's workspace at every convergence (`app/chat/workdir.py` → `app/chat/memory_rules.py`), so the session's `.claude` link/copy carries it |
+| `kai-agent` | packed into the workspace tarball as `.claude/rules/km_*.md` (`app/api/kai.py`) — this provider mounts no workspace |
+
+The namespace is server-managed on both: each run prunes the `km_*.md` it did
+not write, so a revoked item leaves the sandbox. Co-drive sessions get none
+(they link no personal workspace, and the caller's granted memory has no single
+answer for a session several people drive) and reach the library through the
+intersection-gated `knowledge_search`. Before #2293 neither provider delivered
+these files at all — `agnes pull` was the only writer, and the sandbox is told
+never to run it, so "required" was inert on the surface most users are on.
+
+### Chat uploads
+
+`POST /api/chat/uploads` writes what the user attaches — the composer's
+paperclip, a drag-and-drop, a pasted screenshot — into `uploads/` in their
+per-user workspace, and the composer then names the file in the message it
+sends (*"[Attached file: uploads/<name> …]"*). Making that path true inside
+the sandbox is the provider's job.
+
+| Provider | How |
+|---|---|
+| `docker` | `uploads` is in `WORKSPACE_LINK_ENTRIES` (`app/chat/workdir.py`), so the session dir symlinks the LIVE workspace directory and a file pasted mid-session is simply there |
+| `kai-agent` | two channels, because this provider mounts nothing: the workspace tarball carries `uploads/` whenever the engine starts a fresh agent process, and a turn's own `file` message parts reach a sandbox that is already running (`app/chat/sandbox_uploads.py`) |
+
+Both engine channels are bounded, by different things: the tarball by the
+engine's 100 MiB payload cap (Agnes budgets uploads well under it,
+newest-first), a turn by the engine's 1 MiB API body limit after base64
+inflation — so roughly a pasted screenshot or a small CSV, not a 20 MiB deck.
+A large file attached to a RUNNING conversation therefore reaches the sandbox
+only when the engine next starts a fresh agent process; rather than let the
+agent be asked for a path it does not have, that turn carries a line naming
+the file as undelivered, so it can say so and point at a new conversation.
+That line needs evidence, not a guess — the engine alone decides whether a
+turn materializes a payload or reconnects to a process that already read one,
+and a pre-warm can do it before Agnes holds a handle for the chat at all — so
+the side that builds the payload records what it carried (coordination KV,
+shared across api and gateway roles) and the turn reads it back. With no
+record, nothing is claimed undeliverable.
+Co-drive sessions deliver no uploads on either provider — they link no
+personal workspace, and the owner's files are not the co-drivers' to read.
+
+Before #2589 the engine provider had neither channel: the upload succeeded,
+the toast was reassuring, and the agent truthfully reported that `uploads/`
+did not exist — which reads as a model denying its own attachments.
+
 ## Security model
 
 Single-tenant: all users in one Agnes instance trust each other. FS /
@@ -413,6 +472,52 @@ the in-sandbox relay, or the agent rewriting the hook file — see the
 limitations list below, and `SECURITY.md` for why the hook is
 defense-in-depth and never the boundary.
 
+**Which tool goes to which gate is a table, not a pattern.** One catch-all
+PreToolUse matcher sees every tool call and `_BUILTIN_GATES`
+(`app/chat/runner.py`) says who owns it: `Bash` → the file hook, `mcp__*` →
+the file hook then the read-only annotation, `AskUserQuestion` → the
+question gate, `ExitPlanMode` → always a human, and every other builtin the
+sandbox CLI actually offers → ungated, exactly as before. That last set is
+read off a live session's tool inventory, not off the CLI's tool schemas
+(which list far more than a session exposes), so it is a record of what runs
+unasked today rather than a guess about what might. A second, smaller set is
+classified in advance so a CLI bump does not start asking about it the day
+it becomes reachable: pure reads (`Glob`, `Grep`, `BashOutput`, the MCP
+resource readers, …), other names for tools already ungated (`Agent` is
+`Task`, `MultiEdit` is `Edit`), the model's own plan list (`TodoWrite`),
+shell lifecycle (`KillShell`) and the session inbox. What stays out and
+keeps asking is anything that runs arbitrary code (`SlashCommand`, `REPL`),
+writes (`TaskCreate`, `Artifact*`) or reaches outward (`RemoteTrigger`,
+`ShareOnboardingGuide`). A name the table
+does not carry — a builtin a newer CLI added, or one a feature switch turns
+on — raises a card saying so, and is named in the sandbox log at connect. That default is fail
+closed on purpose: the matcher used to be the two patterns someone
+remembered to add, and the tool nobody remembered was `ExitPlanMode`, whose
+entire job is to put a decision in front of a person. The cost of the
+default is one card per call for a genuinely new builtin until a release
+classifies it.
+
+**Plan mode.** `ExitPlanMode` takes the round-trip unconditionally, without
+consulting the file hook: the CLI's own permission check for it is an
+unconditional "ask", which `bypassPermissions` answers with "yes", so the
+agent used to approve its own plan and start implementing it milliseconds
+later with no card drawn (#2693). The card carries the plan text (the
+request frame gains a `plan` field alongside the usual one-line `command`
+preview), and the buttons are approve/deny only — "allow for this session"
+is not offered and is not remembered, because the next plan is a different
+plan. A deny leaves the session IN plan mode (the CLI switches back inside
+the tool's own `call()`, which a PreToolUse deny never reaches), so the
+agent is told to ask what to change and present a revised plan. A plan card
+waits on the same `chat.approval_timeout_seconds` window as any other card
+(300 s by default). A plan longer than 32 000 characters is refused rather
+than shown truncated — approving the half of a plan that fit on the card
+would authorise steps nobody saw — and the agent is told to shorten it or
+split the work. When the gate is not armed at all,
+`EnterPlanMode` is refused at the door rather than the exit being
+auto-allowed: with no one able to approve the exit the agent would be
+trapped in a mode it could never leave, and auto-allowing the exit would be
+the very hole this closes.
+
 The gate is armed on every surface. Whether a given request can be
 answered is decided per request, at the manager's fan-out, from the
 sinks attached at that moment — the web WebSocket's `GapReplayGate` is
@@ -461,7 +566,12 @@ reply or type "continue" and it picks up from there*. Both stop channels
 can fail — an SDK control request, an HTTP POST — and both swallow that
 failure so a recovery path cannot be killed by it; the notice does not
 swallow it, and says so (`TURN_STOP_FAILED_NO_ANSWER`) rather than
-claiming a turn stopped while it is still running. Asking the model
+claiming a turn stopped while it is still running. The frame carries
+`resumable` — the runner's own claim that the stop LANDED — so the two
+notices are told apart structurally rather than by matching the sentence:
+the web client turns a resumable one into a **Continue** button that sends
+the word for the reader, where Slack, Telegram and any older client keep
+the sentence's own typed instruction. Asking the model
 nicely to stop is not the same as stopping it, which is the lesson the
 kai-agent engine wrote down after its own write-approval loop (AI-3432):
 a prompt-only "don't retry" nudge did not reliably hold. The old
@@ -524,21 +634,36 @@ whenever that context changes). It does **not** enable hosted data apps —
 `data_apps_enabled` stays a separate choice. Anywhere else, do items 1–3 by
 hand as described below.
 
-**Item 4, the rails URL, is not module-provisioned — read it even on a
-module-built VM.** The module pins `SERVER_URL` to the instance's *public*
-origin (OAuth redirects, magic links and the MCP issuer resolve from it too)
-and writes no `AGNES_INTERNAL_URL`. `SERVER_URL` wins the rails resolution and
-the `.env` heredoc is rewritten whole on every boot, so adding
-`AGNES_INTERNAL_URL` by hand there neither takes effect nor survives a
-reboot. The sandbox consequently reaches Agnes at the public address — on a
-domain VM `https://<domain>`, which verifies fine against the public-CA
-certificate the bundled Caddy obtains but routes sandbox↔Agnes traffic out
-through the proxy and back; on a domain-less VM the pinned
-`http://<external-ip>:8000`. Both are refused outright by
-`docker_egress_mode: none`, which leaves the sandbox no route off-host. Boot
-logs a warning, not a refusal. Serving the rails from the in-network address
-on a module-built VM needs a split-horizon module variable that does not exist
-yet.
+**Item 4, the rails URL, is module-provisioned too — but it is the one item
+worth understanding anyway.** `SERVER_URL` is the instance's *public*
+origin (OAuth redirects, magic links and the MCP issuer resolve from it too),
+and a `docker` sandbox under the default `docker_egress_mode: none` sits on an
+internal bridge with no route off the host and no external DNS, so it can
+reach neither `https://<domain>` nor `http://<external-ip>:8000`. Two halves
+close that split horizon:
+
+- The rails resolution prefers `AGNES_INTERNAL_URL` over `SERVER_URL` **for
+  `chat.provider: docker`** (the `kai-agent` engine's remote sandbox keeps the
+  public origin first — it egresses from the public internet and cannot
+  resolve a compose service name). Setting `AGNES_INTERNAL_URL` therefore
+  takes effect without touching the public origin.
+- A VM built by the `customer-instance` module with `chat_provider = "docker"`
+  now gets `AGNES_INTERNAL_URL=http://app:8000` written into `/opt/agnes/.env`
+  on every boot, derived from the compose file the module deploys. A value you
+  edit into that file by hand wins and survives the rewrite. The line keys on
+  the Terraform field, not on the running config — a VM that picked the docker
+  provider through `instance.yaml` on the data disk instead still needs the
+  variable set by hand (or `chat_provider = "docker"` added to the module).
+
+If the rails host resolves to a **public** address and `docker_egress_mode`
+is `none`, boot now **refuses** to start chat with the fix in the log line,
+instead of coming up healthy and failing every turn with `ECONNRESET`. The
+refusal needs that positive evidence, so a dotted Docker network alias
+(`AGNES_INTERNAL_URL=http://agnes.internal:8000`, Agnes attached to the
+sandbox network under that alias) is accepted — its address is private — and a
+host this instance cannot resolve at all is a warning, never a refusal. Under
+`allowlist` it is always a warning: the proxy sidecar is dual-homed, so that
+deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 1. **A Docker daemon on the host** that runs the Agnes gateway.
 2. **The apps-runner sidecar.** It is the only process that touches
@@ -560,9 +685,12 @@ yet.
 4. **A container-reachable rails URL.** The sandbox's only network dependency
    is `{AGNES_SERVER}/api/broker/*`. Set `AGNES_INTERNAL_URL=http://app:8000`
    under Compose, or `http://host.docker.internal:8000` on a bare host (the
-   sidecar adds the `host-gateway` mapping for you on Linux). Chat refuses to
-   start on a loopback or unset value — inside the sandbox's own network
-   namespace `127.0.0.1` is the sandbox, not Agnes.
+   sidecar adds the `host-gateway` mapping for you on Linux). It wins over
+   `SERVER_URL` for this provider, so you never have to unset the public
+   origin to fix the rails. Chat refuses to start on a loopback or unset
+   value — inside the sandbox's own network namespace `127.0.0.1` is the
+   sandbox, not Agnes — and, under `docker_egress_mode: none`, on a host that
+   resolves to a public address.
 
    Use the plain-HTTP internal URL, not an `https://` public one: the
    in-sandbox relay verifies certificates and has no CA-bundle knob, so a
@@ -665,7 +793,7 @@ needs unrestricted internet access and you accept that trade-off; prefer
 |---|---|
 | `none` (default) | the sandbox joins an `internal` Docker network (`<docker_network>-internal`) with no route off the host. The Agnes app must also be attached to that network for the rails to work, and in-sandbox package installs stop working. This is the secure default. |
 | `open` | normal bridge — the sandbox can reach the internet, so in-sandbox `pip install` / `npm install` work. **Unrestricted egress; explicit operator opt-in only.** |
-| `allowlist` | the `none` internal network **plus** the `services/egress_proxy` sidecar dual-homed onto it (compose profile `chat-docker-egress`). Sandboxes get `HTTP(S)_PROXY` pointed at the proxy and may reach exactly `chat.docker_egress_allow_hosts` (exact names or `*.suffix` wildcards) — each connection is re-checked **after DNS resolution** against link-local/metadata/private ranges and connects to the vetted address, closing the DNS-rebinding gap; cloud metadata endpoints stay blocked even if listed. The proxy env is cooperative, but ignoring it is not a bypass: the internal network has no other route out. **Requires the rails URL to be internally reachable** — the sandbox's `NO_PROXY` carries whatever host `AGNES_SERVER` resolves to, so a public `SERVER_URL` would be forced onto a direct connection the no-route-out network cannot make. Use `AGNES_INTERNAL_URL` (e.g. `http://app:8000` under compose), as the rest of this page already instructs. |
+| `allowlist` | the `none` internal network **plus** the `services/egress_proxy` sidecar dual-homed onto it (compose profile `chat-docker-egress`). Sandboxes get `HTTP(S)_PROXY` pointed at the proxy and may reach exactly `chat.docker_egress_allow_hosts` (exact names or `*.suffix` wildcards) — each connection is re-checked **after DNS resolution** against link-local/metadata/private ranges and connects to the vetted address, closing the DNS-rebinding gap; cloud metadata endpoints stay blocked even if listed. The proxy env is cooperative, but ignoring it is not a bypass: the internal network has no other route out. **Requires the rails URL to be internally reachable** — the sandbox's `NO_PROXY` carries whatever host `AGNES_SERVER` resolves to, so a public origin would be forced onto a direct connection the no-route-out network cannot make. Set `AGNES_INTERNAL_URL` (e.g. `http://app:8000` under compose), which wins over `SERVER_URL` for this provider; boot warns when it resolves to a host the internal network cannot reach. |
 
 A curated skill's own `requirements.txt` is subject to the same rule: under
 `none` it can never install at runtime — there is no route to PyPI, at spawn
@@ -1150,6 +1278,7 @@ agent loop and the sandbox live.
 | Egress control | the engine's own sandbox policy | `docker_egress_mode: open / none / allowlist` |
 | Host prerequisites | engine sidecar + `KAI_HOST_JWT_SECRET` | Docker daemon + apps-runner sidecar + operator-built image |
 | Marketplace delivery | flattened project components | real Claude Code plugins |
+| Chat uploads (paperclip / paste) | workspace tarball on every fresh agent process + the turn's own file parts for anything pasted mid-conversation (1 MiB/turn) | symlinked at the live workspace dir — there the moment it lands, any size |
 | Session files ("Files" button) | proxied from the engine's sandbox file browser (degrades honestly on an engine without the routes) | host session dir |
 | Multi-gateway | single-gateway only | single-gateway only |
 
@@ -1276,9 +1405,19 @@ older image resolved `mcp` 2.x through `claude-agent-sdk`'s floor-only
 requirement, the `agnes` stdio MCP server the runner registers failed to
 import, and the agent ran with no Agnes foundation or passthrough tools at
 all. The runner now writes a `mcp server 'agnes' did not connect` line to
-the sandbox log when that happens. After upgrading Agnes, rebuild the image —
+the sandbox log when that happens. Since contract `5` the image also carries
+`jq`: the workspace `CLAUDE.md` tells the agent to read one catalog row with
+`agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`, and on an
+older image that pipe dies with `jq: command not found` — the turn carries on
+down a worse discovery path, with that one line in the transcript as the only
+trace (#2691). Since contract `6` the image also carries `libreoffice-impress`
+and `poppler-utils`: the workspace `CLAUDE.md` teaches the agent to render a
+`.pptx` it authored to PNG (`soffice --headless --convert-to pdf` then
+`pdftoppm -png`) and look at it before delivering, and on an older image
+`soffice: command not found` silently skips that self-review step. After
+upgrading Agnes, rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `4`:
+— and confirm the contract label reads `6`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size
@@ -1305,9 +1444,9 @@ user's on-host workspace tree.
 - **Startup gates refuse chat with a clear log line on any missing prerequisite.** `ANTHROPIC_API_KEY` + `JWT_SECRET_KEY` always; `KAI_HOST_JWT_SECRET` + a well-formed `chat.kai_agent_url` under `provider: kai-agent`; a non-loopback rails URL + a reachable sidecar with the sandbox image present under `provider: docker`.
 - **A "Continue on web" click that lands on another replica loses the pending approval.** `attach()` resolves a session owned by a different gateway through a claim-then-respawn takeover, and a fresh runner has no memory of the suspended tool call — the old sandbox's gate dies with it. The user sees the turn restart rather than the card. Single-replica deployments are unaffected; on a multi-replica one, answer from a browser attached to the owning gateway (or just re-ask).
 - **Slash-command sessions get no approval nudge of their own.** `EphemeralCommandSink` posts to a `response_url` and carries no `chat_id`/`web_base` to build a deep link from, so it stays silent on `approval_request`. In practice those sessions also carry a `SlackSinkBridge`, which does post the nudge.
-- **The approval gate matches `Bash` tool calls and MCP tool calls, under the `docker` provider only.** MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS`) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the same approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook allows every non-Bash tool by default). The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card. Built-in non-Bash tools (`Read`/`Write`/`Edit`/`WebFetch`) are still not gated: the bundled workspace hook returns `allow` for every non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would find them inert in cloud chat until the SDK hook matchers (`app/chat/runner.py::_build_pretool_matchers`) are widened — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency).
-- **The gate is fail-closed only where it is armed.** On the no-timeout SDK path (a `HookMatcher` that takes no `timeout`) both matchers stay registered with the gate disabled, so ask-flagged commands and mutating MCP tools are DENIED rather than run unasked, and an internal error inside the gate denies too. But on an SDK with no PreToolUse hook support at all (`ClaudeAgentOptions` without `hooks`, or no `HookMatcher`) there is nothing to register: the gate logs loudly and **everything runs unasked**, Bash and MCP alike. The sandbox image's SDK is outside the wheel's pin, so treat that log line as an operational alarm.
-- **The gate covers tool calls, not every route to the same mutation.** The CLI mutations that mirror gated MCP tools are `ask`-flagged in the bundled workspace hook (`agnes admin grant|group|user`, `agnes app create|deploy|stop|delete|draft …|git-credential|set-description`), so they raise the same card through Bash. Two gaps remain by construction: the agent can reach the in-sandbox relay directly with `curl` and its scoped ticket, bypassing the CLI and its hook entirely; and the hook is a file inside the workspace the agent can rewrite. Both are the same defense-in-depth caveat `SECURITY.md` already states — the enforcing boundary is the sandbox and the server's own RBAC, never the hook.
+- **The approval gate sees every tool call, under the `docker` provider only.** One catch-all PreToolUse matcher routes each call through `app/chat/runner.py::_BUILTIN_GATES`. `Bash` goes to the workspace file hook, unchanged. MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS`) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook allows every non-Bash tool by default). `ExitPlanMode` always asks and never consults the file hook. The rest of the CLI's builtins (`Read`/`Write`/`Edit`/`WebFetch`/…) are classified UNGATED and still run unasked: the bundled workspace hook returns `allow` for every non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would still find them inert in cloud chat — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency). A builtin the table does not classify at all asks rather than runs. The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card.
+- **The gate is fail-closed only where it is armed.** On the no-timeout SDK path (a `HookMatcher` that takes no `timeout`) the catch-all matcher stays registered with the gate disabled, so ask-flagged commands, mutating MCP tools and plan exits are DENIED rather than run unasked, and an internal error inside the gate denies too — except for a call the table says nobody was going to be asked about, which still runs (a broken gate must not take `Read` down with it). `EnterPlanMode` is refused on this path, so the agent is never trapped in a plan mode whose exit is denied. But on an SDK with no PreToolUse hook support at all (`ClaudeAgentOptions` without `hooks`, or no `HookMatcher`) there is nothing to register: the gate logs loudly and **everything runs unasked**, plan exits included. The sandbox image's SDK is outside the wheel's pin, so treat that log line as an operational alarm.
+- **The gate covers tool calls, not every route to the same mutation.** The CLI mutations that mirror gated MCP tools are `ask`-flagged in the bundled workspace hook (`agnes admin grant|group|user`, `agnes app create|link|deploy|stop|delete|draft …|git-credential|set-description`), so they raise the same card through Bash. Two gaps remain by construction: the agent can reach the in-sandbox relay directly with `curl` and its scoped ticket, bypassing the CLI and its hook entirely; and the hook is a file inside the workspace the agent can rewrite. Both are the same defense-in-depth caveat `SECURITY.md` already states — the enforcing boundary is the sandbox and the server's own RBAC, never the hook.
 - **`audit_log.user_id` for chat rows holds the user email, not the user UUID.** Joining `audit_log` to `users` for chat events requires `audit_log.user_id = users.email` for `action LIKE 'chat.%'` and the usual `audit_log.user_id = users.id` for everything else. Documented in `app/chat/audit.py::write_audit`.
 - **`_real_agent_loop` enforces a turn-level wall-clock cap, not per-tool.** `claude-agent-sdk` 0.2.x doesn't expose per-tool dispatch hooks; the runner enforces `tool_calls_per_turn_budget` and a turn-level timeout instead of per-tool granularity. Revisit when the SDK ships per-tool hooks.
 - **No runtime failover between providers.** The provider is a restart-scoped

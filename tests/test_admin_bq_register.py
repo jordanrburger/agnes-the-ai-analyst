@@ -166,6 +166,64 @@ class TestBigQueryRegisterValidation:
         detail = resp.json()["detail"].lower()
         assert any(kw in detail for kw in ("view name", "unsafe identifier", "unsafe", "identifier"))
 
+    def test_leading_digit_name_says_which_rule_it_broke(self, seeded_app, bq_instance, stub_bq_extractor):
+        """An upstream table may start with a digit; a view name may not.
+
+        The message used to read "use only letters, digits, and underscores",
+        which `01_management_dashboard` already satisfies, so it named neither
+        the rule that was broken nor the field to change. Read literally it
+        says the table cannot be ingested at all, which is wrong: the
+        source-side fields are validated separately and do accept a leading
+        digit, so only the registration name has to move. A publisher that
+        aborts a whole package on an unresolvable 422 turns that into every
+        table in the package failing together.
+        """
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/register-table",
+            json=_bq_payload(name="01_management_dashboard"),
+            headers=_auth(token),
+        )
+        assert resp.status_code in (400, 422)
+        detail = resp.json()["detail"]
+        assert "start with a letter or underscore" in detail
+        assert "source_table" in detail
+        # BigQuery is the one source type where `bq_fqn` exists, so the
+        # extra sentence belongs here.
+        assert "bq_fqn" in detail
+
+    def test_leading_digit_advice_does_not_name_bq_fqn_for_other_sources(
+        self, seeded_app, bq_instance, stub_bq_extractor
+    ):
+        """The name check runs for EVERY source type (line order: it is well
+        above `_validate_source_type_configured` and above the BigQuery-only
+        validation), so its advice must hold for every connector.
+
+        `bq_fqn` is refused outright for a non-BigQuery source further down
+        the same handler, so recommending it here sent the operator to a
+        field that would itself have been rejected. The leading-character
+        rule and `source_table` are the parts that are true everywhere.
+        """
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/register-table",
+            json={
+                "name": "01_management_dashboard",
+                "source_type": "keboola",
+                "bucket": "in.c-events",
+                "source_table": "01_management_dashboard",
+                "query_mode": "local",
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code in (400, 422)
+        detail = resp.json()["detail"]
+        assert "start with a letter or underscore" in detail
+        assert "source_table" in detail
+        assert "bq_fqn" not in detail
+
     def test_unsafe_dataset_returns_400(self, seeded_app, bq_instance, stub_bq_extractor):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]

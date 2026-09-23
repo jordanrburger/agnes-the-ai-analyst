@@ -9,10 +9,10 @@ import json
 import logging
 import os
 import subprocess
+from datetime import UTC
 from pathlib import Path
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Helpers: local bare repo as a fake "remote"
@@ -98,7 +98,7 @@ def clean_env(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(data_dir))
 
     # Reset the shared system DB connection so it picks up the new DATA_DIR.
-    import src.db as db
+    from src import db
 
     if getattr(db, "_system_db_conn", None) is not None:
         try:
@@ -158,12 +158,12 @@ def test_registry_crud(clean_env):
         assert len(rows) == 1
         assert rows[0]["name"] == "Foo v2"
 
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         repo.update_sync_status(
             "foo",
             commit_sha="abc123",
-            synced_at=datetime.now(timezone.utc),
+            synced_at=datetime.now(UTC),
         )
         row = repo.get("foo")
         assert row["last_commit_sha"] == "abc123"
@@ -174,7 +174,7 @@ def test_registry_crud(clean_env):
         repo.update_sync_status("foo", error="boom")
         assert repo.get("foo")["last_error"] == "boom"
         # Success after error clears it
-        repo.update_sync_status("foo", commit_sha="def456", synced_at=datetime.now(timezone.utc))
+        repo.update_sync_status("foo", commit_sha="def456", synced_at=datetime.now(UTC))
         assert repo.get("foo")["last_error"] is None
 
         repo.unregister("foo")
@@ -425,8 +425,8 @@ def test_is_valid_ref():
 
 
 def test_sync_spec_rejects_branch_and_ref_together(clean_env, fake_remote):
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     conn = get_system_db()
@@ -442,8 +442,8 @@ def test_sync_spec_rejects_branch_and_ref_together(clean_env, fake_remote):
 
 
 def test_sync_spec_rejects_invalid_ref_format(clean_env, fake_remote):
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     conn = get_system_db()
@@ -461,8 +461,8 @@ def test_sync_spec_rejects_invalid_ref_format(clean_env, fake_remote):
 def test_sync_one_pinned_tag_stays_when_remote_moves(clean_env, fake_remote):
     """A tag pin resolves via the same fetch+reset path as branch, and stays
     fixed across syncs even after the remote's default branch moves on."""
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     tag_sha = _add_tag(fake_remote, "v1.0.0")
@@ -490,8 +490,8 @@ def test_sync_one_pinned_tag_stays_when_remote_moves(clean_env, fake_remote):
 def test_sync_one_pinned_sha_stays_when_remote_moves(clean_env, fake_remote):
     """A commit-SHA pin stays fixed across syncs even after the remote's
     default branch moves forward past it."""
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     pinned_sha = fake_remote["sha"]
@@ -521,8 +521,8 @@ def test_sync_one_pinned_sha_mismatch_fails_and_keeps_previous_checkout(clean_en
     """An unreachable SHA pin fails the sync (RuntimeError) and leaves the
     previously-synced working tree exactly as it was — same contract as any
     other sync failure."""
-    from src.marketplace import sync_one
     from src.db import get_system_db
+    from src.marketplace import sync_one
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     conn = get_system_db()
@@ -578,25 +578,31 @@ def test_checkout_pinned_sha_falls_back_when_direct_fetch_rejected(tmp_path, mon
 
     calls = []
     tokened = []
+    usernames = []
 
-    def fake_run_git(args, cwd=None, *, url=None, token=None):
+    def fake_run_git(args, cwd=None, *, url=None, token=None, username=None):
         calls.append(list(args))
         tokened.append(token)
+        usernames.append(username)
         if args[:2] == ["fetch", "--depth"] and args[-1] == sha:
             raise subprocess.CalledProcessError(128, ["git", *args], stderr="not our ref")
         return subprocess.CompletedProcess(["git", *args], 0, stdout="", stderr="")
 
     with patch.object(marketplace_mod, "_run_git", side_effect=fake_run_git):
-        marketplace_mod._checkout_pinned_sha(target, sha, url="https://example.com/r.git", token="T")
+        marketplace_mod._checkout_pinned_sha(
+            target, sha, url="https://example.com/r.git", token="T", username="x-token-auth"
+        )
 
     assert calls[0] == ["fetch", "--depth", "1", "origin", sha]
     # shallow (no .git/shallow file created in this fixture) -> plain fetch
     assert calls[1] == ["fetch", "origin"]
     assert calls[2] == ["checkout", "--detach", sha]
-    # Both network calls carry the token — the fallback fetch is the one a
-    # SHA-pinned private marketplace depends on, and it was easy to miss.
+    # Both network calls carry the full credential — the fallback fetch is the
+    # one a SHA-pinned private marketplace depends on, and it was easy to miss.
     assert tokened[0] == "T"
     assert tokened[1] == "T"
+    assert usernames[0] == "x-token-auth"
+    assert usernames[1] == "x-token-auth"
 
 
 # ---------------------------------------------------------------------------
@@ -627,6 +633,165 @@ def test_credential_args_are_host_scoped():
     # Non-HTTPS → no flags (git would not use an https-scoped helper anyway)
     assert _credential_args("file:///tmp/repo.git", "t") == []
     assert _credential_args("http://host/repo.git", "t") == []
+
+
+def test_split_clone_url_defaults_to_the_github_username():
+    """No userinfo → the pre-#2558 behaviour, byte for byte."""
+    from src.marketplace import DEFAULT_CLONE_USERNAME, split_clone_url
+
+    assert DEFAULT_CLONE_USERNAME == "x-access-token"
+    assert split_clone_url("https://example.com/org/repo.git") == (
+        DEFAULT_CLONE_USERNAME,
+        "https://example.com/org/repo.git",
+    )
+
+
+def test_split_clone_url_takes_the_username_from_the_url_userinfo():
+    """`https://<username>@host/...` is how a non-GitHub host gets its own
+    Basic-auth username — `x-token-auth` (Bitbucket access token), `oauth2`
+    (GitLab), an account name (Bitbucket app password) or an account email
+    (Bitbucket API token)."""
+    from src.marketplace import split_clone_url
+
+    assert split_clone_url("https://x-token-auth@bitbucket.example/ws/repo.git") == (
+        "x-token-auth",
+        "https://bitbucket.example/ws/repo.git",
+    )
+    assert split_clone_url("https://oauth2@gitlab.example/group/repo.git")[0] == "oauth2"
+    # An email username, percent-encoded (correct) or bare (what admins type)
+    assert split_clone_url("https://jane%40example.com@host.example/r.git")[0] == "jane@example.com"
+    assert split_clone_url("https://jane@example.com@host.example/r.git")[0] == "jane@example.com"
+    # Port, query and fragment survive the userinfo strip untouched
+    assert split_clone_url("https://u@host.example:8443/r.git")[1] == "https://host.example:8443/r.git"
+    assert split_clone_url("https://u@host.example/r.git?depth=1")[1] == "https://host.example/r.git?depth=1"
+
+
+def test_split_clone_url_never_leaves_a_password_in_the_url_git_sees():
+    """Sanitising is unconditional, even for a URL `validate_clone_url` rejects.
+
+    `_sync_spec` resets `origin` to this value BEFORE it validates (the F-2
+    scrub deliberately runs ahead of validation so a malformed row still gets
+    cleaned), so the split's output must already be credential-free.
+    """
+    from src.marketplace import split_clone_url
+
+    _user, url = split_clone_url("https://x-token-auth:SECRET123@host.example/r.git")
+    assert url == "https://host.example/r.git"
+
+
+def test_validate_clone_url_rejects_an_embedded_password():
+    """A URL password would be persisted verbatim into `marketplace_registry.url`,
+    the audit log and the admin UI. The PAT field is the only sanctioned place."""
+    from src.marketplace import validate_clone_url
+
+    with pytest.raises(ValueError) as exc:
+        validate_clone_url("https://x-token-auth:SECRET123@host.example/r.git")
+    assert "password" in str(exc.value)
+    assert "SECRET123" not in str(exc.value)  # never echo it back
+
+
+def test_validate_clone_url_rejects_a_username_git_could_not_carry():
+    from src.marketplace import validate_clone_url
+
+    # A newline would inject a second line into the credential protocol's stdout
+    with pytest.raises(ValueError):
+        validate_clone_url("https://a%0Apassword=evil@host.example/r.git")
+    with pytest.raises(ValueError):
+        validate_clone_url("https://u ser@host.example/r.git")
+    with pytest.raises(ValueError):
+        validate_clone_url("https://" + "u" * 129 + "@host.example/r.git")
+    # The shapes a real host asks for all pass
+    validate_clone_url("https://host.example/r.git")
+    validate_clone_url("https://x-token-auth@host.example/r.git")
+    validate_clone_url("https://oauth2@host.example/r.git")
+    validate_clone_url("https://jane%40example.com@host.example/r.git")
+
+
+def test_git_env_carries_the_credential_username():
+    from src.marketplace import DEFAULT_CLONE_USERNAME, _git_env
+
+    assert _git_env("T", "x-token-auth")["AGNES_USERNAME"] == "x-token-auth"
+    assert _git_env("T")["AGNES_USERNAME"] == DEFAULT_CLONE_USERNAME
+    # No token → no credential material in the child env at all
+    assert "AGNES_USERNAME" not in _git_env(None)
+
+
+def test_credential_helper_hands_git_the_configured_username():
+    """Drives the real helper through `git credential fill`.
+
+    The assertion is about what GIT ends up sending, not about our string — the
+    bug this replaces (#2558) was a hard-coded `x-access-token` that no amount
+    of string inspection would have flagged as wrong.
+    """
+    from src.marketplace import _credential_args, _git_env
+
+    args = _credential_args("https://host.example/r.git", "SECRET123")
+    out = subprocess.run(
+        ["git", *args, "credential", "fill"],
+        input="url=https://host.example/r.git\n\n",
+        env=_git_env("SECRET123", "x-token-auth"),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+    assert "username=x-token-auth" in out
+    assert "password=SECRET123" in out
+
+
+def test_a_username_in_the_url_alone_would_not_have_worked():
+    """Why the username has to reach the helper at all: git lets the helper
+    OVERRIDE a username supplied in the URL, so an admin could not have worked
+    around #2558 by registering `https://x-token-auth@host/...`."""
+    from src.marketplace import _credential_args, _git_env
+
+    args = _credential_args("https://host.example/r.git", "SECRET123")
+    out = subprocess.run(
+        ["git", *args, "credential", "fill"],
+        input="url=https://x-token-auth@host.example/r.git\n\n",
+        env=_git_env("SECRET123"),  # helper still answers with the default
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+    assert "username=x-access-token" in out
+    assert "username=x-token-auth" not in out
+
+
+def test_sync_threads_the_credential_username_through_every_git_call(clean_env, fake_remote, monkeypatch):
+    """A network `_run_git` call that forgets `username=` silently falls back to
+    the GitHub default — a regression that only surfaces as a 401 against a
+    non-GitHub host, which no local fixture can reproduce.
+    """
+    from src import marketplace as mp
+
+    monkeypatch.setenv("ACME_MARKETPLACE_TOKEN", "SECRET123")
+    seen: list[dict] = []
+    real = mp._run_git
+
+    def spy(args, cwd=None, **kw):
+        seen.append({"args": list(args), **kw})
+        return real(args, cwd, **kw)
+
+    monkeypatch.setattr(mp, "_run_git", spy)
+
+    # `file://<user>@/path` is the only way to exercise userinfo without a
+    # network host: git resolves it to the same bare repo as `file:///path`.
+    url = fake_remote["url"].replace("file://", "file://x-token-auth@")
+    spec = {"id": "acme", "url": url, "token_env": "ACME_MARKETPLACE_TOKEN"}
+    mp._sync_spec(spec)  # clone
+    mp._sync_spec(spec)  # update
+
+    networked = [c for c in seen if c.get("url")]
+    assert networked, "no git call carried a url"
+    assert all(c.get("username") == "x-token-auth" for c in networked), seen
+
+    # git itself only ever saw the userinfo-free URL
+    flat = [a for c in seen for a in c["args"]]
+    assert not any("x-token-auth@" in a for a in flat), seen
+    config = (mp.get_marketplaces_dir() / "acme" / ".git" / "config").read_text(encoding="utf-8")
+    assert "x-token-auth@" not in config
 
 
 def test_sync_never_puts_token_on_git_argv(clean_env, fake_remote, monkeypatch):
@@ -776,6 +941,83 @@ def test_api_ssrf_allowlist_permits_trusted_host(seeded_app, monkeypatch):
         },
     )
     assert r.status_code == 201, r.text
+
+
+def test_api_rejects_a_password_embedded_in_the_clone_url(seeded_app, monkeypatch):
+    """The URL is persisted verbatim into the registry row, echoed into the audit
+    log and rendered in the admin table, so a secret in it would sit in the clear
+    — the 400 points at the access-token field instead (#2558).
+
+    Uses the allowlisted link-local host so the SSRF gate (which runs first)
+    passes without a DNS lookup.
+    """
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "169.254.169.254")
+    client = seeded_app["client"]
+    token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    curator = {"curator_name": "Curator", "curator_email": "c@example.com"}
+
+    r = client.post(
+        "/api/marketplaces",
+        headers=token_headers,
+        json={
+            "name": "X",
+            "slug": "withpass",
+            "url": "https://x-token-auth:SECRET123@169.254.169.254/x.git",
+            **curator,
+        },
+    )
+    assert r.status_code == 400, r.text
+    assert "password" in r.text
+    assert "SECRET123" not in r.text  # the rejection never echoes the secret
+
+
+def test_api_accepts_a_credential_username_in_the_clone_url(seeded_app, monkeypatch):
+    """`https://<username>@host/...` is how a Bitbucket or GitLab marketplace
+    names the Basic-auth username its host requires (#2558)."""
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "169.254.169.254")
+    client = seeded_app["client"]
+    token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    curator = {"curator_name": "Curator", "curator_email": "c@example.com"}
+
+    url = "https://x-token-auth@169.254.169.254/ws/repo.git"
+    r = client.post(
+        "/api/marketplaces",
+        headers=token_headers,
+        json={"name": "Bb", "slug": "bb", "url": url, **curator},
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["url"] == url  # stored as registered; only git sees it stripped
+
+
+def test_api_patch_applies_the_same_clone_url_rules(seeded_app, monkeypatch):
+    """Both write paths validate — the edit modal is the easier one to forget."""
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "169.254.169.254")
+    client = seeded_app["client"]
+    token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    curator = {"curator_name": "Curator", "curator_email": "c@example.com"}
+
+    r = client.post(
+        "/api/marketplaces",
+        headers=token_headers,
+        json={"name": "Ed", "slug": "ed", "url": "https://169.254.169.254/x.git", **curator},
+    )
+    assert r.status_code == 201, r.text
+
+    r = client.patch(
+        "/api/marketplaces/ed",
+        headers=token_headers,
+        json={"url": "https://u:SECRET123@169.254.169.254/x.git"},
+    )
+    assert r.status_code == 400, r.text
+    assert "SECRET123" not in r.text
+
+    r = client.patch(
+        "/api/marketplaces/ed",
+        headers=token_headers,
+        json={"url": "https://oauth2@169.254.169.254/x.git"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["url"] == "https://oauth2@169.254.169.254/x.git"
 
 
 def test_ssrf_allowed_hosts_parsing(monkeypatch):
@@ -1216,6 +1458,35 @@ def test_api_sync_endpoint(seeded_app, fake_remote):
     assert body["action"] == "clone"
 
 
+def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):
+    """A ValueError from sync_one is bad-input-shaped and should be a 400,
+    not the generic 500 RuntimeError gets."""
+    client = seeded_app["client"]
+    token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+    from src.db import get_system_db
+    from src.repositories.marketplace_registry import MarketplaceRegistryRepository
+
+    conn = get_system_db()
+    try:
+        MarketplaceRegistryRepository(conn).register(
+            id="bad-input-row", name="Bad Input", url="https://example.invalid/repo.git", branch="main"
+        )
+    finally:
+        conn.close()
+
+    import app.api.marketplaces as marketplaces_mod
+
+    def _raise_value_error(marketplace_id):
+        raise ValueError("bad config value")
+
+    monkeypatch.setattr(marketplaces_mod, "sync_one", _raise_value_error)
+
+    r = client.post("/api/marketplaces/bad-input-row/sync", headers=token_headers)
+    assert r.status_code == 400, r.text
+    assert "bad config value" in r.json()["detail"]
+
+
 def test_api_sync_nonexistent_returns_404(seeded_app):
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
@@ -1224,7 +1495,7 @@ def test_api_sync_nonexistent_returns_404(seeded_app):
 
 
 def test_api_sync_builtin_returns_409(seeded_app):
-    """"Sync now" on a built-in row is refused, not attempted.
+    """ "Sync now" on a built-in row is refused, not attempted.
 
     Built-in rows carry a `builtin://` sentinel URL. Before the guard, this
     endpoint passed it to git — which failed with "remote helper 'builtin'
@@ -1312,8 +1583,8 @@ def test_api_requires_admin(seeded_app):
 
 
 def test_delete_marketplace_dir(clean_env):
-    from src.marketplace import delete_marketplace_dir
     from app.utils import get_marketplaces_dir
+    from src.marketplace import delete_marketplace_dir
 
     target = get_marketplaces_dir() / "foo"
     target.mkdir(parents=True)

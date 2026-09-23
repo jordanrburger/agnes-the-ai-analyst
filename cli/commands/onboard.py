@@ -47,14 +47,15 @@ import json
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 import typer
 
-from cli.config import resolve_server_url
+from cli.config import get_token, resolve_server_url
 from cli.v2_client import V2ClientError, api_get_json
 
 onboard_app = typer.Typer(
@@ -64,6 +65,14 @@ onboard_app = typer.Typer(
 )
 
 SCHEMA_VERSION = 1
+
+# Values reported in the run report's ``auth`` field / the text summary's
+# ``Auth`` line — how the credential feeding `agnes init` was actually
+# obtained. See `_resolve_onboard_credential`.
+AUTH_SETUP_CODE = "setup_code"
+AUTH_TOKEN_FILE = "token_file"
+AUTH_SAVED = "saved"
+AUTH_BROWSER_LOGIN = "browser_login"
 
 # Exit codes. 0/1 keep their usual meaning; the directory verdicts get their
 # own codes so a caller (a human, or a Claude Code agent relaying the output)
@@ -142,6 +151,7 @@ def _has_agnes_marker(workspace: Path) -> bool:
     except OSError:
         return False
 
+
 # Written by `agnes init` as its very last step; its presence means this
 # directory is an Agnes workspace we created ourselves.
 INIT_SENTINEL = Path(".claude") / "init-complete"
@@ -153,6 +163,7 @@ def is_initialized_workspace(workspace: Path) -> bool:
         return (workspace / INIT_SENTINEL).exists()
     except OSError:
         return False
+
 
 # How many unrelated entries to name before summarizing the rest.
 _MAX_LISTED_ENTRIES = 8
@@ -223,7 +234,7 @@ def _bootstrap_token_path() -> Path:
     return Path.home() / ".agnes" / "token"
 
 
-def _resolve_server_url(explicit: Optional[str]) -> Optional[str]:
+def _resolve_server_url(explicit: str | None) -> str | None:
     """Explicit flag → ``AGNES_SERVER`` → saved config. ``None`` when unknown.
 
     Deliberately does NOT reuse `cli.config.get_server_url`, which falls back
@@ -239,6 +250,131 @@ def _resolve_server_url(explicit: Optional[str]) -> Optional[str]:
 def _quiet_stdout(quiet: bool):
     """Swallow a reused command's chatter when the caller wants one JSON object."""
     return contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
+
+
+def _saved_credential_email_for(server_url: str) -> str | None:
+    """Email of the stored credential when it is usable for *server_url*, else None.
+
+    Two conditions, both required (GPT-6-Astra review, 2026-09-03: "validated
+    against the exact server"): a token is present (`get_token()`), and the
+    saved config's ``server`` — when one is recorded — matches the server the
+    person is onboarding against. A token saved for another instance is not a
+    credential for this one. Falls back to ``"you"`` when the token exists but
+    the file carries no email (env-provided tokens).
+
+    The saved-server check applies ONLY to a token read from `token.json` —
+    `config.yaml`'s `server:` key describes THAT file's provenance, not an
+    `AGNES_TOKEN` override. An operator who sets `AGNES_SERVER`+`AGNES_TOKEN`
+    together for one run (unattended onboarding against a freshly chosen
+    deployment) is explicitly naming both, and comparing that token against a
+    stale saved server from a previous, unrelated sign-in would reject a
+    perfectly valid override and fall through to a browser login that has no
+    business happening in that context.
+    """
+    from cli.config import load_config
+
+    if not get_token():
+        return None
+    token_file = Path(os.path.expanduser(os.environ.get("AGNES_CONFIG_DIR", "~/.config/agnes"))) / "token.json"
+    try:
+        saved = json.loads(token_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = None
+    if saved is None:
+        # No on-disk token — get_token() found AGNES_TOKEN instead. Nothing
+        # to cross-check it against; the operator supplied it for this
+        # explicit server_url.
+        return "you"
+    saved_server = str((load_config() or {}).get("server") or "").rstrip("/")
+    if saved_server and saved_server != server_url.rstrip("/"):
+        return None
+    email = saved.get("email")
+    return str(email) if email else "you"
+
+
+def _resolve_onboard_credential(
+    *,
+    setup_code: str | None,
+    server_url: str,
+    quiet: bool,
+    no_browser: bool = False,
+) -> str:
+    """Ensure a credential exists before `agnes init` runs; return its source.
+
+    The "universal setup prompt" (a coding agent pastes a one-liner naming a
+    ``--setup-code``) is one of four ways this workspace can end up with a
+    credential, checked in this order:
+
+    1. ``--setup-code`` / ``AGNES_SETUP_CODE`` — a single-use code minted by
+       the web app, exchanged via the same ``POST /cli/auth/exchange`` +
+       `save_token` as `agnes auth login`
+       (`cli.commands.auth.exchange_cli_auth_code`). A rejection (expired,
+       already used, never existed) is fatal UNLESS a saved credential
+       exists — a re-run pasting the same consumed code then continues on
+       the token the first exchange stored (safe retry). Connection
+       failures stay fatal.
+    2. The bootstrap token file `_bootstrap_token_path()` — the historical
+       ``~/.agnes/token`` the web install guide writes and `_run_init`
+       already points `agnes init --token-file` at. Nothing to do here;
+       `agnes init` reads it directly.
+    3. An already-saved credential (`cli.config.get_token()` — covers both
+       ``~/.config/agnes/token.json`` and the ``AGNES_TOKEN`` env var).
+    4. Nothing at all: fall back to the same interactive browser pairing
+       `agnes auth login` uses (`cli.commands.auth.browser_login`) — the
+       only path that opens a browser (or, with ``--no-browser``, prints a
+       URL to open manually).
+
+    Raises `typer.Exit(1)` on a rejected setup code or a failed browser
+    pairing — both leave nothing for `agnes init` to authenticate with, so
+    they are fatal exactly like an `init` step failure.
+    """
+    from cli.commands.auth import ExchangeCodeError, browser_login, exchange_cli_auth_code
+
+    if setup_code:
+        token_name = f"onboard {socket.gethostname()}"[:80]
+        try:
+            with _quiet_stdout(quiet):
+                exchange_cli_auth_code(setup_code, server_url=server_url, token_name=token_name)
+        except ExchangeCodeError as exc:
+            if exc.status_code is None:
+                typer.echo(f"Could not reach {server_url}: {exc}", err=True)
+                raise typer.Exit(1) from exc
+            # Safe retry: a re-run that pastes the SAME (now consumed) code is
+            # the normal way a person retries after a later step failed. The
+            # first exchange already stored a token, so continue with it
+            # instead of sending them back to the web page for a new code.
+            saved_email = _saved_credential_email_for(server_url)
+            if saved_email is not None:
+                if not quiet:
+                    typer.echo(
+                        f"The setup code was not accepted. Continuing with your existing sign-in "
+                        f"to {server_url} as {saved_email}.",
+                        err=True,
+                    )
+                return AUTH_SAVED
+            typer.echo(
+                f"Setup code rejected by {server_url}: {exc}\n"
+                f"Open {server_url}/home and copy a fresh setup prompt, then re-run "
+                "the command it gives you.",
+                err=True,
+            )
+            raise typer.Exit(1) from exc
+        return AUTH_SETUP_CODE
+
+    if _bootstrap_token_path().is_file():
+        return AUTH_TOKEN_FILE
+
+    if _saved_credential_email_for(server_url) is not None:
+        return AUTH_SAVED
+
+    if not quiet:
+        typer.echo(
+            "No credential found (no --setup-code, no bootstrap token, no saved token) "
+            "— falling back to browser sign-in."
+        )
+    with _quiet_stdout(quiet):
+        browser_login(server_url, no_browser=no_browser)
+    return AUTH_BROWSER_LOGIN
 
 
 def _run_cli(args: list[str], *, timeout: int = 300, cwd: Path | None = None) -> tuple[int, str]:
@@ -300,8 +436,19 @@ def _run_init(*, workspace: Path, server_url: str) -> None:
         server_url=server_url,
         token=None,
         # Path only — the token never reaches argv or this process's memory.
-        token_file=str(_bootstrap_token_path()),
+        # Handed over only when the legacy bootstrap file is actually there:
+        # after a setup-code or saved-credential sign-in it is not, and naming
+        # a missing file made `init` print the old guide's "Get your token"
+        # recovery advice into a flow that has no such step.
+        token_file=(str(_bootstrap_token_path()) if _bootstrap_token_path().is_file() else None),
         bundle=None,
+        # Always None here: `_resolve_onboard_credential` already exchanged
+        # (and consumed — codes are single-use) any `--setup-code` before
+        # `_step_init` ever calls this, saving the resulting PAT to
+        # `~/.config/agnes/token.json`. `init_cmd`'s own token-resolution
+        # chain falls through to that saved token, same as `--token-file`
+        # pointing at a bootstrap file that doesn't exist.
+        setup_code=None,
         force=False,
         as_admin=False,
         trust_marketplace_host=None,
@@ -497,7 +644,7 @@ def _step_marketplace(*, workspace: Path, quiet: bool) -> dict:
 # --------------------------------------------------------------------------- #
 # Step 5 — diagnose
 # --------------------------------------------------------------------------- #
-def _step_diagnose(*, workspace: Path, quiet: bool) -> dict:  # noqa: ARG001 — subprocess is silent already
+def _step_diagnose(*, workspace: Path, quiet: bool) -> dict:
     rc, out = _run_cli(["diagnose", "--json"], cwd=workspace)
     try:
         overall = json.loads(out).get("overall")
@@ -513,7 +660,30 @@ def _step_diagnose(*, workspace: Path, quiet: bool) -> dict:  # noqa: ARG001 —
 # --------------------------------------------------------------------------- #
 # Step 6 — connectors (informational; never fatal)
 # --------------------------------------------------------------------------- #
-def _fetch_connectors() -> Optional[list[dict]]:
+
+
+def _mark_onboarded(*, quiet: bool) -> None:
+    """Flip the caller's ``users.onboarded`` after a clean onboard.
+
+    ``/home`` renders the install walkthrough until this flag is set and
+    only then shows the post-install "Try it out" panel, so a successful
+    ``agnes onboard`` closes that loop itself (audit source ``agnes_init``).
+    Best-effort and never fatal: the workspace is already installed, and a
+    user can still press "Mark me as onboarded" on /home by hand.
+    """
+    from cli.client import api_post
+
+    try:
+        resp = api_post("/api/me/onboarded", json={"source": "agnes_init", "onboarded": True})
+    except Exception as exc:  # network / server down — the install itself succeeded
+        if not quiet:
+            typer.echo(f"note: could not mark you onboarded on the server ({exc})", err=True)
+        return
+    if resp.status_code != 200 and not quiet:
+        typer.echo(f"note: server did not accept the onboarded flag (HTTP {resp.status_code})", err=True)
+
+
+def _fetch_connectors() -> list[dict] | None:
     """This instance's connector manifest, or ``None`` when it can't be read.
 
     ``None`` (not ``[]``) means "don't render the section at all" — an older
@@ -536,6 +706,49 @@ _NEXT_BLOCK = (
     "and SessionStart hook installed above actually loads — type `/exit` (or "
     "close the session), then run `claude` again from here."
 )
+
+
+_FIRST_QUESTION = (
+    "What data can I access through Agnes? Give me a brief overview and suggest three useful questions you can answer."
+)
+
+
+def _open_workspace_command(workspace: Path) -> str:
+    """The exact line that opens the finished workspace in a fresh Claude Code
+    session, quoted for the shell the person is in. ``&&`` is not a chain
+    operator in Windows PowerShell 5.1, so the PowerShell form uses ``;``."""
+    path = str(workspace.resolve())
+    if sys.platform == "win32":
+        return f'cd "{path}"; claude'
+    return f'cd "{path}" && claude'
+
+
+def _handoff_text(workspace: Path, overall: str, rows: list[dict]) -> str:
+    """What the person should do next — the ONE thing onboard prints last.
+
+    A clean run gets the success handoff (open the workspace in a fresh
+    session, with the exact command and a first question). A run where a
+    required step failed must NOT read as success: it names the failed
+    steps and how to recover. Optional steps (catalog smoke, marketplace,
+    diagnose) are reported in the table but do not flip the verdict here —
+    `overall` already encodes that distinction.
+    """
+    if overall == "ok":
+        return (
+            f"Your Agnes workspace is installed at {workspace.resolve()}.\n"
+            "NEXT: open it in a fresh Claude Code session to activate the workspace configuration:\n"
+            "  1. type /exit in this Claude Code session (or close it)\n"
+            f"  2. paste into your terminal:  {_open_workspace_command(workspace)}\n"
+            "Claude Code may ask you to trust the folder and approve its integrations.\n"
+            f'First question to try: "{_FIRST_QUESTION}"'
+        )
+    failed = [r["step"] for r in rows if r.get("status") in ("failed", "warning")]
+    what = ", ".join(failed) if failed else "a required step"
+    return (
+        f"Setup is incomplete: {what} did not finish cleanly — see the detail line(s) above.\n"
+        "NEXT: fix the error and re-run `agnes onboard` from this directory. It converges: parts that are "
+        "already configured are skipped, and a stored credential is reused (no new setup code needed)."
+    )
 
 
 def _emit_refusal(*, as_json: bool, workspace: Path, verdict: str, detail: str, lines: list[str], code: int) -> None:
@@ -567,15 +780,45 @@ def _emit_refusal(*, as_json: bool, workspace: Path, verdict: str, detail: str, 
     raise typer.Exit(code)
 
 
+def _emit_init_failure(*, as_json: bool, workspace: Path, verdict: str, rows: list[dict]) -> None:
+    """Print the "init failed" report — shared by a `_step_init` exception
+    and a `_resolve_onboard_credential` rejection, both fatal for the same
+    reason: nothing after them can work without a credential."""
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "workspace": str(workspace),
+                    "dir_status": verdict,
+                    "overall": "failed",
+                    "steps": rows,
+                    "connectors": [],
+                    "next": "Fix the error above and re-run `agnes onboard`.",
+                },
+                indent=2,
+            )
+        )
+    else:
+        typer.echo(
+            "NEXT: nothing after init can work without a workspace and a credential. "
+            "Fix the error above and re-run `agnes onboard`.",
+            err=True,
+        )
+
+
 def _render_summary(
     *,
     workspace: Path,
     verdict: str,
+    auth: str,
     rows: list[dict],
-    connectors: Optional[list[dict]],
+    connectors: list[dict] | None,
+    overall: str = "ok",
 ) -> None:
     typer.echo("")
     typer.echo(f"agnes onboard — summary ({workspace}, {verdict})")
+    typer.echo(f"  Auth     : {auth}")
     for row in rows:
         typer.echo(f"  [{row['status']:18s}] {row['step']:14s} {row['detail']}")
 
@@ -593,7 +836,7 @@ def _render_summary(
         typer.echo("  or read the steps yourself with: agnes connectors show <slug>")
 
     typer.echo("")
-    typer.echo(_NEXT_BLOCK)
+    typer.echo(_handoff_text(workspace, overall, rows))
 
 
 # --------------------------------------------------------------------------- #
@@ -601,12 +844,12 @@ def _render_summary(
 # --------------------------------------------------------------------------- #
 @onboard_app.callback(invoke_without_command=True)
 def onboard(
-    workspace_str: Optional[str] = typer.Option(
+    workspace_str: str | None = typer.Option(
         None,
         "--workspace",
         help="Target workspace directory (default: the current directory).",
     ),
-    server_url: Optional[str] = typer.Option(
+    server_url: str | None = typer.Option(
         None,
         "--server-url",
         help="Agnes server URL. Falls back to AGNES_SERVER, then the saved config.",
@@ -617,6 +860,26 @@ def onboard(
         help=(
             "Install into the target directory even though it holds unrelated "
             "content. Never overrides the home/system-directory refusal."
+        ),
+    ),
+    setup_code: str | None = typer.Option(
+        None,
+        "--setup-code",
+        help=(
+            "Single-use setup code from the web app's 'set up Agnes' prompt "
+            "(also read from AGNES_SETUP_CODE). Exchanged for a personal access "
+            "token via POST /cli/auth/exchange before anything else runs, then "
+            "persisted exactly like `agnes auth login` — no pre-existing "
+            "~/.agnes/token bootstrap file required."
+        ),
+    ),
+    no_browser: bool = typer.Option(
+        False,
+        "--no-browser",
+        help=(
+            "When no credential is available at all (no --setup-code, no "
+            "bootstrap token, no saved token), print the sign-in URL instead "
+            "of auto-opening a browser (headless hosts). Ignored otherwise."
         ),
     ),
     as_json: bool = typer.Option(
@@ -631,6 +894,8 @@ def onboard(
     # callback could spawn a background `agnes update` that takes the lock
     # first and makes our own convergence step a silent no-op.
     os.environ["AGNES_NO_UPDATE_CHECK"] = "1"
+
+    setup_code = setup_code or os.environ.get("AGNES_SETUP_CODE", "").strip() or None
 
     workspace = Path(workspace_str).resolve() if workspace_str else Path.cwd().resolve()
 
@@ -649,7 +914,7 @@ def onboard(
                 "marketplace clones into a home or system directory.",
                 "NEXT: create a dedicated workspace folder, cd into it, and re-run "
                 "`agnes onboard` from there — for example:",
-                "  mkdir -p ~/Desktop/agnes-workspace && cd ~/Desktop/agnes-workspace",
+                "  mkdir -p ~/agnes-workspace && cd ~/agnes-workspace",
             ],
         )
     if verdict == DIR_MISSING:
@@ -716,35 +981,33 @@ def onboard(
 
     rows: list[dict] = []
 
-    # --- Step 1: init (the only fatal step) --------------------------------
+    # --- Step 0.5: credential resolution (fatal — same reason as init) -----
+    # Runs BEFORE `_step_init`: a rejected --setup-code or a failed browser
+    # pairing leaves nothing for `agnes init` to authenticate with, so this
+    # is reported through the exact same "init failed" shape a `_step_init`
+    # exception produces below — one failure contract, two sources.
+    try:
+        auth_source = _resolve_onboard_credential(
+            setup_code=setup_code,
+            server_url=resolved_server,
+            quiet=quiet,
+            no_browser=no_browser,
+        )
+    except typer.Exit as exc:
+        rows.append(_row("init", "failed", "no usable credential — see the message above"))
+        _emit_init_failure(as_json=as_json, workspace=workspace, verdict=verdict, rows=rows)
+        raise typer.Exit(int(getattr(exc, "exit_code", 0) or 0) or EXIT_INIT_FAILED) from exc
+
+    # --- Step 1: init (the only other fatal step) ---------------------------
     try:
         rows.extend(_step_init(workspace, server_url=resolved_server, quiet=quiet))
-    except Exception as exc:  # noqa: BLE001 — reported, then fatal
+    except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
         rows.append(_row("init", "failed", detail))
-        if as_json:
-            typer.echo(
-                json.dumps(
-                    {
-                        "schema_version": SCHEMA_VERSION,
-                        "workspace": str(workspace),
-                        "dir_status": verdict,
-                        "overall": "failed",
-                        "steps": rows,
-                        "connectors": [],
-                        "next": "Fix the error above and re-run `agnes onboard`.",
-                    },
-                    indent=2,
-                )
-            )
-        else:
+        if not as_json:
             typer.echo(f"  [failed] init: {detail}", err=True)
-            typer.echo(
-                "NEXT: nothing after init can work without a workspace and a credential. "
-                "Fix the error above and re-run `agnes onboard`.",
-                err=True,
-            )
-        raise typer.Exit(EXIT_INIT_FAILED)
+        _emit_init_failure(as_json=as_json, workspace=workspace, verdict=verdict, rows=rows)
+        raise typer.Exit(EXIT_INIT_FAILED) from exc
 
     # --- Steps 2-5: reported, never fatal ---------------------------------
     rows.append(_guarded("catalog", lambda: _step_catalog(quiet=quiet)))
@@ -754,6 +1017,8 @@ def onboard(
 
     connectors = _fetch_connectors()
     overall = "degraded" if any(r["status"] in ("failed", "warning") for r in rows) else "ok"
+    if overall == "ok":
+        _mark_onboarded(quiet=quiet)
 
     if as_json:
         typer.echo(
@@ -763,13 +1028,16 @@ def onboard(
                     "workspace": str(workspace),
                     "dir_status": verdict,
                     "overall": overall,
+                    "auth": auth_source,
                     "steps": rows,
                     "connectors": connectors or [],
-                    "next": _NEXT_BLOCK,
+                    "next": _handoff_text(workspace, overall, rows),
                 },
                 indent=2,
             )
         )
         return
 
-    _render_summary(workspace=workspace, verdict=verdict, rows=rows, connectors=connectors)
+    _render_summary(
+        workspace=workspace, verdict=verdict, auth=auth_source, rows=rows, connectors=connectors, overall=overall
+    )

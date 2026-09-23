@@ -34,7 +34,7 @@ jobs:
   build-rich:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
@@ -57,6 +57,27 @@ jobs:
           VERSION="$(grep -m1 '^version' pyproject.toml | sed 's/.*"\(.*\)".*/\1/')"
           SUFFIX="${{ inputs.tag_suffix }}"
           SUFFIX="${SUFFIX:-rich}"
+          # Build id for the CLI version stamp. This workflow has no claimed
+          # CalVer counter (it builds an arbitrary ref on demand), so the
+          # built commit's timestamp stands in for N: monotonic for this
+          # channel, which is all the upgrade check compares. Without it a
+          # variant image's wheel keeps the bare base version and analysts on
+          # a variant instance stop receiving CLI updates entirely — the very
+          # failure this stamp exists to prevent, just on another channel.
+          # Run id, not the commit timestamp: commit time is author-controlled
+          # and this repository's history contains both a duplicate and a
+          # decrease along first-parent, either of which stops the CLI
+          # upgrading. Same source in every publishing workflow so the channels
+          # stay comparable — see release.yml for the full note.
+          BUILD_ID="$(date -u +%Y.%m).${GITHUB_RUN_ID}"
+          echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
+          # AGNES_VERSION must be the STAMPED version, not the bare one. The
+          # Dockerfile stamps the wheel from AGNES_BUILD_ID, but AGNES_VERSION
+          # is a separate build arg and feeds /api/version and /cli/install.sh;
+          # passing the bare value would make those disagree with /cli/latest
+          # and with the installed package's own metadata on this image.
+          STAMPED="$(python3 scripts/ci/stamp_build_version.py --build-id "$BUILD_ID" --base "$VERSION")"
+          echo "stamped_version=${STAMPED}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "suffix=${SUFFIX}" >> "$GITHUB_OUTPUT"
@@ -72,21 +93,23 @@ jobs:
           df -h /
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           push: true
           build-args: |
-            AGNES_VERSION=${{ steps.meta.outputs.version }}
+            AGNES_VERSION=${{ steps.meta.outputs.stamped_version }}
             RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.suffix }}
+            AGNES_BUILD_TAG=sha-${{ steps.meta.outputs.short_sha }}-${{ steps.meta.outputs.suffix }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
             EXTRA_EXTRAS=,docling,embeddings
           tags: |
             ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.suffix }}
@@ -105,11 +128,20 @@ jobs:
           docker run --rm --entrypoint python "$IMAGE" -c "
           from src.ingest.retrieval import retrieval_mode
           from src.ingest.text_extract import docling_capability
+          from src.session_analysis.fit import clustering_available
           mode = retrieval_mode()
           docling = docling_capability()
-          print(f'retrieval_mode={mode} docling={docling}')
+          clustering = clustering_available()
+          print(f'retrieval_mode={mode} docling={docling} clustering={clustering}')
           assert mode == 'hybrid', f'expected hybrid retrieval, got {mode}'
           assert docling, 'docling extra is not importable in the rich image'
+          # scikit-learn rides the SAME [embeddings] extra as the embedding
+          # model but behind a separate probe, so a partial install is a real,
+          # distinguishable state: every session-topics-fit job would skip
+          # while retrieval_mode() above still reported hybrid and this image
+          # looked healthy. That silence is exactly what this step exists to
+          # refuse, so the clustering half gets its own assertion.
+          assert clustering, 'scikit-learn (embeddings extra) is not importable in the rich image'
           "
 
       - name: Report the size cost

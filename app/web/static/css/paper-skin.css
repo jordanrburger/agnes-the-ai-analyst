@@ -232,7 +232,12 @@
    `.cbn` container, so the knowledge-surface fill the container paints
    (style-custom.css) resolves --ds-primary to the app sky. */
 [data-theme="paper"] .cbn-cta,
-[data-theme="paper"] .aic-flow {
+[data-theme="paper"] .aic-flow,
+/* /mcp-connect is the token fallback the connect section links out to — it
+   is the same job as .aic-flow, so it takes the same brand green. Without
+   this it rendered in app sky-blue and read as a page from another
+   product next to the section that sends users there. */
+[data-theme="paper"] .mcp-connect-page {
     --ds-primary: #10b981;
     --ds-primary-dark: #059669;
     --ds-primary-light: #ecfdf5;

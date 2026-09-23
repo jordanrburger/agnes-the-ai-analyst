@@ -402,6 +402,7 @@
 
     <label for="new-url">Git URL (https://)</label>
     <input id="new-url" type="url" placeholder="https://github.com/org/repo.git" required autocomplete="off">
+    <div class="help">Private repo on a host that requires its own Basic-auth username? Put the username — never the token — in the URL: <code>https://x-token-auth@…</code> (Bitbucket access token), <code>https://oauth2@…</code> (GitLab), an account email for a Bitbucket API token. GitHub needs none.</div>
 
     <label for="new-branch">Branch (optional)</label>
     <input id="new-branch" type="text" placeholder="main (leave empty for remote HEAD)" autocomplete="off">
@@ -420,8 +421,8 @@
     <label for="new-curator-email">Curator email <span style="color:var(--ds-accent-danger-ink)">*</span></label>
     <input id="new-curator-email" type="email" placeholder="e.g. jane.doe@example.com" required autocomplete="off">
 
-    <label for="new-token">GitHub PAT (optional — private repos only)</label>
-    <input id="new-token" type="password" placeholder="ghp_… or ghs_… (leave empty for public repos)" autocomplete="off">
+    <label for="new-token">Access token (optional — private repos only)</label>
+    <input id="new-token" type="password" placeholder="Leave empty for public repos" autocomplete="off">
     <div class="help">Stored in <code>$DATA_DIR/state/.env_overlay</code> (chmod 600) on the data volume. Never written to the database or committed to git.</div>
 
     <div class="modal-actions">
@@ -443,6 +444,7 @@
 
     <label for="edit-url">Git URL</label>
     <input id="edit-url" type="url" autocomplete="off">
+    <div class="help">Private repo on a host that requires its own Basic-auth username? Put the username — never the token — in the URL: <code>https://x-token-auth@…</code> (Bitbucket access token), <code>https://oauth2@…</code> (GitLab), an account email for a Bitbucket API token. GitHub needs none.</div>
 
     <label for="edit-branch">Branch</label>
     <input id="edit-branch" type="text" placeholder="main (leave empty for remote HEAD)" autocomplete="off">
@@ -461,7 +463,7 @@
     <label for="edit-curator-email">Curator email</label>
     <input id="edit-curator-email" type="email" placeholder="e.g. jane.doe@example.com" autocomplete="off">
 
-    <label for="edit-token">GitHub PAT</label>
+    <label for="edit-token">Access token</label>
     <input id="edit-token" type="password" placeholder="Leave empty to keep current. Type a new token to rotate." autocomplete="off">
     <div class="help">
       <label style="display:inline-flex; align-items:center; gap:6px; margin:6px 0 0; font-weight:400; color: var(--text-secondary, #6b7280);">

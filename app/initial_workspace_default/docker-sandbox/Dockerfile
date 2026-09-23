@@ -33,15 +33,51 @@ FROM python:3.13-slim
 # resolved mcp 2.x through claude-agent-sdk's floor-only requirement, so its
 # `agnes mcp` stdio server fails to import and the agent runs without any
 # Agnes foundation or Universal-MCP passthrough tool.
-LABEL agnes.chat-sandbox.contract="4"
+# v5: added `jq` to the apt install below — the catalog-discovery rails the
+# agent is handed are pipes through it, so on an image still reporting "4" or
+# earlier every turn that follows one dies at `jq: command not found` (#2691).
+# v6: added `libreoffice-impress` / `poppler-utils` to the apt install below
+# (TEAG-26) — an agent authors a `.pptx` with `python-pptx` but had no way to
+# look at what it built, so a deck that parses as valid OOXML could still
+# render with an overflowing title or a stretched image with nobody noticing
+# before delivery. `soffice --headless --convert-to pdf` + `pdftoppm -png`
+# gives it the same self-review loop as the chart/document rules above; an
+# image still reporting "5" or earlier predates both binaries.
+LABEL agnes.chat-sandbox.contract="6"
 
 # Node.js is required by claude-agent-sdk: it shells out to the
 # `@anthropic-ai/claude-code` CLI for its MCP handshake, and without that
 # binary the SDK fails with "Control request timeout: initialize".
 # git: the optional marketplace bootstrap (`agnes refresh-marketplace
 # --bootstrap`) clones plugin repos.
+# jq: TWO surfaces hand the agent a piped catalog rail — the workspace
+# CLAUDE.md (`agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`)
+# and the built-in `agnes-analyst` marketplace skill, which the workspace
+# convergence lays into the sandbox as a plugin tree — so retiring one rail
+# is NOT on its own a reason to drop this package. Same trap as
+# matplotlib below, with an apt package instead of a pip one: the container
+# has no root (the provider runs it as the host uid owning the session dir)
+# and under `chat.docker_egress_mode: none` no route to the apt mirrors, so
+# the agent cannot install it mid-turn. It just degrades to a worse discovery
+# path, with one `command not found` line in the transcript as the only
+# trace (#2691).
+# libreoffice-impress / poppler-utils (TEAG-26): back the slide render-review
+# loop the workspace CLAUDE.md teaches (`soffice --headless --convert-to pdf`
+# then `pdftoppm -png`) so an agent can look at a `.pptx` it authored with
+# python-pptx before delivering it. Same constraint as jq above — no root, no
+# apt mirror under `chat.docker_egress_mode: none` — so this has to be baked
+# in or the workflow can never run. `--no-install-recommends` keeps out the
+# GUI/help-browser/Java deps, same as the main app image's own LibreOffice
+# install (Dockerfile, for the unrelated ingest document converter).
+# fonts-liberation rides along with them: without it, `--no-install-recommends`
+# leaves only DejaVu/OpenSymbol, so LibreOffice substitutes a font for
+# python-pptx's default Calibri theme on every conversion. Substituted glyphs
+# have different widths, so the preview can wrap or overflow differently than
+# the delivered deck actually will in Office — defeating the review it exists
+# for. `fonts-liberation` is metric-compatible with Calibri/Cambria/Arial, same
+# reason the main app image installs it for its own LibreOffice conversion.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq libreoffice-impress poppler-utils fonts-liberation \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*

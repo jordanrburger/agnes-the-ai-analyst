@@ -69,7 +69,15 @@
        skip a resource it cannot render, and there is exactly one icon link
        here — nothing to choose between — so it buys nothing. #}
     <link rel="icon" href="{{ instance_favicon | default(static_url('img/agnes-orb.png'), true) }}">
-    <title>{% block title %}{{ config.INSTANCE_NAME or ((instance_brand or 'Agnes') ~ ' — ask and reuse') }}{% endblock %}</title>
+    {# `config.INSTANCE_NAME` (get_instance_name()) is never empty — absent
+       instance.name already falls through to the instance brand, then to
+       the vendor-neutral "AI Harness" placeholder, before this template
+       ever sees it (#2596). The `or (...)` chain that used to live here
+       could never fire for that reason: "AI Harness" is a DEFAULT VALUE,
+       not an absence, so it always won the `or` before instance_brand got
+       a turn — exactly how a brand-only white-labelled instance still
+       showed "AI Harness" in every title. #}
+    <title>{% block title %}{{ config.INSTANCE_NAME }}{% endblock %}</title>
 
     {# CSS load order matters: style-custom.css carries the legacy
        palette + canonical component CSS; design-tokens.css declares
@@ -244,6 +252,9 @@
         const tourUrl = "{{ static_url('js/tour.js') }}";
         window._agTourUrl = tourUrl;
         window._agTelegramBot = {{ config.TELEGRAM_BOT_USERNAME | default('', true) | tojson }};
+        {# `window._agBrandShort` is stamped in `_app_scripts.html`, not here:
+           that partial is included from both bases and is a classic script,
+           so every page carries the brand before any module runs. #}
         let pending = null;
         try { pending = JSON.parse(sessionStorage.getItem('agnes.tour.pending') || 'null'); } catch (_) {}
         if (!pending) return;

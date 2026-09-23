@@ -37,7 +37,6 @@ DATA_DIR=/data
 DATA_SOURCE=keboola
 KEBOOLA_STORAGE_TOKEN=<your token>
 KEBOOLA_STACK_URL=https://connection.keboola.com
-KEBOOLA_PROJECT_ID=<your project id>
 ```
 
 Generate a random JWT secret:
@@ -57,7 +56,7 @@ sleep 5
 curl http://localhost:8000/api/health
 ```
 
-Expected: `{"status": "healthy", ...}`
+Expected: `{"status": "ok", ...}`
 
 ### 5. Bootstrap first admin user
 
@@ -100,7 +99,9 @@ Expected: all checks PASS.
 ### 8. Add more users
 
 ```bash
-agnes admin add-user analyst@company.com --role analyst
+agnes admin add-user analyst@company.com
+# admin rights come from group membership, not a role flag:
+# agnes admin group add-member Admin analyst@company.com
 ```
 
 ## Troubleshooting
@@ -125,13 +126,13 @@ docker compose logs app --tail 50 | grep -i error
 # Common issues:
 # - KEBOOLA_STORAGE_TOKEN expired → get new token
 # - KEBOOLA_STACK_URL wrong → check URL
-# - data_description.md missing → needs table configuration
+# - no tables registered → agnes admin register-table / discover-and-register
 ```
 
 ### No tables after sync
 ```bash
-# Check if data_description.md exists
-docker compose exec app ls /data/docs/data_description.md
+# Check registered tables (table config lives in table_registry, not a markdown file)
+docker compose exec app agnes admin list-tables
 
 # Check sync state
 curl -H "Authorization: Bearer <TOKEN>" http://SERVER_IP:8000/api/sync/manifest

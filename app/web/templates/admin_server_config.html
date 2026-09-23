@@ -70,8 +70,11 @@
      continuous panel, not a second floating box. */
   .cfg-sidenav-sticky {
     position: sticky;
-    top: 68px;
-    height: calc(100vh - 88px);
+    /* 11px under whatever top chrome the page has (0 under the rail, the
+       bar under topbar) — the old literal 68px was 57px of retired topnav
+       header plus this inset, and pinned that far down for nothing. */
+    top: calc(var(--app-header-height, 0px) + 11px);
+    height: calc(100vh - var(--app-header-height, 0px) - 31px);
     /* Promotes this element to its own compositor layer rather than one
        computed jointly with `.cfg-sidenav-col` on every frame. */
     will-change: transform;
@@ -545,8 +548,10 @@
   </section>
 
   <!-- Feature flags — read-only inventory (#1022). A flag is editable in
-       the UI only if its config section is registered as editable (currently
-       guardrails and library); all others must be set via their env var or
+       the UI only if its config section is registered as editable
+       (`app/api/admin.py::_EDITABLE_SECTIONS` — roughly twenty sections,
+       both the static list and every switch-derived one); a flag whose
+       section is not in that set must be set via its env var or
        instance.yaml. This panel is display-only, fed by the `feature_flags`
        block in GET /api/admin/server-config. -->
   <section class="cfg-section" id="feature-flags-section">
@@ -557,9 +562,9 @@
           Every flag registered in <code>app/switches.py</code>,
           resolved <strong>env var &gt; instance.yaml &gt; default</strong>
           (see <code>docs/feature-flags.md</code>). Read-only summary — a flag
-          is editable in the UI only if its config section appears above
-          (currently <strong>guardrails</strong> and <strong>library</strong>);
-          others must be set via their env var or instance.yaml directly.
+          is editable in the UI only if its config section is one of the
+          roughly twenty editable sections above; a flag whose section is not
+          among them must be set via its env var or instance.yaml directly.
           <strong>Effect</strong> shows what a change to that flag actually
           does: <strong>live</strong> applies on save, <strong>restart</strong>
           needs the app bounced, <strong>deploy</strong> is set by the
@@ -663,11 +668,15 @@ const SECTION_META = {
   },
   features: {
     title: "Features",
-    help: "Stack membership mode — off (default): the subscribe model, required plus subscribed grants only; on: auto-membership, every granted resource lands in the stack immediately. The three *_enabled keys re-expose surfaces the admin cleanup hid, all off by default: news_enabled (the /admin/news editor, the /news reader and the /home \"What's new\" strip), knowledge_digests_enabled (the /admin/knowledge-digests page only — the API, CLI and scheduler job keep running either way), contribute_skill_enabled (the paste-a-SKILL.md publish page; the Library's skill builder is the supported path).",
+    help: "Stack membership mode — on (default since Wave 0, 2026-08): auto-membership, every granted resource lands in the stack immediately; off: the classic subscribe model, required plus subscribed grants only (always wins when explicitly set). The three *_enabled keys re-expose surfaces the admin cleanup hid, all off by default: news_enabled (the /admin/news editor, the /news reader and the /home \"What's new\" strip), knowledge_digests_enabled (the /admin/knowledge-digests page only — the API, CLI and scheduler job keep running either way), contribute_skill_enabled (the paste-a-SKILL.md publish page; the Library's skill builder is the supported path).",
   },
   access_policies: {
     title: "Access policies",
     help: "Table access policies — lets an admin attach one row-filtering and column-masking SQL policy per non-distributed table, substituted in on every server-side read with the caller's identity bound.",
+  },
+  session_analysis: {
+    title: "Session analysis",
+    help: "Conversation facet extraction \u2014 distills every conversation (web chat, Slack, Telegram, agent API, and uploaded analyst sessions) into PII-free facets aggregated at /admin/session-analysis. OFF by default: it costs one LLM call per conversation, and enabling it starts a pass over existing history \u2014 price that first from the page's estimate button. Postgres-only. A blank model inherits ai.model above; pinning a small model here is the cost control.",
   },
   facts: {
     title: "Fact graph",
@@ -683,7 +692,7 @@ const SECTION_META = {
   },
   extraction: {
     title: "Document extraction",
-    help: "Document extraction as its own worker lane, gated by the sharepoint switch above. Turning that switch on is not enough by itself to run the worker — see docs/DEPLOYMENT.md#multi-process. This command is executed by the extraction worker process on the server. A Terraform-provisioned deployment may pin producer.command/producer.module via an env var; a pinned field renders read-only below (\"set by deployment (Terraform)\") and cannot be saved from this panel.",
+    help: "Document extraction as its own worker lane, gated by the sharepoint switch above. Turning that switch on is not enough by itself to run the worker — see docs/DEPLOYMENT.md#multi-process. Extraction runs Agnes's built-in pipeline in the worker process; there is no external command to point it at. A field a deployment pins via an env var renders read-only below (\"set by deployment (Terraform)\") and cannot be saved from this panel.",
   },
   mcp: {
     title: "MCP access",
@@ -1052,8 +1061,7 @@ function renderNestedField(section, pathSegments, label, value, spec, depth) {
     ? `<div class="field-help">${escHtml(spec.hint)}</div>`
     : "";
 
-  // Env-lock honesty (extraction.enabled/producer.command/producer.module):
-  // a deploy-time env var currently pins this leaf ahead of any web save
+  // Env-lock honesty: a deploy-time env var currently pins this leaf ahead of any web save
   // (server-computed per request — see app/api/admin.py::
   // _apply_extraction_env_locks). Render read-only with the resolved value
   // instead of offering a write path a save would silently never reach.
@@ -1278,7 +1286,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "facts", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "facts", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in

@@ -23,10 +23,9 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from ._frontmatter import frontmatter_body_offset, parse_frontmatter
-
 
 # ---------------------------------------------------------------------------
 # Criteria constants
@@ -50,6 +49,7 @@ _DEFAULT_MIN_BODY_CHARS = 200
 def _min_desc_chars() -> int:
     try:
         from app.instance_config import get_guardrails_min_description_chars
+
         return get_guardrails_min_description_chars()
     except ImportError:
         return _DEFAULT_MIN_DESC_CHARS
@@ -58,6 +58,7 @@ def _min_desc_chars() -> int:
 def _min_command_desc_chars() -> int:
     try:
         from app.instance_config import get_guardrails_min_command_description_chars
+
         return get_guardrails_min_command_description_chars()
     except ImportError:
         return _DEFAULT_MIN_COMMAND_DESC_CHARS
@@ -66,6 +67,7 @@ def _min_command_desc_chars() -> int:
 def _min_distinct_words() -> int:
     try:
         from app.instance_config import get_guardrails_min_distinct_words
+
         return get_guardrails_min_distinct_words()
     except ImportError:
         return _DEFAULT_MIN_DISTINCT_WORDS
@@ -74,9 +76,11 @@ def _min_distinct_words() -> int:
 def _min_body_chars() -> int:
     try:
         from app.instance_config import get_guardrails_min_body_chars
+
         return get_guardrails_min_body_chars()
     except ImportError:
         return _DEFAULT_MIN_BODY_CHARS
+
 
 # Case-insensitive substring matches that mark an unfilled template.
 _PLACEHOLDER_PHRASES = (
@@ -107,7 +111,7 @@ _PLACEHOLDER_HEAD_RE = re.compile(r"^\s*(TODO|TBD|FIXME|XXX)\b", re.IGNORECASE)
 # ---------------------------------------------------------------------------
 
 
-def check(plugin_dir: Path) -> Dict[str, Any]:
+def check(plugin_dir: Path) -> dict[str, Any]:
     """Walk the baked tree, evaluate each component, aggregate.
 
     Returns ``{"status": "pass"|"fail", "issues": [...]}`` where each
@@ -115,15 +119,20 @@ def check(plugin_dir: Path) -> Dict[str, Any]:
     actionable line (file, field, code, hint, name).
     """
     if not plugin_dir.is_dir():
-        return {"status": "fail", "issues": [{
-            "file": "<plugin>",
-            "field": "tree",
-            "code": "plugin_dir_missing",
-            "hint": "The plugin directory wasn't created — re-upload the ZIP.",
-        }]}
+        return {
+            "status": "fail",
+            "issues": [
+                {
+                    "file": "<plugin>",
+                    "field": "tree",
+                    "code": "plugin_dir_missing",
+                    "hint": "The plugin directory wasn't created — re-upload the ZIP.",
+                }
+            ],
+        }
 
     components = list(_iter_components(plugin_dir))
-    issues: List[Dict[str, Any]] = []
+    issues: list[dict[str, Any]] = []
     for comp in components:
         issues.extend(_evaluate(comp))
 
@@ -133,7 +142,7 @@ def check(plugin_dir: Path) -> Dict[str, Any]:
     }
 
 
-def summarize_for_preview(scratch_root: Path, type_: str) -> List[Dict[str, Any]]:
+def summarize_for_preview(scratch_root: Path, type_: str) -> list[dict[str, Any]]:
     """Preview-time component summary against the raw extracted ZIP.
 
     Unlike ``summarize_components`` (which expects the baked tree under
@@ -192,30 +201,32 @@ def summarize_for_preview(scratch_root: Path, type_: str) -> List[Dict[str, Any]
     return summarize_components(scratch_root)
 
 
-def _find_first(root: Path, predicate) -> Optional[Path]:
+def _find_first(root: Path, predicate) -> Path | None:
     for p in sorted(root.rglob("*")):
         if p.is_file() and predicate(p):
             return p
     return None
 
 
-def _comp_rows(comps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _comp_rows(comps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Shared issue-evaluation step used by summarize_* functions."""
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for comp in comps:
         comp_issues = _evaluate(comp)
-        rows.append({
-            "type": comp["type"],
-            "name": comp.get("name") or "",
-            "file": comp["file"],
-            "description": (comp.get("description") or "").strip(),
-            "ok": not comp_issues,
-            "issues": comp_issues,
-        })
+        rows.append(
+            {
+                "type": comp["type"],
+                "name": comp.get("name") or "",
+                "file": comp["file"],
+                "description": (comp.get("description") or "").strip(),
+                "ok": not comp_issues,
+                "issues": comp_issues,
+            }
+        )
     return rows
 
 
-def summarize_components(plugin_dir: Path) -> List[Dict[str, Any]]:
+def summarize_components(plugin_dir: Path) -> list[dict[str, Any]]:
     """Per-component summary for the upload preview UI.
 
     Returns one row per component: ``{type, name, description, ok,
@@ -228,7 +239,7 @@ def summarize_components(plugin_dir: Path) -> List[Dict[str, Any]]:
     return _comp_rows(list(_iter_components(plugin_dir)))
 
 
-def check_submission_description(description: Optional[str]) -> Dict[str, Any]:
+def check_submission_description(description: str | None) -> dict[str, Any]:
     """Evaluate the form-level description (the one on the marketplace tile).
 
     Same criteria as a plugin component description — denylist + length
@@ -236,7 +247,8 @@ def check_submission_description(description: Optional[str]) -> Dict[str, Any]:
     single synthetic ``file`` = ``<submission>``.
     """
     issues = _evaluate_description_string(
-        description, min_chars=_min_desc_chars(),
+        description,
+        min_chars=_min_desc_chars(),
         component_kind="submission",
     )
     if issues:
@@ -363,7 +375,7 @@ def _read_text(p: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _evaluate(comp: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _evaluate(comp: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the issue list for one component (empty when it passes)."""
     type_ = comp["type"]
     min_chars = _min_command_desc_chars() if type_ == "command" else _min_desc_chars()
@@ -385,14 +397,16 @@ def _evaluate(comp: Dict[str, Any]) -> List[Dict[str, Any]]:
     if type_ in {"skill", "agent"}:
         body = (comp.get("body") or "").strip()
         if len(body) < _min_body_chars():
-            issues.append({
-                "file": comp["file"],
-                "field": "body",
-                "code": "body_too_short",
-                "hint": _hint_for(type_, "body_too_short", min_chars=_min_body_chars()),
-                "name": comp.get("name"),
-                "component_type": type_,
-            })
+            issues.append(
+                {
+                    "file": comp["file"],
+                    "field": "body",
+                    "code": "body_too_short",
+                    "hint": _hint_for(type_, "body_too_short", min_chars=_min_body_chars()),
+                    "name": comp.get("name"),
+                    "component_type": type_,
+                }
+            )
 
     return issues
 
@@ -404,60 +418,71 @@ def _desc_field_label(type_: str) -> str:
 
 
 def _evaluate_description_string(
-    description: Optional[str],
+    description: str | None,
     *,
     min_chars: int,
     component_kind: str,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Run the denylist + length + word-count checks against a single string."""
     raw = (description or "").strip()
     if not raw:
-        return [{
-            "code": "empty",
-            "hint": _hint_for(component_kind, "empty"),
-        }]
+        return [
+            {
+                "code": "empty",
+                "hint": _hint_for(component_kind, "empty"),
+            }
+        ]
 
     lowered = raw.lower()
     if lowered in _PLACEHOLDER_LITERALS:
-        return [{
-            "code": "placeholder_text",
-            "hint": _hint_for(component_kind, "placeholder_text"),
-        }]
-    for phrase in _PLACEHOLDER_PHRASES:
-        if phrase in lowered:
-            return [{
+        return [
+            {
                 "code": "placeholder_text",
                 "hint": _hint_for(component_kind, "placeholder_text"),
-            }]
+            }
+        ]
+    for phrase in _PLACEHOLDER_PHRASES:
+        if phrase in lowered:
+            return [
+                {
+                    "code": "placeholder_text",
+                    "hint": _hint_for(component_kind, "placeholder_text"),
+                }
+            ]
     if _PLACEHOLDER_TOKEN_RE.search(raw):
-        return [{
-            "code": "placeholder_text",
-            "hint": _hint_for(component_kind, "placeholder_text"),
-        }]
+        return [
+            {
+                "code": "placeholder_text",
+                "hint": _hint_for(component_kind, "placeholder_text"),
+            }
+        ]
     if _PLACEHOLDER_HEAD_RE.search(raw):
         # TODO / TBD / FIXME / XXX at the start — "TODO add later" shape.
-        return [{
-            "code": "placeholder_text",
-            "hint": _hint_for(component_kind, "placeholder_text"),
-        }]
+        return [
+            {
+                "code": "placeholder_text",
+                "hint": _hint_for(component_kind, "placeholder_text"),
+            }
+        ]
 
     if len(raw) < min_chars:
-        return [{
-            "code": "too_short",
-            "hint": _hint_for(component_kind, "too_short", min_chars=min_chars),
-        }]
+        return [
+            {
+                "code": "too_short",
+                "hint": _hint_for(component_kind, "too_short", min_chars=min_chars),
+            }
+        ]
 
     # Distinct words — split on whitespace, strip punctuation, lowercase.
-    tokens = [
-        re.sub(r"[^\w]+", "", t).lower()
-        for t in raw.split()
-    ]
+    tokens = [re.sub(r"[^\w]+", "", t).lower() for t in raw.split()]
     distinct = {t for t in tokens if t}
     if len(distinct) < _min_distinct_words():
-        return [{
-            "code": "low_word_count",
-            "hint": _hint_for(component_kind, "low_word_count"),
-        }]
+        return [
+            {
+                "code": "low_word_count",
+                "hint": _hint_for(component_kind, "low_word_count"),
+            }
+        ]
 
     return []
 
@@ -482,7 +507,7 @@ def _hint_for(component_kind: str, code: str, **fmt: Any) -> str:
 # link next to every hint that deep-links to the matching section on
 # /store/examples (anchors: #skill / #agent / #plugin / #command /
 # #submission).
-_HINTS: Dict[Tuple[str, str], str] = {
+_HINTS: dict[tuple[str, str], str] = {
     # ---- Skills --------------------------------------------------------
     ("skill", "empty"): (
         "Skill description is missing. Add a frontmatter "
@@ -527,12 +552,11 @@ _HINTS: Dict[Tuple[str, str], str] = {
         "it in one sentence."
     ),
     ("agent", "low_word_count"): (
-        "Agent description doesn't have enough distinct words. "
-        "Rewrite as a real sentence — routing depends on it."
+        "Agent description doesn't have enough distinct words. Rewrite as a real sentence — routing depends on it."
     ),
     ("agent", "body_too_short"): (
         "Agent content is too short (minimum {min_chars} characters). "
-        "Explain the agent's behaviour, expected inputs, and when to "
+        "Explain the agent's behavior, expected inputs, and when to "
         "dispatch it."
     ),
     # ---- Plugins -------------------------------------------------------
@@ -542,8 +566,7 @@ _HINTS: Dict[Tuple[str, str], str] = {
         "the marketplace tile."
     ),
     ("plugin", "placeholder_text"): (
-        "Plugin description is still a placeholder. Replace with a "
-        "real one-sentence pitch."
+        "Plugin description is still a placeholder. Replace with a real one-sentence pitch."
     ),
     ("plugin", "too_short"): (
         "Plugin description is too short (minimum {min_chars} "
@@ -551,42 +574,31 @@ _HINTS: Dict[Tuple[str, str], str] = {
         "marketplace tile — what does it do, and who is it for?"
     ),
     ("plugin", "low_word_count"): (
-        "Plugin description doesn't have enough distinct words. "
-        "Rewrite as a real sentence."
+        "Plugin description doesn't have enough distinct words. Rewrite as a real sentence."
     ),
     # ---- Commands ------------------------------------------------------
     ("command", "empty"): (
-        "Command description is missing. Add a frontmatter "
-        "`description:` line — this is shown in slash-command help."
+        "Command description is missing. Add a frontmatter `description:` line — this is shown in slash-command help."
     ),
     ("command", "placeholder_text"): (
-        "Command description is still a placeholder. Replace with a "
-        "short summary of what the command does."
+        "Command description is still a placeholder. Replace with a short summary of what the command does."
     ),
     ("command", "too_short"): (
-        "Command description is too short (minimum {min_chars} "
-        "characters). State the action clearly."
+        "Command description is too short (minimum {min_chars} characters). State the action clearly."
     ),
     ("command", "low_word_count"): (
-        "Command description doesn't have enough distinct words. "
-        "Rewrite as a real sentence describing the action."
+        "Command description doesn't have enough distinct words. Rewrite as a real sentence describing the action."
     ),
     # ---- Submission-level (form field) --------------------------------
     ("submission", "empty"): (
         "Description is empty. This is the copy people see on the "
         "marketplace tile — say what you built and who it's for."
     ),
-    ("submission", "placeholder_text"): (
-        "Description is still a placeholder. Replace with a real "
-        "sentence."
-    ),
+    ("submission", "placeholder_text"): ("Description is still a placeholder. Replace with a real sentence."),
     ("submission", "too_short"): (
         "Description is too short (minimum {min_chars} characters). "
         "It carries the marketplace tile copy, so make the first "
         "sentence count."
     ),
-    ("submission", "low_word_count"): (
-        "Description doesn't have enough distinct words. Rewrite as "
-        "a real sentence."
-    ),
+    ("submission", "low_word_count"): ("Description doesn't have enough distinct words. Rewrite as a real sentence."),
 }

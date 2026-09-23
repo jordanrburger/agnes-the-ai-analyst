@@ -140,17 +140,17 @@ def _validate_config(config: dict) -> None:
     instance.yaml is still visible in the logs without pretending it blocks
     startup.
     """
-    required_paths = [
+    required_paths: list[tuple[str, ...]] = [
         ("instance", "name"),
         ("auth", "allowed_domain"),
-        ("server", "host"),
-        ("server", "hostname"),
     ]
 
-    # Secret fields that must resolve to non-empty values (from .env)
-    required_secrets = [
-        ("auth", "webapp_secret_key"),
-    ]
+    # Secret fields that must resolve to non-empty values (from .env).
+    # Empty since `auth.webapp_secret_key` was dropped: no code ever read it
+    # (the real secrets are the env-only `SESSION_SECRET` / `JWT_SECRET_KEY`),
+    # so warning about it sent operators looking for a key that does nothing.
+    # Kept as the mechanism a future yaml-carried secret slots back into.
+    required_secrets: list[tuple[str, ...]] = []
 
     missing = []
     for keys in required_paths + required_secrets:

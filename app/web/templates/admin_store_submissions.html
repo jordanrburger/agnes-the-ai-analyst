@@ -105,6 +105,9 @@
   .badge.blocked_inline,
   .badge.blocked_llm,
   .badge.review_error  { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  /* Never reviewed because its entity is Private — not pending, not
+     rejected, so it reads as neutral rather than as work or as a fault. */
+  .badge.unpublished   { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
   .badge.archived      { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
   .badge.deleted       { background: var(--ds-text-primary); color: var(--ds-text-inverse); }
 
@@ -342,7 +345,7 @@
             {%- endif -%}
           </td>
           <td><code style="font-size:11px;">{{ s.version[:12] if s.version else "" }}</code></td>
-          <td><span class="badge {{ s.status }}">{{ s.status }}</span></td>
+          <td><span class="badge {{ s.status }}" title="{{ s.status }}">{{ s.status_label or s.status }}</span></td>
           <td class="vis" style="white-space: nowrap;"
               {%- if s.entity_visibility_status %} title="visibility_status: {{ s.entity_visibility_status }}"{% endif %}>
             {%- if s.entity_visibility_label -%}

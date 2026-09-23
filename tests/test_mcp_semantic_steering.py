@@ -71,6 +71,15 @@ class TestServerInstructions:
         for token in ("`catalog`", "`schema`", "`describe`", "`query`", "`server_info`"):
             assert token in text
 
+    def test_points_a_document_question_at_collections(self):
+        """TEAG-21: an agent asked for a document "in SharePoint" never
+        called a collection tool — it looked for a mount and a CLI instead.
+        The server-level steering was all tables/SQL; it now names the one
+        tool that says which connected system each collection mirrors."""
+        text = _instructions()
+        assert "`collections_list`" in text
+        assert "SharePoint" in text
+
 
 class TestFoundationToolDescriptions:
     def test_query_description_points_at_the_validator(self):
@@ -84,3 +93,16 @@ class TestFoundationToolDescriptions:
     def test_catalog_description_points_at_the_semantic_layer(self):
         description = _tool_description("catalog")
         assert "glossary_search" in description or "get_semantic_context" in description
+
+    def test_collections_list_description_names_the_mirrored_source(self):
+        """Only the first docstring paragraph reaches `tools/list`. It used to
+        call a collection "a user-uploaded set of files", which is exactly the
+        framing under which an agent hunts for a SharePoint mount instead of
+        listing collections (TEAG-21). The wire text now says each item
+        carries its connected `source` and that such a system is reachable
+        only through its collection."""
+        description = _tool_description("collections_list")
+        assert "source" in description
+        assert "SharePoint" in description
+        assert "ONLY through its collection" in description
+        assert "user-uploaded" not in description

@@ -16,17 +16,20 @@
      spinner sitting under a page that PROMISES it reloads by itself, which
      is the one thing it then never does. Two failures need different words:
 
-       * the poll cannot work at all — on an app subdomain with no
-         `server.public_url` the readiness URL stays relative, the subdomain
-         middleware rewrites it back onto this very page, and `r.json()`
-         throws on the HTML it gets (see `_readiness_poll_url`). Waiting
-         fixes nothing, so stop early and hand over a reload — the wake WAS
-         triggered, so a reload usually lands on the running app.
+       * the poll cannot be answered at all — a genuine network/server
+         failure, distinct from the subdomain case below: on an app
+         subdomain with no `server.public_url` (or pinned deployment
+         origin) configured, the readiness URL stays relative and
+         `DataAppSubdomainMiddleware` rewrites it back onto this very
+         page's own route — but that route (`proxy_app`'s subdomain-
+         readiness bypass) now answers it correctly with real JSON instead
+         of this page's own HTML, so that specific case no longer reaches
+         this branch at all (see `_readiness_poll_url`).
        * the app is genuinely slow — normal. The server's own start grace
          (`_START_GRACE_SECONDS`, passed in) is the honest horizon to wait
          out before saying so, so the page and the proxy agree on when
          "starting" stops being the explanation. #}
-  const READINESS_URL = "{{ readiness_url }}";
+  const READINESS_URL = {{ readiness_url | tojson }};
   const GRACE_MS = {{ start_grace_seconds }} * 1000;
   // The server's own set of states it would still serve from, handed over
   // rather than restated — see REACHABLE_STATES in app/api/data_apps.py.

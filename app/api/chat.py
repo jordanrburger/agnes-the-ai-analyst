@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import secrets
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
+from app.chat import inbound
 from app.chat.agent_display import (
+    AgentDisplay,
     hidden_session_agent_ids,
     resolve_agent_display,
     unattended_session_ids,
@@ -23,11 +26,23 @@ from app.chat.agent_display import (
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
-from app.chat.manager import SENDER_LIMIT_REASONS, ChatManager, ConcurrencyCapHit, SessionNotFound
+from app.chat.manager import (
+    APPROVAL_DECISIONS,
+    SENDER_LIMIT_REASONS,
+    ChatManager,
+    ChatShuttingDown,
+    ConcurrencyCapHit,
+    SessionNotFound,
+    UserMessageClaimBusy,
+    UserMessagePersistedButUndelivered,
+)
 from app.chat.message_parts import parts_to_tool_results
+from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
+from app.chat.profile_context import profile_subject_id, profile_takes_context, render_profile_context
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
+from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
     marketplace_delivery,
@@ -39,13 +54,43 @@ from app.chat.turn_context import read_turn
 from app.chat.types import Surface
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from app.cursor import (
+    check_limit,
+    decode_id_cursor,
+    decode_key_cursor,
+    encode_id_cursor,
+    encode_key_cursor,
+    raise_invalid_cursor,
+)
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
+from src.chat_cost import build_payload as build_chat_cost_payload
+from src.chat_cost import window_since
+from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
-from src.repositories import agents_repo, user_journey_repo
+from src.repositories import (
+    RequiresPostgresBackend,
+    agents_repo,
+    knowledge_follow_ups_repo,
+    usage_repo,
+    use_pg,
+    user_journey_repo,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+# TEAG-126 ("submitted prompts silently disappear"): what a client sees when
+# an exception between receiving its ``user_msg`` and persisting it (an
+# ``InboundPublishFailed``, a DB error out of ``append_message``, a
+# ``SandboxCapacityError`` at attach — anything ``reader_loop`` below does
+# not already have a narrower answer for) used to unwind the WS handler and
+# let uvicorn close the socket with no explanation. Fixed copy only — never
+# the exception text, per the security playbook's "no internals to the
+# client" rule; the traceback goes to the server log instead.
+_DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
+_DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
+
 
 # Cloud chat is an RBAC resource: denied to everyone by default, granted to a
 # group on /admin/access. Every chat endpoint depends on this gate (the WS
@@ -106,6 +151,31 @@ def _consume_ticket(ticket: str) -> tuple[str, str] | None:
         return None
 
 
+# The per-USER status stream's tickets. Same TTL and same one-shot consume
+# as the per-session ones above, under a DIFFERENT key prefix on purpose: a
+# ticket minted for one socket must never open the other, and the two
+# payloads are not interchangeable (a session ticket names a conversation,
+# this one names the owner whose channel is about to be subscribed to).
+_STATUS_TICKET_KEY_PREFIX = "ws-status-ticket:"
+
+
+def _issue_status_ticket(user_email: str) -> str:
+    ticket = secrets.token_urlsafe(32)
+    payload = json.dumps({"user_email": user_email})
+    coordination().kv_set(f"{_STATUS_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
+    return ticket
+
+
+def _consume_status_ticket(ticket: str) -> str | None:
+    raw = coordination().kv_delete(f"{_STATUS_TICKET_KEY_PREFIX}{ticket}")
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)["user_email"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 class PreviewSkill(BaseModel):
     """A draft skill to make invokable for one session. Both fields are
     untrusted; see the note on CreateSessionBody.preview_skill."""
@@ -120,6 +190,12 @@ class CreateSessionBody(BaseModel):
     # Optional authoring-agent profile (see app/chat/profiles.py). Spawn-time
     # only — shapes the session persona + knowledge skill; not persisted.
     profile: str | None = None
+    #: Per-session context for a profile that takes one (today: the agent
+    #: builder — the agent being edited and its unsaved draft). Rendered in
+    #: the route, under the caller's identity, into the Markdown the manager
+    #: appends to the profile's CLAUDE.md at spawn; see
+    #: app/chat/profile_context.py. Refused for a profile that takes none.
+    profile_context: dict[str, Any] | None = None
     #: Run one of the caller's OWN named agents in this session instead of
     #: their default. The runtime for this already existed and is surface-
     #: agnostic (``ChatManager.create_session(agent_id=...)``, the same seam
@@ -221,6 +297,24 @@ async def create_session(
             status_code=400,
             detail={"kind": "unknown_profile", "hint": body.profile},
         )
+    context_text: str | None = None
+    if body.profile_context is not None:
+        if body.profile is None or not profile_takes_context(body.profile):
+            raise HTTPException(
+                status_code=400,
+                detail={"kind": "profile_context_unexpected", "hint": body.profile or ""},
+            )
+        try:
+            # Rendered HERE, as the caller: the renderer's own access check
+            # (the agent builder 404s a non-owner) runs before a session
+            # exists, so a refused context never leaves a session behind.
+            context_text = render_profile_context(body.profile, body.profile_context, user)
+        except ValidationError as exc:
+            first = exc.errors()[0] if exc.errors() else {}
+            raise HTTPException(
+                status_code=400,
+                detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
+            ) from exc
     agent_id = _resolve_agent_id(body.agent_slug, user)
     try:
         s = await mgr.create_session(
@@ -228,11 +322,33 @@ async def create_session(
             surface=Surface(body.surface),
             title=body.title,
             profile=body.profile,
+            profile_subject_id=profile_subject_id(body.profile or "", body.profile_context),
             agent_id=agent_id,
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
+            profile_context=context_text,
         )
     except ConcurrencyCapHit as exc:
-        raise HTTPException(status_code=429, detail={"kind": "concurrency_cap", "hint": str(exc)})
+        # STRUCTURED, not just the sentence. `hint` reads "user <email> has 3
+        # active sessions; cap = 3" — a line with somebody's address in it,
+        # written for a log — so the client could not show it and showed
+        # nothing instead: the refusal reached the browser console and never
+        # the screen (#2593). The numbers and the ids ride separately so the
+        # landing can say "3 of 3" and name the conversations holding the
+        # slots, which is the whole of what the reader has to act on.
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "kind": "concurrency_cap",
+                "hint": str(exc),
+                "open": exc.active,
+                "cap": exc.cap,
+                # The caller's OWN live sessions — the same rows their rail is
+                # already showing. Names, not ids, would be the server writing
+                # copy; the client has the titles and renders them with
+                # textContent.
+                "sessions": list(exc.session_ids),
+            },
+        )
     ticket = _issue_ticket(s.id, user["email"])
     log_safe(
         user_id=user["id"],
@@ -256,11 +372,253 @@ async def create_session(
     }
 
 
+#: The web's label for a session whose agent has no name to show — an
+#: unnamed session (attributed to the caller's own default agent, see
+#: create_session) or one whose named agent has since been deleted.
+_DEFAULT_AGENT_LABEL = "Default agent"
+
+#: Page size when a caller asks for paging at all (any of
+#: archived/all/limit/cursor). Named because the desktop's rail and the
+#: /chats page both ask for a page, and a literal in two places is how they
+#: come to disagree about what "a page" is.
+SESSIONS_DEFAULT_PAGE_SIZE = 50
+SESSIONS_MAX_PAGE_SIZE = 200
+
+
+def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
+    """The web page's label for ``agent_id`` — the agent's own name, or
+    ``_DEFAULT_AGENT_LABEL`` when there is no agent, the lookup fails, or the
+    agent has since been deleted. CROSS-PLAN REQUEST (desktop step): the
+    desktop's rail shows this next to ``agent_id``. Memoized per-request in
+    ``cache`` — a caller's session list often repeats the same agent_id many
+    times over, and this would otherwise be an N+1 lookup per listing.
+    """
+    if not agent_id:
+        return _DEFAULT_AGENT_LABEL
+    if agent_id in cache:
+        return cache[agent_id]
+    try:
+        agent = agents_repo().get_by_id(agent_id)
+    except Exception:  # noqa: BLE001 - a lookup failure degrades to the default label, never a 500
+        agent = None
+    label = _DEFAULT_AGENT_LABEL
+    if agent and agent.get("deleted_at") is None:
+        name = agent.get("name")
+        if isinstance(name, str) and name.strip():
+            label = name
+    cache[agent_id] = label
+    return label
+
+
+def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
+    """Drop the conversations of agents that must not be listed at all.
+
+    A /skills Preview runs as a deliberately invisible scratch agent; its
+    SESSION was the one place that machinery reached the caller's own list,
+    where it read as an ordinary chat with nothing beside it. Resolved for
+    the whole list at once — this endpoint is fetched on every rail page and
+    its unpaged session list has no LIMIT, so a per-row lookup was a round
+    trip per conversation the caller has ever had.
+    """
+    hidden = hidden_session_agent_ids(user_id, (s.agent_id for s in rows))
+    if not hidden:
+        return rows
+    return [s for s in rows if s.agent_id not in hidden]
+
+
+def _project_sessions(user_id: str, rows: list[Any], agent_label_cache: dict[str, str]) -> list[dict]:
+    """Project a list of conversations onto the wire, resolving WHO answered
+    and WHICH nobody started once for the whole list rather than per row.
+
+    `unattended` is keyed on the run's own trigger, never on the surface:
+    `agnes chat <slug>` opens a `Surface.API` session exactly as a schedule
+    does, so keying on transport told a person the conversation they were
+    typing was machine-generated. Empty where runs cannot be read.
+
+    `display` is the agent's name, ready to render. The bare `agent_id` is an
+    opaque string, so every client that wanted to show the agent had to fetch
+    `/api/v1/agents` itself and join — which `rail_history.js` (this list's
+    other renderer) does not do, and which silently drops a DELETED agent on
+    the floor because that endpoint filters tombstones out. See
+    `app.chat.agent_display` for why that mattered.
+    """
+    unattended = unattended_session_ids(s.id for s in rows)
+    display = resolve_agent_display(user_id, (s.agent_id for s in rows))
+    return [_session_row(s, agent_label_cache, display, unattended) for s in rows]
+
+
+def _session_row(
+    s: Any,
+    agent_label_cache: dict[str, str],
+    display: dict[str, AgentDisplay] | None = None,
+    unattended: set[str] | None = None,
+) -> dict:
+    """One conversation row, the shape both the legacy bare-array listing and
+    the paged envelope project (spec §5.3).
+
+    `display` / `unattended` come from `_project_sessions`, resolved for the
+    whole page at once; a caller without them gets a row that claims nothing
+    about who answered beyond `agent_label`.
+    """
+    display = display or {}
+    unattended = unattended or set()
+    shown = display.get(s.agent_id) if s.agent_id else None
+    return {
+        "id": s.id,
+        "surface": s.surface.value,
+        "title": s.title,
+        # Raw datetimes, not .isoformat(): DuckDB reads come back naive
+        # (clock value UTC), and pre-stringifying bypasses the app's
+        # datetime encoder (app/serialization.py) that labels them
+        # `+00:00` — the browser then parses the offset-less string as
+        # LOCAL time and every timestamp shifts by the viewer's UTC
+        # offset after a reload.
+        "started_at": s.started_at,
+        "last_message_at": s.last_message_at,
+        "message_count": s.message_count,
+        "paused": s.sandbox_paused_at is not None,
+        # See create_session: lets the composer's agent picker show WHO a
+        # reopened conversation is with. Column has existed since v101;
+        # it was simply never projected onto the wire.
+        "agent_id": s.agent_id,
+        "agent_label": _agent_label(s.agent_id, agent_label_cache),
+        # The same answer, ready to render. `agent_name` is null for a
+        # session that predates the column, for a /skills Preview's scratch
+        # identity, and for an agent that no longer resolves — all three
+        # mean "say nothing", which is what a client must do rather than
+        # guess. `agent_is_default` is what a client keys the instance's own
+        # brand name on (the seeded default row is literally named
+        # "Default", which answers "who am I talking to" with the
+        # mechanism). `agent_deleted` keeps a removed agent's name on
+        # screen instead of silently reattributing its conversations.
+        "agent_name": shown.name if shown else None,
+        # No agent recorded is the DEFAULT agent's conversation: before this
+        # column existed there was one chat and it was that one. Saying "we
+        # do not know" is true of the column and false about the world, and
+        # it left every pre-agents conversation unmarked in the list.
+        # True for a session with NO agent recorded — but NOT for one whose
+        # agent we tried to read and could not, which resolves to an empty
+        # `AgentDisplay` and must stay unknown rather than claiming the
+        # default agent answered.
+        "agent_is_default": shown.is_default if shown else True,
+        "agent_unresolved": bool(shown and not shown.name and not shown.is_default),
+        # Derived here, not in the browser: three renderers draw this mark
+        # and only two of them are JavaScript. See `agent_display.initials`.
+        "agent_initials": shown.initials if shown else "",
+        "agent_deleted": shown.deleted if shown else False,
+        # Nobody was at the keyboard for this one — a schedule came due, or
+        # another agent delegated to it. NOT "it arrived over the API":
+        # see `unattended_session_ids`.
+        "unattended": s.id in unattended,
+        # Pin state for the history panel's Pinned group. `pinned_at` is
+        # also exposed so a client can order pins itself; the repo already
+        # returns pinned-first, so the flag alone is enough for the rail.
+        "pinned": s.pinned_at is not None,
+        "pinned_at": s.pinned_at,
+        # Guaranteed boolean (never absent) so a client never has to special
+        # case a row with no key here (spec §5.3).
+        "archived": bool(s.archived),
+        # The last status the manager published for this conversation
+        # (see app/chat/session_status.py), or None when it has never
+        # run a turn / the snapshot aged out. This is the FIRST-PAINT
+        # source for the rail's status icons — the live updates arrive
+        # on the status WebSocket below, which the client opens after
+        # this list has already been drawn. One KV read per row: the
+        # coordination ABC has no multi-get, and the row count here is
+        # the rail's own page of conversations, not the whole history.
+        "status": read_session_status(s.id),
+    }
+
+
+#: The conversation list's ordering, component by component, exactly as the
+#: repositories sort it (`pinned_at DESC NULLS LAST, last_message_at DESC
+#: NULLS LAST, started_at DESC`) plus the row id as a total tie-break. Named
+#: once because the paging cursor carries this key and `decode_key_cursor`
+#: refuses a cursor of a different width — a cursor minted by a version that
+#: ordered the list differently must not be applied to this one.
+_SESSION_KEY_FIELDS = ("filter", "pinned_at", "last_message_at", "started_at", "id")
+
+
+def _sessions_filter_mode(archived: bool, all_: bool) -> str:
+    """Which LIST this request is paging — `all`, `archived` or `live`.
+
+    Rides inside the cursor (Devin Review on #2529, round 9): a keyset
+    cursor is a position in ONE result set, and `archived`/`all` choose
+    between three different ones. An `all=true` cursor replayed without it
+    used to apply an archived conversation's boundary to the live-only list
+    and skip rows; now it answers `invalid_cursor`, the same rule the
+    Library cursor's query fingerprint enforces.
+    """
+    if all_:
+        return "all"
+    return "archived" if archived else "live"
+
+
+def _session_sort_key(s) -> tuple[str, str, str, str]:
+    """One conversation's position in the list, as comparable strings.
+
+    ISO-8601 sorts lexicographically in timestamp order, and `""` for a NULL
+    sorts below every real timestamp — which under the descending comparison
+    is exactly the repositories' `NULLS LAST`. The id last makes the key
+    total, so two conversations that tie on all three timestamps still have
+    a stable, reproducible order to page across.
+    """
+
+    def _iso(value) -> str:
+        return value.isoformat() if value is not None else ""
+
+    return (_iso(s.pinned_at), _iso(s.last_message_at), _iso(s.started_at), str(s.id))
+
+
+def _session_boundary(key: tuple[str, ...]) -> tuple:
+    """The cursor's ordering key as the repository wants it — real
+    datetimes (or `None` for the NULL the empty string stands for) plus the
+    row id. Raises nothing: `decode_key_cursor` already proved the width,
+    and a value that is not a timestamp answers `invalid_cursor` here
+    rather than paging from somewhere arbitrary."""
+    from datetime import datetime as _dt
+
+    _, pinned, last, started, row_id = key
+
+    def _ts(raw: str, *, required: bool):
+        if not raw:
+            if required:
+                raise_invalid_cursor()
+            return None
+        try:
+            return _dt.fromisoformat(raw)
+        except ValueError:
+            raise_invalid_cursor()
+
+    return (_ts(pinned, required=False), _ts(last, required=False), _ts(started, required=True), row_id)
+
+
 @router.get("/sessions")
 async def list_sessions(
     request: Request,
+    archived: bool = Query(False, description="Only archived conversations"),
+    all_: bool = Query(False, alias="all", description="Archived and live together"),
+    # No `le=` here on purpose (task-13 final-review I-3, mirroring `app/api/
+    # library.py`'s own Finding 9, task-2-review): FastAPI's own range
+    # validation answers a bare `422` with no `{"error", "message"}` body,
+    # which `cli.commands.chat._unwrap_chat_error` cannot parse — it
+    # degrades to `request_failed` and drops the real ceiling. Checked below
+    # instead, via the shared `app.cursor.check_limit`, so this route
+    # answers the identical typed `400 invalid_query` the Library route
+    # does.
+    limit: int | None = Query(None, ge=1),
+    cursor: str | None = Query(None),
+    profile: str | None = Query(None, description="Find this builder's conversation instead of the history"),
+    subject: str | None = Query(None, description="What that builder is building (an agent id)"),
     user: dict = Depends(require_chat_access),
 ):
+    """The caller's conversations, pinned first then by last message.
+
+    Shape contract (spec §8, backward compatible across one minor version):
+    a call with NO new parameter returns the historical bare array the web
+    rail reads; any of `archived`/`all`/`limit`/`cursor` opts into the paged
+    envelope `{"sessions": [...], "next_cursor": ...}`.
+    """
     # Seven sibling routes on this router carry this guard; this one never did,
     # so a restricted principal got a 500 (``user["email"]`` on a frozen
     # dataclass) where 403 is the answer. Listing "your" conversations has no
@@ -268,86 +626,70 @@ async def list_sessions(
     # whose history this would be, and an agent-session must not enumerate its
     # owner's.
     _reject_restricted_principal(user, "list conversations")
+    check_limit(limit, SESSIONS_MAX_PAGE_SIZE)
     repo = _get_repo(request)
-    rows = repo.list_sessions(user["email"])
-    # A /skills Preview runs as a deliberately invisible scratch agent; its
-    # SESSION was the one place that machinery reached the caller's own list,
-    # where it read as an ordinary chat with nothing beside it. Resolved for
-    # the whole list at once — this endpoint is fetched on every rail page and
-    # its session list has no LIMIT, so a per-row lookup was a round trip per
-    # conversation the caller has ever had.
-    hidden = hidden_session_agent_ids(user["id"], (s.agent_id for s in rows))
-    if hidden:
-        rows = [s for s in rows if s.agent_id not in hidden]
-    # WHICH of these nobody started. Keyed on the run's own trigger, never on
-    # the surface: `agnes chat <slug>` opens a `Surface.API` session exactly as
-    # a schedule does, so keying on transport told a person the conversation
-    # they were typing was machine-generated. Empty where runs cannot be read.
-    unattended = unattended_session_ids(s.id for s in rows)
-    # WHO answered, resolved once for the whole page rather than per row. The
-    # bare `agent_id` below is an opaque string, so every client that wanted to
-    # show the agent had to fetch `/api/v1/agents` itself and join — which
-    # `rail_history.js` (this list's other renderer) does not do, and which
-    # silently drops a DELETED agent on the floor because that endpoint filters
-    # tombstones out. See `app.chat.agent_display` for why that mattered.
-    display = resolve_agent_display(user["id"], (s.agent_id for s in rows))
-    return [
-        {
-            "id": s.id,
-            "surface": s.surface.value,
-            "title": s.title,
-            # Raw datetimes, not .isoformat(): DuckDB reads come back naive
-            # (clock value UTC), and pre-stringifying bypasses the app's
-            # datetime encoder (app/serialization.py) that labels them
-            # `+00:00` — the browser then parses the offset-less string as
-            # LOCAL time and every timestamp shifts by the viewer's UTC
-            # offset after a reload.
-            "started_at": s.started_at,
-            "last_message_at": s.last_message_at,
-            "message_count": s.message_count,
-            "paused": s.sandbox_paused_at is not None,
-            # See create_session: lets the composer's agent picker show WHO a
-            # reopened conversation is with. Column has existed since v101;
-            # it was simply never projected onto the wire.
-            "agent_id": s.agent_id,
-            # The same answer, ready to render. `agent_name` is null for a
-            # session that predates the column, for a /skills Preview's scratch
-            # identity, and for an agent that no longer resolves — all three
-            # mean "say nothing", which is what a client must do rather than
-            # guess. `agent_is_default` is what a client keys the instance's own
-            # brand name on (the seeded default row is literally named
-            # "Default", which answers "who am I talking to" with the
-            # mechanism). `agent_deleted` keeps a removed agent's name on
-            # screen instead of silently reattributing its conversations.
-            "agent_name": display[s.agent_id].name if s.agent_id in display else None,
-            # No agent recorded is the DEFAULT agent's conversation: before this
-            # column existed there was one chat and it was that one. Saying "we
-            # do not know" is true of the column and false about the world, and
-            # it left every pre-agents conversation unmarked in the list.
-            # True for a session with NO agent recorded (see above) — but NOT
-            # for one whose agent we tried to read and could not, which
-            # resolves to an empty `AgentDisplay` and must stay unknown rather
-            # than claiming the default agent answered.
-            "agent_is_default": (display[s.agent_id].is_default if s.agent_id in display else True),
-            "agent_unresolved": bool(
-                s.agent_id in display and not display[s.agent_id].name and not display[s.agent_id].is_default
-            ),
-            # Derived here, not in the browser: three renderers draw this mark
-            # and only two of them are JavaScript. See `agent_display.initials`.
-            "agent_initials": display[s.agent_id].initials if s.agent_id in display else "",
-            "agent_deleted": display[s.agent_id].deleted if s.agent_id in display else False,
-            # Nobody was at the keyboard for this one — a schedule came due, or
-            # another agent delegated to it. NOT "it arrived over the API":
-            # see `unattended_session_ids`.
-            "unattended": s.id in unattended,
-            # Pin state for the history panel's Pinned group. `pinned_at` is
-            # also exposed so a client can order pins itself; the repo already
-            # returns pinned-first, so the flag alone is enough for the rail.
-            "pinned": s.pinned_at is not None,
-            "pinned_at": s.pinned_at,
-        }
-        for s in rows
-    ]
+    # A builder asking for its own conversation, not a history read: a
+    # profiled session is deliberately absent from every list below, so
+    # without this the page had no way to find the transcript it opened
+    # last time and started a fresh session on every reload (0145).
+    if profile is not None or subject is not None:
+        if not profile or not subject:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "kind": "invalid_query",
+                    "hint": "profile and subject go together — name the builder and what it is building.",
+                },
+            )
+        found = repo.find_profile_session(user["email"], profile, subject)
+        return _project_sessions(user["id"], [found], {}) if found is not None else []
+    agent_label_cache: dict[str, str] = {}
+    paged = archived or all_ or limit is not None or cursor is not None
+    if not paged:
+        rows = _without_hidden_agents(user["id"], repo.list_sessions(user["email"]))
+        return _project_sessions(user["id"], rows, agent_label_cache)
+
+    mode = _sessions_filter_mode(archived, all_)
+    try:
+        key = decode_key_cursor(cursor, parts=len(_SESSION_KEY_FIELDS))
+    except ValueError:
+        raise_invalid_cursor()
+    if key is not None and key[0] != mode:
+        # The cursor belongs to a different list (live vs archived vs all).
+        raise_invalid_cursor()
+    size = limit or SESSIONS_DEFAULT_PAGE_SIZE
+    # KEYSET, not an offset (round 5), and resolved BY THE REPOSITORY (round
+    # 9): this list is rebuilt and re-sorted per request, so an offset is not
+    # a position in it — and loading the caller's whole history to slice one
+    # page out of it in Python made every page cost the whole list. The
+    # boundary and the limit go into the query; a page costs a page.
+    #
+    # Traversal is deliberately NOT a snapshot: a conversation that moves
+    # AHEAD of the boundary mid-traversal (it gets pinned, or answers) is
+    # not repeated, and one that moves BEHIND it can be missed — the list a
+    # caller is walking is live. What the keyset guarantees is that no row
+    # is served twice and no row is skipped merely because its neighbours
+    # moved.
+    after = _session_boundary(key) if key is not None else None
+    # One row beyond the page decides `next_cursor` without counting the rest.
+    rows = repo.list_sessions(
+        user["email"],
+        include_archived=all_,
+        archived_only=archived and not all_,
+        after=after,
+        limit=size + 1,
+    )
+    more = len(rows) > size
+    window = rows[:size]
+    # The cursor is minted from the LAST FETCHED row of the window, before the
+    # visibility filter below — a hidden row is still a position in the
+    # underlying list, and dropping it from the boundary would re-serve or
+    # skip its neighbours.
+    next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
+    # Project only the page (task-5-review Important 4): `_session_row` does
+    # an agent-label lookup per distinct agent id.
+    page = _project_sessions(user["id"], _without_hidden_agents(user["id"], window), agent_label_cache)
+    return {"sessions": page, "next_cursor": next_cursor}
 
 
 class PinSessionBody(BaseModel):
@@ -467,19 +809,34 @@ def _feedback_repo() -> Any:
     return chat_message_feedback_repo()
 
 
-def _can_rate(repo: ChatRepository, session: Any, user: dict) -> bool:
-    """Owner, or a live participant — the same authority `chat_copresence`
-    reads for a shared session. A repo that cannot answer the participants
-    question (e.g. no `_participants_pg` wired) fails toward "cannot rate"
+def _is_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
+    """A live (non-left) co-drive participant of `session` — the same
+    authority `chat_copresence` reads for a shared session. Deliberately
+    does NOT also check ownership: callers that need to keep an explicit
+    `user["email"]` owner comparison in their own body (see
+    `TestEveryChatRouteRefusesARestrictedPrincipal` in
+    tests/test_chat_session_as_agent.py — a route that subscripts `user`
+    without first refusing a restricted principal is a tracked, not-yet-
+    resolved gap, and hiding the subscript inside a helper would make the
+    static ratchet think it had been fixed when it hasn't) call this
+    alongside their own owner check rather than through the combined
+    wrapper below. A repo that cannot answer the participants question
+    (e.g. no `_participants_pg` wired) fails toward "not a participant"
     rather than a 500."""
-    if session.user_email == user["email"]:
-        return True
     try:
         return any(
             p.user_email == user["email"] and p.left_at is None for p in repo.get_session_participants(session.id)
         )
-    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "cannot rate", not a 500
+    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "not a participant", not a 500
         return False
+
+
+def _is_owner_or_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
+    """Owner, or a live participant. Used where a route needs a single
+    combined check and already refuses a restricted principal earlier in
+    its body (e.g. `submit_feedback`) — see `_is_live_participant` above
+    for routes that must keep their own literal owner comparison."""
+    return session.user_email == user["email"] or _is_live_participant(repo, session, user)
 
 
 @router.post("/sessions/{chat_id}/feedback")
@@ -509,7 +866,7 @@ async def submit_feedback(
     _reject_restricted_principal(user, "rate an answer")
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or not _can_rate(repo, s, user):
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
         raise HTTPException(404)
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
@@ -560,24 +917,509 @@ async def submit_feedback(
     }
 
 
-async def _kill_quietly(request: Request, chat_id: str, *, reason: str) -> None:
-    """Stop a session's sandbox if there is a manager to ask, and never fail for
-    it.
+@router.get("/sessions/{chat_id}/cost")
+async def session_cost(
+    chat_id: str,
+    request: Request,
+    window: str = "all",
+    user: dict = Depends(require_chat_access),
+):
+    """A conversation's own owner can see roughly what it has cost so far —
+    self-service TEAG-28: the measured chat-cost readout used to be
+    admin-only (``GET /api/admin/telemetry/chat-cost``), leaving a user with
+    no way to gauge whether their own ongoing/long-term use is worth its
+    cost.
 
-    Archiving and deleting are BOOKKEEPING on a row; stopping the runner is
-    tidying up after it. So a missing manager (chat configured but no provider
-    wired — the common local/dev shape) must not turn "archive this conversation"
-    into a 503, and neither must a kill that throws. ``_get_manager`` is the
-    right guard for the endpoints that need a live sandbox to do their job at
-    all; these two do not.
+    Reuses the SAME pricing/aggregation builder that route uses
+    (``src/chat_cost.py::build_payload``) narrowed with the new
+    ``session_id`` filter on ``ChatRepository.cost_breakdown`` — never a
+    second, independently-computed cost figure for the same tokens.
+
+    Ownership-gated like the sibling per-session routes (pin/rename/archive):
+    404, never 403, when the session doesn't exist or belongs to someone
+    else, so this can't be used to probe for other users' session ids or
+    spend. Unlike ``feedback``, a live co-drive participant is NOT granted
+    access here — a conversation's spend is the owner's business, not
+    something rating an answer implies visibility into.
+
+    ``window`` defaults to ``all`` (the whole session's lifetime, the
+    question this route exists to answer) rather than the admin route's
+    ``7d`` default, but accepts the same ``1d``/``7d``/``30d``/``all``
+    vocabulary to narrow a long-running session to its recent activity.
+
+    Postgres-only, like the admin route: a DuckDB-backed instance's
+    ``cost_breakdown`` raises ``RequiresPostgresBackend``, which the
+    app-wide handler turns into a typed ``501`` — never cache-blind zeros.
     """
+    _reject_restricted_principal(user, "view a conversation's cost")
+    try:
+        since = window_since(window)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    # Uncapped, deliberately: this is ONE conversation's total, and the cap
+    # is applied after `GROUP BY (session, model)`, so a session that has run
+    # on more models than the cap would report a total missing its oldest ones
+    # with nothing saying so (Devin review). `session_id` is what bounds the
+    # result — a conversation's models, not its messages.
+    rows = repo.cost_breakdown(session_id=chat_id, since=since, limit=None)
+    return build_chat_cost_payload(rows, window=window, since=since)
+
+
+class NextActionAcceptBody(BaseModel):
+    turn_id: str = Field(min_length=1, max_length=64)
+    text: str = Field(min_length=1, max_length=TEXT_MAX_CHARS)
+    source: Literal["model", "memory"]
+    item_id: str | None = Field(default=None, max_length=64)
+    edited: bool
+
+
+def _next_actions_pg_gate() -> None:
+    """Resolved as a dependency so a DuckDB-backed instance answers the typed
+    501 before the body is validated (the feedback route's pattern). The
+    signal keys on ``turn_id``, a Postgres-only column — on the frozen
+    backend no turn can be named, so nothing could be recorded honestly."""
+    if not use_pg():
+        raise RequiresPostgresBackend("next-action telemetry")
+
+
+def _assistant_message_for_turn_or_404(repo: ChatRepository, chat_id: str, turn_id: str):
+    if not repo.has_turn(chat_id, turn_id):
+        raise HTTPException(404, detail="turn not found in this session")
+    m = repo.assistant_message_for_turn(chat_id, turn_id)
+    if m is None:
+        raise HTTPException(404, detail="turn has no assistant message")
+    return m
+
+
+def _offer_event_id(user_id: str | None, chat_id: str, turn_id: str, item_id: str) -> str:
+    """The deterministic id of the ``chat.next_action.offer`` event for one
+    reader, session, turn and item — what makes the offer idempotent on
+    reload, and what the accept endpoint looks up to verify a memory chip
+    against what THIS reader was actually shown."""
+    identity = f"{user_id}|{chat_id}|{turn_id}|{item_id}"
+    return "nao_" + hashlib.sha1(identity.encode()).hexdigest()[:32]
+
+
+def _recorded_memory_offer(user: dict, chat_id: str, turn_id: str, item_id: str | None) -> str | None:
+    """The text of the memory follow-up recorded as offered to this reader
+    under this turn, or None. A memory item may be edited, withdrawn or
+    re-ranked between the chip being drawn and the reader pressing Enter;
+    the offer event is the record of what was on screen, so it is checked
+    first and the live recomputation is only the fallback."""
+    if not item_id:
+        return None
+    try:
+        evt = usage_repo().get_server_event(_offer_event_id(user.get("id"), chat_id, turn_id, item_id))
+    except Exception:  # noqa: BLE001 - a telemetry read must not decide a 500
+        logger.warning("offer event lookup failed (session %s turn %s)", chat_id, turn_id)
+        return None
+    if not evt:
+        return None
+    props = evt.get("props") or {}
+    if props.get("item_id") != item_id or props.get("session_id") != chat_id or props.get("turn_id") != turn_id:
+        return None
+    text = str(props.get("text") or "").strip()
+    return text or None
+
+
+def _memory_offers_for_turn(
+    request: Request, chat_id: str, message, session, user: dict
+) -> list[tuple[str | None, str]]:
+    """``(item_id, text)`` pairs memory would serve under this turn — what a
+    memory-sourced accept is verified against. Recomputed rather than stored:
+    memory may have moved since the chip was drawn, so a few candidates are
+    accepted, not only the single one served. The reach gate runs with no
+    connection: ``get_accessible_tables`` opens its own on DuckDB and needs
+    none on Postgres, the only backend that can serve a follow-up."""
+    try:
+        repo = knowledge_follow_ups_repo()
+    except RequiresPostgresBackend:
+        return []
+    conn = getattr(request.state, "db", None)
+    rows = follow_ups_for_turn(message=message, session=session, user=user, conn=conn, repo=repo, limit=5)
+    return [(r["item_id"], r["text"]) for r in rows]
+
+
+@router.post("/sessions/{chat_id}/next-actions/accept")
+async def accept_next_action(
+    chat_id: str,
+    body: NextActionAcceptBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    _pg: None = Depends(_next_actions_pg_gate),
+):
+    """A reader sent a suggested follow-up (spec 2026-09-16 §1.2).
+
+    Gated like feedback: owner or live participant, 404 for a stranger, and the
+    turn must be one of THIS session's. The text is verified against what the
+    turn actually offered — the assistant message's own ``next_actions`` lines,
+    or the memory follow-up served under it — and refused otherwise, so a
+    client cannot feed an arbitrary sentence into the mining job. Records one
+    ``chat.next_action.accept`` usage event; never audited (telemetry), never
+    the reader's own words (only ``edited``).
+    """
+    _reject_restricted_principal(user, "record a suggestion")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
+        raise HTTPException(404)
+    message = _assistant_message_for_turn_or_404(repo, chat_id, body.turn_id)
+    # Matched up to normalisation (case, punctuation, width), but what gets
+    # RECORDED is the offered chip's own text, never the client's spelling —
+    # the mining job serves the most frequent spelling verbatim later, so a
+    # client must not be able to pick it.
+    key = normalize_suggestion(body.text)
+    canonical: str | None = None
+    if body.source == "model":
+        offered: list[tuple[str | None, str]] = [(None, t) for t in extract_next_actions(message.content or "")]
+    else:
+        # Both what this reader was SHOWN (the recorded offer — the first
+        # impression, kept as-is on reload) and what memory serves NOW: a
+        # follow-up edited between two reloads is accepted under either text.
+        recorded = _recorded_memory_offer(user, chat_id, body.turn_id, body.item_id)
+        offered = [(body.item_id, recorded)] if recorded else []
+        offered += _memory_offers_for_turn(request, chat_id, message, s, user)
+    for item_id, text in offered:
+        if (body.source == "model" or item_id == body.item_id) and normalize_suggestion(text) == key:
+            canonical = text
+            break
+    if canonical is None:
+        raise HTTPException(
+            400,
+            detail={"code": "next_action_unknown", "message": "that suggestion was not offered under this turn"},
+        )
+    props = {
+        "session_id": chat_id,
+        "turn_id": body.turn_id,
+        "text": canonical,
+        "source": body.source,
+        "item_id": body.item_id if body.source == "memory" else None,
+        "edited": body.edited,
+        "surface": "web",
+    }
+    try:
+        usage_repo().emit_server_event(
+            event_type="chat.next_action.accept", user_id=user.get("id"), username=user.get("email") or "", props=props
+        )
+    except Exception:  # noqa: BLE001 - telemetry must never fail a send
+        logger.warning("usage_events emit failed for chat.next_action.accept (session %s)", chat_id)
+        return {"recorded": False}
+    return {"recorded": True}
+
+
+def _follow_ups_repo() -> Any:
+    """Resolved as a dependency: a DuckDB-backed instance answers the typed
+    501 before the turn is even looked up (A3 PG-first ratchet)."""
+    return knowledge_follow_ups_repo()
+
+
+@router.get("/sessions/{chat_id}/next-actions/memory")
+async def memory_next_actions(
+    chat_id: str,
+    request: Request,
+    turn_id: str = Query(min_length=1, max_length=64),
+    user: dict = Depends(require_chat_access),
+    follow_ups_repo: Any = Depends(_follow_ups_repo),
+):
+    """At most one follow-up corporate memory offers under this turn (spec
+    2026-09-16 §2.4): keyed on the answer's ``sources`` refs, filtered by the
+    bundle's visibility predicate, the agent's memory scope, the caller's
+    query reach, and deduplicated against the model's own chips. Empty when
+    nothing qualifies — never an error the reader can see.
+
+    No DuckDB connection is taken: the reach gate's ``get_accessible_tables``
+    needs none on Postgres (the only backend past the repo dependency above).
+    """
+    _reject_restricted_principal(user, "read memory suggestions")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
+        raise HTTPException(404)
+    message = _assistant_message_for_turn_or_404(repo, chat_id, turn_id)
+    conn = getattr(request.state, "db", None)
+    rows = follow_ups_for_turn(message=message, session=s, user=user, conn=conn, repo=follow_ups_repo, limit=1)
+    for r in rows:
+        try:
+            # One offer per reader, turn and item: the client re-fetches on
+            # every history reload, and a reload is not a new impression.
+            usage_repo().emit_server_event(
+                event_type="chat.next_action.offer",
+                user_id=user.get("id"),
+                username=user.get("email") or "",
+                props={
+                    "session_id": chat_id,
+                    "turn_id": turn_id,
+                    "text": r["text"],
+                    "source": "memory",
+                    "item_id": r["item_id"],
+                },
+                event_id=_offer_event_id(user.get("id"), chat_id, turn_id, r["item_id"]),
+            )
+        except Exception:  # noqa: BLE001 - telemetry never breaks the read
+            logger.warning("usage_events emit failed for chat.next_action.offer (session %s)", chat_id)
+    return {
+        "follow_ups": [
+            {"text": r["text"], "item_id": r["item_id"], "item_title": r["item_title"], "domains": r["domains"]}
+            for r in rows
+        ]
+    }
+
+
+#: The one `409 not_archived` body the permanent-delete route answers with
+#: — from its early check AND from the conditional delete that actually
+#: enforces the rule, so a caller cannot tell (or need to tell) which of the
+#: two refused.
+def _teardown_failed(reason: str, *, operation: str) -> HTTPException:
+    """The one `409 teardown_failed` both lifecycle routes answer with.
+
+    `operation` only shapes the sentence; `reason` is the machine field an
+    operator reads (`coordination_unavailable` says "your Redis", not "a
+    stuck sandbox").
+
+    Deliberately NOT named `action=`: `tests/test_audit_catalog.py` scans
+    every file that emits audit for `action="<literal>"` and requires each
+    one to be registered in `src/audit_events.py`'s CATALOG. These strings
+    are prose for a refusal message, not audit actions, and registering them
+    to quiet the scanner would put fiction in the catalog."""
+    return HTTPException(
+        409,
+        detail={
+            "error": "teardown_failed",
+            "reason": reason,
+            "message": (
+                f"This conversation's sandbox could not be stopped, so it was not {operation}. Try again in a moment."
+            ),
+        },
+    )
+
+
+_NOT_ARCHIVED_DETAIL = {
+    "error": "not_archived",
+    "message": "Archive this conversation before deleting it permanently.",
+}
+
+
+#: How long the API role waits for the owning gateway to confirm a forwarded
+#: teardown — the owner releases the routing lease as part of its own kill,
+#: so the lease disappearing IS the confirmation. Bounded: a permanent delete
+#: is a foreground request, and an owner that has not answered in this long
+#: is better reported as "could not confirm" (retryable) than waited on.
+_FORWARDED_KILL_CONFIRM_SECONDS = 5.0
+_FORWARDED_KILL_POLL_SECONDS = 0.1
+
+
+def _has_allocated_sandbox(request: Request, chat_id: str) -> bool:
+    """Whether the conversation's row still points at a sandbox.
+
+    The row is where a PAUSED sandbox is recorded (`sandbox_id`, written by
+    `ChatRepository.set_sandbox_ref` and cleared only by a real teardown);
+    it is also the only thing the paused-TTL sweep can find it by."""
+    try:
+        session = _get_repo(request).get_session(chat_id)
+    except Exception:
+        logger.exception("sandbox-ref lookup failed for %s", chat_id)
+        return True  # unknown is not "none" — the caller refuses on it
+    return bool(session is not None and getattr(session, "sandbox_id", None))
+
+
+#: `_session_owner`'s three answers. `UNKNOWN` is NOT `LOCAL`: a permanent
+#: delete that read a coordination outage as "nobody owns this" would remove
+#: the only row tracking a sandbox that may still be running on another
+#: gateway (Devin Review on #2529, round 18).
+_OWNER_LOCAL = "local"
+_OWNER_ELSEWHERE = "elsewhere"
+_OWNER_UNKNOWN = "unknown"
+
+
+def _session_owner(chat_id: str) -> tuple[str | None, str]:
+    """`(owner_gateway_id, state)` for `chat_id`.
+
+    * `_OWNER_ELSEWHERE` — a DIFFERENT live gateway holds the routing lease.
+    * `_OWNER_LOCAL` — this process holds it, or nobody does on a
+      deployment that HAS coordination (so "nobody" is a real answer), or
+      the deployment has no coordination configured at all — the
+      single-process shape, where this process is the only one there is.
+    * `_OWNER_UNKNOWN` — coordination IS configured but could not answer.
+      Nothing may be concluded about a remote sandbox from that.
+
+    The single-process case is decided from CONFIG
+    (`resolve_backend_name() == "memory"`), never from a failed call: a
+    failed call on a configured backend is exactly the case that must not
+    be mistaken for "there is no backend".
+    """
+    from app.chat import routing
+    from app.coordination.factory import resolve_backend_name
+
+    try:
+        state = routing.owner_state(chat_id)
+    except Exception:
+        logger.exception("routing lookup failed for %s", chat_id)
+        state = None
+    if state is None or not state.resolved:
+        try:
+            single_process = resolve_backend_name() == "memory"
+        except Exception:
+            logger.exception("coordination backend name could not be resolved")
+            single_process = False
+        return None, _OWNER_LOCAL if single_process else _OWNER_UNKNOWN
+    if state.owner is None:
+        return None, _OWNER_LOCAL
+    try:
+        this_gw = routing.this_gateway_id()
+    except Exception:
+        logger.exception("gateway id lookup failed while resolving the owner of %s", chat_id)
+        return state.owner, _OWNER_UNKNOWN
+    return state.owner, _OWNER_LOCAL if state.owner == this_gw else _OWNER_ELSEWHERE
+
+
+async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
+    """Tear `chat_id` down on the gateway that actually owns it.
+
+    The API role has no `chat_manager` at all — sandboxes live in the
+    gateway process — so "there is no manager here" is NOT "there is nothing
+    running" (Devin Review on #2529, round 15: the permanent delete read the
+    missing local manager as a successful teardown and removed the only row
+    pointing at a sandbox the gateway still owned).
+
+    This is the same cross-process path `ChatManager.kill` takes when the
+    kill lands on a non-owning replica — `routing.owner_of` plus an inbound
+    `control:kill`, which the owner's consumer executes as its own local
+    kill — reached directly because there is no manager here to route it.
+
+    Returns whether the sandbox is known to be gone:
+
+    * no owner (no lease, or no coordination backend at all) → ``True``:
+      nothing holds this conversation, which is also what a single-process
+      deployment looks like;
+    * `confirm=False` (ARCHIVE) → ``True`` once the command is published:
+      the row survives, so a sandbox left behind stays discoverable through
+      it and the next archive/delete retries;
+    * `confirm=True` (PERMANENT DELETE) → only once the owner has
+      ACKNOWLEDGED the teardown (`inbound.publish_kill_ack`, written after
+      its kill has actually run). A publish that fails, an ack that reports
+      failure, and no ack within `_FORWARDED_KILL_CONFIRM_SECONDS` all
+      answer ``False``.
+
+      Deliberately NOT the routing lease (Devin Review on #2529, round 17):
+      `ChatManager._kill_locked` releases it BEFORE destroying the sandbox,
+      so its disappearance says the kill STARTED, not that it finished.
+    """
+    import asyncio
+
+    from app.chat import inbound
+
+    owner, state = await asyncio.to_thread(_session_owner, chat_id)
+    if state == _OWNER_UNKNOWN:
+        # Ownership could not be determined, so neither can the fate of any
+        # sandbox: say so instead of guessing either way.
+        return False
+    if state != _OWNER_ELSEWHERE:
+        # Nobody else is running it — no lease on a deployment that has
+        # coordination, this process holds it, or there is no coordination
+        # at all. A caller with a local manager has already used it; one
+        # without has nothing left to reach.
+        return True
+    # One id per REQUEST: the owner echoes it with the result, so two
+    # lifecycle requests for the same conversation cannot read each other's
+    # answer (Devin Review on #2529, round 20).
+    op_id = inbound.new_kill_op_id()
+    try:
+        await inbound.publish_control(chat_id, "kill", reason=reason, extra={"op_id": op_id})
+    except Exception:
+        logger.warning("forwarded kill for %s (owner %s) could not be published", chat_id, owner, exc_info=True)
+        return False
+    if not confirm:
+        return True
+    deadline = asyncio.get_running_loop().time() + _FORWARDED_KILL_CONFIRM_SECONDS
+    try:
+        while True:
+            ack = await asyncio.to_thread(inbound.read_kill_ack, chat_id, op_id)
+            if ack is not None:
+                if ack.get("ok"):
+                    return True
+                logger.warning(
+                    "owner %s reported a failed teardown for %s: %s",
+                    owner,
+                    chat_id,
+                    ack.get("reason") or "no reason",
+                )
+                return False
+            if asyncio.get_running_loop().time() >= deadline:
+                logger.warning("forwarded kill for %s not acknowledged by owner %s within the wait", chat_id, owner)
+                return False
+            await asyncio.sleep(_FORWARDED_KILL_POLL_SECONDS)
+    finally:
+        await asyncio.to_thread(inbound.clear_kill_ack, chat_id, op_id)
+
+
+async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm: bool = False) -> tuple[bool, str]:
+    """Stop a session's sandbox, without raising.
+
+    Archiving is BOOKKEEPING on a row; stopping the runner is tidying up
+    after it. So a kill that throws must not turn "archive this
+    conversation" into a 503. ``_get_manager`` is the right guard for the
+    endpoints that need a live sandbox to do their job at all; archiving
+    does not.
+
+    OWNERSHIP decides the path, not the presence of a local manager (Devin
+    Review on #2529, rounds 15 and 16). A session another gateway owns is
+    torn down THERE, and this replica can only know it happened by watching
+    that gateway release the routing lease — whether or not a manager
+    happens to exist here. `ChatManager.kill` forwards such a kill too, but
+    it swallows a failed forward (teardown is best-effort inside the
+    manager), so its `None` return says nothing about the remote sandbox;
+    trusting it is how a row got deleted while the sandbox kept running.
+
+    So: locally owned (or nobody else holding it) uses the local manager and
+    its result; owned elsewhere — with or without a local manager — goes
+    through `_forward_kill_to_owner`, the one confirm path. `confirm` says
+    whether the caller NEEDS that confirmation: the permanent delete does,
+    because it is about to remove the only handle on the sandbox; archive
+    does not, because its row survives.
+
+    Returns `(the sandbox is known to be gone, why not)` — the second value
+    is a machine reason for the caller's refusal body, empty on success.
+    """
+    import asyncio
+
     mgr = getattr(request.app.state, "chat_manager", None)
-    if mgr is None:
-        return
+    _owner, state = await asyncio.to_thread(_session_owner, chat_id)
+    if confirm and state != _OWNER_ELSEWHERE:
+        # A lease marks an ACTIVELY ROUTED session. A PAUSED one has no
+        # lease and still holds its sandbox, recorded on the row — and the
+        # paused-TTL sweep that would reclaim it walks rows, so deleting the
+        # row loses the allocation for good (Devin Review on #2529, round
+        # 20). "No lease" is therefore not "no sandbox": it has to be
+        # checked, and only a process with a manager can destroy one.
+        allocated = await asyncio.to_thread(_has_allocated_sandbox, request, chat_id)
+        if allocated and mgr is None:
+            # Nothing addresses a lease-less sandbox: no owner to forward to
+            # and no provider here to destroy it.
+            return False, "sandbox_owner_unknown"
+        if allocated and not await mgr.release_allocated_sandbox(chat_id):
+            return False, "sandbox_teardown_failed"
+    if state == _OWNER_UNKNOWN:
+        # Coordination is configured and did not answer. A permanent delete
+        # must refuse — it cannot tell whether a sandbox is running on
+        # another gateway. ARCHIVE keeps its row either way, so it does what
+        # it can locally and moves on.
+        if confirm:
+            return False, "coordination_unavailable"
+        if mgr is None:
+            return True, ""
+    elif mgr is None or state == _OWNER_ELSEWHERE:
+        ok = await _forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
+        return ok, "" if ok else "remote_teardown_unconfirmed"
     try:
         await mgr.kill(chat_id, reason=reason)
     except Exception:
         logger.exception("kill on %s failed for %s", reason, chat_id)
+        return False, "kill_failed"
+    return True, ""
 
 
 class ArchiveSessionBody(BaseModel):
@@ -610,7 +1452,17 @@ async def set_session_archived(
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     if body.archived:
-        await _kill_quietly(request, chat_id, reason="user_archive")
+        # Archiving is not a teardown PROMISE, but it must not hide a live
+        # sandbox: an archived conversation leaves the normal history, so a
+        # runner that survived it is attached to something nobody looks at
+        # (Devin Review on #2529, round 19). This REVERSES round 15's
+        # fire-and-forget archive — the row surviving is not enough when the
+        # row is exactly what stops being visible — so archive now waits for
+        # the same confirmation the permanent delete does, and refuses
+        # rather than hiding the conversation.
+        torn_down, why = await _kill_quietly(request, chat_id, reason="user_archive", confirm=True)
+        if not torn_down:
+            raise _teardown_failed(why, operation="archived")
         repo.archive_session(chat_id)
         # F4 (audit-full-coverage plan, Task 8): direct safety net alongside
         # the kill()-path finalize hook above — best-effort, never blocks
@@ -636,6 +1488,7 @@ async def set_session_archived(
 async def delete_session_permanently(
     chat_id: str,
     request: Request,
+    require_archived: bool = False,
     user: dict = Depends(require_chat_access),
 ):
     """Permanently delete a conversation and its messages.
@@ -648,14 +1501,41 @@ async def delete_session_permanently(
 
     Same ownership gate (404, never 403) and the same sandbox kill first: the
     row is about to go, so a runner still holding it would be orphaned.
+
+    ``require_archived=true`` is a server-side PRECONDITION for a caller whose
+    own product rule is "permanent delete only from the archived view" — today
+    `agnes chat sessions delete --permanent` (spec §5.3). The route re-reads
+    the row and refuses with a typed ``409 not_archived`` when it is live, so
+    the rule survives the window between the caller's own check and this
+    request (Devin Review on #2529: a concurrent unarchive used to make a
+    client-side check meaningless). It is opt-in rather than unconditional
+    because the web `/chats` page deliberately offers permanent delete on LIVE
+    rows too (`app/web/static/js/chats_page.js::destroy`, behind its own
+    danger confirmation) — enforcing archived-only for every caller would
+    remove a shipped, intentional flow rather than close a hole.
     """
     _reject_restricted_principal(user, "delete a conversation")
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
-    await _kill_quietly(request, chat_id, reason="user_delete")
-    repo.hard_delete_session(chat_id)
+    if require_archived and not getattr(s, "archived", False):
+        # The early, friendly refusal. NOT the enforcement — that is the
+        # `require_archived=` on the delete below, which decides the
+        # condition inside the statement.
+        raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
+    # A teardown that FAILED must not be followed by deleting the row
+    # (Devin Review on #2529, round 10): the session row is the only handle
+    # an operator has on a sandbox that is still running, so deleting it
+    # turns a retryable failure into an orphan nobody can find. The caller
+    # gets a typed, retryable refusal instead of a silent half-delete.
+    torn_down, why = await _kill_quietly(request, chat_id, reason="user_delete", confirm=True)
+    if not torn_down:
+        raise _teardown_failed(why, operation="deleted")
+    if not repo.hard_delete_session(chat_id, require_archived=require_archived):
+        # The row was archived when we looked and is not any more: a restore
+        # landed during the teardown above. The delete refused itself.
+        raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
     log_safe(user_id=user["id"], action="chat.session.delete", resource=f"session:{chat_id}")
 
 
@@ -724,6 +1604,29 @@ async def list_skills(
     }
 
 
+@router.get("/suggestions")
+async def get_suggestions(
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The caller's "Suggested for you" list (spec §5.4).
+
+    Ports the selection ``chat_dashboard.js`` used to do client-side to
+    ``app.chat.suggestions.build_suggestions`` — see that module's docstring
+    for the full selection rule. Never cached across users: the snapshot it
+    selects on (``_chat_capability_snapshot``) is the caller's own
+    RBAC-scoped table count, computed fresh on every call.
+    """
+    _reject_restricted_principal(user, "read suggested actions")
+    from app.auth_context import build_auth_context
+    from app.chat.suggestions import build_suggestions
+    from app.web.router import _chat_capability_snapshot
+
+    auth = build_auth_context(user, request=request, conn=conn)
+    return build_suggestions(auth, _chat_capability_snapshot(conn, user))
+
+
 class JourneyUpdateBody(BaseModel):
     """Partial update — every field optional; only the ones present change."""
 
@@ -772,12 +1675,27 @@ async def reissue_ticket(
     frontend needs a way to re-attach to the SAME chat_id (so history
     context continues, message threading is preserved) rather than start
     a new one. This endpoint is that path: 404 if the session doesn't
-    exist or belongs to someone else, otherwise the same ticket+url shape
-    that ``create_session`` returns.
+    exist or the caller is neither its owner nor a live co-drive
+    participant, otherwise the same ticket+url shape that ``create_session``
+    returns.
+
+    A live PARTICIPANT (invited via ``POST /api/chat/{id}/invite``, never the
+    owner) gets a ``ws_url`` pointing at the participant join route
+    (``/sessions/{id}/join``) rather than the owner's primary stream
+    (``/sessions/{id}/stream``) — ``ws_join`` is the one path that calls
+    ``add_sink`` and fans a joiner's frames in alongside the owner's, while
+    ``ws_stream`` calls ``attach`` and assumes the single primary driver.
+    This is the ONLY session-open path the web client actually calls (see
+    ``openSession()`` in chat.js) — before this, a collaborator who followed
+    the working-looking "Shared with me" link on ``/chats`` (built from the
+    exact same ``chat_id``, see ``_chats_rows``) 404'd here on every open,
+    even though the co-drive backend (invite/join-ticket/leave/fork) already
+    supported them end to end.
     """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
+    if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
@@ -791,12 +1709,99 @@ async def reissue_ticket(
     # mints tickets, it just reports False and the client behaves as before.
     mgr = getattr(request.app.state, "chat_manager", None)
     turn_in_flight = bool(mgr is not None and mgr.is_turn_in_flight(chat_id))
+    ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
         "ws_ticket": ticket,
-        "ws_url": f"/api/chat/sessions/{chat_id}/stream?ticket={ticket}",
+        "ws_url": f"/api/chat/sessions/{chat_id}/{ws_path}?ticket={ticket}",
         "turn_in_flight": turn_in_flight,
     }
+
+
+@router.post("/status/ticket", status_code=201)
+async def issue_status_ticket(
+    user: dict = Depends(require_chat_access),
+):
+    """Mint a WS ticket for the caller's PER-USER session status stream.
+
+    Separate from the per-session ticket above because the socket it opens
+    is a different thing: the chat stream carries ONE conversation's frames
+    and dies when the user switches rows, while this one carries a state
+    change for ANY of the caller's conversations and stays open for the
+    life of the page. Same one-shot, TTL'd, coordination-backed ticket
+    mechanism, under its own key prefix so a ticket for one can never open
+    the other.
+    """
+    _reject_restricted_principal(user, "open the status stream")
+    ticket = _issue_status_ticket(user["email"])
+    log_safe(user_id=user["id"], action="chat.status.ticket", resource=f"user:{user['email']}")
+    return {
+        "ws_ticket": ticket,
+        "ws_url": f"/api/chat/status/stream?ticket={ticket}",
+    }
+
+
+@router.websocket("/status/stream")
+async def ws_status_stream(ws: WebSocket, ticket: str) -> None:
+    """Forward every ``session_status`` frame published for one user.
+
+    Built exactly like ``ws_stream`` above (consume a one-shot ticket, then
+    accept) and like ``app/api/notifications_ws.py`` on the delivery side:
+    the coordination handler may run on the Redis listener THREAD rather
+    than this socket's event loop, so delivery is bounced onto the loop
+    captured here. Messages are forwarded verbatim — the publisher already
+    wrote the envelope, and re-encoding it here is one more place for the
+    two sides to drift.
+    """
+    try:
+        user_email = _consume_status_ticket(ticket)
+    except CoordinationUnavailable:
+        await ws.close(code=4503, reason="coordination_unavailable")
+        return
+    if user_email is None:
+        await ws.close(code=4401, reason="invalid_or_expired_ticket")
+        return
+
+    await ws.accept()
+    loop = asyncio.get_running_loop()
+
+    async def _deliver(raw: str) -> None:
+        try:
+            await ws.send_text(raw)
+        except Exception:
+            logger.warning("session status delivery failed")
+
+    def _handler(raw: str) -> None:
+        asyncio.run_coroutine_threadsafe(_deliver(raw), loop)
+
+    # Subscribe BEFORE announcing readiness: the client's reaction to
+    # ``ready`` is to fetch `GET /api/chat/sessions` for the snapshot, and a
+    # change published in the gap between the two would otherwise be lost
+    # with nothing to heal it. ``ready`` still arrives first in practice —
+    # nothing can be delivered until this coroutine yields, which the send
+    # below is.
+    unsubscribe = None
+    try:
+        unsubscribe = coordination().subscribe(status_channel(user_email), _handler)
+    except CoordinationUnavailable:
+        await ws.close(code=4503, reason="coordination_unavailable")
+        return
+
+    try:
+        await ws.send_json({"type": "ready"})
+        while True:
+            frame = await ws.receive_json()
+            # The only thing a client says on this socket: a keepalive, so a
+            # proxy between it and here never reaps an idle connection on a
+            # conversation that is quietly waiting for an approval.
+            if isinstance(frame, dict) and frame.get("type") == "ping":
+                await ws.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("error in chat status WS handler")
+    finally:
+        unsubscribe()
 
 
 @router.post("/sessions/{chat_id}/prepare", status_code=202)
@@ -844,12 +1849,81 @@ async def prepare_session(
 def _message_sources(m, user: dict) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
-    route is owner-only (a non-owner 404s above), so resolution is always
-    scoped to the same account the row belongs to."""
+    route admits only the owner or a live co-drive participant (a stranger
+    404s above), so resolution is always scoped to the CALLER's own access,
+    never the row owner's — a participant sees exactly the sources their own
+    grants would show them, same as the owner would for themselves."""
     sources = sources_verdict(m.content or "", m.tool_calls, parts_to_tool_results(m.parts)).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)
     return sources
+
+
+#: Page size for `GET /sessions/{id}/messages` when a caller opts into
+#: paging (limit or cursor given). A transcript page is a different unit
+#: than a sessions-listing page (a turn can carry a lot of content), so this
+#: is its own literal rather than reusing SESSIONS_DEFAULT_PAGE_SIZE.
+MESSAGES_DEFAULT_PAGE_SIZE = 200
+MESSAGES_MAX_PAGE_SIZE = 500
+
+
+def _own_client_msg_id(m: Any, user: dict) -> str | None:
+    """The submit id the web client sent this user row under (migration
+    0133) — for the caller's OWN rows only. It is what lets a tab that lost
+    its socket mid-submit tell ITS submit from another tab's identical
+    prompt when it asks what landed (chat.js's
+    ``_reconcilePendingSubmitsAfterReload``), and no other reader has a use
+    for it. None on a row from a surface without one, on a row written
+    before the migration, and on the frozen DuckDB backend."""
+    if getattr(m, "role", None) != "user":
+        return None
+    sender = getattr(m, "sender_email", None)
+    if sender and sender != user.get("email"):
+        return None
+    return getattr(m, "client_msg_id", None)
+
+
+def _message_row(m: Any, user: dict) -> dict:
+    return {
+        "id": m.id,
+        "role": m.role,
+        "content": m.content,
+        "tool_calls": m.tool_calls,
+        # The turn's ordered shape, so a reload renders prose and tool
+        # cards in the sequence they actually happened (#1504). NULL for a
+        # row written before schema v123 — the client falls back to the
+        # positionless `tool_calls` above and renders those after the
+        # answer, which is all the old row can honestly support.
+        "parts": m.parts,
+        # The composer reads this for two filters, both of which are dead
+        # without it: the ArrowUp prompt-recall stack (a co-drive peer's
+        # prompt must not surface under the owner's history) and
+        # `renderMessage`'s peer-attribution badge, which otherwise
+        # disappears on every reload. `/api/chat/copresence` already
+        # exposed the field to participants, and this route now admits
+        # them too (a stranger still 404s above), so it discloses
+        # nothing new.
+        "sender_email": m.sender_email,
+        # Raw datetime, not .isoformat() — the app's datetime encoder
+        # (app/serialization.py) labels the naive-UTC value `+00:00`;
+        # pre-stringified it went out offset-less and the browser
+        # parsed it as local time, shifting every reloaded bubble's
+        # timestamp by the viewer's UTC offset.
+        "created_at": m.created_at,
+        # NULL on a row written before migration 0117, and always NULL on
+        # the frozen DuckDB backend (PG-only column, dropped on write —
+        # the `chat_messages` cache-token precedent). What the web client
+        # stamps onto the reloaded article so the feedback thumbs
+        # (POST .../feedback) know which turn a reload's answer belongs
+        # to, same as the live frame already carries (§3.2).
+        "turn_id": getattr(m, "turn_id", None),
+        "client_msg_id": _own_client_msg_id(m, user),
+        # Recomputed on read rather than stored (see app/chat/sources.py):
+        # the pair it needs is already here, so this costs no column, no
+        # migration step and no DuckDB/Postgres parity surface — and a
+        # better matcher improves history instead of only new answers.
+        **({"sources": _message_sources(m, user)} if m.role == "assistant" else {}),
+    }
 
 
 @router.get("/sessions/{chat_id}/messages")
@@ -857,54 +1931,86 @@ async def list_messages(
     chat_id: str,
     request: Request,
     after_id: str | None = None,
+    # No `le=` — same reasoning as `list_sessions` above (task-13
+    # final-review I-3): the ceiling is checked below via the shared
+    # `app.cursor.check_limit` so this route answers the same typed
+    # `400 invalid_query` rather than FastAPI's unparseable bare `422`.
+    limit: int | None = Query(None, ge=1),
+    cursor: str | None = Query(None),
     user: dict = Depends(require_chat_access),
 ):
+    """This session's messages, oldest first — the route the web client's
+    ``loadAndRenderHistory()`` calls on every ``/chat?session=<id>`` open,
+    including the owner's own reload.
+
+    Also admits a live co-drive participant, not just the owner (mirrors
+    ``reissue_ticket`` right above and ``GET /api/chat/{id}/messages`` in
+    ``app/api/chat_copresence.py``, which already did): a collaborator
+    invited into a co-session reaches this exact ``chat_id`` from the
+    "Shared with me" rows on ``/chats`` (``_chats_rows`` in
+    ``app/web/router.py``), and that link 404ing here — even though the
+    co-drive backend already supports them — is the reported symptom
+    ("your chat links still aren't working for me").
+
+    Shape contract, same rule as `GET /sessions` (spec §5.3/§8): a call with
+    neither `limit` nor `cursor` returns the historical bare array every
+    existing caller (the chat page's reload, `test_chat_api.py`) reads;
+    passing either opts into the paged envelope `{"messages": [...],
+    "next_cursor": ...}` — what `agnes chat transcript` uses to walk the
+    whole thread without a cap, never the caller of a single in-memory page.
+    That paging is KEYSET (`app.cursor.encode_id_cursor`, the last message
+    of the page) rather than an offset, so "without a cap" costs one
+    repository read per page instead of re-reading the thread each time;
+    `ChatRepository.list_messages`' own 500-row default never bounds it,
+    because each page asks for exactly `limit + 1`.
+    """
+    check_limit(limit, MESSAGES_MAX_PAGE_SIZE)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
         raise HTTPException(404)
-    msgs = repo.list_messages(chat_id, after_id=after_id)
-    return [
-        {
-            "id": m.id,
-            "role": m.role,
-            "content": m.content,
-            "tool_calls": m.tool_calls,
-            # The turn's ordered shape, so a reload renders prose and tool
-            # cards in the sequence they actually happened (#1504). NULL for a
-            # row written before schema v123 — the client falls back to the
-            # positionless `tool_calls` above and renders those after the
-            # answer, which is all the old row can honestly support.
-            "parts": m.parts,
-            # The composer reads this for two filters, both of which are dead
-            # without it: the ArrowUp prompt-recall stack (a co-drive peer's
-            # prompt must not surface under the owner's history) and
-            # `renderMessage`'s peer-attribution badge, which otherwise
-            # disappears on every reload. `/api/chat/copresence` already
-            # exposes the field to participants and this route is owner-only
-            # (a non-owner 404s above), so it discloses nothing new.
-            "sender_email": m.sender_email,
-            # Raw datetime, not .isoformat() — the app's datetime encoder
-            # (app/serialization.py) labels the naive-UTC value `+00:00`;
-            # pre-stringified it went out offset-less and the browser
-            # parsed it as local time, shifting every reloaded bubble's
-            # timestamp by the viewer's UTC offset.
-            "created_at": m.created_at,
-            # NULL on a row written before migration 0117, and always NULL on
-            # the frozen DuckDB backend (PG-only column, dropped on write —
-            # the `chat_messages` cache-token precedent). What the web client
-            # stamps onto the reloaded article so the feedback thumbs
-            # (POST .../feedback) know which turn a reload's answer belongs
-            # to, same as the live frame already carries (§3.2).
-            "turn_id": getattr(m, "turn_id", None),
-            # Recomputed on read rather than stored (see app/chat/sources.py):
-            # the pair it needs is already here, so this costs no column, no
-            # migration step and no DuckDB/Postgres parity surface — and a
-            # better matcher improves history instead of only new answers.
-            **({"sources": _message_sources(m, user)} if m.role == "assistant" else {}),
-        }
-        for m in msgs
-    ]
+    paged = limit is not None or cursor is not None
+    if not paged:
+        # The historical bare array keeps the repository's own default
+        # slice — it is the web reload's payload, deliberately bounded.
+        return [_message_row(m, user) for m in repo.list_messages(chat_id, after_id=after_id)]
+    try:
+        # KEYSET, not offset (Devin Review on #2529, round 3): the cursor
+        # names the LAST message of the previous page, so each request reads
+        # exactly one page from the repository. The earlier offset cursor
+        # made the server re-read the whole thread per page — quadratic for
+        # the long-transcript export this paging exists to serve. `cursor`
+        # wins over `after_id` when both arrive: it already accounts for
+        # where the first page started.
+        # `scope=chat_id` binds the cursor to THIS conversation: one
+        # conversation's cursor replayed against another used to resolve
+        # that conversation's message and silently skip everything older
+        # (Devin Review on #2529, round 5). The repository now scopes the
+        # `after_id` lookup by session too, so a hand-written `after_id`
+        # cannot reach across conversations either.
+        resume_id = decode_id_cursor(cursor, scope=chat_id) if cursor else after_id
+    except ValueError:
+        raise_invalid_cursor()
+    if cursor and resume_id and not repo.has_message(chat_id, resume_id):
+        # A well-formed cursor for this conversation that names a message it
+        # no longer has (deleted mid-export) is not a position in it — say so
+        # instead of quietly restarting the transcript from the top.
+        raise_invalid_cursor()
+    size = limit or MESSAGES_DEFAULT_PAGE_SIZE
+    # One row beyond the page is what says whether there IS a next page,
+    # without counting (or fetching) the rest of the thread.
+    rows = repo.list_messages(chat_id, after_id=resume_id, limit=size + 1)
+    more = len(rows) > size
+    rows = rows[:size]
+    # Project only the page (task-5-review Important 4): `_message_row` runs
+    # `_message_sources` — a sources-verdict pass plus a
+    # `resolve_document_url` lookup per `document:` claim — for every
+    # assistant message.
+    page = [_message_row(m, user) for m in rows]
+    return {
+        "messages": page,
+        "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
+    }
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)
@@ -917,11 +2023,14 @@ async def archive_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
-    mgr = _get_manager(request)
-    try:
-        await mgr.kill(chat_id, reason="user_archive")
-    except Exception:
-        logger.exception("kill on archive failed for %s", chat_id)
+    # The same rule as `PUT /archived` above — this route archives too, so it
+    # must not hide a live sandbox either. Through `_kill_quietly` rather
+    # than `_get_manager` so the role-split shapes work here as well: a
+    # replica with no manager forwards to the owning gateway instead of
+    # answering 503 for a conversation it simply does not host.
+    torn_down, why = await _kill_quietly(request, chat_id, reason="user_archive", confirm=True)
+    if not torn_down:
+        raise _teardown_failed(why, operation="archived")
     repo.archive_session(chat_id)
     # F4 (audit-full-coverage plan, Task 8): direct safety net alongside the
     # kill()-path finalize hook above — best-effort, never blocks archive.
@@ -979,6 +2088,224 @@ async def _flush_gap_replay(ws: WebSocket, gate: GapReplayGate, mgr: ChatManager
     await gate.release(extra_frames=frames)
 
 
+async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any]) -> None:
+    """Put one socket's answer to its own submit on the wire — the ack, the
+    nack, a ``delivery_failed``, a ``runner_not_ready`` — UNSEQUENCED.
+
+    These frames are private to the socket that sent the submit: not turn
+    frames, in no replay buffer, never re-delivered — so a ``seq`` buys them
+    nothing and costs the turn. Stamped, they took a number from the
+    session's counter WITHOUT ``_broadcast``'s per-session ordering lock, so
+    an ack stamped 11 could reach the socket before the turn frame stamped
+    10, and the client's dedup guard (which drops anything at or below the
+    highest seq it has applied) then discarded the turn frame — a ``done``
+    lost that way left the turn indicator spinning (review on #2701,
+    round 9). The client applies a frame without a numeric ``seq`` as-is and
+    its watermark does not move. Unstamped, the answer also needs no
+    coordination backend: the very outage behind an ``InboundPublishFailed``
+    used to make the stamp raise and swallow the answer (round 5).
+    """
+    await ws.send_json(frame)
+
+
+async def _answer_delivery_failed(
+    ws: WebSocket,
+    chat_id: str,
+    *,
+    persisted: bool = False,
+    client_msg_id: str | None = None,
+    message_id: str | None = None,
+) -> None:
+    """TEAG-126 ("submitted prompts silently disappear"): a ``user_msg``
+    that raised something other than the cases ``reader_loop`` already
+    handles narrowly (a booting sandbox, a sender-limit refusal, the
+    server's own drain) — an ``InboundPublishFailed``, a DB error out of
+    ``append_message``, a ``SandboxCapacityError`` at attach on the docker
+    provider. That used to unwind the WS handler and let uvicorn close the
+    socket, which the client could not tell apart from its message never
+    having reached the tab at all. Answering on the SAME socket instead
+    gives it an explicit "no" it can act on (chat.js's
+    ``_pendingUndeliveredSubmit`` / ``_restoreUndeliveredSubmit`` puts the
+    text back for a retry) instead of silence.
+
+    The traceback goes to the server log; the client gets fixed copy
+    only — never the exception text, per the security playbook's "no
+    internals to the client" rule."""
+    logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+    frame: dict[str, Any] = {
+        "type": "error",
+        "kind": "delivery_failed",
+        # ``persisted`` tells the client whether the row exists: only a
+        # submit that never got that far goes back into the composer for a
+        # retry (a retry of a persisted one would land a second row).
+        "persisted": persisted,
+        "message": _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
+    }
+    if client_msg_id:
+        frame["client_msg_id"] = client_msg_id
+    if message_id:
+        frame["message_id"] = message_id
+    await _send_answer_frame(ws, chat_id, frame)
+
+
+#: How long ``_deliver_user_msg`` keeps asking the manager — a booting sandbox
+#: (``SessionNotFound``) or a submit id another producer is still saving under
+#: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
+_DELIVER_RETRY_ATTEMPTS = 60
+_DELIVER_RETRY_SLEEP_S = 0.5
+
+
+async def _deliver_user_msg(
+    ws: WebSocket,
+    mgr: Any,
+    chat_id: str,
+    text: str,
+    *,
+    sender_email: str,
+    client_msg_id: str | None,
+) -> None:
+    """Hand one ``user_msg`` frame to the manager and answer its fate on the
+    SAME socket — shared by the owner's ``ws_stream`` and the co-driver's
+    ``/join`` loop so both classify a failure identically (Devin Review on
+    #2701). Up to 30 s of ``SessionNotFound`` retries while a sandbox boots;
+    a sender-limit refusal already put its frame on the socket; the drain's
+    ``ChatShuttingDown`` propagates to the route's close(4512); a failure
+    after the persist says so (``persisted: true``); anything else is a
+    ``delivery_failed`` the client can retry; sixty misses of the sandbox
+    answer ``runner_not_ready`` naming the submit, which was never persisted
+    either; a claim held by another producer is waited out the same way and,
+    unresolved, answered as ``delivery_failed`` too (never as a duplicate:
+    only an existing row is one). A success is acknowledged with ``user_message_ack`` carrying the
+    submit's ``client_msg_id`` — the ONE frame the client may take as proof
+    this submit was persisted (a later ``runner_ready`` or another turn's
+    frames are not). Every one of these answers is private to this socket and
+    goes out unsequenced (``_send_answer_frame``).
+    """
+    waiting_on = "runner"
+    attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
+    while attempts_left > 0:
+        attempts_left -= 1
+        try:
+            message_id = await mgr.send_user_message(
+                chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
+            )
+        except SessionNotFound:
+            waiting_on = "runner"
+            await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
+            continue
+        except UserMessageClaimBusy:
+            # Another producer holds this submit's claim and its row is not
+            # committed yet — NOT a duplicate to acknowledge (Devin Review on
+            # #2701, round 10). Waited out WITHOUT another send: every send
+            # re-runs the sender-limit accounting, and sixty of them for one
+            # submit ate the sender's hourly quota and ended in a false
+            # refusal (round 11). The poll answers with the row (a real
+            # duplicate, acknowledged as such), a released claim (one fresh
+            # attempt — a real send, accounted once more), or "busy" until
+            # the budget is spent.
+            waiting_on = "claim"
+            state = "busy"
+            while state == "busy" and attempts_left > 0:
+                attempts_left -= 1
+                await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
+                state = await mgr.poll_busy_claim(chat_id, client_msg_id)
+            if state == "landed":
+                await _send_answer_frame(
+                    ws, chat_id, {"type": "user_message_ack", "client_msg_id": client_msg_id, "duplicate": True}
+                )
+                return
+            if state == "released":
+                continue
+            break
+        except ChatShuttingDown:
+            # Handled by the route's outer try (closes with the dedicated
+            # 4512, not the retry-scheduling here).
+            raise
+        except UserMessagePersistedButUndelivered as exc:
+            await _answer_delivery_failed(
+                ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
+            )
+            return
+        except inbound.InboundPublishFailed as exc:
+            # The forwarding producer marks the publish failure that came
+            # AFTER its persist (the type itself stays what the Slack bot
+            # catches); unmarked, the row does not exist.
+            persisted_id = getattr(exc, "persisted_message_id", None)
+            await _answer_delivery_failed(
+                ws,
+                chat_id,
+                persisted=persisted_id is not None,
+                client_msg_id=client_msg_id,
+                message_id=persisted_id,
+            )
+            return
+        except RuntimeError as exc:
+            if str(exc) in SENDER_LIMIT_REASONS:
+                # A sender-limit refusal (daily spend, conversation token
+                # budget, message rate). The manager already broadcast the
+                # ``error`` frame to this socket before raising; letting the
+                # exception unwind the handler closed the socket right behind
+                # it, so the reader saw the refusal for an instant and then
+                # "Disconnected — click the conversation again" (TCRD-291).
+                # Nothing was sent, nothing is broken: stay attached — and
+                # name the submit the refusal answered, so the client can
+                # stop tracking exactly that one (a broadcast runner error
+                # carries no such id and must not be taken for an answer).
+                if client_msg_id:
+                    await _send_answer_frame(
+                        ws,
+                        chat_id,
+                        {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "sender_limit"},
+                    )
+                return
+            # Any OTHER RuntimeError — including SandboxCapacityError at
+            # attach on the docker provider — was never persisted either, so
+            # it gets the same answer as the generic case below.
+            await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
+            return
+        except Exception:  # noqa: BLE001 — deliberately broad, see _answer_delivery_failed
+            # TEAG-126 / gap B: anything else between receiving this submit
+            # and persisting it — an InboundPublishFailed, a DB error out of
+            # append_message. Answer on the SAME socket instead of letting
+            # uvicorn close it; the traceback is logged by the helper.
+            await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
+            return
+        ack: dict[str, Any] = {"type": "user_message_ack"}
+        if client_msg_id:
+            ack["client_msg_id"] = client_msg_id
+        if message_id:
+            ack["message_id"] = message_id
+        else:
+            # The claim dropped this submit as a duplicate of one already
+            # persisted (a resend of a restored draft whose original landed
+            # after all): acknowledged, but nothing new is on screen for it.
+            ack["duplicate"] = True
+        await _send_answer_frame(ws, chat_id, ack)
+        return
+    # Out of budget — while waiting on the runner or on another producer's claim.
+    if waiting_on == "claim":
+        # The claim never resolved either way within the wait: the submit is
+        # not confirmed persisted, so it is answered as undelivered — the
+        # client marks it "Not sent", and a later Resend under the same id is
+        # judged afresh (the row's unique index keeps it from landing twice).
+        await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
+        return
+    # Sent directly on the WS before any LiveSession exists (so it can't go
+    # through ChatManager._broadcast). The submit was never persisted, and
+    # the frame says which submit: without the id the client kept waiting on
+    # an answer that had already come, the composer empty and the text gone
+    # (review on #2701, round 5).
+    not_ready: dict[str, Any] = {
+        "type": "error",
+        "kind": "runner_not_ready",
+        "message": "Runner did not become ready within 30 s.",
+        "persisted": False,
+    }
+    if client_msg_id:
+        not_ready["client_msg_id"] = client_msg_id
+    await _send_answer_frame(ws, chat_id, not_ready)
+
+
 @router.websocket("/sessions/{chat_id}/stream")
 async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0):
     try:
@@ -1022,51 +2349,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # an older client — the manager treats that as today.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    for _ in range(60):  # up to 30 s total at 0.5 s ticks
-                        try:
-                            # Thread sender_email so per-sender budgets (SR-10)
-                            # and departed-participant replay-skip (SR-11) work.
-                            await mgr.send_user_message(
-                                chat_id_v, text, sender_email=user_email, client_msg_id=client_msg_id
-                            )
-                            break
-                        except SessionNotFound:
-                            await asyncio.sleep(0.5)
-                        except RuntimeError as exc:
-                            if str(exc) not in SENDER_LIMIT_REASONS:
-                                raise
-                            # A sender-limit refusal (daily spend, conversation
-                            # token budget, message rate). The manager already
-                            # broadcast the ``error`` frame to this socket
-                            # before raising; letting the exception unwind the
-                            # handler closed the socket right behind it, so the
-                            # reader saw the refusal for an instant and then
-                            # "Disconnected — click the conversation again"
-                            # (TCRD-291). Nothing was sent, nothing is broken:
-                            # stay attached so the copy can be read and a
-                            # rate-limited sender can simply try again.
-                            break
-                    else:
-                        # Sent directly on the WS before any LiveSession
-                        # exists (so it can't go through
-                        # ChatManager._broadcast) — stamp it here (wave-2F
-                        # task 2).
-                        await ws.send_json(
-                            stamp_frame(
-                                chat_id_v,
-                                {
-                                    "type": "error",
-                                    "kind": "runner_not_ready",
-                                    "message": "Runner did not become ready within 30 s.",
-                                },
-                            )
-                        )
+                    await _deliver_user_msg(
+                        ws, mgr, chat_id_v, text, sender_email=user_email, client_msg_id=client_msg_id
+                    )
                 elif kind == "cancel":
                     await mgr.cancel(chat_id_v)
                 elif kind == "approval_decision":
                     rid = frame.get("request_id")
                     dec = frame.get("decision")
-                    if isinstance(rid, str) and rid and dec in ("allow", "allow_session", "deny"):
+                    if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(chat_id_v, rid, dec, sender_email=user_email)
                         except SessionNotFound:
@@ -1099,6 +2390,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await reader_loop()
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
+    except ChatShuttingDown:
+        # The lifespan's session drain (#2480) has armed — at attach, or
+        # re-raised from reader_loop's own send retry above. A dedicated
+        # code rather than letting this unwind into uvicorn's generic 1011:
+        # chat.js maps 4512 to "the server is draining, keep the draft, no
+        # silent reconnect" (TEAG-126 / gap B) instead of the ordinary
+        # dropped-connection retry, which would just retry into the same
+        # drain.
+        await ws.close(code=4512, reason="chat_shutting_down")
     finally:
         await mgr.detach_sink(chat_id_v, gate)
 
@@ -1108,16 +2408,23 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     """WebSocket join route for co-drive participants.
 
     A participant who obtained a ticket via POST /api/chat/{id}/join-ticket
-    connects here to join a live co-session.  The route:
+    OR via the web client's own POST /api/chat/sessions/{id}/ticket (see
+    ``reissue_ticket``) connects here to join a co-session.  The route:
 
       1. Consumes the short-lived opaque ticket (same coordination-backed
          ticket mechanism as ws_stream) to recover (session_id, participant_email).
       2. Re-verifies that the email is a live (left_at IS NULL) participant
          of the session (SR-9: membership re-verified at WS connect time,
          not just at ticket issuance).
-      3. Calls mgr.add_sink(session_id, gate, participant_email), which
-         replays persisted history to the joiner and then fans out new
-         frames to them alongside the primary sink.
+      3. Calls ``mgr.add_sink(session_id, gate, participant_email,
+         replay_history=False, ensure_live=True)``, which spawns/resumes/
+         takes over the session if it isn't already live (the participant
+         may open before the owner ever has) and fans new frames out to the
+         joiner alongside the primary sink — WITHOUT replaying persisted
+         history, since the web client already loaded it via
+         ``GET /sessions/{id}/messages`` before opening this socket
+         (review on #2466: the old unconditional replay duplicated
+         every existing message).
 
     This is the ONLY path that calls add_sink for web co-drive joiners.
     The primary owner always connects via ws_stream (which calls attach).
@@ -1161,35 +2468,9 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     # owner's does.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    for _ in range(60):
-                        try:
-                            # Thread sender_email so per-sender budgets (SR-10)
-                            # and departed-participant replay-skip (SR-11) work.
-                            await mgr.send_user_message(
-                                session_id, text, sender_email=participant_email, client_msg_id=client_msg_id
-                            )
-                            break
-                        except SessionNotFound:
-                            await asyncio.sleep(0.5)
-                        except RuntimeError as exc:
-                            if str(exc) not in SENDER_LIMIT_REASONS:
-                                raise
-                            # Same as ws_stream's branch above: the refusal
-                            # frame is already on the socket, keep it open.
-                            break
-                    else:
-                        # See ws_stream's identical branch above — stamp for
-                        # the same reason (wave-2F task 2).
-                        await ws.send_json(
-                            stamp_frame(
-                                session_id,
-                                {
-                                    "type": "error",
-                                    "kind": "runner_not_ready",
-                                    "message": "Runner did not become ready within 30 s.",
-                                },
-                            )
-                        )
+                    await _deliver_user_msg(
+                        ws, mgr, session_id, text, sender_email=participant_email, client_msg_id=client_msg_id
+                    )
                 elif kind == "cancel":
                     await mgr.cancel(session_id)
                 elif kind == "approval_decision":
@@ -1198,7 +2479,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     # is no escalation. Same validation as ws_stream.
                     rid = frame.get("request_id")
                     dec = frame.get("decision")
-                    if isinstance(rid, str) and rid and dec in ("allow", "allow_session", "deny"):
+                    if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(session_id, rid, dec, sender_email=participant_email)
                         except SessionNotFound:
@@ -1224,14 +2505,33 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
             return
 
     try:
-        # add_sink replays history and appends the gate to live.sinks.
-        # SR-9: raises PermissionError if participant left between accept()
-        # and add_sink(); close with 4403 in that case.
-        await mgr.add_sink(session_id, gate, participant_email)
+        # add_sink appends the gate to live.sinks. SR-9: raises PermissionError
+        # if participant left between accept() and add_sink(); close with 4403
+        # in that case.
+        #
+        # replay_history=False: this route's web client already loaded history
+        # via GET /sessions/{id}/messages before opening this socket (the same
+        # reason attach()'s _seat_sink never replays it either) — add_sink's
+        # legacy persisted-history replay is for callers with no such REST
+        # step (Slack cross-surface); leaving it on here duplicated every
+        # existing message (review on #2466).
+        #
+        # ensure_live=True: a participant may open a shared session before its
+        # owner ever has, in which case add_sink's ordinary "already live or
+        # 404" contract closed the socket 4404 even though the co-drive
+        # backend fully supports a cold start here — this runs the same
+        # spawn/resume/take-over decision tree attach() uses (review on
+        # #2466).
+        await mgr.add_sink(session_id, gate, participant_email, replay_history=False, ensure_live=True)
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
         await joiner_reader_loop()
     except PermissionError:
         await ws.close(code=4403, reason="not_a_live_participant")
+    except ChatShuttingDown:
+        # Same dedicated close as ws_stream (TEAG-126): the drain refused a
+        # co-driver's message; chat.js keeps the draft and skips the silent
+        # reconnect instead of retrying straight into the drain.
+        await ws.close(code=4512, reason="chat_shutting_down")
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
     finally:
