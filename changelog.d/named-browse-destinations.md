@@ -9,9 +9,10 @@
   (files, outputs and hosted apps only), Agents and Activity center. Each is a
   real page with its own heading, lede and empty state, server-narrowed to its
   own rows, and defaults to card view. The rail itself is flat under the switch:
-  search, New chat, Chats, a divider, the destinations, a second divider, then
-  Activity center and Admin, with the connect link pinned to the bottom — the
-  conversation list leaves the rail and lives on the Chats page. Old links keep working in both switch
+  search, New chat, Chats, Agents, a divider, Marketplace · Data packages ·
+  Memory · Library, a second divider, then Activity center and Admin, with the
+  connect link and Report a problem pinned to the bottom — the conversation list
+  leaves the rail and lives on the Chats page. Old links keep working in both switch
   states: `/library?section=…` and `?scope=available` redirect to the owning
   destination when the switch is on, and every retired route (`/catalog`,
   `/corporate-memory`, `/marketplace`) lands on the matching page. Off, the rail
@@ -30,3 +31,13 @@
   live inside one card with their control in its head, each a real URL
   (`?view=`), and the three self-stats reads take an optional `days` filter.
   No panel shows anyone else's prompt text under any switch state.
+
+### Fixed
+
+- **Dark mode kept the retired detail-page layout.** The shared resource-detail
+  layout, the paper component skin and the trust markers were scoped to the
+  `paper` theme value alone, so a reader on a paper instance who chose dark saw
+  every detail page fall back to the old gradient-slab header with a duplicated
+  glyph and a collapsed sidebar. Dark mode on a paper instance now carries a
+  `paper` theme variant, those sheets follow it, and each resource kind keeps
+  its accent from the dark token set. Blue and navy instances are unaffected.

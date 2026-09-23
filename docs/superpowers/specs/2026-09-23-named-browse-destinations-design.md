@@ -238,10 +238,12 @@ Switch off: today's rail, byte-for-byte (New chat · Chats · Library · Agents 
 Admin), `rail_library_bands` still honoured.
 
 **Flat rail (added after review, 2026-09-23).** With the switch on the rail is
-also flat: search · New chat · Chats (a plain row to `/chats`) · one divider ·
-Marketplace · Data packages · Memory · Library · Agents · a second divider ·
-Activity center · Admin, with "Take Agnes to your tools", setup and the
-profile pinned to the bottom. The Pinned/Recent conversation list does not render in
+also flat: search · New chat · Chats (a plain row to `/chats`) · Agents · one
+divider · Marketplace · Data packages · Memory · Library · a second divider ·
+Activity center · Admin, with "Take Agnes to your tools", Report a problem
+(Postgres instances only — issue reports are a PG-only table), setup and the
+profile pinned to the bottom. Agents sits with the things you DO (chat, agents);
+the divider opens the places you BROWSE. The Pinned/Recent conversation list does not render in
 the rail — two scrolling lists of titles between New chat and Marketplace were
 what made the column read as messy to a non-technical reader; the Chats page
 holds the list. One class on the same `<nav>` (`rail-flat`) plus a `{% if %}`
@@ -348,6 +350,20 @@ whose four views are a segmented control inside its own head, each a real
 `?view=` URL, with no nested collapsibles. The three self-stats endpoints took an
 optional `days` query parameter so the views honour the period. The account
 eyebrow and Profile button left the head (the account menu already has both).
+
+**Dark mode (found during the audit, fixed here).** `detail-page.css`,
+`paper-skin.css` and `trustmark.css` were scoped to `[data-theme="paper"]`
+alone; choosing dark replaces that value with `dark`, so every detail page fell
+back to the retired gradient-slab layout. `_theme_resolve.html` now stamps
+`data-theme-variant="paper"` in dark on a paper instance (the `blue` variant was
+the precedent), the three sheets are scoped to either, and a scoped token block
+remaps `--ds-kind-*` onto the dark `--ds-resource-*` inks. Pre-existing, not
+caused by this switch, but the switch is what puts non-technical readers on
+those pages.
+
+**Ledes (revised).** Each destination's one-line description uses the
+prototype's voice — "Your next insight starts here.", "Good knowledge gets
+better shared." — before saying plainly what the page holds.
 
 ### 3.7 Redirects, both ways
 
