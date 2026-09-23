@@ -1410,9 +1410,14 @@ the sandbox log when that happens. Since contract `5` the image also carries
 `agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`, and on an
 older image that pipe dies with `jq: command not found` — the turn carries on
 down a worse discovery path, with that one line in the transcript as the only
-trace (#2691). After upgrading Agnes, rebuild the image —
+trace (#2691). Since contract `6` the image also carries `libreoffice-impress`
+and `poppler-utils`: the workspace `CLAUDE.md` teaches the agent to render a
+`.pptx` it authored to PNG (`soffice --headless --convert-to pdf` then
+`pdftoppm -png`) and look at it before delivering, and on an older image
+`soffice: command not found` silently skips that self-review step. After
+upgrading Agnes, rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `5`:
+— and confirm the contract label reads `6`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size
