@@ -78,9 +78,20 @@
   (`POST /api/admin/design-systems/import-examples`, idempotent by slug).
 - **Operations.** Three garbage-collection job kinds
   (`artifacts-blob-delete`, `artifacts-reserved-expire`,
-  `artifacts-reconcile`) run daily and on demand; the Terraform
-  `customer-instance` module provisions a per-instance bucket, HMAC key and
-  scoped IAM behind `artifacts_enabled`.
+  `artifacts-reconcile`) run daily and on demand. The bundled `Caddyfile`
+  gains an optional reader-host site, enabled by `AGNES_ARTIFACTS_HOST` in
+  `.env`, with its own Let's Encrypt certificate and the framing and content
+  headers left to the app (setting only `artifacts.host` in `instance.yaml`
+  does not reach the proxy — see `docs/artifacts.md` → *DNS and TLS*). With
+  `artifacts_enabled`, the Terraform `customer-instance` module provisions a
+  per-instance bucket, HMAC key and scoped IAM, and writes
+  `AGNES_ARTIFACTS_ENABLED`, `AGNES_ARTIFACTS_HOST` and the object-store
+  settings into every VM's `.env` that resolves a reader host: the
+  module-wide `artifacts_host` applies to the prod VM, a dev VM opts in with
+  its own `dev_instances[].artifacts_host`, each VM stores objects under its
+  own prefix (`agnes/artifacts/<vm name>`), a new `artifacts_hosts` output
+  lists the host per VM, and plan fails when two VMs claim one host or a
+  host equals a VM's `domain`.
 
 ### Internal
 - Postgres-only data layer under the A3 ratchet: Alembic revisions
