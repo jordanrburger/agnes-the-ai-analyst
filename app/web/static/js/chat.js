@@ -6720,6 +6720,25 @@ function _toolLabel(tool, args) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** The approval still waiting on a human for the tool call keyed
+ *  `toolKey`, or null. Keyed the way tool rows are: the native runner puts
+ *  the call's id on the card as `tool_use_id`, the engine provider's
+ *  `request_id` IS the call id.
+ *
+ *  Exists because a card and its call arrive in EITHER order. When the
+ *  call's row is on screen first, `renderApprovalRequest` marks it; when the
+ *  card comes first — the native gate raises it while the SDK is still
+ *  handing the call out — the row does not exist yet, so the row has to ask
+ *  on its way in or it says "running…" for the whole wait (Devin review on
+ *  #2726). */
+function _pendingApprovalForTool(toolKey) {
+  if (!toolKey) return null;
+  for (const pending of pendingApprovalFrames.values()) {
+    if ((pending.tool_use_id || pending.request_id) === toolKey) return pending;
+  }
+  return null;
+}
+
 function renderApprovalRequest(frame) {
   if (!frame.request_id) return;
   // Answered stays answered — check BEFORE arming the pending map, or a
@@ -7543,6 +7562,12 @@ function renderToolCallStart(frame) {
   wrap.dataset.startedAt = String(performance.now());
   _appendToolCard(wrap);
   inFlightToolCalls.set(_toolCallId(frame), wrap);
+  // Its approval card may already be up (card-first order): say so now,
+  // since that card's own lookup ran before this row existed.
+  if (_pendingApprovalForTool(_toolCallId(frame))) {
+    const meta = wrap.querySelector(".cloud-chat-tool-meta");
+    if (meta) meta.textContent = "waiting for approval";
+  }
   _currentTurnToolCards.push(wrap);
   maybeScrollToBottom();
   // A running tool proves a running turn — belt and braces for a reattach

@@ -91,13 +91,22 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
     if ftype == "assistant_message":
         return {"type": "TEXT_MESSAGE_END", "content": frame.get("content")}
     if ftype == "tool_call":
-        return {
+        start: dict[str, Any] = {
             "type": "TOOL_CALL_START",
             "name": frame.get("tool"),
             "args": frame.get("args"),
         }
+        # The call's id — the SAME key the approval events carry, so a client
+        # can tell which tool row an APPROVAL_REQUEST/RESOLVED is about even
+        # when several calls share a name. Optional on the wire, like there.
+        if frame.get("tool_use_id"):
+            start["tool_use_id"] = frame.get("tool_use_id")
+        return start
     if ftype == "tool_result":
-        return {"type": "TOOL_CALL_END", "result": frame.get("result")}
+        end: dict[str, Any] = {"type": "TOOL_CALL_END", "result": frame.get("result")}
+        if frame.get("tool_use_id"):
+            end["tool_use_id"] = frame.get("tool_use_id")
+        return end
     if ftype == "approval_request":
         # Field names are the runner's own (ApprovalGate.__call__). `attended`
         # is deliberately absent: it is ChatManager's internal record of who

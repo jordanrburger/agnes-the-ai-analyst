@@ -5204,8 +5204,8 @@ Event vocabulary on this stream:
 | `RUN_STARTED` | — | no |
 | `TEXT_MESSAGE_CONTENT` | `delta` | no |
 | `TEXT_MESSAGE_END` | `content` | no |
-| `TOOL_CALL_START` | `name`, `args` | no |
-| `TOOL_CALL_END` | `result` | no |
+| `TOOL_CALL_START` | `name`, `args`, `tool_use_id?` | no |
+| `TOOL_CALL_END` | `result`, `tool_use_id?` | no |
 | `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds`, `plan?`, `tool_use_id?` | no |
 | `APPROVAL_RESOLVED` | `request_id`, `decision` (`allow`\|`allow_session`\|`deny`\|`timeout`\|`cancelled`\|`unattended`), `reason?`, `remembered?`, `tool_use_id?` | no |
 | `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |

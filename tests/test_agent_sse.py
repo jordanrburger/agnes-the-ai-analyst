@@ -59,6 +59,17 @@ class TestFrameToAgui:
             "args": None,
         }
 
+    def test_tool_events_carry_the_id_the_approval_events_carry(self):
+        # APPROVAL_REQUEST/RESOLVED name the gated call by `tool_use_id`; a
+        # client can only put the decision on the right row if the tool
+        # events carry the same key — several calls often share a name.
+        start = frame_to_agui({"type": "tool_call", "tool": "Bash", "args": {}, "tool_use_id": "toolu_1"})
+        end = frame_to_agui({"type": "tool_result", "result": "ok", "tool_use_id": "toolu_1"})
+        resolved = frame_to_agui(
+            {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow", "tool_use_id": "toolu_1"}
+        )
+        assert start["tool_use_id"] == end["tool_use_id"] == resolved["tool_use_id"] == "toolu_1"
+
     def test_tool_result_maps_to_tool_call_end(self):
         frame = {"type": "tool_result", "result": "ok"}
         assert frame_to_agui(frame) == {"type": "TOOL_CALL_END", "result": "ok"}
