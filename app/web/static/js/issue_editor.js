@@ -187,15 +187,10 @@
    *  every line is markable, which is what a plain-text thread shows. */
   function markableLines(doc) {
     var md = global.AgnesIssueMarkdown;
-    var lines = doc.split("\n");
-    if (!md || !md.markableLines) return lines.map(function () {
+    if (md && md.markableLines) return md.markableLines(doc);
+    return doc.split("\n").map(function () {
       return true;
     });
-    return md.markableLines(
-      lines.map(function (line) {
-        return line.slice(LINE_PREFIX.exec(line)[0].length);
-      })
-    );
   }
 
   /** A mark over a selection spanning lines: each line's text wrapped on

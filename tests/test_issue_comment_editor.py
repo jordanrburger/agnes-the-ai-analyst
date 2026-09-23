@@ -264,6 +264,13 @@ def test_a_mark_over_several_lines_goes_round_each_line(doc: str, start: int, en
         # not close a longer one, and a pipe alone does not make a table.
         ("intro\n````\n```\nx\n```\n````\nend", "**intro**\n````\n```\nx\n```\n````\n**end**"),
         ("| not a table\nnext", "**| not a table**\n**next**"),
+        # Containers are the renderer's too, not a prefix stripped off
+        # every line: a `>` inside a fence is code, `- - -` is a rule, and
+        # a fence inside a list item or a quote is still a fence.
+        ("```\n> ```\ncode\n```\nend", "```\n> ```\ncode\n```\n**end**"),
+        ("above\n- - -\nbelow", "**above**\n- - -\n**below**"),
+        ("- item\n  ```\n  code\n  ```\nend", "- **item**\n  ```\n  code\n  ```\n**end**"),
+        ("> q\n> ```\n> code\n> ```\nend", "> **q**\n> ```\n> code\n> ```\n**end**"),
     ],
 )
 def test_a_mark_over_several_lines_leaves_block_structure_alone(doc: str, expected: str):

@@ -936,16 +936,18 @@
 
   /** The blockquote starting at `start`. Every line carries its own `>`:
    *  there is no lazy continuation here (see the header). */
-  function parseQuote(lines, start, depth) {
+  function parseQuote(lines, start, depth, track) {
     var inner = [];
+    var innerAt = [];
     var i = start;
     while (i < lines.length && QUOTE.test(lines[i])) {
       // One optional space after the marker is the marker's, per CommonMark;
       // anything beyond it is the quoted content's own indentation.
       inner.push(lines[i].replace(/^ {0,3}> ?/, ""));
+      innerAt.push(i);
       i++;
     }
-    return { node: { type: "quote", children: parseBlocks(inner, depth + 1) }, next: i };
+    return { node: { type: "quote", children: parseBlocks(inner, depth + 1, nested(track, innerAt)) }, next: i };
   }
 
   /** Does `lines[i]` continue the body of the table above it? */
@@ -992,7 +994,7 @@
     };
   }
 
-  function parseList(lines, start, depth) {
+  function parseList(lines, start, depth, track) {
     var first = ITEM.exec(lines[start]);
     var ordered = /\d/.test(first[2].charAt(0));
     var startNumber = ordered ? parseInt(first[2], 10) : 1;
@@ -1029,6 +1031,7 @@
       // unchecked.
       var mark = TASK.exec(m[4]);
       var buf = [mark ? m[4].slice(mark[0].length) : m[4]];
+      var bufAt = [i];
       i++;
       // A continuation line aligned under the item's TEXT is indented past
       // `contentIndent` by the width of the marker the first line just lost,
@@ -1050,7 +1053,10 @@
           var after = i;
           while (after < lines.length && !lines[after].trim()) after++;
           if (after >= lines.length || leadingSpaces(lines[after]) < contentIndent) break;
-          for (var b = i; b < after; b++) buf.push("");
+          for (var b = i; b < after; b++) {
+            buf.push("");
+            bufAt.push(b);
+          }
           loose = true;
           i = after;
           continue;
@@ -1058,10 +1064,11 @@
         if (leadingSpaces(lines[i]) < contentIndent) break;
         var rest = lines[i].slice(contentIndent);
         buf.push(taskWidth ? rest.slice(Math.min(leadingSpaces(rest), taskWidth)) : rest);
+        bufAt.push(i);
         i++;
       }
       var checked = mark ? mark[1] !== " " : null;
-      var blocks = parseBlocks(buf, depth + 1);
+      var blocks = parseBlocks(buf, depth + 1, nested(track, bufAt));
       if (checked !== null) {
         // The glyph belongs at the head of the item's own PROSE, not beside
         // it: a loose list wraps that prose in a <p>, and a block-level <p>
@@ -1084,7 +1091,29 @@
     };
   }
 
-  function parseBlocks(lines, depth) {
+  /** A tracker for lines taken out of a container: `at[i]` is the index,
+   *  in the lines the container was parsed from, of `inner[i]`. */
+  function nested(track, at) {
+    if (!track) return null;
+    return {
+      at: at.map(function (j) {
+        return track.at[j];
+      }),
+      code: track.code,
+    };
+  }
+
+  /** Record lines [from, to) of this level as ones a mark may not wrap. */
+  function claim(track, from, to) {
+    if (!track) return;
+    for (var j = from; j < to; j++) track.code[track.at[j]] = true;
+  }
+
+  /** `track`, when given, is `{at, code}`: `at[i]` is the SOURCE line that
+   *  `lines[i]` came from, through every quote and list item it sits in,
+   *  and a fence, the code inside it, a rule and a table's rows set their
+   *  source lines in `code`. Only markableLines passes one. */
+  function parseBlocks(lines, depth, track) {
     var nestable = depth < MAX_BLOCK_DEPTH;
     var blocks = [];
     var i = 0;
@@ -1100,6 +1129,7 @@
       if (kind === "fence") {
         var fence = isFenceOpen(lines[i]);
         var body = [];
+        var opened = i;
         i++;
         while (i < lines.length) {
           if (closesFence(lines[i], fence)) {
@@ -1109,6 +1139,7 @@
           body.push(lines[i]);
           i++;
         }
+        claim(track, opened, i);
         // An unclosed fence runs to the end of the comment, as CommonMark
         // says — the alternative is the rest of the thread rendering as
         // prose that was meant to be code.
@@ -1126,13 +1157,14 @@
       }
 
       if (kind === "rule") {
+        claim(track, i, i + 1);
         blocks.push({ type: "rule" });
         i++;
         continue;
       }
 
       if (kind === "quote") {
-        var quote = parseQuote(lines, i, depth);
+        var quote = parseQuote(lines, i, depth, track);
         blocks.push(quote.node);
         i = quote.next;
         continue;
@@ -1140,13 +1172,14 @@
 
       if (kind === "table") {
         var table = parseTable(lines, i, tableAt(lines, i), nestable);
+        claim(track, i, table.next);
         blocks.push(table.node);
         i = table.next;
         continue;
       }
 
       if (kind === "item") {
-        var list = parseList(lines, i, depth);
+        var list = parseList(lines, i, depth, track);
         blocks.push(list.node);
         i = list.next;
         continue;
@@ -1392,35 +1425,24 @@
     return frag;
   }
 
-  /** For each of `lines`, whether an inline mark may go round its text:
-   *  false for a fence and the code between, a rule, and a table's rows,
+  /** For each line of `text`, whether an inline mark may go round it:
+   *  false for a fence and the code inside it, a rule, and a table's rows,
    *  which a `**` would end, print or unmake.
    *
    *  For the reply box's toolbar (js/issue_editor.js), which has to agree
    *  with this file about what a line is rather than keep a second copy of
-   *  these rules. It builds no DOM. It reads one level only, so the caller
-   *  takes list and quote markers off first. */
-  function markableLines(lines) {
-    lines = lines.map(function (line) {
-      return line.replace(/\t/g, "    ");
+   *  these rules. It is the real block parse, containers and all, so a `>`
+   *  inside a fence is code and `- - -` is a rule. It builds no DOM. */
+  function markableLines(text) {
+    var lines = String(text == null ? "" : text)
+      .replace(/\r\n?/g, "\n")
+      .replace(/\t/g, "    ")
+      .split("\n");
+    var track = { at: lines.map(function (_, i) { return i; }), code: [] };
+    parseBlocks(lines, 0, track);
+    return lines.map(function (_, i) {
+      return !track.code[i];
     });
-    var out = [];
-    var i = 0;
-    while (i < lines.length) {
-      var kind = lines[i].trim() ? blockAt(lines, i, false) : null;
-      var end = i + 1;
-      if (kind === "fence") {
-        var fence = isFenceOpen(lines[i]);
-        while (end < lines.length && !closesFence(lines[end], fence)) end++;
-        end = Math.min(end + 1, lines.length);
-      } else if (kind === "table") {
-        end = i + 2;
-        while (isTableRow(lines, end, false)) end++;
-      }
-      var markable = kind !== "fence" && kind !== "table" && kind !== "rule";
-      for (; i < end; i++) out.push(markable);
-    }
-    return out;
   }
 
   global.AgnesIssueMarkdown = { render: render, safeUrl: safeUrl, markableLines: markableLines };
