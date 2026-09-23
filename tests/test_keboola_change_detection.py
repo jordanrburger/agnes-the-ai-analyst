@@ -301,6 +301,19 @@ class TestFingerprintFile:
         }
         assert not list(tmp_path.glob(".change_detection.*.tmp")), "temp file must be renamed away"
 
+    def test_prune_drops_records_for_tables_no_longer_registered(self, tmp_path):
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders"), _row("gone"), _row("renamed")])
+        cd.prune_extraction_fingerprints(tmp_path, {"orders", "customers"})
+        assert set(cd.read_extraction_fingerprints(tmp_path)) == {"orders"}
+        # Nothing stale → the file is left alone (no rewrite).
+        before = (tmp_path / cd.FINGERPRINT_FILE).stat().st_mtime_ns
+        cd.prune_extraction_fingerprints(tmp_path, {"orders"})
+        assert (tmp_path / cd.FINGERPRINT_FILE).stat().st_mtime_ns == before
+
+    def test_prune_without_a_file_is_a_no_op(self, tmp_path):
+        cd.prune_extraction_fingerprints(tmp_path, {"orders"})
+        assert not (tmp_path / cd.FINGERPRINT_FILE).exists()
+
     def test_a_corrupt_file_reads_as_nothing_recorded(self, tmp_path):
         (tmp_path / cd.FINGERPRINT_FILE).write_text("{not json", encoding="utf-8")
         assert cd.read_extraction_fingerprints(tmp_path) == {}
@@ -559,6 +572,51 @@ def test_a_repointed_connection_re_extracts_everything(harness):
     assert len(harness) == 1
     assert sorted(harness[0]["tables"]) == sorted(_SURFACE)
     assert sink["skipped_unchanged"] == []
+
+
+def test_the_record_is_bound_to_the_credential_that_extracted_not_a_later_one(harness, tmp_path, monkeypatch):
+    """Devin round 3 on #2758: the identity must come from the exact
+    credential handed to the subprocess. Here the project behind the
+    connection "rotates" right after dispatch — every verify call after the
+    second answers project 9999 — and the record must still say 4242, the
+    project whose bytes are on disk. (Call 1 = the skip check, call 2 = the
+    dispatch-time capture; a post-extraction re-resolve would be call 3.)"""
+    calls = {"n": 0}
+
+    def verify(self):
+        calls["n"] += 1
+        return {"owner": {"id": 4242 if calls["n"] <= 2 else 9999}}
+
+    monkeypatch.setattr(_FakeStorageClient, "verify_token", verify)
+    _FakeStorageClient.listing = _listing(kbc_orders=LATER, kbc_customers=LATER, kbc_invoices=LATER)
+
+    sync_module._run_sync(tables=None)
+
+    assert len(harness) == 1
+    import src.db as _db_mod
+
+    conn = _db_mod.get_system_db()
+    live_row = TableRegistryRepository(conn).get("kbc_orders")
+    _db_mod.close_system_db()
+    recorded = cd.read_extraction_fingerprints(tmp_path / "data" / "extracts" / "keboola")
+    assert recorded["kbc_orders"] == cd.extraction_fingerprint(live_row, _IDENTITY), (
+        "recorded identity must be the one captured at dispatch (4242)"
+    )
+    assert recorded["kbc_orders"] != cd.extraction_fingerprint(live_row, "https://example.invalid|project:9999")
+    assert calls["n"] == 2, "identity is never re-resolved after extraction"
+
+
+def test_unregistered_tables_lose_their_record_on_the_next_sweep(harness, tmp_path):
+    extract_dir = tmp_path / "data" / "extracts" / "keboola"
+    cd.write_extraction_fingerprints(
+        extract_dir, [_row("kbc_long_gone", bucket="in.c-foo")], connection_identity=_IDENTITY
+    )
+    assert "kbc_long_gone" in cd.read_extraction_fingerprints(extract_dir)
+    _FakeStorageClient.listing = _listing(kbc_orders=EARLIER, kbc_customers=EARLIER, kbc_invoices=EARLIER)
+
+    sync_module._run_sync(tables=None)
+
+    assert set(cd.read_extraction_fingerprints(extract_dir)) == set(_SURFACE)
 
 
 def test_no_project_identity_means_nothing_is_skipped_or_recorded(harness, tmp_path, monkeypatch):

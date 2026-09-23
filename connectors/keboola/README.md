@@ -101,10 +101,14 @@ project the token belongs to (`GET /tokens/verify` → `owner.id`,
 `resolve_connection_identity`) — because the row only names a connection and
 the stack or project behind that name can be repointed without the row
 changing; when the identity cannot be established, nothing is skipped and
-nothing is recorded. The first sweep after an upgrade has no record and
-extracts everything once. Records are written under an advisory `flock`
+nothing is recorded. The identity is captured at dispatch from the exact
+credential each extractor subprocess is handed and never re-resolved
+afterwards, so a secret rotated mid-run cannot label the old project's
+parquet with the new project. The first sweep after an upgrade has no record
+and extracts everything once. Records are written under an advisory `flock`
 (`change_detection.lock`) so a cadence sweep and a registration-time rebuild
-cannot drop each other's entries.
+cannot drop each other's entries, and every sweep prunes records for tables
+the registry no longer holds as Keboola `local` rows.
 
 The effect is that a short schedule (`every 5m`) costs a listing, not a
 download, and a table is fresh within one interval of the flow that loads

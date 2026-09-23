@@ -1344,12 +1344,42 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
     return skipped
 
 
-def _record_keboola_extraction_fingerprints(table_configs: list, synced_table_names: set) -> None:
+def _keboola_connection_identity(url: str, token: str) -> str | None:
+    """Stack + project behind ONE concrete credential pair, for binding
+    change-detection records (``connectors.keboola.change_detection``). Taken
+    at dispatch from the exact pair a subprocess gets, so what is recorded is
+    what produced the parquet. ``None`` (no pair, or verify failed) means
+    "record nothing for this group". Never raises."""
+    if not (url and token):
+        return None
+    try:
+        from connectors.keboola.change_detection import resolve_connection_identity
+        from connectors.keboola.storage_api import KeboolaStorageClient
+
+        return resolve_connection_identity(KeboolaStorageClient(url=url, token=token).verify_token, url)
+    except Exception:
+        logger.exception("keboola change detection: resolving the connection identity failed")
+        return None
+
+
+def _record_keboola_extraction_fingerprints(
+    table_configs: list,
+    synced_table_names: set,
+    group_identities: dict,
+) -> None:
     """After the extractor ran, record what each Keboola ``local`` table it
     produced was extracted WITH (``connectors.keboola.change_detection``), so
     the next sweep's skip check can tell a filter or strategy edit from
     "nothing changed". Only the rows the pass counted as synced — a failed
-    table keeps its old record and is re-extracted next tick. Never raises."""
+    table keeps its old record and is re-extracted next tick.
+
+    ``group_identities`` maps ``connection_id`` → the identity captured at
+    dispatch (:func:`_keboola_connection_identity`) for the credential that
+    group was actually extracted with. It is deliberately NOT re-resolved
+    here: a connection rotated between extraction and this call would
+    otherwise certify the old project's bytes as the new project's. A group
+    with no identity records nothing. Never raises.
+    """
     rows = [
         tc
         for tc in table_configs
@@ -1358,26 +1388,35 @@ def _record_keboola_extraction_fingerprints(table_configs: list, synced_table_na
     if not rows:
         return
     try:
-        from connectors.keboola.change_detection import resolve_connection_identity, write_extraction_fingerprints
+        from connectors.keboola.change_detection import write_extraction_fingerprints
         from connectors.keboola.extract_init import group_keboola_rows_by_connection
-        from connectors.keboola.storage_api import KeboolaStorageClient
 
         extract_dir = Path(_get_data_dir()) / "extracts" / "keboola"
-        # Bind each record to the SAME connection identity the skip check
-        # resolves (stack + project behind the credential), so a repointed
-        # connection invalidates it. A group whose identity cannot be
-        # established records nothing and is simply re-extracted next tick.
         for conn_id, group in group_keboola_rows_by_connection(rows).items():
-            try:
-                url, token = _resolve_keboola_credentials(conn_id)
-            except _KeboolaCredentialError:
-                continue
-            identity = resolve_connection_identity(KeboolaStorageClient(url=url, token=token).verify_token, url)
+            identity = group_identities.get(conn_id)
             if identity is None:
                 continue
             write_extraction_fingerprints(extract_dir, group, connection_identity=identity)
     except Exception:
         logger.exception("keboola change detection: recording extraction fingerprints failed")
+
+
+def _prune_keboola_extraction_fingerprints(registry_rows: list) -> None:
+    """Drop change-detection records for tables the registry no longer has
+    as Keboola ``local`` rows (unregistered, renamed, flipped to another
+    query_mode), so the derived-state file tracks the registry instead of
+    growing forever. Never raises."""
+    try:
+        from connectors.keboola.change_detection import prune_extraction_fingerprints
+
+        live = {
+            str(r["name"])
+            for r in registry_rows
+            if r.get("name") and _is_keboola_row(r) and (r.get("query_mode") or "local") == "local"
+        }
+        prune_extraction_fingerprints(Path(_get_data_dir()) / "extracts" / "keboola", live)
+    except Exception:
+        logger.exception("keboola change detection: pruning extraction fingerprints failed")
 
 
 def _pass_covers_surface(table_configs: list, surface_rows: list) -> bool:
@@ -1760,10 +1799,20 @@ def _run_sync(
                     len(_keboola_surface),
                 )
 
+            # The connection identity (stack + project) each group is extracted
+            # THROUGH, taken from the exact credential handed to its
+            # subprocess — never re-resolved afterwards, because a secret
+            # rotated between extraction and recording would otherwise bind
+            # the old project's parquet to the new project's identity.
+            _group_identities: dict[str | None, str | None] = {}
+
             _first_group = True
             for _conn_id in sorted(_by_connection, key=lambda c: (c is not None, c or "")):
                 _group_configs = _by_connection[_conn_id]
                 if _conn_id is None:
+                    _group_identities[None] = _keboola_connection_identity(
+                        env.get("KEBOOLA_STACK_URL", ""), env.get("KEBOOLA_STORAGE_TOKEN", "")
+                    )
                     _invoke_keboola_extractor_subprocess(
                         _group_configs,
                         env,
@@ -1786,6 +1835,7 @@ def _run_sync(
                             err_state.set_error(_err_key, "missing_connection_token", key_kind=_err_kind)
                             collected_errors.append({"table": _tname, "error": "missing_connection_token"})
                     continue
+                _group_identities[_conn_id] = _keboola_connection_identity(_sc_url, _sc_token)
                 _group_env = {**env, "KEBOOLA_STACK_URL": _sc_url, "KEBOOLA_STORAGE_TOKEN": _sc_token}
                 _invoke_keboola_extractor_subprocess(
                     _group_configs,
@@ -1796,7 +1846,13 @@ def _run_sync(
                 )
                 _first_group = False
 
-            _record_keboola_extraction_fingerprints(keboola_configs, synced_table_names)
+            _record_keboola_extraction_fingerprints(keboola_configs, synced_table_names, _group_identities)
+
+        # Whether or not anything was extracted this pass, records for tables
+        # the registry no longer holds as Keboola local rows can never match
+        # again — drop them so the file tracks the registry.
+        if keboola_extract_in_scope:
+            _prune_keboola_extraction_fingerprints(registry_rows)
 
         # Run custom connectors (Tier A: local mount) — only when there were
         # local-mode tables to drive the extractor. Custom connectors currently

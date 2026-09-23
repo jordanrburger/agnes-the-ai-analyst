@@ -306,6 +306,40 @@ def read_extraction_fingerprints(extract_dir: Path) -> dict[str, str]:
     return {str(k): str(v) for k, v in tables.items() if isinstance(v, str)}
 
 
+def prune_extraction_fingerprints(extract_dir: Path, live_names: set[str] | frozenset[str]) -> None:
+    """Remove every recorded fingerprint whose table is not in ``live_names``
+    (the registry's current Keboola ``local`` rows). A record for an
+    unregistered or renamed table can never match again, so without this the
+    derived-state file only ever grows. Same lock and atomic replace as
+    :func:`write_extraction_fingerprints`; a no-op when nothing is stale.
+    Never raises."""
+    path = extract_dir / FINGERPRINT_FILE
+    if not path.exists():
+        return
+    try:
+        import fcntl
+
+        with open(extract_dir / "change_detection.lock", "a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                current = read_extraction_fingerprints(extract_dir)
+                kept = {name: fp for name, fp in current.items() if name in live_names}
+                if len(kept) == len(current):
+                    return
+                fd, tmp = tempfile.mkstemp(prefix=".change_detection.", suffix=".json.tmp", dir=str(extract_dir))
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump({"version": 1, "tables": kept}, fh, sort_keys=True, indent=1)
+                os.replace(tmp, path)
+                logger.info(
+                    "keboola change detection: pruned %d record(s) for tables no longer registered as local",
+                    len(current) - len(kept),
+                )
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+    except Exception as exc:  # noqa: BLE001 — fail open: a stale record only costs disk
+        logger.warning("keboola change detection: cannot prune %s (%s)", path, exc)
+
+
 def write_extraction_fingerprints(
     extract_dir: Path,
     rows: Iterable[dict],
