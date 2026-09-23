@@ -15,7 +15,8 @@
 - `GET /api/issues/{issue_id}` carries `removed_attachments` on each comment
   and `sent`, `removed` and `deletable` on each upload; the support-change
   push response and its audit row count `attachments_removed`. Postgres-only
-  (a migration adds `removed_at` to `issue_comment_attachments` and
-  `issue_comment_uploads`). **Deploy order:** this ships before the support
+  (migrations add `removed_at` to `issue_comment_attachments` and
+  `issue_comment_uploads`, and `send_claimed_until` to the latter: the lease a
+  file's send holds, which the uploader's delete refuses under). **Deploy order:** this ships before the support
   intake starts sending `removed_attachments`; an older instance ignores the
   key, so removals sent to it are lost until the ticket is pushed again.

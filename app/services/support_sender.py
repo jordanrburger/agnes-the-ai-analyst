@@ -916,8 +916,8 @@ def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
 
     **Under the file's own claim, against a fresh read.** ``upload`` is a
     queue read, and between it and here the uploader may have deleted the
-    file or a concurrent drain may have sent it. The claim is what the delete
-    route takes too, so once it is held the re-read is the truth: a removed
+    file or a concurrent drain may have sent it. The delete refuses while the
+    claim is held, so once it is held the re-read is the truth: a removed
     file answers ``withdrawn`` and is never posted, and one that
     already crossed answers its tracker id without a second copy on the wire.
     Not won means another process holds the file right now, which is

@@ -29,8 +29,11 @@ logger = logging.getLogger(__name__)
 #: a send that timed out counts as a transient failure and leaves the id NULL,
 #: yet the tracker may have stored the file before the answer was lost. So
 #: once a request has been attempted the file is treated as sent — the
-#: uploader's delete is refused and the page offers none.
-_UPLOAD_MAY_HAVE_CROSSED_SQL = "(external_attachment_id IS NOT NULL OR attempts > 0)"
+#: uploader's delete is refused and the page offers none. A send claim counts
+#: as well, held or left behind: a held one means the bytes are on the wire,
+#: and one a crashed send never released is the only record that they were
+#: (``claim_upload_send``).
+_UPLOAD_MAY_HAVE_CROSSED_SQL = "(external_attachment_id IS NOT NULL OR attempts > 0 OR send_claimed_until IS NOT NULL)"
 
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
@@ -1117,7 +1120,8 @@ class IssueReportsPgRepository:
                     sa.text(
                         """
                         SELECT id, comment_id, issue_id, filename, media_type, size_bytes, stored_path,
-                               external_attachment_id, external_error, attempts, removed_at
+                               external_attachment_id, external_error, attempts, removed_at,
+                               COALESCE(send_claimed_until > current_timestamp, false) AS sending
                           FROM issue_comment_uploads
                          WHERE issue_id = :issue_id AND id = :upload_id
                         """
@@ -1299,6 +1303,39 @@ class IssueReportsPgRepository:
         ) as won:
             yield won
 
+    #: How long one file's send claim lasts. ``_TIMEOUT_SECONDS`` bounds each
+    #: read and write of the request, not the whole of it, so a large file on
+    #: a slow link can take far longer than one timeout; the same margin as
+    #: the delivery lease, which is only ever waited out after a crash.
+    _UPLOAD_LEASE_SECONDS = 600
+
+    @contextmanager
+    def claim_upload_send(self, upload_id: str) -> Iterator[bool]:
+        """Hold one file while its bytes are on the wire.
+
+        The send and the uploader's delete are the two writers that must not
+        interleave: a delete landing between the send's read and its request
+        would tell the reporter a file was gone that support is about to
+        receive. The send takes this, re-reads the row and only then posts;
+        :meth:`remove_local_upload` never takes it, and its guarded UPDATE
+        refuses while it is held (``_UPLOAD_MAY_HAVE_CROSSED_SQL``). Never waits.
+
+        **Not released when the send raises.** An exception after the request
+        went out (the answer lost, or the write recording it failing) leaves
+        ``attempts`` at 0 and no tracker id, and the lease is then the only
+        evidence the file may have crossed. Left in place, it keeps the file
+        undeletable; once it lapses the next send reclaims it and re-sends,
+        which the receiver answers with a replay of the same id.
+        """
+        with self._row_lease(
+            "issue_comment_uploads",
+            "send_claimed_until",
+            upload_id,
+            self._UPLOAD_LEASE_SECONDS,
+            release_on_error=False,
+        ) as won:
+            yield won
+
     @contextmanager
     def _row_lease(
         self, table: str, column: str, row_id: str, seconds: int, *, release_on_error: bool = True
@@ -1343,51 +1380,6 @@ class IssueReportsPgRepository:
             raise
         _release()
 
-    @contextmanager
-    def claim_upload_send(self, upload_id: str) -> Iterator[bool]:
-        """Hold one file while its bytes are on the wire, or while it is deleted.
-
-        The send and the uploader's delete are the two writers that must not
-        interleave: a delete landing between the send's read and its request
-        would tell the reporter a file was gone that support is about to
-        receive. The send takes this, re-reads the row and only then posts;
-        :meth:`remove_local_upload` refuses while it is held. Never waits.
-
-        A lease in the row, :meth:`claim_comment_delivery`'s shape and for its
-        reason: no pooled connection is held across the request, and a send
-        that dies is reclaimable once ``_UPLOAD_LEASE_SECONDS`` have passed.
-        """
-        with self._engine.begin() as conn:
-            won = (
-                conn.execute(
-                    sa.text(
-                        """
-                        UPDATE issue_comment_uploads
-                           SET send_claimed_until = current_timestamp + make_interval(secs => :lease)
-                         WHERE id = :id
-                           AND (send_claimed_until IS NULL OR send_claimed_until <= current_timestamp)
-                        RETURNING id
-                        """
-                    ),
-                    {"id": upload_id, "lease": self._UPLOAD_LEASE_SECONDS},
-                ).first()
-                is not None
-            )
-        try:
-            yield won
-        finally:
-            if won:
-                with self._engine.begin() as conn:
-                    conn.execute(
-                        sa.text("UPDATE issue_comment_uploads SET send_claimed_until = NULL WHERE id = :id"),
-                        {"id": upload_id},
-                    )
-
-    #: How long one file's send claim lasts: one request against a 30 s
-    #: timeout, with room to spare, and the delay before a claim left by a
-    #: crashed send stops refusing the uploader's delete.
-    _UPLOAD_LEASE_SECONDS = 120
-
     def remove_local_upload(self, issue_id: str, upload_id: str) -> bool:
         """The uploader's delete of a file that never left this instance.
 
@@ -1409,8 +1401,6 @@ class IssueReportsPgRepository:
                        SET removed_at = current_timestamp
                      WHERE issue_id = :issue_id AND id = :upload_id
                        AND NOT {_UPLOAD_MAY_HAVE_CROSSED_SQL} AND removed_at IS NULL
-                       -- Never under a send's claim (`claim_upload_send`).
-                       AND (send_claimed_until IS NULL OR send_claimed_until <= current_timestamp)
                     """
                 ),
                 {"issue_id": issue_id, "upload_id": upload_id},

@@ -582,9 +582,11 @@ class TestWhatTheUploaderMayNotDelete:
         assert r.status_code == 409 and r.json()["detail"]["error"] == "upload_in_flight", r.text
         assert _upload_path(row["id"], up["id"]).is_file()
 
-    def test_a_claim_left_by_a_crashed_send_expires(self, state_backend, seeded_app_both, no_send):
-        """A row lease, not a session lock: a send that died leaves its claim
-        behind, and it stops refusing the delete once it has lapsed."""
+    def test_a_claim_left_by_a_crashed_send_still_refuses(self, state_backend, seeded_app_both, no_send):
+        """A send that died after its request went out leaves attempts at 0
+        and no tracker id; its unreleased claim is the only record that the
+        file may have crossed, so the delete must not say "removed for good"
+        just because the claim has lapsed."""
         _pg_only(state_backend)
         from src.db_pg import get_engine
 
@@ -598,7 +600,9 @@ class TestWhatTheUploaderMayNotDelete:
                 ),
                 {"id": up["id"]},
             )
-        assert _delete(c, tok, row["id"], up["id"]).status_code == 204
+        r = _delete(c, tok, row["id"], up["id"])
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "already_sent", r.text
+        assert _upload_path(row["id"], up["id"]).is_file()
 
     def test_a_cross_site_request_is_refused(self, state_backend, seeded_app_both, no_send):
         """DELETE is not a method a form can send, so a cross-site page must
@@ -616,6 +620,75 @@ class TestWhatTheUploaderMayNotDelete:
             c.cookies.clear()
         assert r.status_code == 403, r.text
         assert _upload_path(row["id"], up["id"]).is_file()
+
+
+class TestTheSendClaim:
+    def test_a_send_that_raises_keeps_its_claim(self, state_backend, seeded_app_both, no_send):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, _cm, up = _outbound(c, tok)
+        with pytest.raises(RuntimeError), _repo().claim_upload_send(up["id"]) as won:
+            assert won
+            raise RuntimeError("the answer was lost")
+        [held] = _rows("issue_comment_uploads", id=up["id"])
+        assert held["send_claimed_until"] is not None
+
+    def test_a_send_that_finishes_releases_its_claim(self, state_backend, seeded_app_both, no_send):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, _cm, up = _outbound(c, tok)
+        with _repo().claim_upload_send(up["id"]) as won:
+            assert won
+            with _repo().claim_upload_send(up["id"]) as second:
+                assert second is False, "one holder at a time"
+        [held] = _rows("issue_comment_uploads", id=up["id"])
+        assert held["send_claimed_until"] is None
+
+    def test_an_expired_holder_does_not_release_its_successors_claim(self, state_backend, seeded_app_both, no_send):
+        """A outlives its lease, B reclaims the row, then A finishes: A's
+        release must leave B's claim standing."""
+        _pg_only(state_backend)
+        from src.db_pg import get_engine
+
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, _cm, up = _outbound(c, tok)
+        expire = sa.text(
+            "UPDATE issue_comment_uploads SET send_claimed_until = current_timestamp - interval '1 second' "
+            "WHERE id = :id"
+        )
+        with _repo().claim_upload_send(up["id"]) as a:
+            assert a
+            with get_engine().begin() as conn:
+                conn.execute(expire, {"id": up["id"]})
+            b_cm = _repo().claim_upload_send(up["id"])
+            assert b_cm.__enter__() is True
+        [held] = _rows("issue_comment_uploads", id=up["id"])
+        assert held["send_claimed_until"] is not None, "B still holds it"
+        b_cm.__exit__(None, None, None)
+        [held] = _rows("issue_comment_uploads", id=up["id"])
+        assert held["send_claimed_until"] is None
+
+    def test_the_delivery_claim_is_owner_guarded_too(self, state_backend, seeded_app_both, no_send):
+        _pg_only(state_backend)
+        from src.db_pg import get_engine
+
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, comment, _up = _outbound(c, tok)
+        with _repo().claim_comment_delivery(comment["id"]) as a:
+            assert a
+            with get_engine().begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comments SET delivery_claimed_until = current_timestamp - interval '1 second' "
+                        "WHERE id = :id"
+                    ),
+                    {"id": comment["id"]},
+                )
+            b_cm = _repo().claim_comment_delivery(comment["id"])
+            assert b_cm.__enter__() is True
+        [held] = _rows("issue_comments", id=comment["id"])
+        assert held["delivery_claimed_until"] is not None
+        b_cm.__exit__(None, None, None)
 
 
 # ---------------------------------------------------------------------------

@@ -1139,7 +1139,9 @@ async def delete_comment_upload(
     the sender holds while its bytes are on the wire, and the guarded UPDATE
     refuses while it is held: ``409 upload_in_flight``, because a delete that
     won would tell the reporter a file was gone that support is about to
-    receive. That UPDATE decides, not the reads above it.
+    receive. A claim a crashed send left behind refuses too, as
+    ``already_sent``: it is the only record that the bytes may have gone.
+    That UPDATE decides, not the reads above it.
     """
     row = _owned_or_admin(repo, issue_id, user)
     author_id, _ = _reporter(user)
@@ -1156,14 +1158,16 @@ async def delete_comment_upload(
         fresh = repo.get_upload(row["id"], upload_id)
         if not fresh or fresh.get("removed_at"):
             raise _err(404, "issue_not_found", "no such upload on this issue")
-        if fresh.get("external_attachment_id") or int(fresh.get("attempts") or 0) > 0:
-            raise _err(*_ALREADY_SENT)
-        raise _err(
-            409,
-            "upload_in_flight",
-            "this file is being sent to support right now",
-            "try again in a moment; if it has gone, ask support to remove it",
-        )
+        if fresh.get("sending") and not fresh.get("external_attachment_id") and not int(fresh.get("attempts") or 0):
+            raise _err(
+                409,
+                "upload_in_flight",
+                "this file is being sent to support right now",
+                "try again in a moment; if it has gone, ask support to remove it",
+            )
+        # Sent, attempted, or claimed by a send that never finished: any of
+        # them may have put the file on the tracker.
+        raise _err(*_ALREADY_SENT)
 
     from src.audit_helpers import log_safe
 
