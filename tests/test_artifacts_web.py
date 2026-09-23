@@ -674,3 +674,77 @@ def test_list_page_filtered_empty_state_offers_clear(web_client, owner_headers):
     text = web_client.get("/artifacts?q=nothing-matches-this", headers=owner_headers).text
     assert "No artifacts match these filters." in text
     assert "Clear all" in text
+
+
+# ---------------------------------------------------------------------------
+# "Who sees what" card + passwords protect public links only (PO, 2026-09-23)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("theme", ["paper", "dark"])
+def test_detail_page_shows_the_who_sees_what_card(web_client, owner_headers, fake_service, monkeypatch, theme):
+    """Rail on paper, main column elsewhere — the card is there either way."""
+    monkeypatch.setenv("AGNES_INSTANCE_THEME", theme)
+    pub = _make_pub(fake_service, "Reach doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert text.count('id="pd-reach"') == 1
+    assert "Who sees what" in text
+    assert "Everyone signed in to" in text
+    assert "You own it." in text
+    assert "No live data." in text
+    assert 'data-reach-check="ok"' in text
+    # The three actions: Share dialog, the Data panel, the Settings section.
+    assert ">Change sharing<" in text and 'href="#pd-data"' in text and 'href="#pd-settings"' in text
+    assert 'id="pd-data"' in text and 'id="pd-settings"' in text
+
+
+def test_detail_page_card_for_a_plain_reader_has_no_actions_or_check(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Reader doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-reach"' in text
+    assert ">Change sharing<" not in text and 'href="#pd-data"' not in text
+    assert "data-reach-check" not in text
+
+
+def test_set_password_is_offered_only_on_a_public_artifact(web_client, owner_headers, fake_service, fake_repo):
+    pub = _make_pub(fake_service, "Instance doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-set-password"' not in text
+    fake_repo._pubs[pub["id"]]["visibility"] = "public"
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-set-password"' in text and "Set password" in text
+
+
+def test_owner_of_a_password_protected_public_artifact_sees_the_skip_badge(
+    web_client, owner_headers, fake_service, fake_repo
+):
+    pub = _make_pub(fake_service, "Locked doc")
+    fake_repo._pubs[pub["id"]]["visibility"] = "public"
+    fake_service.set_password(actor={"id": "analyst1"}, publication_id=pub["id"], password="hunter22")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-reach-password-badge"' in text
+    assert "you skip it as owner/manager; others must enter it" in text
+    assert "Anyone with the link — password required" in text
+    assert 'id="pd-set-password"' in text and 'id="pd-clear-password"' in text
+
+
+def test_a_password_left_on_an_instance_artifact_is_shown_as_inert(web_client, owner_headers, fake_service, fake_repo):
+    pub = _make_pub(fake_service, "Inert doc")
+    fake_repo._pubs[pub["id"]]["password_hash"] = "$argon2id$x"
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-reach-password-inert"' in text
+    assert "applies again if you switch back to a public link" in text
+    # It can be cleared, not changed.
+    assert 'id="pd-clear-password"' in text and 'id="pd-set-password"' not in text
+
+
+def test_data_panel_explains_whose_access_fetches_the_numbers(web_client, owner_headers, fake_service, monkeypatch):
+    from app.web import router as web_router
+
+    monkeypatch.setattr(
+        web_router,
+        "_artifact_backing_accounts",
+        lambda: [{"id": "svc1", "name": "svc-finance", "email": "svc@example.com", "audience_names": ["Finance"]}],
+    )
+    pub = _make_pub(fake_service, "Data doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert "The numbers are fetched with this account" in text
+    assert "Artifact audience" in text

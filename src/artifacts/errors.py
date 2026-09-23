@@ -139,6 +139,17 @@ class PasswordWrong(_Coded):
     STATUS = 403
 
 
+class PasswordRequiresPublicLink(_Coded):
+    """A password was set on an artifact that is not behind a public link.
+
+    Signed-in access is already decided by sharing; a password only ever
+    guards the one surface nobody signs in to — the public link.
+    """
+
+    CODE = "password_requires_public_link"
+    STATUS = 409
+
+
 class DesignSystemInvalid(_Coded):
     """``design_system_ref`` is malformed, or names a system/version that is gone."""
 
@@ -209,6 +220,7 @@ CODE_STATUS: dict[str, int] = {
         ExternalAccessDenied,
         PasswordRequired,
         PasswordWrong,
+        PasswordRequiresPublicLink,
         DesignSystemInvalid,
         InvalidContent,
         BuildFailed,

@@ -39,6 +39,19 @@ from app.auth.jwt import create_access_token, verify_token
 #: identity only — this is the ceiling, not the authorization.
 DEFAULT_COOKIE_TTL_SECONDS = 12 * 60 * 60
 
+
+def password_active(publication: dict) -> bool:
+    """Whether the artifact's stored password gates anything right now.
+
+    A password protects a PUBLIC link only: on an ``instance`` artifact
+    signed-in access is already decided by sharing, so a password stored
+    while the link was public is kept but inert, and becomes active again
+    the moment the link goes back to ``public``. Every gate (reader page,
+    data token, unlock, ``protected`` metadata) asks this, never
+    ``password_hash`` directly.
+    """
+    return bool(publication.get("password_hash")) and publication.get("visibility") == "public"
+
 #: ``typ`` claims. Distinct values are the whole point: a main-origin session
 #: token must not be usable on the reader host and vice versa.
 VIEWER_TOKEN_TYPE = "pubview"

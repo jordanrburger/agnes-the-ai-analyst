@@ -57,6 +57,7 @@ from src.artifacts.errors import (
     Finalized,
     InsufficientLevel,
     InvalidContent,
+    PasswordRequiresPublicLink,
     InvalidState,
     NotFound,
     PublicationError,
@@ -69,7 +70,7 @@ from src.artifacts.errors import (
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
 from src.artifacts.queries import Manifest, validate_manifest
-from src.artifacts.secrets import hash_secret, new_guest_secret, verify_secret
+from src.artifacts.secrets import hash_secret, new_guest_secret, password_active, verify_secret
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
@@ -429,6 +430,8 @@ class PublicationsService:
         _one_of("comments_mode", comments_mode, COMMENTS_MODES)
         self._require_design_system(design_system_ref)
         self._check_title(title)
+        if password is not None:
+            self._require_public_for_password(visibility)
         built = self._build(content, title)
         # Validated BEFORE the publication row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
@@ -880,8 +883,29 @@ class PublicationsService:
     def set_password(self, *, actor: Any, publication_id: str, password: str | None) -> dict:
         """Set or clear the reader password. Either way the epoch moves, so
         every unlock cookie already handed out dies immediately."""
-        self._refuse_if_trashed(self._require(publication_id))
+        publication = self._require(publication_id)
+        self._refuse_if_trashed(publication)
+        if password is not None:
+            # Clearing is always allowed (it is how an owner removes a
+            # password left inert by a switch to instance); setting is not.
+            self._require_public_for_password(str(publication.get("visibility")))
         return self._decorated(self.repo.update_settings(publication_id, password_hash=self._password_hash(password)))
+
+    @staticmethod
+    def _require_public_for_password(visibility: str) -> None:
+        """Passwords protect public links only (product decision, 2026-09).
+
+        On an ``instance`` artifact signed-in access is already decided by
+        sharing, and owners/managers/Admins bypass the password anyway — so
+        the owner setting it would see nothing change while readers hit a
+        second lock. A password stored while public is kept but inert after
+        a switch to ``instance`` (:func:`src.artifacts.secrets.password_active`).
+        """
+        if visibility != "public":
+            raise PasswordRequiresPublicLink(
+                "A password protects a public link. Signed-in access is already controlled by sharing.",
+                hint="switch the artifact to a public link first, or use Share to control who can open it",
+            )
 
     def rotate_link(self, *, actor: Any, publication_id: str) -> dict:
         """Burn the public URL: new ``share_id``, new password epoch, and
@@ -1663,6 +1687,7 @@ class PublicationsService:
         that leaves the process once is a hash an offline cracker has.
         """
         row = dict(publication)
+        row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
         return row
 

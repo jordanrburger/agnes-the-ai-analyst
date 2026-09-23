@@ -563,6 +563,27 @@ def test_visibility_public_refused_when_external_access_denied(
     assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
 
 
+def test_password_on_a_signed_in_only_artifact_is_409(client: TestClient, auth_headers, created_pub):
+    """Passwords protect public links only; `created_pub` is `instance`."""
+    assert created_pub["visibility"] == "instance"
+    r = client.put(f"/api/artifacts/{created_pub['id']}/password", json={"password": "hunter22"}, headers=auth_headers)
+    assert r.status_code == 409
+    detail = r.json()["detail"]
+    assert detail["error"] == "password_requires_public_link"
+    assert "Signed-in access is already controlled by sharing" in detail["message"]
+    # Clearing is always allowed.
+    assert client.delete(f"/api/artifacts/{created_pub['id']}/password", headers=auth_headers).status_code == 204
+
+
+def test_password_on_a_public_artifact_sets_and_reports_active(
+    client: TestClient, auth_headers, created_pub, fake_repo
+):
+    pid = created_pub["id"]
+    fake_repo._pubs[pid]["visibility"] = "public"
+    body = client.put(f"/api/artifacts/{pid}/password", json={"password": "hunter22"}, headers=auth_headers).json()
+    assert body["has_password"] is True and body["password_active"] is True
+
+
 # ---------------------------------------------------------------------------
 # additional coverage
 # ---------------------------------------------------------------------------

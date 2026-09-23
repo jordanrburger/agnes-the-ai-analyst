@@ -113,7 +113,7 @@ def create(
     audience: str | None = typer.Option(None, "--audience", help="everyone | shared"),
     accept_versions: str | None = typer.Option(None, "--accept-versions", help="off | anyone | shared"),
     comments: str | None = typer.Option(None, "--comments", help="anyone | shared | off"),
-    password: bool = typer.Option(False, "--password", help="Prompt (hidden) for a viewer password"),
+    password: bool = typer.Option(False, "--password", help="Prompt (hidden) for a password (public links only)"),
     design_system: str | None = typer.Option(None, "--design-system", help="Design system id or slug"),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
@@ -601,7 +601,12 @@ def password(
     publication_id: str = typer.Argument(...),
     clear: bool = typer.Option(False, "--clear", help="Remove the password lock"),
 ):
-    """Set (prompts, hidden) or clear (--clear) a publication's viewer password."""
+    """Set (prompts, hidden) or clear (--clear) the password on a public link.
+
+    A password protects a public link only: on a signed-in-only artifact the
+    server refuses it (409 password_requires_public_link), because sharing
+    already decides who may open it. --clear works on any artifact.
+    """
     if clear:
         resp = api_delete(f"{_BASE}/{publication_id}/password")
         if resp.status_code != 204:

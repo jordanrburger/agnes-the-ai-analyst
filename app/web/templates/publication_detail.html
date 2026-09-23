@@ -197,6 +197,25 @@
   .pd-compare__queries h4 { margin: 0 0 6px; font-size: 13px; }
   @media (max-width: 760px) { .pd-compare__side { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .pd-mode { transition: none; } }
+
+  /* ── "Who sees what" card (`_publication_reach.html`) ── */
+  .pd-reach { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+  .pd-reach__row { display: flex; flex-direction: column; gap: 3px; }
+  .pd-reach__key { font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-reach__val { margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.45; color: var(--ds-text-primary); }
+  .pd-reach__text { font-weight: var(--font-semibold); }
+  .pd-reach__sub { font-size: 12.5px; color: var(--ds-text-secondary); }
+  .pd-reach__actions { display: flex; flex-wrap: wrap; gap: 12px; }
+  .pd-reach__link {
+    padding: 0; border: 0; background: none; font: inherit; font-size: 12.5px; cursor: pointer;
+    color: var(--ds-primary); text-decoration: underline; text-underline-offset: 2px;
+  }
+  .pd-reach__check { margin: 0; padding: 6px 10px; font-size: 12.5px; line-height: 1.45; border: 1px solid; border-radius: var(--ds-radius-btn); }
+  .pd-reach__check--ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); }
+  .pd-reach__check--warn { color: var(--ds-warn-ink); background: var(--ds-warn-bg); border-color: var(--ds-warn-line); }
+  .pd-reach__check--danger { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); }
+  .pd-reach__pw { margin: 12px 0 0; padding: 6px 10px; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
+  .pd-reach__pw--inert { color: var(--ds-text-muted); background: none; border-style: dashed; }
 </style>
 {% endblock %}
 
@@ -226,10 +245,15 @@
 {% set _menu_items = [] %}
 {% if can_owner and pub.url %}
   {% set _ = _menu_items.append({'label': 'Rotate link', 'icon': 'link', 'attrs': 'id="pd-rotate-link"'}) %}
+  {# Passwords protect public links only: "Set/Change" appears only on a
+     public artifact. A password left inert by a switch to instance can
+     still be cleared (the reach card says it is inert). #}
   {% if pub.has_password %}
+    {% if pub.visibility == 'public' %}
     {% set _ = _menu_items.append({'label': 'Change password', 'icon': 'key', 'attrs': 'id="pd-set-password"'}) %}
+    {% endif %}
     {% set _ = _menu_items.append({'label': 'Clear password', 'icon': 'key', 'attrs': 'id="pd-clear-password"'}) %}
-  {% else %}
+  {% elif pub.visibility == 'public' %}
     {% set _ = _menu_items.append({'label': 'Set password', 'icon': 'key', 'attrs': 'id="pd-set-password"'}) %}
   {% endif %}
 {% endif %}
@@ -272,6 +296,7 @@
 <div class="publication-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
 {{ detail.cols_open() }}
+{% if not detail.redesign %}{% set reach_variant = 'section' %}{% include "_publication_reach.html" %}{% endif %}
 
 {{ detail.section_open('Versions', icon='history') }}
   {% if not versions %}
@@ -375,7 +400,7 @@
 {% endif %}
 
 {% if can_manage and pub.status != 'trashed' %}
-{{ detail.section_open('Settings', icon='edit') }}
+{{ detail.section_open('Settings', icon='edit', id='pd-settings') }}
   <div class="pd-form-row">
     {% if can_owner %}
     {# `data-initial` is what lets one Save serve two endpoints: the reach
@@ -408,7 +433,7 @@
 {% if can_manage and pub.status != 'trashed' %}
 {% set _mode = data_settings.data_mode if data_settings else 'none' %}
 {% set _cadence = (data_settings.refresh_min_interval_s if data_settings else 3600) | int %}
-{{ detail.section_open('Data', icon='table') }}
+{{ detail.section_open('Data', icon='table', id='pd-data') }}
   <p class="pd-note">An artifact can show live numbers from the catalog. Choose whose access the
     numbers are fetched with.</p>
   <fieldset class="pd-modes" id="pd-data-mode" role="radiogroup" aria-label="Live data">
@@ -440,6 +465,10 @@
             </select>
           </span>
           <p class="ds-drawer__hint" id="pd-data-identity-audience"></p>
+          <p class="ds-drawer__hint" id="pd-data-identity-explain">The numbers are fetched with this account's
+            access, not yours or the reader's. An admin manages its access and who it may serve
+            (Admin → Users → service accounts → Artifact audience).{% if is_page_admin %}
+            <a href="/admin/users#sa-table">Open service accounts</a>{% endif %}</p>
         </div>
         {% else %}
         <p class="pd-mode__empty">No technical account is available for artifacts yet.
@@ -577,6 +606,7 @@
 
 {{ detail.aside_open() }}
 {% if detail.redesign %}
+{% set reach_variant = 'side' %}{% include "_publication_reach.html" %}
 
 {# Unlabelled, like every other facts block in the system: each row names
    its own value. #}
@@ -584,7 +614,7 @@
   {{ detail.side_rows([
        {'key': 'Status', 'html': True, 'val': detail.status(_status_label, _status_tone)|trim},
        {'key': 'Reach', 'val': _reach_label},
-       {'key': 'Password', 'val': 'Set' if pub.has_password else 'None'},
+       {'key': 'Password', 'val': ('Set' if pub.password_active else 'Stored, inactive (not a public link)') if pub.has_password else 'None'},
        {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
        {'key': 'Your level', 'val': level|capitalize},
        {'key': 'Comments', 'val': {'off': 'Off', 'anyone': 'Anyone signed in', 'shared': 'Contributors+'}.get(pub.comments_mode, '')},

@@ -130,21 +130,21 @@ Full `instance.yaml` reference (every field, every default):
 Three sharing levels, on top of ownership: **read**, **contribute**,
 **manage**. A `public` artifact is reachable by anyone with the link (and
 its password, if set); an `instance` artifact requires a signed-in Agnes
-account with a grant, resolved through the one-time handoff (below) since
+account with a grant (and never a password), resolved through the one-time handoff (below) since
 the reader host cannot see the main-origin session cookie. `external_access:
 deny` turns off both public links and guest invitations instance-wide,
 regardless of what an individual artifact's owner sets.
 
 | Action | anon | guest | viewer | contributor | manager | owner | Admin |
 |---|---|---|---|---|---|---|---|
-| read `public` (+ password) | yes | yes | yes | yes | yes | yes | yes |
+| read `public` (+ password, if set — managers, owner and Admins skip it) | yes | yes | yes | yes | yes | yes | yes |
 | read `instance` | – | own invitation | yes | yes | yes | yes | yes |
 | read a proposal | – | – | – | own only | yes | yes | yes |
 | comment (mode `anyone`) | – | yes | yes | yes | yes | yes | yes |
 | comment (mode `shared`) | – | yes | – | yes | yes | yes | yes |
 | submit a version | – | – | mode-dependent | proposal | live | live | live |
 | promote / reject / pin head / delete version | – | – | – | – | yes | yes | yes |
-| settings, password, visibility, rotate link, purge | – | – | – | – | some* | yes | yes |
+| settings, password (public links only), visibility, rotate link, purge | – | – | – | – | some* | yes | yes |
 | share (grant read/contribute/manage) | – | – | – | – | – | yes | yes |
 | transfer ownership | – | – | – | – | – | – | yes |
 
@@ -878,29 +878,44 @@ signed-in reader too, grant or not (`reader_auth.reader_level`); what they
 get as live data still follows the data rules — the backing account's
 audience for `shared`, their own access for `viewer`.
 
+**Passwords protect public links only.** A password answers one question —
+"may this anonymous browser read the link?" — so it exists only where there
+is no sign-in to answer it: `visibility=public`. Setting one on an
+`instance` artifact is refused with `409 password_requires_public_link`
+("A password protects a public link. Signed-in access is already controlled
+by sharing."), at create time and on `PUT …/password` alike; clearing is
+always allowed. A password stored while the link was public is kept when the
+owner switches to `instance` but is **inert** there (every gate asks
+`src.artifacts.secrets.password_active`, never `password_hash` directly, and
+`/meta` reports `protected: false`); switching back to `public` re-activates
+the same password. The detail page says so: an inert password shows a muted
+note in the *Who sees what* card, and "Set password" is offered only on a
+public artifact.
+
 **Password unlock.** `POST /unlock` checks `password_hash` under slowapi
 limits and sets `pub_unlock_<share_id>` (signed JWT, `epoch=
 password_epoch`, 12 hours, `Path=/p/<share_id>`) — the epoch is checked on
 every request, so a password change or link rotation invalidates every
 existing unlock cookie by construction, not by a revocation list.
 `X-Publication-Password` is the machine equivalent for CLI/agents. Owners,
-managers and Admins always bypass the password.
+managers and Admins always skip the password (and guests, whose invitation
+is the grant) — which is why an owner testing their own link sees no prompt;
+the detail page shows them a "Password-protected — you skip it as
+owner/manager; others must enter it" badge so this is not mistaken for the
+password not working. With `external_access: deny` a `public` link needs a
+signed-in reader first and the password second.
 
-**Password vs. instance login — the two gates are independent, and
-visibility runs first.** `resolve_reader_context`
-(`app/artifacts/reader_auth.py`) checks visibility (does this caller have
-ANY standing at all — an `instance` artifact with no signed-in actor and no
-guest gets the handoff redirect, not a password prompt) before it ever
-looks at the password. Only once that gate is passed does the password gate
-run, and it is a SEPARATE lock: an `instance`-visibility, password-locked
-artifact makes a reader do both — sign in via the handoff, THEN unlock —
-because the two answer different questions ("may this identity see the
-artifact at all" vs. "does this browser know the secret"). The password
-gate is bypassed by manager-and-above and by guests (their invitation is
-the grant); it is never bypassed by mere sign-in on the main origin. A
-`public`-visibility, password-locked artifact only asks for the password —
-there is no identity gate to pass first, since `public` needs no instance
-identity by definition.
+**Who sees what.** The detail page opens with one card, computed server-side
+(`app/artifacts/reach_summary.py`): *who can open it* (anyone with the link /
+everyone signed in / only people in the named groups / only the owner, plus
+who owns and who manages it), *live data* (none / the technical account the
+numbers are fetched as, and the groups it may serve / each reader's own
+access), and a *check* that is red when the sharing reaches a group the
+account may not serve — computed with `src.artifacts.audience.uncovered_groups`,
+the same comparison every data call enforces, so a failing check means the
+numbers are blocked for every reader — and amber when anonymous readers of a
+public link will never see live numbers. Plain readers see the first two
+lines only.
 
 **Guests.** The review page reads `#invite=<id>.<secret>` from the URL
 fragment (never sent to the server in a normal request — the fragment stays

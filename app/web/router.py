@@ -14602,6 +14602,23 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
         backing_accounts = _artifact_backing_accounts()
         remote_tables_available = _any_remote_table_registered()
 
+    owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
+    shared_with = _publication_shared_with(svc.repo, pub["id"])
+    # The "Who sees what" card: who can open it, whose access fetches its
+    # numbers, and whether the two agree — computed here, in plain language,
+    # from the same audience rule the data routes enforce.
+    from app.artifacts.reach_summary import reach_summary_for
+
+    reach = reach_summary_for(
+        pub,
+        svc=svc,
+        viewer_id=human_id(user),
+        level=level,
+        owner_label=owner_label,
+        shared_with=shared_with,
+        data_settings=data_settings,
+    )
+
     return templates.TemplateResponse(
         request,
         "publication_detail.html",
@@ -14613,7 +14630,7 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             "threads_open": sum(1 for t in threads if not t.get("resolved")),
             "invitations": invitations,
             "is_page_admin": is_user_admin(human_id(user)),
-            "owner_label": (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"],
+            "owner_label": owner_label,
             # Who can see it, and with what level — the rail's Sharing block.
             # Read for everybody, not just the owner: a contributor arriving
             # from a link is exactly who wonders "who else has this?".
@@ -14624,7 +14641,8 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
                 if pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone"
                 else visibility_for("publication", pub["id"])
             ),
-            "shared_with": _publication_shared_with(svc.repo, pub["id"]),
+            "shared_with": shared_with,
+            "reach": reach,
             "data_settings": data_settings,
             "backing_accounts": backing_accounts,
             # The warehouse-tables switch only means something when the

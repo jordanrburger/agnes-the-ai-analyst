@@ -96,6 +96,7 @@ from src.artifacts.secrets import (
     mint_unlock_cookie,
     mint_viewer_cookie,
     nonce_hash,
+    password_active,
     verify_secret,
 )
 from src.audit_helpers import log_safe
@@ -626,7 +627,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "comments_mode": pub["comments_mode"],
         "accept_versions_mode": pub["accept_versions_mode"],
         "design_system": pub.get("design_system_ref"),
-        "protected": bool(pub.get("password_hash")),
+        "protected": password_active(pub),
         "updated_at": str(pub.get("updated_at") or ""),
         "your_level": ctx.level,
         "you_are_a_guest": ctx.is_guest,
@@ -1489,7 +1490,7 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
     if level is None:
         return None
     if (
-        publication.get("password_hash")
+        password_active(publication)
         and not at_least(level, "manage")
         and not _password_satisfied(request, publication)
     ):
@@ -1678,7 +1679,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
                 payload,
                 head,
                 accept_versions=str(ctx.publication["accept_versions_mode"]) != "off",
-                protected=bool(ctx.publication.get("password_hash")),
+                protected=password_active(ctx.publication),
                 base_url=_host_origin(),
             )
         )
@@ -2161,8 +2162,9 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
 
     _charge_unlock_attempt(publication["id"])
 
-    if not publication.get("password_hash"):
-        # Not locked at all: nothing to unlock, and saying so is not a leak —
+    if not password_active(publication):
+        # Not locked at all (no password, or one left inert on an
+        # instance artifact): nothing to unlock, and saying so is not a leak —
         # /meta already reports `protected`.
         response = RedirectResponse(f"/p/{share_id}", status_code=303)
         apply_chrome_headers(response)
