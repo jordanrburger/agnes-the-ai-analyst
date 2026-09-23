@@ -457,6 +457,11 @@ document.getElementById("trigger-btn").addEventListener("click", async () => {
       const body = await r.json().catch(() => ({}));
       const jobId = body.detail && body.detail.job_id;
       toast(jobId ? "Sync already running (job " + jobId + ")" : "Sync already running", "");
+      // Follow the run that is already in flight exactly like one this page
+      // started: otherwise the badge reads Idle the moment the API's lock
+      // lapses while a split worker is still extracting, and its tally is
+      // never shown.
+      if (jobId) lastJobId = jobId;
       await checkStatus();
     } else {
       const d = await r.json().catch(() => ({}));
