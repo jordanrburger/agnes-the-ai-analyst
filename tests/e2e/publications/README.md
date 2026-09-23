@@ -105,12 +105,14 @@ Per spec §20/§21 (`docs/superpowers/specs/2026-09-15-publications-design.md`):
    cookie jar.
 3. **Service worker registration fails** — `worker-src 'none'` rejects
    `navigator.serviceWorker.register(...)`.
-4. **Guest comment via a fragment invitation, and a forged selection
-   rejected** — an invitation minted through the main API, the guest
-   header posting a real quote from the version (`201`), then a quote that
-   does not occur in the document at all (`422 anchor_not_found`) — the
-   server-side anchor re-verification spec §8.4 describes as the defence
-   against a malicious author script.
+4. **Comments, and a forged selection rejected** — a passage comment on a
+   real quote from the version (`201`), then a quote that does not occur in
+   the document at all (`422 anchor_not_found`) — the server-side anchor
+   re-verification spec §8.4 describes as the defence against a malicious
+   author script — then a document comment marked addressed in the next
+   version. A companion test proves the retired proposal, invitation and
+   guest routes answer 404/405 and that an anonymous public-link reader
+   cannot comment.
 5. **Instance handoff round trip** — an `instance`-visibility publication
    loaded on the reader host with no prior session anywhere: the redirect
    chain through `/publications/handoff` on the main origin and back to

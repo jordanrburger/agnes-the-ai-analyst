@@ -346,14 +346,14 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Artifacts (spec 2026-09-15, plan Task 6; renamed from Publications
     # 2026-09-22). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
-    # artifact_create/update/propose/promote/get/list/versions/diff/
-    # comments/comment/share, design_system_list/get. The CLI (`agnes
+    # artifact_create/update/get/list/versions/diff/comments/comment/share,
+    # design_system_list/get. (2026-09-23: proposed versions were retired —
+    # only Editors publish, via `artifact update` / `artifact_update`.) The CLI (`agnes
     # artifact ...` / `agnes design-system ...`, Task 9) and the MCP tools
     # themselves (Task 10) shipped in the same plan.
     "/api/artifacts": ("artifact list", "artifact_list"),
     "/api/artifacts/{publication_id}": ("artifact show", "artifact_get"),
-    "/api/artifacts/{publication_id}/versions": ("artifact propose", "artifact_propose"),
-    "/api/artifacts/{publication_id}/versions/{number}/promote": ("artifact promote", "artifact_promote"),
+    "/api/artifacts/{publication_id}/versions": ("artifact update", "artifact_update"),
     # Wave 3: edit one version's summary + keywords after publishing.
     "/api/artifacts/{publication_id}/versions/{number}/summary": ("artifact summary", "artifact_set_summary"),
     # On demand: the server-side model's suggestion, returned without saving.
@@ -385,14 +385,6 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{publication_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{publication_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
-    # Wave 3 feedback: the collection path is send + list (CLI `feedback send`/
-    # `feedback list`, MCP `artifact_feedback_send`/`_list`); the item path is
-    # show + resolve (`feedback show`/`resolve`, `artifact_feedback_get`/`_resolve`).
-    "/api/artifacts/{publication_id}/feedback": ("artifact feedback send", "artifact_feedback_send"),
-    "/api/artifacts/{publication_id}/feedback/{feedback_id}": (
-        "artifact feedback resolve",
-        "artifact_feedback_resolve",
-    ),
     # "Send test" from the detail page: an agent wiring up a receiver wants
     # to verify it just as much as a person clicking the button does.
     "/api/artifacts/{publication_id}/webhooks/{webhook_id}/test": ("artifact webhook test", "artifact_webhook_test"),
@@ -412,16 +404,13 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{publication_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
     "/api/artifacts/{publication_id}/restore": ("artifact restore", "artifact_restore"),
     "/api/artifacts/{publication_id}/purge": ("artifact purge", "artifact_purge"),
-    "/api/artifacts/{publication_id}/versions/{number}": ("artifact reject", "artifact_version_delete"),
+    "/api/artifacts/{publication_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
     "/api/artifacts/{publication_id}/head": ("artifact head", "artifact_pin_head"),
     "/api/artifacts/{publication_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
-    "/api/artifacts/{publication_id}/comments/{thread_id}/resolve": ("artifact resolve", "artifact_comment_resolve"),
-    "/api/artifacts/{publication_id}/comments/{thread_id}": ("artifact comment", "artifact_comment_delete"),
-    "/api/artifacts/{publication_id}/invitations": ("artifact invitations", "artifact_invitation_list"),
-    "/api/artifacts/{publication_id}/invitations/{invitation_id}": (
-        "artifact revoke-invite",
-        "artifact_invitation_revoke",
-    ),
+    # One comment model (2026-09-23): GET is the thread (`artifact_comment_get`),
+    # PATCH sets its status (`artifact comment-status` / `artifact_comment_status`),
+    # DELETE removes it (`artifact_comment_delete`) — one row per path.
+    "/api/artifacts/{publication_id}/comments/{thread_id}": ("artifact comment-status", "artifact_comment_status"),
     "/api/artifacts/{publication_id}/webhooks/{webhook_id}": ("artifact webhook remove", "artifact_webhook_remove"),
     "/api/artifacts/tags": ("artifact tags", "artifact_tag_list"),
     "/api/admin/artifacts/usage": ("admin artifacts usage", "admin_artifacts_usage"),

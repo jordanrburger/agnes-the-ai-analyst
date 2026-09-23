@@ -16,7 +16,7 @@ its own cookie, minted only by ``/_handoff``, with its own ``typ`` claim
 same handoff redirect as no cookie at all. ``tests/test_publications_handoff.
 py::test_main_session_cookie_alone_never_authorises_reader`` is the guard.
 
-Three credentials are accepted, in this precedence:
+Two credentials are accepted, in this precedence:
 
 1. ``pub_session`` — the viewer cookie the handoff minted. Proves IDENTITY
    only; the caller's CURRENT level is re-derived from grants on every
@@ -25,20 +25,18 @@ Three credentials are accepted, in this precedence:
 2. ``Authorization: Bearer <PAT>`` — for the CLI and agents, resolved by the
    ordinary resolver. A PAT is explicit auth, so it wins nothing extra: the
    same level derivation applies.
-3. ``X-Publication-Guest: <invitation_id>.<secret>`` — an invited guest, who
-   may read this one publication and write/resolve/delete their OWN threads.
-   Only consulted when there is no signed-in actor, because a signed-in
-   identity is strictly more informative than an invitation.
+
+There is no third, "guest" credential: external sharing is a ``public`` link
+with an optional password, nothing else.
 
 Two gates then run, in this order, because they answer different questions:
 
 * **visibility** ("may anyone without an instance identity see this at all?")
-  — an ``instance`` publication with no actor and no guest is not refused, it
+  — an ``instance`` publication with no actor is not refused, it
   is *redirected* into the handoff. A JSON/API caller gets ``401`` instead,
   since a redirect is not an answer a machine can act on.
 * **password** ("does this browser know the secret?") — independent of the
-  above and bypassed by manage-and-above and by guests (the invitation is the
-  grant). The unlock proof is the ``pub_unlock_<share_id>`` cookie or the
+  above and bypassed by manage-and-above (Editors). The unlock proof is the ``pub_unlock_<share_id>`` cookie or the
   ``X-Publication-Password`` header; the cookie carries the
   ``password_epoch`` it was minted under, so a password change or a link
   rotation invalidates every cookie in the wild without revoking anything.
@@ -66,7 +64,6 @@ from src.artifacts.secrets import (
     nonce_hash,
     password_active,
     read_data_token,
-    read_guest_cookie,
     read_unlock_cookie,
     read_viewer_session,
 )
@@ -85,17 +82,11 @@ HANDOFF_NONCE_COOKIE = "pub_hs"
 #: payload so the name is routing rather than authorization.
 UNLOCK_COOKIE_PREFIX = "pub_unlock_"
 
-#: A browser's guest session on one artifact (``pub_guest_<share_id>``),
-#: minted by ``POST /p/{share_id}/guest/session`` in exchange for the
-#: invitation the link's fragment carries. Path-scoped to ``/p/<share_id>``.
-GUEST_COOKIE_PREFIX = "pub_guest_"
-
 #: Double-submit CSRF token for the host's own form POSTs (the unlock form).
 CSRF_COOKIE = "pub_csrf"
 CSRF_FIELD = "csrf_token"
 
-#: Machine equivalents of the two browser gates.
-GUEST_HEADER = "x-publication-guest"
+#: Machine equivalent of the password gate.
 PASSWORD_HEADER = "x-publication-password"
 
 #: The nonce cookie's life: long enough to sign in on the main origin, short
@@ -113,10 +104,6 @@ EMBED_CODE_TTL_SECONDS = 120
 
 def unlock_cookie_name(share_id: str) -> str:
     return f"{UNLOCK_COOKIE_PREFIX}{share_id}"
-
-
-def guest_cookie_name(share_id: str) -> str:
-    return f"{GUEST_COOKIE_PREFIX}{share_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -137,7 +124,6 @@ class ReaderContext:
     publication: dict
     actor: dict | None = None
     level: str | None = None
-    guest: dict | None = None
     unlocked: bool = True
     #: The viewer session was minted during admin view-as: reads work as
     #: the viewed-as person, every write is refused (``view_as_read_only``).
@@ -153,21 +139,9 @@ class ReaderContext:
 
     @property
     def service_actor(self) -> dict:
-        """The actor to hand the service: the signed-in user, or the guest.
-
-        Exactly one of the two, never both — a guest who also has a viewer
-        session IS that user, and the service's per-row "your own thread"
-        rules must attribute the write to the stronger identity.
-        """
-        if self.actor is not None:
-            return self.actor
-        if self.guest is not None:
-            return {"guest_id": str(self.guest["id"])}
-        return {}
-
-    @property
-    def is_guest(self) -> bool:
-        return self.actor is None and self.guest is not None
+        """The actor to hand the service: the signed-in user, or ``{}`` for
+        an anonymous public-link reader."""
+        return self.actor if self.actor is not None else {}
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +215,6 @@ _MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 @dataclass
 class _Credentials:
     actor: dict | None = None
-    guest: dict | None = None
     level: str | None = None
     user: Any = field(default=None, repr=False)
     read_only: bool = False
@@ -334,24 +307,7 @@ def _pat_user(request: Request) -> Any:
     return user
 
 
-def _guest_credential(request: Request) -> tuple[str, str] | None:
-    """``(invitation_id, secret)`` from the guest header, or ``None``.
-
-    Header only. The review page reads it out of the URL *fragment*, which the
-    browser never sends to a server, and puts it in this header — so the
-    secret stays out of access logs, ``Referer`` and the routing layer. A
-    ``?guest=`` query parameter is deliberately NOT accepted for that reason.
-    """
-    raw = (request.headers.get(GUEST_HEADER) or "").strip()
-    if not raw or "." not in raw:
-        return None
-    invitation_id, _, secret = raw.partition(".")
-    if not invitation_id or not secret:
-        return None
-    return invitation_id, secret
-
-
-def _credentials(request: Request, publication: dict, *, allow_guest: bool) -> _Credentials:
+def _credentials(request: Request, publication: dict) -> _Credentials:
     host = _publications_host()
     user = _viewer_user(request, host)
     read_only = user is not None and _viewer_is_view_as(request, host)
@@ -367,25 +323,6 @@ def _credentials(request: Request, publication: dict, *, allow_guest: bool) -> _
 
         return _Credentials(actor={"id": human_id(user), "level": level}, level=level, user=user, read_only=read_only)
 
-    if allow_guest:
-        from src.artifacts.service import service
-
-        credential = _guest_credential(request)
-        if credential is not None:
-            guest = service().resolve_guest(publication["id"], credential[0], credential[1])
-            if guest is not None:
-                return _Credentials(guest=guest)
-        # A browser's guest session: the invitation it exchanged once, re-checked
-        # for being still open on every request (revocation is immediate).
-        invitation_id = read_guest_cookie(
-            request.cookies.get(guest_cookie_name(publication["share_id"])) or "",
-            str(publication["share_id"]),
-            host,
-        )
-        if invitation_id:
-            guest = service().resolve_guest_session(publication["id"], invitation_id)
-            if guest is not None:
-                return _Credentials(guest=guest)
     return _Credentials()
 
 
@@ -431,7 +368,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
 
     config = publications_config()
     external_denied = config.get("external_access") == "deny"
-    credentials = _credentials(request, publication, allow_guest=not external_denied)
+    credentials = _credentials(request, publication)
     if credentials.read_only and request.method in _MUTATING:
         raise view_as_read_only_error()
 
@@ -439,7 +376,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     # an anonymous caller passes; `deny` collapses public down to instance,
     # which is the whole point of the switch.
     needs_identity = publication["visibility"] != "public" or external_denied
-    if needs_identity and credentials.actor is None and credentials.guest is None:
+    if needs_identity and credentials.actor is None:
         nonce = _secrets.token_urlsafe(32)
         raise HandoffRequired(
             share_id=str(publication["share_id"]),
@@ -447,17 +384,10 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
             location=_handoff_location(str(publication["share_id"]), nonce),
         )
 
-    # Password gate. Manager-and-above and guests bypass it (spec §8.3); a
-    # guest's invitation is authority to comment, not a key, but the owner who
-    # invited them is the one who decides whether to also pass the password on
-    # — and the invitation flow has no place to type one.
+    # Password gate. Editors (manage-and-above) bypass it (spec §8.3).
     unlocked = True
     if password_active(publication) and need != "meta":
-        if (
-            at_least(credentials.level, "manage")
-            or credentials.guest is not None
-            or _password_satisfied(request, publication)
-        ):
+        if at_least(credentials.level, "manage") or _password_satisfied(request, publication):
             unlocked = True
         else:
             raise PasswordChallenge(share_id=str(publication["share_id"]))
@@ -466,7 +396,6 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
         publication=publication,
         actor=credentials.actor,
         level=credentials.level,
-        guest=credentials.guest,
         unlocked=unlocked,
         read_only=credentials.read_only,
     )
@@ -529,7 +458,7 @@ def mint_data_token(
     one. Same epoch trick as the unlock cookie, one level up.
 
     ``sub`` is the reader, and it is what makes the token usable at all: a
-    public or guest reader has no instance identity, their token carries
+    public-link reader has no instance identity, their token carries
     none, and :func:`verify_data_token` refuses it.
 
     ``read_only`` (claim ``vas``) marks a token minted for a view-as reader
@@ -733,7 +662,6 @@ __all__ = [
     "CSRF_COOKIE",
     "CSRF_FIELD",
     "DATA_TOKEN_TTL_SECONDS",
-    "GUEST_HEADER",
     "HANDOFF_CODE_TTL_SECONDS",
     "HANDOFF_NONCE_COOKIE",
     "HANDOFF_NONCE_TTL_SECONDS",

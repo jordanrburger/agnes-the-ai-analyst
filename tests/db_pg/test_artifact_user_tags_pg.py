@@ -322,14 +322,34 @@ def test_opens_are_counted_once_and_only_shown_to_who_may_see_readership(repos, 
     assert pubs.list_view("u1", group_ids=[], view="mine")[0][0]["opens_total"] is None
 
 
-def test_comment_and_proposal_counts(repos):
-    pubs, _tags, _reads = repos
-    pub = _mk(pubs)
-    _reserve(pubs, pub["id"], state="live")
-    _reserve(pubs, pub["id"], state="proposed")
+def test_open_comment_counts_respect_comment_visibility(repos):
+    """``open_comments`` counts the open threads the CALLER may see: every
+    one while comments are visible to everyone, else only their own — unless
+    they are an Editor (owner, manage level, admin)."""
+    from src.repositories.publication_comments_pg import PublicationCommentsPgRepository
 
-    row = pubs.list_view("u1", group_ids=[])[0][0]
-    assert row["open_proposals"] == 1 and row["open_comments"] == 0
+    pubs, _tags, _reads = repos
+    comments = PublicationCommentsPgRepository(pubs.engine)
+    pub = _mk(pubs, owner_user_id="u3", instance_audience="everyone")
+    _reserve(pubs, pub["id"], state="live")
+    for author in ("u1", "u2"):
+        comments.create_thread(
+            publication_id=pub["id"], version_number=1, selector=None, body="b", author_user_id=author
+        )
+    done = comments.create_thread(
+        publication_id=pub["id"], version_number=1, selector=None, body="b", author_user_id="u2"
+    )
+    comments.set_status(done["id"], status="dismissed", by="u3")
+
+    def count(uid: str, **kw) -> int:
+        rows = {r["id"]: r for r in pubs.list_view(uid, group_ids=[], **kw)[0]}
+        return rows[pub["id"]]["open_comments"]
+
+    assert count("u1") == 2 and "open_proposals" not in pubs.list_view("u1", group_ids=[])[0][0]
+    pubs.update_settings(pub["id"], comments_visible=False)
+    assert count("u1") == 1  # only their own
+    assert count("u3") == 2  # the owner sees all
+    assert count("u1", is_admin=True) == 2
 
 
 def test_sorting_and_pagination(repos):

@@ -1428,8 +1428,6 @@ async def publish_session_file(
             content=content,
             visibility=body.visibility or svc_cfg["default_visibility"],
             instance_audience="shared",
-            accept_versions_mode="off",
-            comments_mode="anyone",
             reader_menu=svc_cfg["reader_menu_default"],
             password=None,
             design_system_ref=body.design_system,

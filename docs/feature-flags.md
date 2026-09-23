@@ -281,10 +281,8 @@ data*.
 | `max_versions_per_day` | 200 |
 | `max_comments_per_hour` | 100 |
 | `max_live_versions` | 50 |
-| `max_proposed_versions` | 50 |
 | `max_concurrent_streams` | 32 |
 | `max_exports_per_hour` | 20 |
-| `max_invitations_per_publication` | 20 |
 | `diff_max_bytes` | 2 MiB (`2097152`) |
 | `max_webhooks_per_publication` | 5 |
 | `max_watch_channels_per_user` | 20 |

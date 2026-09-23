@@ -409,7 +409,7 @@ SWITCHES: tuple[Switch, ...] = (
         ),
         description=(
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
-            "link on a dedicated host, with versions, proposals, inline comments, guests "
+            "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
             "and design systems. Off by default."
         ),
     ),

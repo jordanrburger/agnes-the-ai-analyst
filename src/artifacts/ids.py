@@ -2,8 +2,8 @@
 
 Every id here is opaque and url-safe: publication/share ids and design-system
 ids are ``secrets.token_urlsafe``-derived (unguessable, generated server-side
-only — see Global Constraints in the plan), while thread/reply/invitation/
-outbox ids use the shorter ``prefixed()`` form for readability in logs and
+only — see Global Constraints in the plan), while thread/reply/outbox ids
+use the shorter ``prefixed()`` form for readability in logs and
 URLs where a full 18-byte token would be overkill.
 """
 
@@ -28,5 +28,5 @@ def new_design_system_id() -> str:
 
 
 def prefixed(prefix: str) -> str:
-    """A short, prefixed id (e.g. ``pct_``, ``pcr_``, ``pin_``, ``pbd_``)."""
+    """A short, prefixed id (e.g. ``pct_``, ``pcr_``, ``pbd_``)."""
     return f"{prefix}_{uuid.uuid4().hex[:16]}"

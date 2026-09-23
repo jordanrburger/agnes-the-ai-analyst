@@ -58,8 +58,7 @@ def publication(service):
         content={"markdown": "# Report\n\nBody text.\n"},
         visibility="instance",
         instance_audience="everyone",
-        accept_versions_mode="off",
-        comments_mode="off",
+        comments_open=False,
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -128,7 +127,6 @@ def test_submitting_a_version_notifies_a_subscribed_webhook(service, publication
         return "203.0.113.1"
 
     monkeypatch.setattr(type(service), "_webhook_url_validator", staticmethod(lambda: _validate))
-    service.update_settings(actor={"id": OWNER}, publication_id=publication["id"], accept_versions_mode="anyone")
     service.create_webhook(
         actor={"id": OWNER}, publication_id=publication["id"], url="https://example.com/hook", events=["version"]
     )

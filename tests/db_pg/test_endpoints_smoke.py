@@ -4310,14 +4310,9 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
     "PUT /api/artifacts/{publication_id}/tags",
-    # Artifact feedback + link resolution (wave 3) — PG-only; behaviour, the
-    # read gate, own-vs-all visibility, the audit rows and the DuckDB 501 are
-    # covered end to end by tests/db_pg/test_artifact_feedback_api_pg.py.
+    # Link resolution — PG-only; needs a created artifact. Covered by
+    # tests/db_pg/test_artifacts_api_pg.py.
     "GET /api/artifacts/by-share/{share_id}",
-    "GET /api/artifacts/{publication_id}/feedback",
-    "POST /api/artifacts/{publication_id}/feedback",
-    "GET /api/artifacts/{publication_id}/feedback/{feedback_id}",
-    "PATCH /api/artifacts/{publication_id}/feedback/{feedback_id}",
     # Readers' watches + watch channels — PG-only; the read gate, privacy
     # toward the owner, admin-only ?all=true, typed errors, the audit rows and
     # the DuckDB 501 are covered end to end by
@@ -4681,14 +4676,12 @@ KNOWN_UNTESTED = {
     # service/repo layer (tests/artifacts/test_service.py, tests/db_pg/
     # test_artifacts_pg.py, tests/db_pg/test_design_systems_pg.py) and through
     # the CLI contract in tests/cli/test_artifact_cli.py.
-    # Wave 2 (live data, access analytics, webhooks, audience, guest
-    # proposal toggle): same fail-clean-on-DuckDB, needs-a-created-artifact
+    # Wave 2 (live data, access analytics, webhooks, audience): same fail-clean-on-DuckDB, needs-a-created-artifact
     # shape. Covered by tests/db_pg/test_artifacts_data_settings_api.py,
     # tests/db_pg/test_artifacts_audience_rule.py,
     # tests/db_pg/test_admin_service_account_audience.py,
     # tests/test_artifacts_data_routes.py, tests/test_artifacts_webhooks.py,
-    # tests/test_artifacts_readership.py, tests/test_artifacts_guest_proposals.py
-    # and the e2e suite tests/e2e/publications/.
+    # tests/test_artifacts_readership.py and the e2e suite tests/e2e/publications/.
     "GET /api/artifacts/{publication_id}/data-settings",
     "PUT /api/artifacts/{publication_id}/data-settings",
     "GET /api/artifacts/{publication_id}/data",
@@ -4698,7 +4691,6 @@ KNOWN_UNTESTED = {
     "POST /api/artifacts/{publication_id}/webhooks",
     "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}",
     "POST /api/artifacts/{publication_id}/webhooks/{webhook_id}/test",
-    "PATCH /api/artifacts/{publication_id}/invitations/{invitation_id}",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience",
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience",
     "GET /api/artifacts",
@@ -4717,7 +4709,6 @@ KNOWN_UNTESTED = {
     "POST /api/artifacts/{publication_id}/versions",
     "GET /api/artifacts/{publication_id}/versions/{number}",
     "DELETE /api/artifacts/{publication_id}/versions/{number}",
-    "POST /api/artifacts/{publication_id}/versions/{number}/promote",
     # Wave 3 version summary edit: PG-only; access rules, errors and the
     # DuckDB 501 are covered by tests/db_pg/test_artifact_summaries_api_pg.py.
     "PATCH /api/artifacts/{publication_id}/versions/{number}/summary",
@@ -4730,14 +4721,12 @@ KNOWN_UNTESTED = {
     # configured reader host; covered by tests/test_artifacts_embed_codes.py
     # and the e2e side-by-side test in tests/e2e/publications/.
     "POST /api/artifacts/{publication_id}/embed-codes",
-    "GET /api/artifacts/{publication_id}/invitations",
-    "POST /api/artifacts/{publication_id}/invitations",
-    "DELETE /api/artifacts/{publication_id}/invitations/{invitation_id}",
     "GET /api/artifacts/{publication_id}/comments",
     "POST /api/artifacts/{publication_id}/comments",
     "DELETE /api/artifacts/{publication_id}/comments/{thread_id}",
     "POST /api/artifacts/{publication_id}/comments/{thread_id}/replies",
-    "POST /api/artifacts/{publication_id}/comments/{thread_id}/resolve",
+    "GET /api/artifacts/{publication_id}/comments/{thread_id}",
+    "PATCH /api/artifacts/{publication_id}/comments/{thread_id}",
     "GET /api/admin/artifacts/usage",
     "POST /api/admin/artifacts/gc",
     "POST /api/admin/artifacts/{publication_id}/transfer-ownership",

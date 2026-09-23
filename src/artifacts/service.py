@@ -4,7 +4,7 @@ Spec: ``docs/superpowers/specs/2026-09-15-publications-design.md`` §4-§8,
 §10-§11, §16. Four surfaces call this class and nothing else: the
 main-origin REST API, the reader host, the CLI and the MCP tools. Keeping the
 rules here (rather than in whichever router happened to need them first) is
-what makes "a proposal cannot be promoted twice", "``final`` freezes content"
+what makes "only an Editor publishes a version", "``final`` freezes content"
 and "retention never evicts" true on all four at once.
 
 **Two-phase storage (spec §6).** Publishing crosses two systems that have no
@@ -14,7 +14,7 @@ shared transaction — Postgres and an object store — so the order is fixed:
 2. *transaction A*: charge the quota counter, allocate the version number,
    INSERT the row as ``reserved`` with the object keys it WILL use;
 3. upload the blobs;
-4. *transaction B*: flip the row to ``live``/``proposed``, move the head.
+4. *transaction B*: flip the row to ``live``, move the head.
 
 Failure after A deletes the uploaded objects and the reserved row on a
 best-effort basis; whatever survives is a ``reserved`` row plus maybe an
@@ -28,11 +28,20 @@ never a live row whose content is already gone.
 
 **Authorization.** The route gates (``require_publication_level``) decide
 whether the caller may reach an operation at all. This class decides the
-things only it can see: whether a submitted version becomes ``live`` or
-``proposed`` (``may_submit_version``), whether commenting is open
-(``may_comment``), and the per-row "your own proposal / your own thread"
-cases. ``actor`` dicts may carry a pre-computed ``level`` so a router that
-already resolved it does not pay for a second lookup.
+things only it can see: that only an Editor (``manage`` and above) publishes
+a version, whether commenting is open (``may_comment``), which threads a
+caller may see (``may_see_all_comments``), and the per-row "your own
+thread" cases.
+
+**Contributions are comments** (2026-09-23). Someone who is not an Editor
+contributes one way: a comment — a *passage* comment anchored to a quote, or
+a *document* comment (Markdown, up to 200 KB) that an assistant sends with a
+long reply or a complete suggested text. An Editor folds comments into the
+next version and marks them ``addressed`` in it. There are no proposed
+versions and no guest invitations.
+
+``actor`` dicts may carry a pre-computed ``level`` so a router that already
+resolved it does not pay for a second lookup.
 """
 
 from __future__ import annotations
@@ -43,7 +52,7 @@ import logging
 import re
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
@@ -57,20 +66,19 @@ from src.artifacts.errors import (
     Finalized,
     InsufficientLevel,
     InvalidContent,
-    PasswordRequiresPublicLink,
     InvalidState,
     NotFound,
+    PasswordRequiresPublicLink,
     PublicationError,
     QuotaExceeded,
     RetentionFull,
-    StaleHead,
     StorageFailed,
     TooLarge,
 )
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
 from src.artifacts.queries import Manifest, validate_manifest
-from src.artifacts.secrets import hash_secret, new_guest_secret, new_signing_key, password_active, verify_secret
+from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
@@ -81,8 +89,7 @@ from src.artifacts.selectors import (
 )
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.models.publications import (
-    ACCEPT_VERSIONS_MODES,
-    COMMENTS_MODES,
+    COMMENT_STATUSES,
     HEAD_MODES,
     PUBLICATION_AUDIENCES,
     PUBLICATION_VISIBILITIES,
@@ -103,11 +110,6 @@ STREAM_CHUNK_BYTES = 1 << 18
 #: listing that renders it.
 MAX_TITLE_CHARS = 500
 MAX_NOTE_CHARS = 500
-MAX_INVITATION_NAME_CHARS = 120
-
-#: Guest-invitation lifetime when ``publications.invitation_ttl_days`` says
-#: nothing at all. A configured ``0`` means zero, not "use the default".
-DEFAULT_INVITATION_TTL_DAYS = 90
 
 #: A read is counted at most once per reader per artifact within this window
 #: (spec §3). Matches ``ArtifactReadsPgRepository.record``'s own default —
@@ -116,18 +118,19 @@ DEFAULT_INVITATION_TTL_DAYS = 90
 READ_WINDOW_SECONDS = 900
 
 #: The closed vocabulary of change-webhook events (spec §3). A webhook's
-#: ``events`` is a non-empty subset of this tuple.
-WEBHOOK_EVENTS = ("read", "version", "comment", "proposal", "feedback")
+#: ``events`` is a non-empty subset of this tuple; ``read`` is for owner
+#: webhooks only (a reader's watch takes ``version`` and ``comment``).
+WEBHOOK_EVENTS = ("read", "version", "comment")
 
-#: Feedback (wave 3): one long Markdown contribution to one version. The
+#: A document comment: one long Markdown contribution to one version. The
 #: body bound is in BYTES (UTF-8) — it is what the row costs — and is far
-#: above a comment's because consolidated notes on a whole document are the
-#: point. The title is a one-line label for a list, not a second body.
-MAX_FEEDBACK_BYTES = 200 * 1024
-MAX_FEEDBACK_TITLE_CHARS = 200
-FEEDBACK_STATUSES = ("open", "addressed", "dismissed")
-#: The note stamped on feedback its own author withdrew (recorded as
-#: ``dismissed`` — the owner's list keeps the history, nothing is deleted).
+#: above a passage comment's because a whole suggested text is the point.
+#: The title is a one-line label for a list, not a second body.
+MAX_DOCUMENT_COMMENT_BYTES = 200 * 1024
+MAX_COMMENT_TITLE_CHARS = 200
+COMMENT_KINDS = ("passage", "document")
+#: The note stamped on a comment its own author withdrew (recorded as
+#: ``dismissed`` — the Editors' list keeps the history, nothing is deleted).
 WITHDRAWN_NOTE = "withdrawn by the author"
 
 #: Webhook row fields that never leave the service. ``signing_key`` is the
@@ -154,8 +157,8 @@ _SETTINGS_FIELDS = frozenset(
         "status",
         "reader_menu",
         "instance_audience",
-        "accept_versions_mode",
-        "comments_mode",
+        "comments_open",
+        "comments_visible",
         "readership_enabled",
     }
 )
@@ -188,13 +191,6 @@ def _one_of(name: str, value: Any, allowed: tuple[str, ...]) -> str:
     if value not in allowed:
         raise InvalidContent(f"{name} must be one of {', '.join(allowed)}")
     return str(value)
-
-
-def _aware(value: Any) -> datetime | None:
-    """A timestamptz from the driver, normalised to aware UTC."""
-    if not isinstance(value, datetime):
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 class PublicationsService:
@@ -252,14 +248,6 @@ class PublicationsService:
 
             self._watches = artifact_watches_repo()
         return self._watches
-
-    @property
-    def feedback(self) -> Any:
-        if getattr(self, "_feedback", None) is None:
-            from src.repositories import artifact_feedback_repo
-
-            self._feedback = artifact_feedback_repo()
-        return self._feedback
 
     # ------------------------------------------------------------------
     # content
@@ -350,7 +338,6 @@ class PublicationsService:
                 publication_id,
                 number,
                 author_user_id=self._user_id(actor, required=False),
-                author_guest_id=self._guest_id(actor),
                 author_agent_id=self._agent_id(actor),
                 title=document.title,
                 note=note,
@@ -469,12 +456,12 @@ class PublicationsService:
         bound, not a security one, and the alternative (a lock across the
         whole upload) would serialise every publish on the instance.
         """
-        if state not in ("live", "proposed"):
+        if state != "live":
             return
-        cap = self.limits["max_live_versions"] if state == "live" else self.limits["max_proposed_versions"]
+        cap = self.limits["max_live_versions"]
         if len(self.repo.list_versions(publication_id, states=(state,))) >= cap:
             raise RetentionFull(
-                f"this publication already has {cap} {state} versions",
+                f"this publication already has {cap} versions",
                 hint="delete an old version (never the head, a pinned or a commented one) or trash the publication",
             )
 
@@ -489,20 +476,18 @@ class PublicationsService:
         content: dict,
         visibility: str,
         instance_audience: str,
-        accept_versions_mode: str,
-        comments_mode: str,
         reader_menu: bool,
         password: str | None,
         design_system_ref: str | None,
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
+        comments_open: bool = True,
+        comments_visible: bool = True,
     ) -> dict:
         """Create a publication and its first, ``live`` version."""
         self._check_visibility(visibility)
         _one_of("instance_audience", instance_audience, PUBLICATION_AUDIENCES)
-        _one_of("accept_versions_mode", accept_versions_mode, ACCEPT_VERSIONS_MODES)
-        _one_of("comments_mode", comments_mode, COMMENTS_MODES)
         self._require_design_system(design_system_ref)
         self._check_title(title)
         if password is not None:
@@ -518,8 +503,8 @@ class PublicationsService:
             title=built[0].title,
             visibility=visibility,
             instance_audience=instance_audience,
-            accept_versions_mode=accept_versions_mode,
-            comments_mode=comments_mode,
+            comments_open=bool(comments_open),
+            comments_visible=bool(comments_visible),
             reader_menu=bool(reader_menu),
             created_by_agent_id=self._agent_id(actor),
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
@@ -559,28 +544,17 @@ class PublicationsService:
         summary: str | None = None,
         keywords: list[str] | str | None = None,
     ) -> dict:
-        """Add a version — ``live`` for a manager, ``proposed`` for everyone
-        else the publication's ``accept_versions_mode`` lets in, and
-        ``proposed`` for a guest whose invitation has ``may_propose`` (spec
-        §4) regardless of ``accept_versions_mode`` — the invitation itself is
-        the grant, same as commenting (spec §8.3)."""
-        from app.artifacts.access import may_submit_version
+        """Publish a new ``live`` version — Editors only (the owner, the
+        ``manage`` level, an admin). Everyone else contributes a comment."""
+        from app.artifacts.access import at_least
 
         publication = self._require(publication_id)
         self._refuse_if_finalized(publication)
         self._refuse_if_trashed(publication)
-        guest_id = self._guest_id(actor)
-        if guest_id:
-            invitation = self._guest_invitation(publication_id, guest_id)
-            if invitation is None or not invitation.get("may_propose", True):
-                raise InsufficientLevel("this guest invitation may not propose versions")
-            state = "proposed"
-        else:
-            state = may_submit_version(self._level(actor, publication), publication)
-        if state is None:
+        if not at_least(self._level(actor, publication), "manage"):
             raise InsufficientLevel(
-                "this publication does not accept versions from you",
-                hint="ask the owner for the contribute level, or to open accept_versions_mode",
+                "only an Editor publishes versions of this artifact",
+                hint="send a document comment instead (it may carry your complete suggested text)",
             )
         self._require_design_system(design_system_ref)
         self._check_title(title)
@@ -596,18 +570,18 @@ class PublicationsService:
             note=note,
             base_version=base,
             design_system_ref=design_system_ref,
-            state=state,
+            state="live",
             queries=manifest,
             summary=summary,
             keywords=keywords,
         )
-        self.notify_changed(publication_id, "version" if state == "live" else "proposal")
+        self.notify_changed(publication_id, "version")
         return written
 
     def require_summary_editor(self, *, actor: Any, publication_id: str, number: int) -> dict:
         """The version, if ``actor`` may edit its summary — else raise.
 
-        A manager (owner, ``manage`` level, admin) or the version's own
+        An Editor (owner, ``manage`` level, admin) or the version's own
         author: the same two people who could have written it at publish
         time. Shared by the edit and by the on-demand AI suggestion, so the
         two can never disagree about who may ask.
@@ -621,8 +595,8 @@ class PublicationsService:
         )
         if not (is_author or at_least(self._level(actor, publication), "manage")):
             raise InsufficientLevel(
-                "only the version's author or a manager can edit its summary",
-                hint="ask the owner for the manage level",
+                "only the version's author or an Editor can edit its summary",
+                hint="ask the owner to make you an Editor",
             )
         return version
 
@@ -659,72 +633,6 @@ class PublicationsService:
             raise NotFound(f"no such version: v{number}")
         return updated
 
-    def promote(self, *, actor: Any, publication_id: str, number: int, expected_head: int | None = None) -> dict:
-        """Turn a proposal into the live version, moving the head with it."""
-        publication = self._require(publication_id)
-        self._refuse_if_finalized(publication)
-        self._refuse_if_trashed(publication)
-        version = self._require_version(publication_id, number)
-        if version["state"] != "proposed":
-            raise InvalidState(f"v{number} is {version['state']}, only a proposed version can be promoted")
-        if expected_head is not None and publication["head_version"] != expected_head:
-            raise StaleHead(
-                f"the head moved to v{publication['head_version']} while you were reviewing v{number}",
-                hint="re-read the current head and promote again",
-            )
-        # The proposal's queries were validated when it was submitted, but
-        # ``remote_allowed`` and the catalog may have moved while it waited
-        # for review. Re-validate against what is true NOW, the same way
-        # publishing does, so a promotion can never install a head whose
-        # every data request is then refused. The publication row is locked
-        # for the check, so a concurrent settings write cannot slip between
-        # the verdict and the head move.
-        stored_queries = self._stored_queries(version)
-        with self.repo.engine.begin() as conn:
-            # Locked unconditionally, and the checks above repeated against
-            # the locked row: two promotions reviewed against the same head
-            # both pass the unlocked reads, and only this re-check makes the
-            # one that waits for the lock see the head the other just moved.
-            locked = self.repo.lock_in(conn, publication_id) or publication
-            self._refuse_if_finalized(locked)
-            self._refuse_if_trashed(locked)
-            if expected_head is not None and locked["head_version"] != expected_head:
-                raise StaleHead(
-                    f"the head moved to v{locked['head_version']} while you were reviewing v{number}",
-                    hint="re-read the current head and promote again",
-                )
-            if stored_queries is not None:
-                self._validate_queries(stored_queries, remote_allowed=bool(locked.get("remote_allowed")))
-            # Compare-and-set: a proposal another request promoted or
-            # withdrew first is no longer ``proposed``.
-            if not self.repo.set_version_state(conn, publication_id, number, "live", from_state="proposed"):
-                raise InvalidState(f"v{number} is no longer a proposal, only a proposed version can be promoted")
-            head = self.repo.recompute_head(conn, publication_id)
-            self.repo.update_settings_in(conn, publication_id, design_system_ref=version["design_system_ref"])
-        promoted = self.repo.get_version(publication_id, number) or {}
-        self.notify_changed(publication_id, "version")
-        return {**promoted, "head_version": head}
-
-    def reject_or_withdraw(self, *, actor: Any, publication_id: str, number: int) -> None:
-        """Drop a proposal — a manager rejects any, an author withdraws theirs.
-
-        Deliberately allowed on a ``final`` publication: finalising stops new
-        content arriving, and a proposal left stranded by it should still be
-        clearable — the same reasoning as :meth:`resolve`.
-        """
-        from app.artifacts.access import at_least
-
-        publication = self._require(publication_id)
-        self._refuse_if_trashed(publication)
-        version = self._require_version(publication_id, number)
-        if version["state"] != "proposed":
-            raise InvalidState(f"v{number} is {version['state']}, only a proposed version can be rejected")
-        level = self._level(actor, publication)
-        if not at_least(level, "manage") and version["author_user_id"] != self._user_id(actor, required=False):
-            raise InsufficientLevel("you may only withdraw your own proposal")
-        self._delete_version_rows(publication_id, number, recompute_head=False)
-        self.notify_changed(publication_id, "proposal")
-
     def delete_live_version(self, *, actor: Any, publication_id: str, number: int) -> None:
         """Delete a live version — never the head, a pin, the last one, or one
         an open comment thread is anchored to (spec §4, §10)."""
@@ -734,7 +642,7 @@ class PublicationsService:
         self._refuse_if_finalized(publication)
         self._refuse_if_trashed(publication)
         if not at_least(self._level(actor, publication), "manage"):
-            raise InsufficientLevel("only a manager or the owner can delete a live version")
+            raise InsufficientLevel("only an Editor can delete a version")
         version = self._require_version(publication_id, number)
         if version["state"] != "live":
             raise InvalidState(f"v{number} is {version['state']}, not live")
@@ -752,7 +660,8 @@ class PublicationsService:
             raise InvalidState("this is the only live version", hint="trash the publication instead")
         if self.comments.count_threads_referencing(publication_id, number, open_only=True):
             raise InvalidState(
-                f"v{number} has open comment threads", hint="resolve or delete the threads on that version first"
+                f"v{number} has open passage comments",
+                hint="mark the comments on that version addressed or dismissed first",
             )
         self._delete_version_rows(publication_id, number, recompute_head=True)
         self.notify_changed(publication_id, "version")
@@ -781,7 +690,7 @@ class PublicationsService:
     # settings, sharing, lifecycle
     # ------------------------------------------------------------------
     def update_settings(self, *, actor: Any, publication_id: str, **fields: Any) -> dict:
-        """Patch the non-content settings: title, status, modes, reader menu.
+        """Patch the non-content settings: title, status, comment toggles, reader menu.
 
         Allowed on a ``final`` publication — finalising freezes CONTENT, and
         the owner has to be able to reopen it (``status="draft"``) at all.
@@ -804,10 +713,8 @@ class PublicationsService:
                 patch["reader_menu"] = bool(value)
             elif name == "instance_audience":
                 patch["instance_audience"] = _one_of("instance_audience", value, PUBLICATION_AUDIENCES)
-            elif name == "accept_versions_mode":
-                patch["accept_versions_mode"] = _one_of("accept_versions_mode", value, ACCEPT_VERSIONS_MODES)
-            elif name == "comments_mode":
-                patch["comments_mode"] = _one_of("comments_mode", value, COMMENTS_MODES)
+            elif name in ("comments_open", "comments_visible"):
+                patch[name] = bool(value)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
         if "instance_audience" not in patch:
@@ -1046,8 +953,8 @@ class PublicationsService:
             )
 
     def rotate_link(self, *, actor: Any, publication_id: str) -> dict:
-        """Burn the public URL: new ``share_id``, new password epoch, and
-        every open guest invitation revoked (spec §8.3).
+        """Burn the public URL: new ``share_id`` and a new password epoch
+        (spec §8.3).
 
         Allowed on a ``final`` or trashed publication on purpose — rotation
         is the "this link leaked" button and must never be blocked by state.
@@ -1058,9 +965,6 @@ class PublicationsService:
         # password_epoch (the repository couples the two deliberately), which
         # is how the old link's unlock cookies stop verifying.
         self.repo.update_settings(publication_id, password_hash=publication.get("password_hash"))
-        for invitation in self.repo.invitations_for(publication_id):
-            if invitation.get("revoked_at") is None:
-                self.repo.revoke_invitation(publication_id, invitation["id"])
         return self._decorated(self._require(publication_id))
 
     def trash(self, *, actor: Any, publication_id: str) -> dict:
@@ -1102,209 +1006,197 @@ class PublicationsService:
             self.repo.enqueue_blob_deletions(conn, publication_id, keys)
 
     # ------------------------------------------------------------------
-    # comments
+    # comments — the one way someone else contributes
     # ------------------------------------------------------------------
-    def open_thread(
+    def create_comment(
         self,
         *,
-        actor_or_guest: Any,
+        actor: Any,
         publication_id: str,
-        version_number: int,
-        selector: dict,
         body: str,
+        selector: dict | None = None,
+        version_number: int | None = None,
+        title: str | None = None,
     ) -> dict:
-        """Anchor a new thread to a quote in one version.
+        """Open a comment thread — a passage comment or a document comment.
 
-        The quote is verified SERVER-side against that version's text: the
-        selector arrives from a page that embedded author-controlled script,
-        so "the author's script said this quote is in its document" is not
-        evidence (spec §8.4).
+        With ``selector`` it is a **passage** comment, anchored to a quote in
+        one version (``version_number`` required). The quote is verified
+        SERVER-side against that version's text: the selector arrives from a
+        page that embedded author-controlled script, so "the author's script
+        said this quote is in its document" is not evidence (spec §8.4).
+
+        Without it, a **document** comment: Markdown up to 200 KB about one
+        version (the head by default), with an optional one-line ``title`` —
+        what a reviewer's assistant sends, e.g. a complete suggested text.
+
+        Who may: :func:`app.artifacts.access.may_comment` — Commenters and
+        Editors always, everyone who can open it while ``comments_open`` is
+        on; never an anonymous caller, never on a ``final`` or trashed
+        artifact. Both kinds spend the same hourly comment counter.
         """
         publication = self._require(publication_id)
         self._refuse_if_finalized(publication)
         self._refuse_if_trashed(publication)
-        self._require_comment_authority(actor_or_guest, publication)
-        self._check_body(body, "comment")
-        version = self._require_version(publication_id, version_number, servable=True)
-        anchor = Selector.from_dict(selector)
-        if not anchor.exact.strip():
-            raise InvalidContent("selector.exact must not be empty")
-        if not anchor_present(anchor, text_of_html(self.read_html_text(publication_id, version["number"]))):
-            raise AnchorNotFound(
-                "that quote does not occur in this version's text",
-                hint="re-select the passage on the version you are reading",
-            )
-        self._charge_comment(publication_id, actor_or_guest)
+        self._require_comment_authority(actor, publication)
+        user_id = self._user_id(actor, required=False)
+        if not user_id:
+            raise InsufficientLevel("commenting needs a signed-in reader")
+        if selector is not None:
+            if version_number is None:
+                raise InvalidContent("a passage comment needs the version it quotes")
+            self._check_body(body, "comment")
+            version = self._require_version(publication_id, int(version_number), servable=True)
+            anchor = Selector.from_dict(selector)
+            if not anchor.exact.strip():
+                raise InvalidContent("selector.exact must not be empty")
+            if not anchor_present(anchor, text_of_html(self.read_html_text(publication_id, version["number"]))):
+                raise AnchorNotFound(
+                    "that quote does not occur in this version's text",
+                    hint="re-select the passage on the version you are reading",
+                )
+            stored_selector: dict | None = anchor.to_dict()
+            clean_title = None
+        else:
+            body = self._check_document_body(body)
+            clean_title = self._check_comment_title(title)
+            version = self._require_version(publication_id, version_number, servable=True)
+            stored_selector = None
+        self._charge_comment(publication_id, actor)
         thread = self.comments.create_thread(
             publication_id=publication_id,
             version_number=version["number"],
-            selector=anchor.to_dict(),
+            selector=stored_selector,
             body=body,
-            author_user_id=self._user_id(actor_or_guest, required=False),
-            author_guest_id=self._guest_id(actor_or_guest),
+            title=clean_title,
+            author_user_id=user_id,
         )
-        self.notify_changed(publication_id, "comment")
+        self.notify_changed(publication_id, "comment", comment_author=user_id)
         return thread
 
-    def reply(self, *, actor_or_guest: Any, publication_id: str, thread_id: str, body: str) -> dict:
+    def list_comments(
+        self,
+        *,
+        actor: Any,
+        publication_id: str,
+        version_number: int | None = None,
+        status: str | None = None,
+        kind: str | None = None,
+    ) -> dict:
+        """``{"data", "scope", "counts", "may_comment", "may_moderate"}``.
+
+        ``scope`` is ``all`` for someone who may see every thread (Editors,
+        and everyone while ``comments_visible`` is on) and ``own`` otherwise
+        — then only the caller's own threads come back, and an anonymous
+        caller gets none.
+        """
+        from app.artifacts.access import at_least, may_comment, may_see_all_comments
+
+        publication = self._require(publication_id)
+        if status is not None:
+            _one_of("status", status, COMMENT_STATUSES)
+        if kind is not None:
+            _one_of("kind", kind, COMMENT_KINDS)
+        level = self._level(actor, publication)
+        user_id = self._user_id(actor, required=False)
+        open_for_you = (
+            bool(user_id)
+            and may_comment(level, publication)
+            and publication.get("status") not in ("final", "trashed")
+        )
+        if may_see_all_comments(level, publication):
+            rows = self.comments.list_threads(
+                publication_id, version_number=version_number, status=status, kind=kind
+            )
+            counts = self.comments.counts(publication_id)
+            scope = "all"
+        elif user_id:
+            rows = self.comments.list_threads(
+                publication_id, version_number=version_number, status=status, kind=kind, author_user_id=user_id
+            )
+            counts = self.comments.counts(publication_id, author_user_id=user_id)
+            scope = "own"
+        else:
+            rows, counts, scope = [], dict.fromkeys(COMMENT_STATUSES, 0), "own"
+        return {
+            "data": self._with_author_names(rows),
+            "scope": scope,
+            "counts": counts,
+            "may_comment": open_for_you,
+            # An Editor moves any thread (addressed / dismissed / reopen).
+            "may_moderate": bool(user_id) and at_least(level, "manage"),
+        }
+
+    def get_comment(self, *, actor: Any, publication_id: str, thread_id: str) -> dict:
+        """One thread, when the caller may see it — else ``404`` (someone
+        else's hidden thread is not confirmed to exist)."""
+        publication = self._require(publication_id)
+        thread = self._require_thread(publication_id, thread_id)
+        self._require_thread_visible(actor, publication, thread)
+        return self._with_author_names([thread])[0]
+
+    def reply(self, *, actor: Any, publication_id: str, thread_id: str, body: str) -> dict:
         """Append to a thread, under the per-thread reply and byte caps."""
         publication = self._require(publication_id)
         self._refuse_if_finalized(publication)
         self._refuse_if_trashed(publication)
-        self._require_comment_authority(actor_or_guest, publication)
+        self._require_comment_authority(actor, publication)
+        user_id = self._user_id(actor, required=False)
+        if not user_id:
+            raise InsufficientLevel("commenting needs a signed-in reader")
         thread = self._require_thread(publication_id, thread_id)
+        self._require_thread_visible(actor, publication, thread)
         self._check_body(body, "reply")
         if len(thread.get("replies") or []) >= MAX_REPLIES_PER_THREAD:
             raise QuotaExceeded(f"this thread already has {MAX_REPLIES_PER_THREAD} replies")
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
             raise TooLarge(f"this thread would exceed {MAX_THREAD_BYTES} bytes")
-        self._charge_comment(publication_id, actor_or_guest)
-        added = self.comments.add_reply(
-            thread_id,
-            body=body,
-            author_user_id=self._user_id(actor_or_guest, required=False),
-            author_guest_id=self._guest_id(actor_or_guest),
-        )
-        self.notify_changed(publication_id, "comment")
+        self._charge_comment(publication_id, actor)
+        added = self.comments.add_reply(thread_id, body=body, author_user_id=user_id)
+        self.notify_changed(publication_id, "comment", comment_author=thread.get("author_user_id"))
         return added
 
-    def resolve(self, *, actor_or_guest: Any, publication_id: str, thread_id: str, resolved: bool = True) -> dict:
-        """Resolve or reopen a thread. Allowed on a ``final`` publication —
-        finalising stops the conversation growing, not tidying it up."""
-        publication = self._require(publication_id)
-        thread = self._require_thread(publication_id, thread_id)
-        self._require_thread_authority(actor_or_guest, publication, thread)
-        updated = self.comments.set_resolved(
-            thread_id, resolved=bool(resolved), by=self._user_id(actor_or_guest, required=False)
-        )
-        self.notify_changed(publication_id, "comment")
-        return updated
-
-    def delete_thread(self, *, actor_or_guest: Any, publication_id: str, thread_id: str) -> None:
-        """Delete a thread and its replies (cascade). Allowed when ``final``."""
-        publication = self._require(publication_id)
-        thread = self._require_thread(publication_id, thread_id)
-        self._require_thread_authority(actor_or_guest, publication, thread)
-        self.comments.delete_thread(thread_id)
-        self.notify_changed(publication_id, "comment")
-
-    # ------------------------------------------------------------------
-    # feedback (wave 3): artifacts as the exchange point between agents
-    # ------------------------------------------------------------------
-    def submit_feedback(
+    def set_comment_status(
         self,
         *,
-        actor_or_guest: Any,
+        actor: Any,
         publication_id: str,
-        body: str,
-        title: str | None = None,
-        version_number: int | None = None,
-    ) -> dict:
-        """Record one Markdown feedback on one version (the head by default).
-
-        Who may: exactly who may COMMENT (``may_comment`` — the artifact's
-        ``comments_mode`` applies unchanged, managers always, a guest whose
-        invitation is still open), on an artifact that is neither ``final``
-        nor trashed. It spends the same hourly comment counter, so feedback
-        is not a way around the comment rate limit.
-        """
-        publication = self._require(publication_id)
-        self._refuse_if_finalized(publication)
-        self._refuse_if_trashed(publication)
-        self._require_comment_authority(actor_or_guest, publication)
-        guest_id = self._guest_id(actor_or_guest)
-        invitation = self._guest_invitation(publication_id, guest_id) if guest_id else None
-        if guest_id and invitation is None:
-            raise InsufficientLevel("this guest invitation is no longer open")
-        text = self._check_feedback_body(body)
-        clean_title = self._check_feedback_title(title)
-        version = self._require_version(publication_id, version_number, servable=True)
-        user_id = None if guest_id else self._user_id(actor_or_guest, required=False)
-        if not user_id and not guest_id:
-            raise InsufficientLevel("sending feedback needs a signed-in reader or a guest invitation")
-        label = str((invitation or {}).get("name") or "guest") if guest_id else self._display_name(str(user_id))
-        self._charge_comment(publication_id, actor_or_guest)
-        row = self.feedback.create(
-            publication_id=publication_id,
-            version_number=version["number"],
-            body_markdown=text,
-            title=clean_title,
-            author_label=label,
-            author_user_id=user_id,
-            author_guest_id=guest_id,
-        )
-        self.notify_changed(publication_id, "feedback")
-        return row
-
-    def list_feedback(self, *, actor_or_guest: Any, publication_id: str, status: str | None = None) -> dict:
-        """``{"data": [...], "scope": "all"|"own", "counts"?}``.
-
-        An owner/manager sees every feedback on the artifact (plus the
-        per-status ``counts``); anyone else sees only their own — feedback is
-        addressed to the owner, not published to the other readers.
-        """
-        publication = self._require(publication_id)
-        if status is not None:
-            _one_of("status", status, FEEDBACK_STATUSES)
-        if self._may_manage_feedback(actor_or_guest, publication):
-            rows = self.feedback.list(publication_id, status=status)
-            return {"data": rows, "scope": "all", "counts": self.feedback.counts(publication_id)}
-        user_id, guest_id = self._feedback_author_key(actor_or_guest)
-        if not user_id and not guest_id:
-            return {"data": [], "scope": "own"}
-        rows = self.feedback.list(publication_id, status=status, author_user_id=user_id, author_guest_id=guest_id)
-        return {"data": rows, "scope": "own"}
-
-    def get_feedback(self, *, actor_or_guest: Any, publication_id: str, feedback_id: str) -> dict:
-        publication = self._require(publication_id)
-        row = self.feedback.get(publication_id, feedback_id)
-        if row is None or not (
-            self._may_manage_feedback(actor_or_guest, publication) or self._is_feedback_author(actor_or_guest, row)
-        ):
-            # Not found either way: someone else's feedback is not confirmed
-            # to exist.
-            raise NotFound("no such feedback")
-        return row
-
-    def set_feedback_status(
-        self,
-        *,
-        actor_or_guest: Any,
-        publication_id: str,
-        feedback_id: str,
+        thread_id: str,
         status: str,
         addressed_in_version: int | None = None,
         note: str | None = None,
     ) -> dict:
-        """Move feedback through its lifecycle.
+        """Move a comment thread through its lifecycle.
 
-        - ``addressed`` (owner/manager): needs ``addressed_in_version``, a
-          LIVE version — the one that incorporated the feedback.
-        - ``dismissed`` (owner/manager, optional ``note``) — or the author
-          withdrawing their own OPEN feedback (stamped ``withdrawn by the
+        - ``addressed`` (Editors): needs ``addressed_in_version``, a LIVE
+          version — the one that incorporated the comment.
+        - ``dismissed`` (Editors, optional ``note``) — or the author
+          withdrawing their own OPEN comment (stamped ``withdrawn by the
           author`` unless they say more).
-        - ``open`` (owner/manager): reopen a decision made by mistake.
+        - ``open`` (Editors): reopen a decision made by mistake.
 
-        Allowed on a ``final`` or trashed artifact: deciding on feedback
+        Allowed on a ``final`` or trashed artifact: deciding on a comment
         tidies the record, it adds no content.
         """
+        from app.artifacts.access import at_least
+
         publication = self._require(publication_id)
-        _one_of("status", status, FEEDBACK_STATUSES)
+        _one_of("status", status, COMMENT_STATUSES)
         self._check_note(note)
-        row = self.feedback.get(publication_id, feedback_id)
-        manager = self._may_manage_feedback(actor_or_guest, publication)
-        author = row is not None and self._is_feedback_author(actor_or_guest, row)
-        if row is None or not (manager or author):
-            raise NotFound("no such feedback")
+        thread = self._require_thread(publication_id, thread_id)
+        self._require_thread_visible(actor, publication, thread)
+        user_id = self._user_id(actor, required=False)
+        editor = at_least(self._level(actor, publication), "manage")
+        author = bool(user_id) and thread.get("author_user_id") == user_id
         expected: str | None = None
-        if not manager:
-            if status != "dismissed":
+        if not editor:
+            if not author or status != "dismissed":
                 raise InsufficientLevel(
-                    "only the owner or a manager may mark feedback addressed or reopen it",
-                    hint="you may withdraw your own open feedback (status dismissed)",
+                    "only an Editor may mark a comment addressed, dismiss it or reopen it",
+                    hint="you may withdraw your own open comment (status dismissed)",
                 )
-            if row["status"] != "open":
-                raise InvalidState("only open feedback can be withdrawn")
+            if thread["status"] != "open":
+                raise InvalidState("only an open comment can be withdrawn")
             note = note or WITHDRAWN_NOTE
             expected = "open"
         number: int | None = None
@@ -1314,71 +1206,89 @@ class PublicationsService:
                     "addressed_in_version is required", hint="send the version number that incorporated it"
                 )
             version = self._require_version(publication_id, int(addressed_in_version), servable=True)
-            if version["state"] != "live":
-                raise InvalidState(f"v{version['number']} is not live", hint="promote it first")
             number = int(version["number"])
-        updated = self.feedback.set_status(
-            publication_id,
-            feedback_id,
+        updated = self.comments.set_status(
+            thread_id,
             status=status,
             addressed_in_version=number,
             status_note=note if status != "open" else None,
+            by=user_id,
             expected_status=expected,
         )
         if updated is None:
-            raise InvalidState("this feedback changed meanwhile", hint="reload it and try again")
-        self.notify_changed(publication_id, "feedback")
+            raise InvalidState("this comment changed meanwhile", hint="reload it and try again")
+        self.notify_changed(publication_id, "comment", comment_author=thread.get("author_user_id"))
         return updated
 
-    def _may_manage_feedback(self, actor_or_guest: Any, publication: dict) -> bool:
+    def delete_thread(self, *, actor: Any, publication_id: str, thread_id: str) -> None:
+        """Delete a thread and its replies (cascade) — an Editor, or the
+        thread's author. Allowed when ``final``."""
         from app.artifacts.access import at_least
 
-        if self._guest_id(actor_or_guest):
-            return False
-        return at_least(self._level(actor_or_guest, publication), "manage")
-
-    def _feedback_author_key(self, actor_or_guest: Any) -> tuple[str | None, str | None]:
-        guest_id = self._guest_id(actor_or_guest)
-        if guest_id:
-            return None, guest_id
-        return self._user_id(actor_or_guest, required=False), None
-
-    def _is_feedback_author(self, actor_or_guest: Any, row: dict) -> bool:
-        user_id, guest_id = self._feedback_author_key(actor_or_guest)
-        if guest_id:
-            return row.get("author_guest_id") == guest_id
-        return bool(user_id) and row.get("author_user_id") == user_id
+        publication = self._require(publication_id)
+        thread = self._require_thread(publication_id, thread_id)
+        self._require_thread_visible(actor, publication, thread)
+        user_id = self._user_id(actor, required=False)
+        if not (
+            at_least(self._level(actor, publication), "manage")
+            or (bool(user_id) and thread.get("author_user_id") == user_id)
+        ):
+            raise InsufficientLevel("only the comment's author or an Editor may delete it")
+        self.comments.delete_thread(thread_id)
+        self.notify_changed(publication_id, "comment", comment_author=thread.get("author_user_id"))
 
     @staticmethod
-    def _display_name(user_id: str) -> str:
-        """The author's name as it stands now, frozen onto the row. Never the
-        raw id (a reader-host list is read by link holders), and never a
-        failure: a lookup hiccup labels the row "a reader" rather than losing
-        the feedback."""
-        try:
-            from src.repositories import users_repo
+    def _with_author_names(threads: list[dict]) -> list[dict]:
+        """Stamp ``author_name`` on every thread and reply — the author's
+        current display name, "former guest" for a row written by a guest
+        before guest invitations were retired. One lookup per distinct user,
+        and a lookup failure labels the row "a reader" rather than failing
+        the list."""
+        cache: dict[str, str] = {}
 
-            row = users_repo().get_by_id(user_id) or {}
-        except Exception:  # noqa: BLE001 — a label must never fail a submit
-            log.warning("feedback: author name lookup failed for user=%s", user_id)
-            row = {}
-        return str(row.get("name") or row.get("email") or "a reader")[:200]
+        def name(user_id: str | None) -> str:
+            if not user_id:
+                return "former guest"
+            if user_id not in cache:
+                try:
+                    from src.repositories import users_repo
+
+                    row = users_repo().get_by_id(user_id) or {}
+                except Exception:  # noqa: BLE001 — a label must never fail a list
+                    row = {}
+                cache[user_id] = str(row.get("name") or row.get("email") or "a reader")[:200]
+            return cache[user_id]
+
+        for thread in threads:
+            thread["author_name"] = name(thread.get("author_user_id"))
+            for reply in thread.get("replies") or []:
+                reply["author_name"] = name(reply.get("author_user_id"))
+        return threads
+
+    def _require_thread_visible(self, actor: Any, publication: dict, thread: dict) -> None:
+        from app.artifacts.access import may_see_all_comments
+
+        if may_see_all_comments(self._level(actor, publication), publication):
+            return
+        user_id = self._user_id(actor, required=False)
+        if not user_id or thread.get("author_user_id") != user_id:
+            raise NotFound("no such comment thread")
 
     @staticmethod
-    def _check_feedback_body(body: Any) -> str:
+    def _check_document_body(body: Any) -> str:
         if not isinstance(body, str) or not body.strip():
-            raise InvalidContent("the feedback body must be non-empty Markdown text")
-        if len(body.encode("utf-8")) > MAX_FEEDBACK_BYTES:
+            raise InvalidContent("a document comment needs a non-empty Markdown body")
+        if len(body.encode("utf-8")) > MAX_DOCUMENT_COMMENT_BYTES:
             raise TooLarge(
-                f"the feedback body is over {MAX_FEEDBACK_BYTES // 1024} KB",
-                hint="consolidate it, or split it into two feedbacks",
+                f"the comment is over {MAX_DOCUMENT_COMMENT_BYTES // 1024} KB",
+                hint="consolidate it, or split it into two comments",
             )
         if "\x00" in body:
-            raise InvalidContent("the feedback body must not contain NUL characters")
+            raise InvalidContent("the comment must not contain NUL characters")
         return body
 
     @staticmethod
-    def _check_feedback_title(title: Any) -> str | None:
+    def _check_comment_title(title: Any) -> str | None:
         if title is None:
             return None
         if not isinstance(title, str):
@@ -1386,101 +1296,9 @@ class PublicationsService:
         clean = " ".join(title.split())
         if not clean:
             return None
-        if len(clean) > MAX_FEEDBACK_TITLE_CHARS:
-            raise InvalidContent(f"the title is over {MAX_FEEDBACK_TITLE_CHARS} characters")
+        if len(clean) > MAX_COMMENT_TITLE_CHARS:
+            raise InvalidContent(f"the title is over {MAX_COMMENT_TITLE_CHARS} characters")
         return clean
-
-    # ------------------------------------------------------------------
-    # guests
-    # ------------------------------------------------------------------
-    def create_invitation(self, *, actor: Any, publication_id: str, name: str, may_propose: bool = True) -> dict:
-        """Mint a guest invitation. The secret is returned ONCE and stored
-        only as an argon2 hash — there is no second chance to read it."""
-        publication = self._require(publication_id)
-        self._refuse_if_trashed(publication)
-        if self.config.get("external_access") == "deny":
-            raise ExternalAccessDenied("guest invitations are disabled on this instance")
-        if not isinstance(name, str) or not name.strip():
-            raise InvalidContent("an invitation needs a name")
-        if len(name) > MAX_INVITATION_NAME_CHARS:
-            raise InvalidContent(f"the invitation name is over {MAX_INVITATION_NAME_CHARS} characters")
-        cap = self.limits["max_invitations_per_publication"]
-        if len([i for i in self.repo.invitations_for(publication_id) if self._invitation_open(i)]) >= cap:
-            raise QuotaExceeded(
-                f"this publication already has {cap} open invitations", hint="revoke one you no longer need"
-            )
-        secret = new_guest_secret()
-        # `or DEFAULT` would quietly turn a configured 0 into 90 days — a
-        # silent 90-day guest link where the operator asked for none.
-        configured_ttl = self.config.get("invitation_ttl_days")
-        ttl_days = DEFAULT_INVITATION_TTL_DAYS if configured_ttl is None else max(0, int(configured_ttl))
-        row = self.repo.create_invitation(
-            publication_id,
-            name=name.strip(),
-            secret_hash=hash_secret(secret),
-            created_by=self._user_id(actor),
-            expires_at=datetime.now(UTC) + timedelta(days=ttl_days),
-            may_propose=bool(may_propose),
-        )
-        invitation = self._public_invitation(row)
-        invitation["secret"] = secret
-        review_url = self.reader_urls(publication).get("review_url")
-        if review_url:
-            invitation["guest_url"] = f"{review_url}#invite={row['id']}.{secret}"
-        return invitation
-
-    def update_invitation(self, *, actor: Any, publication_id: str, invitation_id: str, may_propose: bool) -> dict:
-        self._require(publication_id)
-        row = self.repo.update_invitation(publication_id, invitation_id, may_propose=bool(may_propose))
-        if row is None:
-            raise NotFound("no such invitation")
-        return self._public_invitation(row)
-
-    def revoke_invitation(self, *, actor: Any, publication_id: str, invitation_id: str) -> None:
-        self._require(publication_id)
-        if not self.repo.revoke_invitation(publication_id, invitation_id):
-            raise NotFound("no such open invitation")
-
-    def resolve_guest(self, publication_id: str, invitation_id: str, secret: str) -> dict | None:
-        """Identify a guest, or ``None`` for ANY reason it does not hold.
-
-        One negative answer for unknown / revoked / expired / wrong-secret:
-        the caller is about to serve or refuse a document, and telling a link
-        holder WHICH of those it was is free reconnaissance.
-        """
-        invitation = self.repo.get_invitation(publication_id, invitation_id)
-        if invitation is None or not self._invitation_open(invitation):
-            return None
-        if not verify_secret(invitation.get("secret_hash") or "", secret):
-            return None
-        self.repo.touch_invitation(invitation_id)
-        return self._public_invitation(invitation)
-
-    def resolve_guest_session(self, publication_id: str, invitation_id: str) -> dict | None:
-        """The guest behind a reader-host guest cookie, or ``None``.
-
-        No secret here: the cookie is the signed proof that this browser
-        presented it once (``POST /p/{share_id}/guest/session``). What is
-        re-checked on every request is that the invitation is still open.
-        """
-        invitation = self._guest_invitation(publication_id, invitation_id)
-        if invitation is None:
-            return None
-        return self._public_invitation(invitation)
-
-    def _guest_invitation(self, publication_id: str, guest_id: str) -> dict | None:
-        """The still-open invitation behind a ``service_actor`` guest id.
-
-        ``guest_id`` is the invitation's own id (``ReaderContext.service_actor``
-        sets it from the ``resolve_guest`` result), so no secret is involved —
-        this only re-checks that the invitation is still open, the same way
-        every other guest write re-derives authority rather than trusting a
-        cached flag.
-        """
-        invitation = self.repo.get_invitation(publication_id, guest_id)
-        if invitation is None or not self._invitation_open(invitation):
-            return None
-        return invitation
 
     # ------------------------------------------------------------------
     # reads
@@ -1602,7 +1420,6 @@ class PublicationsService:
         publication_id: str,
         version_number: int,
         user_id: str | None = None,
-        guest_id: str | None = None,
         anonymous: bool = False,
         source: str = "page",
     ) -> bool:
@@ -1622,7 +1439,6 @@ class PublicationsService:
                 publication_id=publication_id,
                 version_number=version_number,
                 user_id=user_id,
-                guest_id=guest_id,
                 anonymous=anonymous,
                 source=source,
                 window_s=READ_WINDOW_SECONDS,
@@ -1649,13 +1465,12 @@ class PublicationsService:
         }
 
     def _named_readers(self, publication_id: str, rows: list[dict]) -> list[dict]:
-        """Put a person on each reader row: a user's name and email, a
-        guest's invitation name, "Anonymous" for a public-link visitor. A
+        """Put a person on each reader row: a user's name and email, or
+        "Anonymous" for a public-link visitor. A
         user who no longer exists keeps their id as the name rather than
         turning into a blank row."""
         from src.repositories import users_repo
 
-        guest_names = {str(i["id"]): i.get("name") for i in self.repo.invitations_for(publication_id)}
         users = users_repo()
         user_cache: dict[str, dict | None] = {}
         named = []
@@ -1663,15 +1478,12 @@ class PublicationsService:
             entry = dict(row)
             if row.get("anonymous"):
                 entry.update(kind="anonymous", name="Anonymous", email=None)
-            elif row.get("user_id"):
-                uid = str(row["user_id"])
+            else:
+                uid = str(row.get("user_id") or "")
                 if uid not in user_cache:
-                    user_cache[uid] = users.get_by_id(uid)
+                    user_cache[uid] = users.get_by_id(uid) if uid else None
                 user = user_cache[uid] or {}
                 entry.update(kind="user", name=user.get("name") or user.get("email") or uid, email=user.get("email"))
-            else:
-                gid = str(row.get("guest_id") or "")
-                entry.update(kind="guest", name=guest_names.get(gid) or "Guest", email=None)
             named.append(entry)
         return named
 
@@ -1838,19 +1650,23 @@ class PublicationsService:
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
 
-    def notify_changed(self, publication_id: str, kind: str) -> None:
+    def notify_changed(self, publication_id: str, kind: str, *, comment_author: str | None = None) -> None:
         """Fan out one ``artifact.changed`` notification to every active
         webhook subscribed to ``kind`` (spec §3).
+
+        ``comment_author`` (the thread's author, for a ``comment`` change)
+        lets a reader's watch receive a change on a thread it may see while
+        comments are not visible to everyone.
 
         Best-effort at every step, same discipline as
         ``app.chat.webhook_delivery.enqueue_job_event_webhooks``: this is
         called from the tail of a write that has already succeeded (a
-        version submit, a promote, a comment, a recorded read), and a
+        version submit, a comment, a recorded read), and a
         notification-fan-out hiccup must never undo or fail that write.
         """
         if kind not in WEBHOOK_EVENTS:
             return
-        self._fan_out_watches(publication_id, kind)
+        self._fan_out_watches(publication_id, kind, comment_author=comment_author)
         try:
             webhooks = [
                 w for w in self.webhooks.list(publication_id) if w.get("active") and kind in (w.get("events") or [])
@@ -1895,12 +1711,11 @@ class PublicationsService:
         name); ``None`` means their default channel (``409
         no_default_channel`` when they have none — the artifacts list then
         asks which to use). One watch per (artifact, channel); ``events``
-        defaults to new versions. Feedback, proposals and reads are private
-        to the owner and managers, so only they may ask for them.
+        (``version``, ``comment``) defaults to new versions.
         """
         import sqlalchemy as sa
 
-        from src.artifacts.watches import check_events, may_manage
+        from src.artifacts.watches import check_events
 
         publication = self._require(publication_id)
         level = self._level(actor, publication)
@@ -1922,7 +1737,7 @@ class PublicationsService:
             chosen = self.watches.find_channel(user_id, channel) if isinstance(channel, str) and channel else None
         if chosen is None:
             raise NotFound("no such watch channel", hint="create one first with 'agnes artifact channel add'")
-        wanted = check_events(events, manager=may_manage(level))
+        wanted = check_events(events)
         try:
             row = self.watches.create_watch(publication_id, user_id, channel_id=chosen["id"], events=wanted)
         except sa.exc.IntegrityError:
@@ -1957,7 +1772,7 @@ class PublicationsService:
             raise NotFound("no such watch")
         self.watches.delete_watch(watch_id, user_id=user_id)
 
-    def _fan_out_watches(self, publication_id: str, kind: str) -> None:
+    def _fan_out_watches(self, publication_id: str, kind: str, *, comment_author: str | None = None) -> None:
         """Queue this change into every reader channel watching it — as
         best-effort as the owner-webhook fan-out beside it."""
         try:
@@ -1966,7 +1781,7 @@ class PublicationsService:
                 return
             from src.artifacts.watches import fan_out
 
-            fan_out(publication, kind, repo=self.watches)
+            fan_out(publication, kind, repo=self.watches, comment_author=comment_author)
         except Exception:
             log.exception("notify_changed: watch fan-out failed for publication=%s", publication_id)
 
@@ -2067,7 +1882,7 @@ class PublicationsService:
         data = self.store.get_bytes(version["source_key"])
         return data.decode("utf-8", "replace") if data is not None else None
 
-    def _charge_comment(self, publication_id: str, actor_or_guest: Any) -> None:
+    def _charge_comment(self, publication_id: str, actor: Any) -> None:
         """Charge the hourly comment counter.
 
         Its own transaction, because a comment has no reserve phase to ride
@@ -2077,35 +1892,21 @@ class PublicationsService:
         """
         with self.repo.engine.begin() as conn:
             used = self.repo.bump_counter(
-                conn, "comments", f"{publication_id}:{self._actor_key(actor_or_guest)}", _utc_hour()
+                conn, "comments", f"{publication_id}:{self._actor_key(actor)}", _utc_hour()
             )
             if used > self.limits["max_comments_per_hour"]:
                 raise QuotaExceeded(
                     f"hourly comment limit ({self.limits['max_comments_per_hour']}) reached for this publication"
                 )
 
-    def _require_comment_authority(self, actor_or_guest: Any, publication: dict) -> None:
+    def _require_comment_authority(self, actor: Any, publication: dict) -> None:
         from app.artifacts.access import may_comment
 
-        guest_id = self._guest_id(actor_or_guest)
-        level = None if guest_id else self._level(actor_or_guest, publication)
-        if not may_comment(level, publication, is_guest=bool(guest_id)):
-            raise InsufficientLevel("commenting is not open to you on this publication")
-
-    def _require_thread_authority(self, actor_or_guest: Any, publication: dict, thread: dict) -> None:
-        from app.artifacts.access import at_least
-
-        guest_id = self._guest_id(actor_or_guest)
-        if guest_id:
-            if thread.get("author_guest_id") != guest_id:
-                raise InsufficientLevel("a guest may only resolve or delete their own thread")
-            return
-        if at_least(self._level(actor_or_guest, publication), "manage"):
-            return
-        author = thread.get("author_user_id")
-        if author and author == self._user_id(actor_or_guest, required=False):
-            return
-        raise InsufficientLevel("only the thread's author or a manager may do this")
+        if not may_comment(self._level(actor, publication), publication):
+            raise InsufficientLevel(
+                "commenting is not open to you on this artifact",
+                hint="ask the owner to make you a Commenter",
+            )
 
     def _level(self, actor: Any, publication: dict) -> str | None:
         """The caller's effective level on this publication.
@@ -2122,7 +1923,7 @@ class PublicationsService:
                 return str(actor["level"])
             user_id = actor.get("id") or actor.get("user_id")
             if not user_id:
-                return None  # a guest-only actor has no instance level at all
+                return None  # an anonymous actor has no instance level at all
             return effective_level({**actor, "id": user_id}, publication)
         return effective_level(actor, publication)
 
@@ -2144,15 +1945,9 @@ class PublicationsService:
             return str(agent_id) if agent_id else None
         return str(getattr(actor, "agent_id", "") or "") or None
 
-    def _guest_id(self, actor: Any) -> str | None:
-        if isinstance(actor, dict):
-            guest_id = actor.get("guest_id")
-            return str(guest_id) if guest_id else None
-        return None
-
     def _actor_key(self, actor: Any) -> str:
         """The counter key half that identifies WHO is spending the quota."""
-        return self._user_id(actor, required=False) or self._guest_id(actor) or self._agent_id(actor) or "anonymous"
+        return self._user_id(actor, required=False) or self._agent_id(actor) or "anonymous"
 
     def _decorated(self, publication: dict) -> dict:
         return {**self._public(publication), **self.reader_urls(publication)}
@@ -2169,19 +1964,6 @@ class PublicationsService:
         row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
         return row
-
-    @staticmethod
-    def _public_invitation(row: dict) -> dict:
-        invitation = dict(row)
-        invitation.pop("secret_hash", None)
-        return invitation
-
-    @staticmethod
-    def _invitation_open(invitation: dict) -> bool:
-        if invitation.get("revoked_at") is not None:
-            return False
-        expires_at = _aware(invitation.get("expires_at"))
-        return expires_at is None or expires_at > datetime.now(UTC)
 
     def _password_hash(self, password: str | None) -> str | None:
         if password is None:
@@ -2228,8 +2010,8 @@ class PublicationsService:
     def _check_base_version(self, publication_id: str, base_version: int | None) -> int:
         """``base_version`` is required on a submit and must name a real version.
 
-        It is what makes a proposal's "outdated" flag meaningful, and a
-        proposal that claims to be based on nothing cannot be reviewed.
+        It records what the new version was edited against, which is what
+        a later reader of the history needs to follow the edits.
         """
         if base_version is None:
             raise InvalidContent("base_version is required", hint="send the version number you started from")

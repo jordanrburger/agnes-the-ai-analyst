@@ -35,8 +35,8 @@ docker ps --format '{{.Names}} {{.Status}}' | grep publications
 ### Seed the demo
 
 Run this at the start of every test session. It is safe to run again and again: it creates
-nothing twice, and it puts sharing, settings, users, the service account and the guest
-invitation back to their starting state. It does **not** change the sales numbers (use
+nothing twice, and it puts sharing, settings, users and the service account back to
+their starting state. It does **not** change the sales numbers (use
 `simulate.py reset` for that, see A.10), and it never deletes an artifact.
 
 ```bash
@@ -84,7 +84,7 @@ someone else sees, use **view as**:
 8. To stop: click **Exit view-as** in the yellow bar, or just close the window. To switch
    person, close the window and start again at step 1.
 
-In view-as you can read and see live data. You cannot comment, propose, or refresh a "same
+In view-as you can read and see live data. You cannot comment or refresh a "same
 data for everyone" dashboard: those answer `view_as_read_only`, which is correct. Do those
 things as yourself (the admin, in a normal window).
 
@@ -112,7 +112,7 @@ their own email, unless they are in Finance or Leadership.
 | A. Finance dashboard | {{A_PAGE}} | {{A_READER}} |
 | B. Sales rep view | {{B_PAGE}} | {{B_READER}} |
 | C. Public report | {{C_PAGE}} | {{C_READER}} |
-| D. Guest review | {{D_PAGE}} | guest invitation: {{D_GUEST_LINK}} |
+| D. Review with comments | {{D_PAGE}} | review page: {{D_REVIEW}} |
 | E. Access analytics + webhook | {{E_PAGE}} | {{E_READER}} |
 | F. Over-sharing guard | {{F_PAGE}} | {{F_READER}} |
 
@@ -138,7 +138,7 @@ Open http://localhost:8010/artifacts as the admin.
 | 1.9 | Still as Bob (1.7), in **Shared with me** click **Watch** on any row | The first time a small dialog asks where changes go: pick **My agent** (or **Create a watcher agent** if Bob has none) or **A URL**, click **Watch this artifact**. The button turns to **Watching ✓**. | ☐ |
 | 1.10 | Click **Watch** on a second row | No dialog this time: it reuses the channel from 1.9 (marked **Default** on http://localhost:8010/me/artifact-watches). | ☐ |
 | 1.11 | Click the **Watching** filter next to "Has live data" | Only the two watched artifacts remain. Click **Watching ✓** on one: it goes back to **Watch**. | ☐ |
-| 1.12 | Open one of them | Its section is **Watch this artifact**, offering **New version** and **New comment** only (feedback and proposals are private to the owner). Your own artifacts have a **Webhooks** section instead, and no Watch button in the list. | ☐ |
+| 1.12 | Open one of them | Its section is **Watch this artifact**, offering **New version** and **New comment** (who read it is for the owner's webhooks only). Your own artifacts have a **Webhooks** section instead, and no Watch button in the list. | ☐ |
 
 ## 2. The artifact page: versions and comparing them
 
@@ -147,7 +147,7 @@ Open this guide's artifact page: {{GUIDE_PAGE}}
 | # | Do | You should see | |
 |---|---|---|---|
 | 2.1 | Look at the header | Top right: **Open ↗**, **Copy link**, **Share**, and a **⋯** (More actions) menu. | ☐ |
-| 2.1a | Click **Share** | The page scrolls to **People & access**: the owner, the groups with their level (Read / Contribute / Manage, explained under the table), **Who can open the link**, **Comments & feedback** and **New versions from others** — all on the page, one **Save access**. | ☐ |
+| 2.1a | Click **Share** | The page scrolls to **People & access**: the owner, the groups with their role (Reader / Commenter / Editor, one line each under the table), **Who can open the link**, **How others can contribute** (two lines), the two comment switches and the **Reader menu** — all on the page, one **Save access**. | ☐ |
 | 2.2 | Click **Open ↗** | A new tab with this guide at `https://hub.localhost/p/…`. | ☐ |
 | 2.3 | Back on the artifact page, in **Versions**, click **Compare with head** on an older version | A **Compare versions** window, with two version pickers and a count of changes (+x −y). | ☐ |
 | 2.4 | Tab **Changes** | A line-by-line coloured diff: green added, red removed; unchanged stretches folded. | ☐ |
@@ -233,7 +233,7 @@ the live panel must never show numbers to someone who is not signed in.
 |---|---|
 | Who owns it | you, the admin |
 | Who can open it, and why | anyone with the link, even without an account: it is **public**. (It is also shared with Sales, which only puts it in their "Shared with me" list.) |
-| Which account fetches its numbers | the signed-in reader's own account. An anonymous visitor or a guest gets no numbers at all. |
+| Which account fetches its numbers | the signed-in reader's own account. An anonymous visitor gets no numbers at all. |
 | What that account may serve | only what that reader may see: Bob EU only, Alice every region |
 
 | # | Do | You should see | |
@@ -250,49 +250,49 @@ the live panel must never show numbers to someone who is not signed in.
 The password protects the **public link** only: it keeps out people who merely have the link.
 Signed-in people who were given access to the artifact are not asked.
 
-## D. Guest review: an outside reviewer comments and proposes
+## D. Review with comments: a colleague and their assistant review a draft
 
-**Story.** A partner's project lead reviews the draft onboarding guide. They have no Agnes
-account. The owner sends a private invitation link; the partner reads, comments on passages,
-and proposes an edited version, which the owner accepts or rejects.
+**Story.** Pavel wrote a draft onboarding guide. Bob reviews it with his AI assistant: he
+comments on a sentence on the review page, and his assistant sends **one document comment**
+with the complete suggested text. Only Pavel (an Editor) publishes versions: he folds the
+comments into v2 and marks each one **addressed in v2**. There are no proposed versions and
+no guest invitations: someone outside Agnes can only *read* an artifact, through a public link
+with an optional password (situation C).
 
 | Question | Answer |
 |---|---|
-| Who owns it | you, the admin |
-| Who can open it, and why | the guest, through the invitation link (it carries a secret). The artifact is public, so anyone with the plain link can also read it. |
-| Which account fetches its numbers | none: this document has no live data, and guests never receive live data anyway |
-| What that account may serve | not applicable |
+| Who owns it | you, the admin (playing Pavel) |
+| Who can open it, and why | everyone signed in (Readers); Sales (Bob, Carol) are **Commenters** |
+| Who may comment | Commenters and Editors only: "Anyone who can open it may comment" is **off** |
+| Which account fetches its numbers | none: this document has no live data |
 
 | # | Do | You should see | |
 |---|---|---|---|
-| D.1 | Copy the guest invitation link: {{D_GUEST_LINK}} | It ends with `#invite=pin_…`. | ☐ |
-| D.2 | Open it in a fresh private window | The review page, no sign-in, with "Commenting as Demo guest reviewer (guest)". | ☐ |
-| D.3 | Select a sentence with the mouse and write a comment | The comment appears in the list of threads. | ☐ |
-| D.4 | Propose a new version as the guest (command below) | The answer contains `"state":"proposed"`. | ☐ |
-| D.5 | As admin open {{D_PAGE}}, section **Versions** | A new version in state `proposed`, from the guest. **Compare with head** shows the difference. | ☐ |
-| D.6 | Click **Promote** (or **Reject**) | Promoted: it becomes the head version. Rejected: it stays out. | ☐ |
-| D.7 | In **Guest invitations** switch "may propose" off for the invitation, then run the command again | The proposal is refused; the guest can still comment. | ☐ |
-| D.8 | Click **Revoke** on the invitation and open the link from D.1 again | The link no longer works. Run the seed (0.2) to get a fresh invitation. | ☐ |
+| D.1 | As admin open {{D_PAGE}}, section **People & access** | Sales with the role **Commenter**; "Anyone who can open it may comment" unticked; "Comments are visible to everyone" ticked. | ☐ |
+| D.2 | Open the review page {{D_REVIEW}} as yourself, select a sentence, write a comment | The comment appears in the side list as a **passage** comment, status **open**. | ☐ |
+| D.3 | Post a document comment the way an assistant would (command below) | `201` with `"kind":"document"`. It shows in the side list and in the **Comments** panel on {{D_PAGE}}. | ☐ |
+| D.4 | On {{D_PAGE}} write a second document comment in **Write a document comment** | It appears in the Comments panel. | ☐ |
+| D.5 | Publish a new version (the ⋯ menu or `agnes artifact update`), then in **Comments** click **Mark addressed in** v2 on the document comment | Its status becomes **addressed in v2**; the **Open** filter no longer lists it, **Addressed** does. | ☐ |
+| D.6 | **Dismiss** the passage comment, then **Reopen** it | Dismissed, then open again. | ☐ |
+| D.7 | Untick "Comments are visible to everyone", **Save access**, then view as Carol (0.7) and open the review page | Carol sees no comments from others (she sees only her own). Put it back with the seed (0.2). | ☐ |
 
-Command for D.4 and D.7:
+Command for D.3 (the main origin authenticates as the admin in this dev stack; a real
+assistant sends the same request with the user's personal access token):
 
 ```bash
-curl -sk -X POST https://hub.localhost/p/{{D_SHARE}}/versions -H 'X-Publication-Guest: {{D_INVITE}}' -H 'Content-Type: application/json' -d '{"base_version":{{D_HEAD}},"markdown":"# Partner onboarding guide\n\nA suggestion from the guest reviewer."}'
+curl -s -X POST http://localhost:8010/api/artifacts/{{D_ID}}/comments -H 'Content-Type: application/json' -d '{"title":"Review — round 1","body":"## Summary\n\nClear, but the first section is too long.\n\n## Suggested text\n\n# Partner onboarding guide\n\nA shorter first section."}'
 ```
 
-If it answers `stale_head`, replace the number after `"base_version":` with the current head number (the
-artifact page shows it as "Head vN").
-
-With an AI assistant: give Claude Code the invitation link and ask it to "find out how to
-propose a new version and propose a clearer first paragraph". It reads the instructions at
-`https://hub.localhost/context` and sends the proposal. A cloud AI (claude.ai, ChatGPT) cannot
-reach your local `hub.localhost`; on a deployed instance it can.
+With an AI assistant: give Claude Code the review link and ask it to "review this with me and
+send our notes as one document comment". It reads `https://hub.localhost/context` (the
+`comments` section) and posts the comment. A cloud AI (claude.ai, ChatGPT) cannot reach your
+local `hub.localhost`; on a deployed instance it can.
 
 ## E. Access analytics and webhook: who read it, and telling another system
 
 **Story.** HR publishes an announcement and needs to know it was read. The owner turns on reader
 recording (readers are told, in the reader menu) and adds a webhook so their own tool hears
-about reads, new versions, comments and proposals.
+about reads, new versions and comments.
 
 | Question | Answer |
 |---|---|
@@ -345,7 +345,7 @@ Alice, with real numbers. The refusal only appears when someone tries to widen w
 |---|---|---|---|
 | G.1 | In the terminal, fetch this guide as an AI without a sign-in would (command below) | Status `401` and Markdown starting with "# Sign in to read this artifact": how to get a personal token, how to send the link again, how to use MCP or the CLI. The title and content of the artifact are **not** shown. | ☐ |
 | G.2 | Open {{GUIDE_READER}} in a fresh private window | A sign-in page with a button and a collapsible "For AI assistants" section, not a bare error. | ☐ |
-| G.3 | Open https://hub.localhost/llms.txt | Instructions for AI tools: reading, comments, proposing versions, live data for signed-in readers only. | ☐ |
+| G.3 | Open https://hub.localhost/llms.txt | Instructions for AI tools: the three roles, reading, passage and document comments (only Editors publish versions), live data for signed-in readers only. | ☐ |
 
 Command for G.1:
 
@@ -367,7 +367,7 @@ Run the seed (0.2) and close the private windows. If you changed the numbers, ru
 - **I was not asked for the password.** Owners, managers and admins never are. The password
   protects the public link from people who only have the link: test it in a fresh private
   window (C.7).
-- **Refresh, Comment or Propose is grey or refused (`view_as_read_only`).** You are in view-as,
+- **Refresh or Comment is grey or refused (`view_as_read_only`).** You are in view-as,
   which is read-only by design. Do it as yourself, in a normal window.
 - **"No such publication" for someone.** The artifact is not shared with any of their groups
   (and it is not public). That is the access check working, not a broken link.
@@ -377,8 +377,8 @@ Run the seed (0.2) and close the private windows. If you changed the numbers, ru
   only when the new audience is wider than the technical account may serve. Reading it is
   never refused for you.
 - **Something is left over from an earlier test** (Sales unticked, Carol deactivated, Sales added
-  to the audience, an invitation revoked). Run the seed again (0.2): it restores sharing,
-  settings, users, the service account's audience and the guest invitation. It does not reset
+  to the audience, comments hidden). Run the seed again (0.2): it restores sharing,
+  settings, users and the service account's audience. It does not reset
   the numbers: use `simulate.py reset` for that.
 - **Everything is gone: empty data, "Data unavailable", tables missing.** The app container was
   recreated, which wipes its `/data` folder with the demo data. Run the seed again (0.2).

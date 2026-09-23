@@ -6,12 +6,12 @@ module only PARSES — it never touches the network or the database — so the
 CLI (``cli/commands/artifact.py``) and the MCP tools
 (``app/api/mcp/foundation_tools.py``) share one definition of what a link
 looks like. Turning a share id into the API id is a read-gated server call,
-``GET /api/artifacts/by-share/{share_id}`` (``app/api/artifact_feedback.py``).
+``GET /api/artifacts/by-share/{share_id}`` (``app/api/artifact_comments.py``).
 
 The three kinds:
 
 - ``("share", share_id)`` — a reader link ``https://<reader host>/p/<share_id>[/…]``
-  (any trailing route, query or ``#invite=`` fragment is ignored);
+  (any trailing route, query or ``#`` fragment is ignored);
 - ``("id", id)`` — the main site's ``https://<agnes>/artifacts/<id>`` page;
 - ``("bare", token)`` — a plain token, which is either an id or a share id:
   both are the same ``token_urlsafe`` shape (``src/artifacts/ids.py``), so

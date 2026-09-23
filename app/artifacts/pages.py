@@ -26,8 +26,7 @@ Deviations from the Hub, and why:
   otherwise reach an external CDN on every page load for letterforms the
   local stacks already approximate.
 * Credential examples and the Keboola sign-in card are gone: identity on this
-  host is the ``pub_session`` cookie (minted by the handoff), a PAT, or a
-  guest invitation.
+  host is the ``pub_session`` cookie (minted by the handoff) or a PAT.
 * The reader menu is a ``<script src>`` the router appends to the streamed
   document (spec §8.5), not markup injected into a wrapper — there is no
   wrapper any more. :func:`reader_menu_script_tag` is that tag.
@@ -61,8 +60,8 @@ _CSS = """
   --on-accent: #ffffff;
   --live: #0a7043;
   --live-soft: #dcf3e7;
-  --proposed: #8a5300;
-  --proposed-soft: #fbeeda;
+  --attention: #8a5300;
+  --attention-soft: #fbeeda;
   --danger: #b42318;
   --radius: 10px;
 }
@@ -81,8 +80,8 @@ _CSS = """
     --on-accent: #0b1119;
     --live: #4ec98a;
     --live-soft: #10261c;
-    --proposed: #e0a33f;
-    --proposed-soft: #2a2010;
+    --attention: #e0a33f;
+    --attention-soft: #2a2010;
     --danger: #ff8a80;
   }
 }
@@ -121,8 +120,8 @@ code { background: var(--accent-soft); color: var(--accent-ink);
   background: var(--accent-soft); }
 .badge--live { border-color: transparent; background: var(--live-soft);
   color: var(--live); }
-.badge--proposed { border-color: transparent; background: var(--proposed-soft);
-  color: var(--proposed); }
+.badge--attention { border-color: transparent; background: var(--attention-soft);
+  color: var(--attention); }
 .badge--head { border-color: var(--accent); color: var(--accent-ink);
   background: transparent; }
 .hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;
@@ -414,13 +413,13 @@ def ai_hint_comment(share_id: str) -> str:
         f"through Agnes (share id {s}). Read /context on this host (JSON) or /llms.txt "
         "for what you can do: read the Markdown source "
         f"(/p/{s}/export/markdown), list versions (/p/{s}/versions), read and add "
-        f"comments (/p/{s}/comments), and propose a new version as an invited guest "
-        f"or a contributor (POST /p/{s}/versions). Authenticate with "
+        f"comments (/p/{s}/comments) — a passage comment, or one document comment "
+        "with your complete suggestion; only the author publishes versions. Authenticate with "
         '"Authorization: Bearer <Agnes personal access token>" (the user creates one '
         f"in their Agnes profile, {PAT_PAGE_PATH} on the main Agnes site), or use the "
         "Agnes MCP server (artifact_* tools) or the `agnes artifact` CLI. Rules: read "
-        "the metadata, versions and comments before writing; send base_version and "
-        'markdown_source; stop once the status is "final". -->\n'
+        "the metadata, versions and comments before writing; send ONE consolidated "
+        'document comment; stop once the status is "final". -->\n'
     )
 
 
@@ -511,7 +510,8 @@ A person opening the link in a browser is signed in through the main Agnes
 site ({main or "the main Agnes site"}) and sent back here.
 
 What you can do once in (read the Markdown source, list versions, read and
-add comments, propose a new version as an invited guest or a contributor):
+add comments — a passage comment, or one document comment with a complete
+suggested text):
 {base}/llms.txt (prose) and {base}/context (JSON).
 """
 
@@ -526,17 +526,12 @@ def _ai_section(instructions: str) -> str:
 
 
 def _gate_script(share_id: str, sign_in_url: str = "") -> str:
-    """The gate pages' one script tag (``/_static/gate.js``) and its error line.
-
-    The script exchanges a ``#invite=`` fragment for a guest session — the
-    only way a guest invitation link can work in a browser, because a
-    navigation never sends the fragment — and otherwise continues into
-    ``sign_in_url`` (empty on the unlock page, which has nowhere to go).
+    """The gate pages' one script tag (``/_static/gate.js``): in a browser
+    it continues into ``sign_in_url`` (empty on the unlock page, which has
+    nowhere to go).
     """
     share = _safe_share(share_id)
     return (
-        '<p class="err" id="gate-guest-error" hidden>This invitation link is no longer valid. '
-        "Ask the person who shared it for a new one, or sign in.</p>\n"
         '<script src="/_static/gate.js"'
         f' data-share="{html.escape(share, quote=True)}"'
         f' data-sign-in="{html.escape(sign_in_url, quote=True)}"></script>'
@@ -546,9 +541,9 @@ def _gate_script(share_id: str, sign_in_url: str = "") -> str:
 def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
     """The ``401`` page every HTML client gets for an instance-only artifact.
 
-    With JavaScript (a person's browser) ``gate.js`` either redeems a guest
-    invitation from the fragment or continues straight into sign-in, so a
-    click on a link still lands on sign-in as the old ``302`` did. Without it
+    With JavaScript (a person's browser) ``gate.js`` continues straight into
+    sign-in, so a click on a link still lands on sign-in as the old ``302``
+    did. Without it
     (an assistant's page fetcher, a link unfurler) the page is what is read:
     a Sign-in button into the same handoff URL, and the instructions.
     """
@@ -569,9 +564,7 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
     )
 
 
-def reader_menu_script_tag(
-    share_id: str, *, accept_versions_mode: str = "off", readership_enabled: bool = False
-) -> str:
+def reader_menu_script_tag(share_id: str, *, readership_enabled: bool = False) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
     Deliberately a ``<script src>`` and not markup: the stored object is never
@@ -587,7 +580,6 @@ def reader_menu_script_tag(
     return (
         '<script src="/_static/reader-menu.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
-        f' data-accept-versions="{html.escape(accept_versions_mode, quote=True)}"'
         f' data-readership="{"1" if readership_enabled else "0"}"'
         "></script>"
     )
@@ -710,13 +702,11 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
     created = str(version.get("created_at") or "")
     size = version.get("html_bytes")
 
-    badges = _badge(state, "proposed" if state == "proposed" else "live")
+    badges = _badge(state, "live")
     if is_head:
         badges += _badge("head", "head")
-    if version.get("is_guest_proposal"):
-        badges += _badge("guest", "proposed")
     if version.get("queries_changed"):
-        badges += _badge("queries changed", "proposed")
+        badges += _badge("queries changed", "attention")
 
     bits = []
     author = version.get("author")
@@ -755,7 +745,6 @@ def versions_page(
     versions: list[dict],
     head_version: int | None,
     *,
-    accept_versions: bool,
     protected: bool,
     base_url: str = "",
 ) -> str:
@@ -773,14 +762,10 @@ def versions_page(
     if not rows:
         rows = '<li class="vrow"><span class="empty">no versions</span></li>'
 
-    proposed = sum(1 for v in versions if v.get("state") == "proposed")
     facts = [
         _badge(f"{len(versions)} versions"),
         _badge(f"head v{head_version}" if head_version else "no live head", "head"),
     ]
-    if proposed:
-        facts.append(_badge(f"{proposed} proposed", "proposed"))
-    facts.append(_badge("open to contributions" if accept_versions else "owner only"))
     if protected:
         facts.append(_badge("password protected"))
 
@@ -819,7 +804,6 @@ def review_page(
     version: int | None,
     comments_open: bool,
     signed_in: bool,
-    guest_hint: bool,
     base_url: str = "",
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
@@ -828,20 +812,17 @@ def review_page(
     sandboxed ``<iframe src="/p/{share_id}/review/frame?v=n">`` — an opaque
     origin, because the ``sandbox`` directive in the frame's OWN CSP has no
     ``allow-same-origin``. The two sides exchange nothing but ``postMessage``
-    envelopes, and this side keeps the guest secret, the comment authority and
-    every rendered thread body.
+    envelopes, and this side keeps the comment authority and every rendered
+    thread body.
 
-    ``signed_in`` / ``guest_hint`` only choose which banner shows; the server
+    ``signed_in`` only chooses which banner shows; the server
     has already decided what the caller may do, and ``review.js`` learns the
     truth from the API's own answers rather than from these flags.
     """
     safe_id = html.escape(share_id, quote=True)
     frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
-    who = (
-        "You are signed in on this host."
-        if signed_in
-        else "Open this page through an invitation link to comment as a guest."
-    )
+    who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
+
     body = f"""<div class="rv">
 <header class="rv-top">
 <span class="rv-brand">Agnes &middot; Review</span>
@@ -860,10 +841,6 @@ def review_page(
 <aside class="rv-side" id="rv-side">
 <h2>who you are</h2>
 <p class="rv-hint" id="rv-identity">{who}</p>
-<p class="rv-hint" id="rv-guest-name" hidden></p>
-{'<p class="rv-hint">A guest invitation grants a voice, not a key.</p>' if guest_hint else ""}
-<p class="rv-hint" id="rv-proposal-author" hidden></p>
-<p class="rv-hint" id="rv-proposal-queries" hidden></p>
 <h2>comment</h2>
 <div id="rv-composer" hidden>
 <div class="rv-quote" id="rv-quote"></div>
@@ -876,13 +853,23 @@ def review_page(
 </div>
 <p class="err" id="rv-composer-error" hidden></p>
 </div>
-<p class="rv-hint" id="rv-hint">Select any text in the document to start a
-thread. Threads stay attached to the version they were made on, so one made
-on an older version may no longer match this text.</p>
+<p class="rv-hint" id="rv-hint">Select any text in the document to comment
+on a passage, or write a comment on the whole document below. Passage
+comments stay attached to the version they were made on, so one made on an
+older version may no longer match this text.</p>
+<div id="rv-doc-composer" hidden>
+<label for="rv-doc-comment">Comment on the whole document (Markdown)</label>
+<textarea class="rv-field" id="rv-doc-comment"
+  placeholder="Your overall notes, or a complete suggested text"></textarea>
+<div class="rv-actions">
+<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post document comment</button>
+</div>
+<p class="err" id="rv-doc-error" hidden></p>
+</div>
 <h2>threads</h2>
 <div class="rv-thread-top"><span class="rv-when" id="rv-count"></span></div>
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>
-Commenting is not open to you on this publication.</p>
+Commenting is not open to you here.</p>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
 <ul class="rv-threads" id="rv-threads"></ul>

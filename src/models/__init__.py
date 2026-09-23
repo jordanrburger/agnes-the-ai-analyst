@@ -89,7 +89,6 @@ from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
 from src.models.publications import (
     ArtifactDataSnapshot,
-    ArtifactFeedback,
     ArtifactRead,
     ArtifactUserTag,
     ArtifactWatch,
@@ -101,7 +100,6 @@ from src.models.publications import (
     PublicationCommentThread,
     PublicationCounter,
     PublicationGrant,
-    PublicationInvitation,
     PublicationVersion,
 )
 from src.models.rbac import (
@@ -230,7 +228,6 @@ __all__ = [
     "PendingCode",
     "PersonalAccessToken",
     "ArtifactDataSnapshot",
-    "ArtifactFeedback",
     "ArtifactRead",
     "ArtifactUserTag",
     "ArtifactWatch",
@@ -242,7 +239,6 @@ __all__ = [
     "PublicationCommentThread",
     "PublicationCounter",
     "PublicationGrant",
-    "PublicationInvitation",
     "PublicationVersion",
     "Recipe",
     "ResourceGrant",

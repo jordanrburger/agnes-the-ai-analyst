@@ -9,7 +9,7 @@
  *   - /artifacts/{id}              — every detail-page action: the compare
  *                                    modal, data panel, access analytics,
  *                                    (webhooks/watches: js/artifact_watch.js),
- *                                    feedback (send / mark addressed)
+ *                                    comments (write / mark addressed)
  *
  * Every write is a `fetch` against the REST API (`credentials:
  * "same-origin"` — Origin-gated, no CSRF token needed) built in
@@ -705,27 +705,13 @@
       };
     })();
 
-    // Versions table: compare / promote / reject / pin / delete.
+    // Versions table: compare / pin / delete.
     page.querySelectorAll("[data-pub-action]").forEach(function (btn) {
       const action = btn.dataset.pubAction;
       const number = btn.dataset.version;
       if (action === "compare") {
         btn.addEventListener("click", function () {
           if (compare) compare.open(btn.dataset.from, btn.dataset.to);
-        });
-      } else if (action === "promote") {
-        btn.addEventListener("click", function () {
-          withConfirmedAction(
-            { title: "Promote v" + number + "?", message: "It becomes the live head.", confirmText: "Promote", danger: false, successMsg: "Promoted v" + number },
-            function () { return postJSON(base + "/versions/" + encodeURIComponent(number) + "/promote", {}); }
-          );
-        });
-      } else if (action === "reject") {
-        btn.addEventListener("click", function () {
-          withConfirmedAction(
-            { title: "Reject v" + number + "?", message: "The proposal is discarded.", confirmText: "Reject", successMsg: "Rejected v" + number },
-            function () { return del(base + "/versions/" + encodeURIComponent(number)); }
-          );
         });
       } else if (action === "pin") {
         btn.addEventListener("click", function () {
@@ -739,14 +725,6 @@
           withConfirmedAction(
             { title: "Delete v" + number + "?", message: "This cannot be undone.", confirmText: "Delete", successMsg: "Deleted v" + number },
             function () { return del(base + "/versions/" + encodeURIComponent(number)); }
-          );
-        });
-      } else if (action === "revoke-invitation") {
-        const invId = btn.dataset.invitation;
-        btn.addEventListener("click", function () {
-          withConfirmedAction(
-            { title: "Revoke this invitation?", message: "The guest immediately loses access.", confirmText: "Revoke", successMsg: "Invitation revoked" },
-            function () { return del(base + "/invitations/" + encodeURIComponent(invId)); }
           );
         });
       }
@@ -779,28 +757,41 @@
       );
     });
 
-    // Settings — status and the reader menu. Who can open the link, comments
-    // and proposals are in People & access (accessPanel below).
+    // Lifecycle — Draft / Final only. Who can open the link, comments and
+    // the reader menu are in People & access (accessPanel below).
     const saveSettingsBtn = $("pd-save-settings");
     if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", async function () {
       setBusy(saveSettingsBtn, true, "Saving…");
       try {
-        const res = await patchJSON(base, {
-          status: $("pd-status").value,
-          reader_menu: $("pd-reader-menu").checked,
-        });
-        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save settings")); return; }
-        toast("success", "Settings saved");
+        const res = await patchJSON(base, { status: $("pd-status").value });
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the status")); return; }
+        toast("success", "Status saved");
         await reload();
       } finally {
-        setBusy(saveSettingsBtn, false, "Save settings");
+        setBusy(saveSettingsBtn, false, "Save");
       }
     });
 
-    // People & access (PO, 2026-09-23) — groups + levels, who can open the
-    // link, and the comment/proposal rules, saved with one button through the
-    // EXISTING APIs, each only when its part changed:
-    //   rules  → PATCH /api/artifacts/{id} (comments_mode, accept_versions_mode)
+    // "Coming soon: add a Final artifact to the Library" — a teaser with no
+    // backend. Its link opens "Report a problem" with a prefilled title when
+    // that dialog exists on this instance; otherwise the link stays hidden.
+    const teaserLink = $("pd-library-teaser-link");
+    if (teaserLink && window.AgnesIssueReport && typeof window.AgnesIssueReport.open === "function") {
+      teaserLink.hidden = false;
+      teaserLink.addEventListener("click", function (e) {
+        e.preventDefault();
+        const title = document.getElementById("issue-title");
+        const body = document.getElementById("issue-body");
+        if (title && !title.value) title.value = "Artifacts: adding a Final artifact to the Library";
+        if (body && !body.value) body.value = "What I would need to add a Final artifact to the Library as company knowledge: ";
+        window.AgnesIssueReport.open();
+      });
+    }
+
+    // People & access (PO, 2026-09-23) — groups + roles, who can open the
+    // link, the two comment toggles and the reader menu, saved with one
+    // button through the EXISTING APIs, each only when its part changed:
+    //   rules  → PATCH /api/artifacts/{id} (comments_open, comments_visible, reader_menu)
     //   groups → PUT /api/sharing/publication/{id} (group_ids + levels)
     //   link   → PATCH instance_audience, then PUT …/visibility when it moves
     //            between public and signed-in
@@ -816,15 +807,17 @@
       const addInput = $("pd-access-add-input");
       const addBtn = $("pd-access-add");
       const options = $("pd-access-add-options");
-      const commentsSel = $("pd-access-comments");
-      const versionsSel = $("pd-access-versions");
+      const commentsOpenBox = $("pd-access-comments-open");
+      const commentsVisibleBox = $("pd-access-comments-visible");
+      const readerMenuBox = $("pd-reader-menu");
       const saveBtn = $("pd-access-save");
       const errEl = $("pd-access-err");
       const dirtyEl = $("pd-access-dirty");
       const initial = {
         reach: panel.dataset.reach,
-        comments: commentsSel ? commentsSel.value : null,
-        versions: versionsSel ? versionsSel.value : null,
+        commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
+        commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
+        readerMenu: readerMenuBox ? readerMenuBox.checked : null,
       };
       const LEVELS = ["read", "contribute", "manage"];
       let groupsDirty = false;
@@ -956,7 +949,7 @@
           markDirty();
         });
       });
-      [commentsSel, versionsSel].forEach(function (sel) { if (sel) sel.addEventListener("change", markDirty); });
+      [commentsOpenBox, commentsVisibleBox, readerMenuBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
       // the sharing/settings APIs answer with (`audience_exceeded` is a 409
@@ -1007,12 +1000,13 @@
         setBusy(saveBtn, true, "Saving…");
         try {
           const rules = {};
-          if (commentsSel && commentsSel.value !== initial.comments) rules.comments_mode = commentsSel.value;
-          if (versionsSel && versionsSel.value !== initial.versions) rules.accept_versions_mode = versionsSel.value;
+          if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
+          if (commentsVisibleBox && commentsVisibleBox.checked !== initial.commentsVisible) rules.comments_visible = commentsVisibleBox.checked;
+          if (readerMenuBox && readerMenuBox.checked !== initial.readerMenu) rules.reader_menu = readerMenuBox.checked;
           if (Object.keys(rules).length) {
             const res = await patchJSON(base, rules);
-            if (!res.ok) { fail("the comment and version rules", await refusal(res, "Request failed")); return; }
-            saved.push("the comment and version rules");
+            if (!res.ok) { fail("the comment and reader settings", await refusal(res, "Request failed")); return; }
+            saved.push("the comment and reader settings");
           }
           if (editGroups && groupsDirty) {
             const res = await putJSON("/api/sharing/publication/" + encodeURIComponent(pubId), sharePayload());
@@ -1110,28 +1104,6 @@
       });
     }
 
-    // Invitations: create (secret shown once).
-    const inviteBtn = $("pd-invite-create");
-    if (inviteBtn) inviteBtn.addEventListener("click", async function () {
-      const nameInput = $("pd-invite-name");
-      const name = nameInput.value.trim();
-      if (!name) { toast("error", "Name the guest first"); return; }
-      setBusy(inviteBtn, true, "Creating…");
-      try {
-        const res = await postJSON(base + "/invitations", { name: name });
-        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not create the invitation")); return; }
-        const inv = await res.json();
-        const link = inv.guest_url || "(no reader host configured — share the invitation ID and secret directly)";
-        await window.alertModal({
-          title: "Invitation created — shown once",
-          message: "Send this link to " + name + ":\n" + link,
-        });
-        await reload();
-      } finally {
-        setBusy(inviteBtn, false, "Create invitation");
-      }
-    });
-
     // Trash / restore / purge.
     const trashBtn = $("pd-trash");
     if (trashBtn) trashBtn.addEventListener("click", function () {
@@ -1168,18 +1140,6 @@
           });
         }
       );
-    });
-
-    // Invitations: "may propose" toggle.
-    page.querySelectorAll('[data-pub-action="toggle-may-propose"]').forEach(function (btn) {
-      btn.addEventListener("click", async function () {
-        const invId = btn.dataset.invitation;
-        const next = btn.dataset.mayPropose !== "true";
-        const res = await patchJSON(base + "/invitations/" + encodeURIComponent(invId), { may_propose: next });
-        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not update the invitation")); return; }
-        toast("success", next ? "Proposing enabled" : "Proposing disabled");
-        await reload();
-      });
     });
 
     // ── Data panel (wave 2, spec §2.1/§6) ─────────────────────────────────
@@ -1423,7 +1383,6 @@
             const who = document.createElement("span");
             who.appendChild(el("span", "", r.name || "—"));
             if (r.email) who.appendChild(el("span", "pd-sub", r.email));
-            else if (r.kind === "guest") who.appendChild(el("span", "pd-sub", "Guest"));
             else if (r.kind === "anonymous") who.appendChild(el("span", "pd-sub", "Public link, no sign-in"));
             tr.appendChild(cell(who));
             tr.appendChild(cell("v" + r.version_number));
@@ -1456,21 +1415,24 @@
     // for a manager, a reader's watches otherwise) lives in
     // js/artifact_watch.js, section status included.
 
-    // ── Feedback (wave 3) ────────────────────────────────────────────────
-    // One card per feedback. Every piece of author text goes in through
-    // textContent, and the Markdown body through AgnesIssueMarkdown, which
-    // builds nodes with createElement (never innerHTML) — feedback is
-    // another person's text, the same threat as a synced support comment.
-    (function feedbackPanel() {
-      const wrap = $("pd-feedback");
+    // ── Comments ──────────────────────────────────────────────────────────
+    // One card per thread — a passage comment (a quote from the review page)
+    // or a document comment (a whole Markdown reply). Every piece of author
+    // text goes in through textContent, and a Markdown body through
+    // AgnesIssueMarkdown, which builds nodes with createElement (never
+    // innerHTML) — a comment is another person's text, the same threat as a
+    // synced support comment.
+    (function commentsPanel() {
+      const wrap = $("pd-comments");
       if (!wrap) return;
-      const list = $("pd-feedback-list");
-      const errEl = $("pd-feedback-err");
-      const statusSel = $("pd-feedback-status");
-      const countsEl = $("pd-feedback-counts");
-      const sendBox = $("pd-feedback-send");
-      const submitBtn = $("pd-feedback-submit");
+      const list = $("pd-comments-list");
+      const errEl = $("pd-comments-err");
+      const statusSel = $("pd-comments-status");
+      const countsEl = $("pd-comments-counts");
+      const sendBox = $("pd-comments-send");
+      const submitBtn = $("pd-comments-submit");
       const canManage = wrap.dataset.canManage === "true";
+      const reviewUrl = wrap.dataset.reviewUrl || "";
       const liveVersions = (wrap.dataset.liveVersions || "").split(",").filter(Boolean)
         .map(function (n) { return parseInt(n, 10); }).sort(function (a, b) { return b - a; });
 
@@ -1492,8 +1454,8 @@
       async function setStatus(row, payload, successMsg) {
         clearErr(errEl);
         try {
-          const res = await patchJSON(base + "/feedback/" + encodeURIComponent(row.id), payload);
-          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not update the feedback")); return; }
+          const res = await patchJSON(base + "/comments/" + encodeURIComponent(row.id), payload);
+          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not update the comment")); return; }
           toast("success", successMsg);
           await load();
         } catch (e) {
@@ -1502,7 +1464,7 @@
       }
 
       function actionsFor(row) {
-        const bar = el("div", "pd-feedback__actions");
+        const bar = el("div", "pd-comments__actions");
         if (canManage && row.status === "open") {
           if (liveVersions.length) {
             const sel = document.createElement("select");
@@ -1528,28 +1490,28 @@
           dismissBtn.type = "button";
           dismissBtn.addEventListener("click", async function () {
             const ok = await window.confirmModal({
-              title: "Dismiss this feedback?",
-              message: "It stays in the list as dismissed; the sender can see that.",
+              title: "Dismiss this comment?",
+              message: "It stays in the list as dismissed; its author can see that.",
               confirmText: "Dismiss",
             });
-            if (ok) setStatus(row, { status: "dismissed" }, "Feedback dismissed");
+            if (ok) setStatus(row, { status: "dismissed" }, "Comment dismissed");
           });
           bar.appendChild(dismissBtn);
         } else if (canManage) {
           const reopenBtn = el("button", "btn btn-secondary btn-sm", "Reopen");
           reopenBtn.type = "button";
-          reopenBtn.addEventListener("click", function () { setStatus(row, { status: "open" }, "Feedback reopened"); });
+          reopenBtn.addEventListener("click", function () { setStatus(row, { status: "open" }, "Comment reopened"); });
           bar.appendChild(reopenBtn);
         } else if (row.mine && row.status === "open") {
           const withdrawBtn = el("button", "btn btn-secondary btn-sm", "Withdraw");
           withdrawBtn.type = "button";
           withdrawBtn.addEventListener("click", async function () {
             const ok = await window.confirmModal({
-              title: "Withdraw your feedback?",
-              message: "The owner will see it as withdrawn.",
+              title: "Withdraw your comment?",
+              message: "It stays in the list as withdrawn.",
               confirmText: "Withdraw",
             });
-            if (ok) setStatus(row, { status: "dismissed" }, "Feedback withdrawn");
+            if (ok) setStatus(row, { status: "dismissed" }, "Comment withdrawn");
           });
           bar.appendChild(withdrawBtn);
         }
@@ -1557,35 +1519,51 @@
       }
 
       function card(row) {
-        const li = el("li", "pd-feedback__item");
-        li.dataset.feedbackId = row.id;
-        const head = el("div", "pd-feedback__head");
-        const firstLine = String(row.body_markdown || "").trim().split("\n")[0] || "";
-        head.appendChild(el("span", "pd-feedback__title", row.title || firstLine.replace(/^#+\s*/, "").slice(0, 120) || "Feedback"));
+        const li = el("li", "pd-comments__item");
+        li.dataset.commentId = row.id;
+        const isDocument = row.kind === "document";
+        const head = el("div", "pd-comments__head");
+        const firstLine = String(row.body || "").trim().split("\n")[0] || "";
+        const heading = isDocument
+          ? (row.title || firstLine.replace(/^#+\s*/, "").slice(0, 120) || "Document comment")
+          : "“" + String((row.selector || {}).exact || "").slice(0, 120) + "”";
+        head.appendChild(el("span", "pd-comments__title", heading));
+        head.appendChild(el("span", "badge", isDocument ? "document" : "passage"));
         head.appendChild(statusBadge(row));
-        const meta = el("span", "pd-feedback__meta", (row.author_label || "a reader") + " · on v" + row.version_number + " · ");
+        const replies = (row.replies || []).length;
+        const meta = el("span", "pd-comments__meta", (row.author_name || "a reader") + " · on v" + row.version_number
+          + (replies ? " · " + plural(replies, "reply", "replies") : "") + " · ");
         meta.appendChild(timeEl(row.created_at));
         head.appendChild(meta);
         li.appendChild(head);
 
-        const lines = String(row.body_markdown || "").trim().split("\n").filter(function (l) { return l.trim(); });
-        li.appendChild(el("p", "pd-feedback__preview", lines.slice(0, 3).join(" ").slice(0, 280)));
-        if (row.status_note) li.appendChild(el("p", "pd-feedback__note", "Note: " + row.status_note));
+        const lines = String(row.body || "").trim().split("\n").filter(function (l) { return l.trim(); });
+        li.appendChild(el("p", "pd-comments__preview", lines.slice(0, 3).join(" ").slice(0, 280)));
+        if (row.status_note) li.appendChild(el("p", "pd-comments__note", "Note: " + row.status_note));
 
-        const body = el("div", "pd-feedback__body");
+        const body = el("div", "pd-comments__body");
         body.hidden = true;
-        const toggle = el("button", "btn btn-secondary btn-sm", "Show full feedback");
-        toggle.type = "button";
-        toggle.setAttribute("aria-expanded", "false");
-        toggle.addEventListener("click", function () {
-          const open = body.hidden;
-          if (open && !body.childNodes.length) renderMarkdown(body, row.body_markdown);
-          body.hidden = !open;
-          toggle.textContent = open ? "Hide" : "Show full feedback";
-          toggle.setAttribute("aria-expanded", open ? "true" : "false");
-        });
         const bar = actionsFor(row);
-        bar.insertBefore(toggle, bar.firstChild);
+        if (isDocument || lines.length > 3) {
+          const toggle = el("button", "btn btn-secondary btn-sm", "Show full comment");
+          toggle.type = "button";
+          toggle.setAttribute("aria-expanded", "false");
+          toggle.addEventListener("click", function () {
+            const open = body.hidden;
+            if (open && !body.childNodes.length) renderMarkdown(body, row.body);
+            body.hidden = !open;
+            toggle.textContent = open ? "Hide" : "Show full comment";
+            toggle.setAttribute("aria-expanded", open ? "true" : "false");
+          });
+          bar.insertBefore(toggle, bar.firstChild);
+        }
+        if (!isDocument && reviewUrl) {
+          const link = el("a", "btn btn-secondary btn-sm", "Open on the page");
+          link.href = reviewUrl + (row.version_number ? "?v=" + encodeURIComponent(row.version_number) : "");
+          link.target = "_blank";
+          link.rel = "noopener";
+          bar.appendChild(link);
+        }
         li.appendChild(bar);
         li.appendChild(body);
         return li;
@@ -1594,32 +1572,32 @@
       async function load() {
         clearErr(errEl);
         const status = statusSel ? statusSel.value : "open";
-        const url = base + "/feedback" + (status ? "?status=" + encodeURIComponent(status) : "");
+        const url = base + "/comments" + (status ? "?status=" + encodeURIComponent(status) : "");
         try {
           const res = await fetch(url, { credentials: "same-origin" });
           if (!res.ok) {
-            list.replaceChildren(el("li", "pd-note", await errorMessage(res, "Could not load feedback")));
+            list.replaceChildren(el("li", "pd-note", await errorMessage(res, "Could not load comments")));
             return;
           }
           const body = await res.json();
           const rows = body.data || [];
-          if (sendBox) sendBox.hidden = !body.may_submit;
+          if (sendBox) sendBox.hidden = !body.may_comment;
           if (countsEl) {
             const c = body.counts;
             countsEl.textContent = c ? (c.open + " open · " + c.addressed + " addressed · " + c.dismissed + " dismissed") : "";
           }
-          if (body.counts) sectionStatus("pd-feedback-section", body.counts.open + " open");
+          if (body.counts) sectionStatus("pd-comments-section", body.counts.open + " open");
           list.replaceChildren();
           paginate(list);
           if (!rows.length) {
-            const empty = status === "open" ? "No open feedback." : "No feedback here.";
-            list.appendChild(el("li", "pd-note", body.scope === "own" ? empty + " You see only feedback you sent." : empty));
+            const empty = status === "open" ? "No open comments." : "No comments here.";
+            list.appendChild(el("li", "pd-note", body.scope === "own" ? empty + " You see only your own comments." : empty));
             return;
           }
           rows.forEach(function (row) { list.appendChild(card(row)); });
           paginate(list);
         } catch (e) {
-          list.replaceChildren(el("li", "pd-note", "Could not load feedback: " + (e && e.message ? e.message : e)));
+          list.replaceChildren(el("li", "pd-note", "Could not load comments: " + (e && e.message ? e.message : e)));
         }
       }
 
@@ -1627,26 +1605,26 @@
 
       if (submitBtn) submitBtn.addEventListener("click", async function () {
         clearErr(errEl);
-        const bodyEl = $("pd-feedback-body");
-        const titleEl = $("pd-feedback-title");
+        const bodyEl = $("pd-comments-body");
+        const titleEl = $("pd-comments-title");
         const text = bodyEl ? bodyEl.value : "";
-        if (!text.trim()) { showErr(errEl, "Write the feedback first."); return; }
+        if (!text.trim()) { showErr(errEl, "Write the comment first."); return; }
         const payload = { body: text };
         const title = titleEl ? titleEl.value.trim() : "";
         if (title) payload.title = title;
-        setBusy(submitBtn, true, "Sending…");
+        setBusy(submitBtn, true, "Posting…");
         try {
-          const res = await postJSON(base + "/feedback", payload);
-          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not send the feedback")); return; }
+          const res = await postJSON(base + "/comments", payload);
+          if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not post the comment")); return; }
           if (bodyEl) bodyEl.value = "";
           if (titleEl) titleEl.value = "";
-          toast("success", "Feedback sent to the owner");
+          toast("success", "Comment posted");
           if (statusSel) statusSel.value = "open";
           await load();
         } catch (e) {
           showErr(errEl, "Request failed: " + (e && e.message ? e.message : e));
         } finally {
-          setBusy(submitBtn, false, "Send feedback");
+          setBusy(submitBtn, false, "Post comment");
         }
       });
 

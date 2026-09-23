@@ -56,8 +56,6 @@ def _mk(repo, **over):
         "title": "Q3",
         "visibility": "instance",
         "instance_audience": "shared",
-        "accept_versions_mode": "off",
-        "comments_mode": "anyone",
         "reader_menu": True,
     }
     kwargs.update(over)
@@ -116,8 +114,11 @@ def test_get_by_share_id_and_rotation(repo):
 
 def test_update_settings_whitelists_fields(repo):
     row = _mk(repo)
-    updated = repo.update_settings(row["id"], title="Renamed", comments_mode="off", reader_menu=False)
-    assert updated["title"] == "Renamed" and updated["comments_mode"] == "off"
+    assert row["comments_open"] is True and row["comments_visible"] is True
+    updated = repo.update_settings(
+        row["id"], title="Renamed", comments_open=False, comments_visible=False, reader_menu=False
+    )
+    assert updated["title"] == "Renamed" and updated["comments_open"] is False and updated["comments_visible"] is False
     assert updated["reader_menu"] is False
     with pytest.raises(ValueError):
         repo.update_settings(row["id"], next_version=99)
@@ -167,7 +168,7 @@ def test_list_all_and_status_filter(repo):
 
 
 def test_reserve_finalize_and_head(repo):
-    row = _mk(repo, visibility="public", instance_audience="everyone", accept_versions_mode="anyone")
+    row = _mk(repo, visibility="public", instance_audience="everyone")
     with repo.engine.begin() as conn:
         n = repo.allocate_version_number(conn, row["id"])
         repo.reserve_version(
@@ -207,7 +208,7 @@ def test_recompute_head_keeps_a_pin_but_falls_back_when_it_dies(repo):
 
 def test_recompute_head_is_none_without_a_live_version(repo):
     row = _mk(repo)
-    _reserve(repo, row["id"], state="proposed")
+    _reserve(repo, row["id"])
     with repo.engine.begin() as conn:
         assert repo.recompute_head(conn, row["id"]) is None
     assert repo.get(row["id"])["head_version"] is None
@@ -216,19 +217,11 @@ def test_recompute_head_is_none_without_a_live_version(repo):
 def test_list_versions_filters_by_state(repo):
     row = _mk(repo)
     live = _reserve(repo, row["id"], state="live")
-    proposed = _reserve(repo, row["id"], state="proposed")
+    second = _reserve(repo, row["id"], state="live")
     reserved = _reserve(repo, row["id"])
-    assert [v["number"] for v in repo.list_versions(row["id"])] == [proposed, live]
-    assert [v["number"] for v in repo.list_versions(row["id"], states=("live",))] == [live]
+    assert [v["number"] for v in repo.list_versions(row["id"])] == [second, live]
+    assert [v["number"] for v in repo.list_versions(row["id"], states=("live",))] == [second, live]
     assert reserved in [v["number"] for v in repo.list_versions(row["id"], states=("reserved",))]
-
-
-def test_set_version_state_promotes_a_proposal(repo):
-    row = _mk(repo)
-    n = _reserve(repo, row["id"], state="proposed")
-    with repo.engine.begin() as conn:
-        repo.set_version_state(conn, row["id"], n, "live")
-    assert repo.get_version(row["id"], n)["state"] == "live"
 
 
 def test_delete_version_returns_the_row_for_its_keys(repo):
@@ -263,7 +256,7 @@ def test_all_referenced_keys_spans_every_publication(repo):
     a = _mk(repo)
     b = _mk(repo)
     na = _reserve(repo, a["id"], source_type="markdown", source_key="a/source.md", state="live")
-    _reserve(repo, b["id"], state="proposed")
+    _reserve(repo, b["id"])
     keys = repo.all_referenced_keys()
     assert f"publications/{a['id']}/v{na}/index.html" in keys
     assert "a/source.md" in keys
@@ -274,7 +267,7 @@ def test_all_referenced_keys_spans_every_publication(repo):
 
 
 def test_delete_returns_keys_and_cascades(repo):
-    row = _mk(repo, visibility="public", instance_audience="everyone", comments_mode="off", reader_menu=False)
+    row = _mk(repo, visibility="public", instance_audience="everyone", comments_open=False, reader_menu=False)
     with repo.engine.begin() as conn:
         n = repo.allocate_version_number(conn, row["id"])
         repo.reserve_version(
@@ -378,28 +371,6 @@ def test_level_for_groups_returns_the_strongest(repo):
     assert repo.level_for_groups(row["id"], ["g1", "g2"]) == "manage"
     assert repo.level_for_groups(row["id"], []) is None
     assert repo.level_for_groups(row["id"], ["g9"]) is None
-
-
-# -- invitations ---------------------------------------------------------
-
-
-def test_invitations_are_created_listed_revoked(repo):
-    row = _mk(repo)
-    expires = datetime.now(UTC) + timedelta(days=90)
-    inv = repo.create_invitation(row["id"], name="Reviewer", secret_hash="h", created_by="u1", expires_at=expires)
-    assert inv["id"].startswith("pin_") and inv["revoked_at"] is None
-    assert [i["id"] for i in repo.invitations_for(row["id"])] == [inv["id"]]
-    assert repo.get_invitation(row["id"], inv["id"])["name"] == "Reviewer"
-    # An invitation is scoped to its publication: another publication's id
-    # must not resolve it, or a guest link would leak across publications.
-    other = _mk(repo)
-    assert repo.get_invitation(other["id"], inv["id"]) is None
-
-    repo.touch_invitation(inv["id"])
-    assert repo.get_invitation(row["id"], inv["id"])["last_used_at"] is not None
-    assert repo.revoke_invitation(row["id"], inv["id"]) is True
-    assert repo.get_invitation(row["id"], inv["id"])["revoked_at"] is not None
-    assert repo.revoke_invitation(row["id"], inv["id"]) is False
 
 
 # -- counters ------------------------------------------------------------
@@ -572,15 +543,3 @@ def test_the_queries_blob_is_in_the_gc_keep_set_and_the_deletion_keys(repo):
 
     assert key in repo.all_referenced_keys()
     assert key in repo.delete(pub["id"])
-
-
-def test_invitations_may_propose_by_default(repo):
-    pub = _mk(repo)
-    invitation = repo.create_invitation(
-        pub["id"],
-        name="Reviewer",
-        secret_hash="h",
-        created_by="u1",
-        expires_at=datetime.now(UTC) + timedelta(days=7),
-    )
-    assert invitation["may_propose"] is True

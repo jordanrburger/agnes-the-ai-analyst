@@ -51,7 +51,6 @@ class ArtifactReadsPgRepository:
         publication_id: str,
         version_number: int,
         user_id: str | None = None,
-        guest_id: str | None = None,
         anonymous: bool = False,
         source: str = "page",
         window_s: int = 900,
@@ -63,13 +62,13 @@ class ArtifactReadsPgRepository:
         cost one statement and change nothing, never raise something the
         serve path has to catch.
 
-        Reader identity for the window check is ``(user_id, guest_id,
-        anonymous)`` matched with ``IS NOT DISTINCT FROM`` so a NULL matches
+        Reader identity for the window check is ``(user_id, anonymous)``
+        matched with ``IS NOT DISTINCT FROM`` so a NULL matches
         a NULL — which is exactly what collapses every anonymous read in the
         window onto the one anonymous row.
         """
         read_id = prefixed("ard")
-        reader_key = f"u:{user_id}" if user_id else (f"g:{guest_id}" if guest_id else "anon")
+        reader_key = f"u:{user_id}" if user_id else "anon"
         with self._engine.begin() as conn:
             # Serialize this reader's reads of this artifact. The unique
             # ``window_bucket`` index only catches two concurrent inserts that
@@ -88,10 +87,10 @@ class ArtifactReadsPgRepository:
                 sa.text(
                     """
                     INSERT INTO artifact_reads
-                      (id, publication_id, version_number, user_id, guest_id, anonymous, source, read_at,
+                      (id, publication_id, version_number, user_id, anonymous, source, read_at,
                        window_bucket)
                     SELECT CAST(:id AS TEXT), CAST(:pid AS TEXT), CAST(:ver AS INTEGER),
-                           CAST(:uid AS TEXT), CAST(:gid AS TEXT), CAST(:anon AS BOOLEAN),
+                           CAST(:uid AS TEXT), CAST(:anon AS BOOLEAN),
                            CAST(:src AS TEXT), current_timestamp,
                            to_timestamp(
                              floor(extract(epoch FROM current_timestamp) / CAST(:win AS DOUBLE PRECISION))
@@ -101,7 +100,6 @@ class ArtifactReadsPgRepository:
                         SELECT 1 FROM artifact_reads
                          WHERE publication_id = CAST(:pid AS TEXT)
                            AND user_id IS NOT DISTINCT FROM CAST(:uid AS TEXT)
-                           AND guest_id IS NOT DISTINCT FROM CAST(:gid AS TEXT)
                            AND anonymous = CAST(:anon AS BOOLEAN)
                            AND read_at > current_timestamp - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
                      )
@@ -113,7 +111,6 @@ class ArtifactReadsPgRepository:
                     "pid": publication_id,
                     "ver": version_number,
                     "uid": user_id,
-                    "gid": guest_id,
                     "anon": anonymous,
                     "src": source,
                     "win": window_s,
@@ -140,7 +137,7 @@ class ArtifactReadsPgRepository:
     def summary(self, publication_id: str) -> dict[str, Any]:
         """``{readers, anonymous, last_read_at, by_version}`` for one artifact.
 
-        ``readers`` counts DISTINCT identified readers (a user or a guest),
+        ``readers`` counts DISTINCT signed-in readers,
         not rows: "12 people read this" is the question the panel answers,
         and a reader who came back next week must not count twice.
         ``anonymous`` is a separate row count, because those reads have no
@@ -153,7 +150,7 @@ class ArtifactReadsPgRepository:
                     sa.text(
                         """
                         SELECT
-                          COUNT(DISTINCT COALESCE(user_id, guest_id)) FILTER (WHERE NOT anonymous) AS readers,
+                          COUNT(DISTINCT user_id) FILTER (WHERE NOT anonymous) AS readers,
                           COUNT(*) FILTER (WHERE anonymous) AS anonymous,
                           COUNT(*) AS total,
                           MAX(read_at) AS last_read_at
@@ -194,7 +191,7 @@ class ArtifactReadsPgRepository:
 
         ``opens`` counts that reader's recorded windows; ``version_number``
         is the version of their LATEST open. Every anonymous read shares one
-        identity (both ids NULL), so they fold into a single "Anonymous" row
+        identity (``user_id`` NULL), so they fold into a single "Anonymous" row
         rather than into as many rows as there were windows.
         """
         with self._engine.connect() as conn:
@@ -202,13 +199,13 @@ class ArtifactReadsPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT user_id, guest_id, anonymous,
+                        SELECT user_id, anonymous,
                                COUNT(*) AS opens,
                                MAX(read_at) AS last_read_at,
                                (ARRAY_AGG(version_number ORDER BY read_at DESC, id DESC))[1] AS version_number
                           FROM artifact_reads
                          WHERE publication_id = :pid
-                         GROUP BY user_id, guest_id, anonymous
+                         GROUP BY user_id, anonymous
                          ORDER BY MAX(read_at) DESC
                          LIMIT :lim
                         """
@@ -221,7 +218,6 @@ class ArtifactReadsPgRepository:
         return [
             {
                 "user_id": r["user_id"],
-                "guest_id": r["guest_id"],
                 "anonymous": bool(r["anonymous"]),
                 "opens": int(r["opens"]),
                 "last_read_at": r["last_read_at"],

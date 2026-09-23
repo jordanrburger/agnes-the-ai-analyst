@@ -48,8 +48,6 @@ def test_artifact_tools_registered():
     for name in (
         "artifact_create",
         "artifact_update",
-        "artifact_propose",
-        "artifact_promote",
         "artifact_get",
         "artifact_list",
         "artifact_tag",
@@ -59,6 +57,8 @@ def test_artifact_tools_registered():
         "artifact_diff",
         "artifact_comments",
         "artifact_comment",
+        "artifact_comment_get",
+        "artifact_comment_status",
         "artifact_share",
         "artifact_data",
         "artifact_refresh",
@@ -72,8 +72,6 @@ def test_artifact_tools_registered():
         "admin_artifacts_audience",
         "publication_create",
         "publication_update",
-        "publication_propose",
-        "publication_promote",
         "publication_get",
         "publication_list",
         "publication_versions",
@@ -84,6 +82,22 @@ def test_artifact_tools_registered():
         "admin_publications_gc",
     ):
         assert name in FOUNDATION_TOOL_NAMES
+    for gone in (
+        "artifact_propose",
+        "artifact_promote",
+        "publication_propose",
+        "publication_promote",
+        "artifact_feedback_send",
+        "artifact_feedback_list",
+        "artifact_feedback_get",
+        "artifact_feedback_resolve",
+        "artifact_comment_resolve",
+        "artifact_invitation_list",
+        "artifact_invitation_create",
+        "artifact_invitation_update",
+        "artifact_invitation_revoke",
+    ):
+        assert gone not in FOUNDATION_TOOL_NAMES, gone
 
 
 # ── publication_create ──────────────────────────────────────────────────────
@@ -153,55 +167,6 @@ class TestArtifactUpdatePropose:
         assert called_url.endswith("/api/artifacts/pub1/versions")
         posted = mock_post.call_args[1]["json"]
         assert posted == {"markdown": "# v2", "base_version": 1, "note": "fix typo"}
-
-    def test_propose_calls_the_identical_endpoint(self):
-        """publication_propose is the same call as publication_update (spec §15)."""
-        mod = _import_mod()
-        data = {"number": 3, "state": "proposed"}
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
-            MC.return_value.__aenter__.return_value.post = mock_post
-            result = _run(mod.artifact_propose("pub1", 2, markdown="# v3"))
-
-        assert result == data
-        called_url = mock_post.call_args[0][0]
-        assert called_url.endswith("/api/artifacts/pub1/versions")
-        posted = mock_post.call_args[1]["json"]
-        assert posted == {"markdown": "# v3", "base_version": 2}
-
-
-# ── publication_promote ──────────────────────────────────────────────────────
-
-
-class TestArtifactPromoteTool:
-    def test_promotes_with_expected_head(self):
-        mod = _import_mod()
-        data = {"number": 2, "state": "live", "url": "https://hub.example/p/pub1"}
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            mock_post = AsyncMock(return_value=_mock_resp(data))
-            MC.return_value.__aenter__.return_value.post = mock_post
-            result = _run(mod.artifact_promote("pub1", 2, expected_head=1))
-
-        assert result == data
-        called_url = mock_post.call_args[0][0]
-        assert called_url.endswith("/api/artifacts/pub1/versions/2/promote")
-        assert mock_post.call_args[1]["json"] == {"expected_head": 1}
-
-    def test_promotes_without_expected_head(self):
-        mod = _import_mod()
-        data = {"number": 2, "state": "live"}
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            mock_post = AsyncMock(return_value=_mock_resp(data))
-            MC.return_value.__aenter__.return_value.post = mock_post
-            _run(mod.artifact_promote("pub1", 2))
-
-        assert mock_post.call_args[1]["json"] == {"expected_head": None}
 
 
 # ── publication_get / publication_list / publication_versions ──────────────
@@ -325,9 +290,34 @@ class TestArtifactCommentsTools:
 
         assert mock_get.call_args[1]["params"] == {}
 
+    def test_list_comments_passes_status_and_kind(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp({"data": []}))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            _run(mod.artifact_comments("pub1", status="open", kind="document"))
+
+        assert mock_get.call_args[1]["params"] == {"status": "open", "kind": "document"}
+
+    def test_a_document_comment_posts_markdown_without_a_selector(self):
+        mod = _import_mod()
+        data = {"id": "pct_9", "kind": "document", "status": "open"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            result = _run(mod.artifact_comment("pub1", "## Notes\n\nSharper.", title="Round 1"))
+
+        assert result == data
+        assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/comments")
+        assert mock_post.call_args[1]["json"] == {"body": "## Notes\n\nSharper.", "title": "Round 1"}
+
     def test_open_thread_builds_selector(self):
         mod = _import_mod()
-        data = {"id": "pct_1", "version": 2, "resolved": False, "replies": []}
+        data = {"id": "pct_1", "version": 2, "status": "open", "replies": []}
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
             tv.get.return_value = "tok"
@@ -335,7 +325,7 @@ class TestArtifactCommentsTools:
             MC.return_value.__aenter__.return_value.post = mock_post
             result = _run(
                 mod.artifact_comment(
-                    "pub1", 2, "the revenue total", "looks off", prefix="as shown in ", suffix=" above"
+                    "pub1", "looks off", quote="the revenue total", version=2, prefix="as shown in ", suffix=" above"
                 )
             )
 
@@ -344,9 +334,9 @@ class TestArtifactCommentsTools:
         assert called_url.endswith("/api/artifacts/pub1/comments")
         posted = mock_post.call_args[1]["json"]
         assert posted == {
-            "version": 2,
-            "selector": {"exact": "the revenue total", "prefix": "as shown in ", "suffix": " above"},
             "body": "looks off",
+            "selector": {"exact": "the revenue total", "prefix": "as shown in ", "suffix": " above"},
+            "version": 2,
         }
 
     def test_open_thread_defaults_prefix_suffix_empty(self):
@@ -356,7 +346,7 @@ class TestArtifactCommentsTools:
             tv.get.return_value = "tok"
             mock_post = AsyncMock(return_value=_mock_resp({"id": "pct_2"}, status=201))
             MC.return_value.__aenter__.return_value.post = mock_post
-            _run(mod.artifact_comment("pub1", 1, "quote", "body"))
+            _run(mod.artifact_comment("pub1", "body", quote="quote", version=1))
 
         posted = mock_post.call_args[1]["json"]
         assert posted["selector"] == {"exact": "quote", "prefix": "", "suffix": ""}
@@ -521,20 +511,6 @@ class TestArtifactQueriesBundle:
         posted = mock_post.call_args[1]["json"]
         assert posted["queries"] == queries
 
-    def test_propose_sends_queries(self):
-        mod = _import_mod()
-        data = {"number": 3, "state": "proposed"}
-        queries = [{"name": "rev", "sql": "SELECT 1"}]
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
-            MC.return_value.__aenter__.return_value.post = mock_post
-            _run(mod.artifact_propose("pub1", 2, markdown="# v3", queries=queries))
-
-        posted = mock_post.call_args[1]["json"]
-        assert posted["queries"] == queries
-
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
 
@@ -649,7 +625,7 @@ class TestArtifactWebhookAddTool:
         posted = mock_post.call_args[1]["json"]
         assert posted == {
             "url": "https://receiver.example.com/hook",
-            "events": ["read", "version", "comment", "proposal", "feedback"],
+            "events": ["read", "version", "comment"],
         }
 
     def test_never_returns_the_signing_key(self):
@@ -810,7 +786,7 @@ class TestArtifactSummaryTools:
 
         assert mock_post.call_args[1]["json"] == {"markdown": "# T", "summary": "What it is.", "keywords": ["q3"]}
 
-    def test_update_and_propose_send_summary_only_when_given(self):
+    def test_update_sends_summary_and_keywords_only_when_given(self):
         mod = _import_mod()
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
@@ -819,7 +795,7 @@ class TestArtifactSummaryTools:
             MC.return_value.__aenter__.return_value.post = mock_post
             _run(mod.artifact_update("p1", base_version=1, markdown="# T", summary="Changed."))
             first = mock_post.call_args[1]["json"]
-            _run(mod.artifact_propose("p1", base_version=1, markdown="# T", keywords=["a"]))
+            _run(mod.artifact_update("p1", base_version=1, markdown="# T", keywords=["a"]))
             second = mock_post.call_args[1]["json"]
 
         assert first == {"markdown": "# T", "base_version": 1, "summary": "Changed."}
@@ -907,77 +883,22 @@ class TestArtifactSummaryTools:
 LINK = "https://hub.example.com/p/ShareTok_123"
 
 
-def test_feedback_tools_registered():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in (
-        "artifact_feedback_send",
-        "artifact_feedback_list",
-        "artifact_feedback_get",
-        "artifact_feedback_resolve",
-    ):
-        assert name in FOUNDATION_TOOL_NAMES
-
-
-class TestArtifactFeedbackTools:
-    def test_send_resolves_the_link_and_posts_one_markdown_body(self):
+class TestArtifactLinkResolution:
+    def test_a_comment_resolves_the_link_and_posts_one_markdown_body(self):
         mod = _import_mod()
-        stored = {"id": "afb_1", "status": "open", "version_number": 2}
+        stored = {"id": "pct_1", "status": "open", "version_number": 2, "kind": "document"}
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
             client.get = AsyncMock(return_value=_mock_resp({"id": "PubId_456", "share_id": "ShareTok_123"}))
             client.post = AsyncMock(return_value=_mock_resp(stored, status=201))
-            result = _run(mod.artifact_feedback_send(LINK, "## Notes\n\nSharper.", title="Round 1", version=2))
+            result = _run(mod.artifact_comment(LINK, "## Notes\n\nSharper.", title="Round 1", version=2))
 
         assert result == stored
         assert client.get.call_args[0][0].endswith("/api/artifacts/by-share/ShareTok_123")
-        assert client.post.call_args[0][0].endswith("/api/artifacts/PubId_456/feedback")
-        assert client.post.call_args[1]["json"] == {"body": "## Notes\n\nSharper.", "title": "Round 1", "version": 2}
-
-    def test_list_passes_the_status_filter(self):
-        mod = _import_mod()
-        listed = {"data": [], "scope": "all", "counts": {"open": 0}}
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            client = MC.return_value.__aenter__.return_value
-            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(listed)])
-            result = _run(mod.artifact_feedback_list("PubId_456", status="open"))
-
-        assert result == listed
-        assert client.get.call_args[0][0].endswith("/api/artifacts/PubId_456/feedback")
-        assert client.get.call_args[1]["params"] == {"status": "open"}
-
-    def test_get_reads_one(self):
-        mod = _import_mod()
-        row = {"id": "afb_1", "body_markdown": "# Full"}
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            client = MC.return_value.__aenter__.return_value
-            client.get = AsyncMock(return_value=_mock_resp(row))
-            result = _run(mod.artifact_feedback_get("https://agnes.example.com/artifacts/PubId_456", "afb_1"))
-
-        # A detail-page URL names the id itself: no by-share lookup.
-        assert result == row and client.get.call_count == 1
-        assert client.get.call_args[0][0].endswith("/api/artifacts/PubId_456/feedback/afb_1")
-
-    def test_resolve_patches_addressed_in_version(self):
-        mod = _import_mod()
-        row = {"id": "afb_1", "status": "addressed", "addressed_in_version": 3}
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            client = MC.return_value.__aenter__.return_value
-            client.get = AsyncMock(return_value=_mock_resp({}, status=404))
-            client.patch = AsyncMock(return_value=_mock_resp(row))
-            result = _run(mod.artifact_feedback_resolve("PubId_456", "afb_1", "addressed", addressed_in_version=3))
-
-        assert result == row
-        assert client.patch.call_args[0][0].endswith("/api/artifacts/PubId_456/feedback/afb_1")
-        assert client.patch.call_args[1]["json"] == {"status": "addressed", "addressed_in_version": 3}
+        assert client.post.call_args[0][0].endswith("/api/artifacts/PubId_456/comments")
+        assert client.post.call_args[1]["json"] == {"body": "## Notes\n\nSharper.", "version": 2, "title": "Round 1"}
 
     def test_a_link_nobody_can_read_raises_instead_of_guessing(self):
         mod = _import_mod()
@@ -988,7 +909,7 @@ class TestArtifactFeedbackTools:
             client.get = AsyncMock(return_value=_mock_resp({"detail": {"error": "publication_not_found"}}, status=404))
             client.post = AsyncMock()
             with pytest.raises(Exception):  # noqa: B017 — the HTTP error surfaces as-is
-                _run(mod.artifact_feedback_send(LINK, "x"))
+                _run(mod.artifact_comment(LINK, "x"))
         client.post.assert_not_called()
 
     def test_every_single_artifact_tool_accepts_a_link(self):
@@ -1026,12 +947,9 @@ _NEW_TOOLS = (
     "artifact_version_delete",
     "artifact_pin_head",
     "artifact_comment_reply",
-    "artifact_comment_resolve",
+    "artifact_comment_status",
+    "artifact_comment_get",
     "artifact_comment_delete",
-    "artifact_invitation_list",
-    "artifact_invitation_create",
-    "artifact_invitation_update",
-    "artifact_invitation_revoke",
     "artifact_webhook_list",
     "artifact_webhook_remove",
     "artifact_tag_list",
@@ -1083,8 +1001,8 @@ _ROUTE_CASES = [
         "artifact_settings",
         (REF,),
         {
-            "accept_versions_mode": "anyone",
-            "comments_mode": "off",
+            "comments_open": False,
+            "comments_visible": True,
             "instance_audience": "shared",
             "readership_enabled": True,
             "title": "T",
@@ -1092,9 +1010,9 @@ _ROUTE_CASES = [
         "patch",
         "/api/artifacts/P1",
         {
-            "accept_versions_mode": "anyone",
-            "comments_mode": "off",
             "instance_audience": "shared",
+            "comments_open": False,
+            "comments_visible": True,
             "readership_enabled": True,
             "title": "T",
         },
@@ -1113,38 +1031,22 @@ _ROUTE_CASES = [
         {"body": "Agreed."},
     ),
     (
-        "artifact_comment_resolve",
-        (REF, "th1"),
-        {},
-        "post",
-        "/api/artifacts/P1/comments/th1/resolve",
-        {"resolved": True},
-    ),
-    (
-        "artifact_comment_resolve",
-        (REF, "th1"),
-        {"reopen": True},
-        "post",
-        "/api/artifacts/P1/comments/th1/resolve",
-        {"resolved": False},
-    ),
-    ("artifact_invitation_list", (REF,), {}, "get", "/api/artifacts/P1/invitations", None),
-    (
-        "artifact_invitation_create",
-        (REF, "Jana"),
-        {"may_propose": False},
-        "post",
-        "/api/artifacts/P1/invitations",
-        {"name": "Jana", "may_propose": False},
-    ),
-    (
-        "artifact_invitation_update",
-        (REF, "inv1", True),
-        {},
+        "artifact_comment_status",
+        (REF, "th1", "addressed"),
+        {"addressed_in_version": 3},
         "patch",
-        "/api/artifacts/P1/invitations/inv1",
-        {"may_propose": True},
+        "/api/artifacts/P1/comments/th1",
+        {"status": "addressed", "addressed_in_version": 3},
     ),
+    (
+        "artifact_comment_status",
+        (REF, "th1", "dismissed"),
+        {"note": "out of scope"},
+        "patch",
+        "/api/artifacts/P1/comments/th1",
+        {"status": "dismissed", "note": "out of scope"},
+    ),
+    ("artifact_comment_get", (REF, "th1"), {}, "get", "/api/artifacts/P1/comments/th1", None),
     ("artifact_webhook_list", (REF,), {}, "get", "/api/artifacts/P1/webhooks", None),
     ("artifact_tag_list", (), {}, "get", "/api/artifacts/tags", None),
     (
@@ -1200,7 +1102,6 @@ _DELETE_CASES = [
     ("artifact_purge", (REF,), {"confirm": True}, "/api/artifacts/P1/purge"),
     ("artifact_version_delete", (REF, 4), {}, "/api/artifacts/P1/versions/4"),
     ("artifact_comment_delete", (REF, "th1"), {}, "/api/artifacts/P1/comments/th1"),
-    ("artifact_invitation_revoke", (REF, "inv1"), {}, "/api/artifacts/P1/invitations/inv1"),
     ("artifact_webhook_remove", (REF, "wh1"), {}, "/api/artifacts/P1/webhooks/wh1"),
     ("design_system_delete", ("acme",), {}, "/api/design-systems/acme"),
     ("design_system_delete", ("acme",), {"version": 2}, "/api/design-systems/acme/versions/2"),

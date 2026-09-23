@@ -46,8 +46,8 @@ def make_publication(**over: Any) -> dict:
         "head_mode": "latest",
         "head_version": 1,
         "next_version": 2,
-        "accept_versions_mode": "off",
-        "comments_mode": "anyone",
+        "comments_open": True,
+        "comments_visible": True,
         "reader_menu": True,
         "design_system_ref": None,
         "created_at": "2026-09-15T10:00:00+00:00",
@@ -71,7 +71,6 @@ def make_version(number: int = 1, **over: Any) -> dict:
         "html_bytes": 42,
         "html_sha256": "0" * 64,
         "author_user_id": "owner-1",
-        "author_guest_id": None,
         "created_at": "2026-09-15T10:00:00+00:00",
     }
     row.update(over)
@@ -85,7 +84,6 @@ class FakeRepo:
         self.publication = publication
         self.versions = versions
         self.counters: dict[tuple[str, str, str], int] = {}
-        self.invitations: list[dict] = []
         self.engine = _FakeEngine(self)
 
     # -- reads used by the reader ------------------------------------
@@ -101,14 +99,11 @@ class FakeRepo:
                 return row
         return None
 
-    def list_versions(self, publication_id: str, *, states: tuple[str, ...] = ("live", "proposed")) -> list[dict]:
+    def list_versions(self, publication_id: str, *, states: tuple[str, ...] = ("live",)) -> list[dict]:
         return [row for row in self.versions if row["state"] in states]
 
     def level_for_groups(self, publication_id: str, group_ids: list[str]) -> str | None:
         return None
-
-    def invitations_for(self, publication_id: str) -> list[dict]:
-        return list(self.invitations)
 
     def bump_counter(self, conn: Any, scope: str, key: str, bucket: str) -> int:
         composite = (scope, key, bucket)
@@ -141,15 +136,15 @@ class FakeService:
         self.html = html
         self.closed: list[str] = []
         self.store = _FakeStore()
-        self.guests: dict[tuple[str, str], dict] = {}
         #: Groups the publication is shared with, for the live-data audience
         #: rule (wave 2). Empty by default: sharing is not what the reader
         #: fixtures are about, and an empty set satisfies every audience.
         self.share_groups: list[str] = []
-        self.submit_version_calls: list[dict] = []
-        self.submit_version_error: Exception | None = None
-        self.next_version_number = 2
-        self.next_version_state = "proposed"
+        #: Threads ``list_comments`` answers with, and the calls the comment
+        #: write routes made (the reader host is a routing surface; what a
+        #: service call DOES is tested against Postgres).
+        self.threads: list[dict] = []
+        self.comment_calls: list[tuple[str, dict]] = []
 
     def read_html(self, publication_id: str, number: int | None = None) -> Iterator[bytes]:
         chunks = [self.html[i : i + 8] for i in range(0, len(self.html), 8)]
@@ -178,42 +173,42 @@ class FakeService:
     def share_group_ids(self, publication_id: str) -> list[str]:
         return list(self.share_groups)
 
-    def resolve_guest(self, publication_id: str, invitation_id: str, secret: str) -> dict | None:
-        return self.guests.get((invitation_id, secret))
-
-    def resolve_guest_session(self, publication_id: str, invitation_id: str) -> dict | None:
-        for (inv_id, _secret), guest in self.guests.items():
-            if inv_id == invitation_id:
-                return guest
-        return None
-
     def reader_urls(self, publication: dict) -> dict:
         return {"url": f"{BASE_URL}/p/{publication['share_id']}"}
 
-    # -- version writes (wave 2 spec §4: guest proposals) -------------
-    def submit_version(self, **kwargs) -> dict:
-        if self.submit_version_error is not None:
-            raise self.submit_version_error
-        self.submit_version_calls.append(kwargs)
+    # -- comments ---------------------------------------------------
+    def list_comments(self, **kwargs) -> dict:
+        from app.artifacts.access import may_comment
+
+        actor = kwargs.get("actor") or {}
+        level = actor.get("level")
         return {
-            "number": self.next_version_number,
-            "state": self.next_version_state,
-            "title": kwargs.get("title") or "untitled",
-            "author_user_id": (kwargs["actor"] or {}).get("id"),
-            "author_guest_id": (kwargs["actor"] or {}).get("guest_id"),
+            "data": list(self.threads),
+            "scope": "all",
+            "counts": {"open": len(self.threads), "addressed": 0, "dismissed": 0},
+            "may_comment": bool(actor.get("id")) and may_comment(level, self.repo.publication),
+            "may_moderate": level in ("manage", "owner", "admin"),
         }
 
-    # -- comment writes ---------------------------------------------
-    def open_thread(self, **kwargs) -> dict:
-        return {"id": "pct_1", "version_number": kwargs["version_number"]}
+    def create_comment(self, **kwargs) -> dict:
+        self.comment_calls.append(("create", kwargs))
+        kind = "passage" if kwargs.get("selector") else "document"
+        return {"id": "pct_1", "kind": kind, "version_number": kwargs.get("version_number") or 1}
 
     def reply(self, **kwargs) -> dict:
+        self.comment_calls.append(("reply", kwargs))
         return {"id": "pcr_1"}
 
-    def resolve(self, **kwargs) -> dict:
-        return {"id": kwargs["thread_id"], "resolved": kwargs.get("resolved", True)}
+    def set_comment_status(self, **kwargs) -> dict:
+        self.comment_calls.append(("status", kwargs))
+        return {
+            "id": kwargs["thread_id"],
+            "status": kwargs["status"],
+            "addressed_in_version": kwargs.get("addressed_in_version"),
+        }
 
     def delete_thread(self, **kwargs) -> None:
+        self.comment_calls.append(("delete", kwargs))
         return None
 
 
@@ -268,7 +263,6 @@ def publications_on(monkeypatch):
         "default_visibility": "instance",
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
-        "invitation_ttl_days": 90,
     }
     monkeypatch.setattr("app.instance_config.publications_config", lambda: config)
     monkeypatch.setenv("PUBLIC_URL", MAIN_URL)

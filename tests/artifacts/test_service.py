@@ -48,7 +48,6 @@ def _config(**over) -> dict:
         "default_visibility": "instance",
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
-        "invitation_ttl_days": 90,
     }
     cfg.update(over)
     return cfg
@@ -106,8 +105,6 @@ def _create(svc, **over):
         "content": {"html": "<p>a</p>"},
         "visibility": "public",
         "instance_audience": "everyone",
-        "accept_versions_mode": "off",
-        "comments_mode": "anyone",
         "reader_menu": True,
         "password": None,
         "design_system_ref": None,
@@ -139,36 +136,32 @@ def test_create_publishes_v1_two_phase(svc, store):
 def test_upload_failure_leaves_no_live_version(svc, store):
     store.fail_put = True
     with pytest.raises(PublicationError) as exc:
-        _create(svc, comments_mode="off", reader_menu=False)
+        _create(svc, comments_open=False, reader_menu=False)
     assert exc.value.code == "storage_failed"
     assert all(
         v["state"] != "live" for p in svc.repo.list_all() for v in svc.repo.list_versions(p["id"], states=("live",))
     )
 
 
-def test_open_thread_requires_anchor_in_version_text(svc):
+def test_a_passage_comment_requires_its_anchor_in_the_version_text(svc):
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
     with pytest.raises(PublicationError) as exc:
-        svc.open_thread(
-            actor_or_guest={"user_id": "u1"},
-            publication_id=pub["id"],
-            version_number=1,
-            selector={"exact": "fell"},
-            body="?",
+        svc.create_comment(
+            actor={"user_id": "u1"}, publication_id=pub["id"], version_number=1, selector={"exact": "fell"}, body="?"
         )
     assert exc.value.code == "anchor_not_found"
-    thread = svc.open_thread(
-        actor_or_guest={"user_id": "u1"},
+    thread = svc.create_comment(
+        actor={"user_id": "u1"},
         publication_id=pub["id"],
         version_number=1,
         selector={"exact": "grew 12%"},
         body="source?",
     )
-    assert thread["id"].startswith("pct_")
+    assert thread["id"].startswith("pct_") and thread["kind"] == "passage" and thread["status"] == "open"
 
 
 def test_final_freezes_versions_and_comments(svc):
-    pub = _create(svc, accept_versions_mode="anyone")
+    pub = _create(svc)
     svc.update_settings(actor=U1, publication_id=pub["id"], status="final")
     with pytest.raises(PublicationError) as exc:
         svc.submit_version(
@@ -181,18 +174,13 @@ def test_final_freezes_versions_and_comments(svc):
             design_system_ref=None,
         )
     assert exc.value.code == "finalized"
-    with pytest.raises(PublicationError) as exc:
-        svc.open_thread(
-            actor_or_guest={"user_id": "u1"},
-            publication_id=pub["id"],
-            version_number=1,
-            selector={"exact": "a"},
-            body="hm",
-        )
-    assert exc.value.code == "finalized"
+    for extra in ({"selector": {"exact": "a"}, "version_number": 1}, {}):
+        with pytest.raises(PublicationError) as exc:
+            svc.create_comment(actor={"user_id": "u1"}, publication_id=pub["id"], body="hm", **extra)
+        assert exc.value.code == "finalized"
 
 
-# -- versions: proposals, promotion, withdrawal --------------------------
+# -- versions: only an Editor publishes -----------------------------------
 
 
 def _submit(svc, pub, actor=U1, **over):
@@ -216,18 +204,22 @@ def test_owner_submits_live_and_the_head_follows(svc):
     assert svc.repo.get(pub["id"])["head_version"] == 2
 
 
-def test_contributor_submits_a_proposal_that_does_not_move_the_head(svc):
-    pub = _create(svc, accept_versions_mode="shared")
-    version = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    assert version["state"] == "proposed"
-    assert svc.repo.get(pub["id"])["head_version"] == 1
+def test_an_editor_publishes_live(svc):
+    pub = _create(svc)
+    version = _submit(svc, pub, actor={"id": "u2", "level": "manage"})
+    assert version["state"] == "live"
+    assert svc.repo.get(pub["id"])["head_version"] == version["number"]
 
 
-def test_a_closed_publication_refuses_a_version_from_a_reader(svc):
-    pub = _create(svc, accept_versions_mode="off")
+@pytest.mark.parametrize("level", ["read", "contribute"])
+def test_a_reader_or_commenter_cannot_publish_and_is_pointed_at_a_comment(svc, level):
+    pub = _create(svc)
     with pytest.raises(PublicationError) as exc:
-        _submit(svc, pub, actor={"id": "u2", "level": "read"})
+        _submit(svc, pub, actor={"id": "u2", "level": level})
     assert exc.value.code == "insufficient_level"
+    assert "comment" in (exc.value.hint or "")
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"])] == [1]
 
 
 def test_submit_requires_a_real_base_version(svc):
@@ -240,111 +232,13 @@ def test_submit_requires_a_real_base_version(svc):
     assert exc.value.code == "not_found"
 
 
-def test_promote_moves_the_head_and_records_provenance(svc):
-    pub = _create(svc, accept_versions_mode="shared")
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    promoted = svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
-    assert promoted["state"] == "live" and promoted["head_version"] == proposal["number"]
-    assert svc.repo.get(pub["id"])["head_version"] == proposal["number"]
-
-
-def test_promote_refuses_a_stale_expected_head(svc):
-    pub = _create(svc, accept_versions_mode="shared")
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    with pytest.raises(PublicationError) as exc:
-        svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"], expected_head=99)
-    assert exc.value.code == "stale_head"
-
-
-def test_concurrent_promotions_reviewed_against_the_same_head_accept_only_one(svc, monkeypatch):
-    """Both requests pass the pre-transaction ``expected_head`` check; the
-    re-check against the LOCKED row must reject the one that loses the lock,
-    or two reviews of v1 both go live and the second silently replaces the
-    first's accepted head."""
-    import threading
-
-    pub = _create(svc, accept_versions_mode="shared")
-    first = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    second = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    head = svc.repo.get(pub["id"])["head_version"]
-
-    # Hold both requests between the unlocked checks and the transaction,
-    # so both have read the same head before either commits.
-    barrier = threading.Barrier(2, timeout=10)
-    original = svc._stored_queries
-
-    def gated(version):
-        barrier.wait()
-        return original(version)
-
-    monkeypatch.setattr(svc, "_stored_queries", gated)
-    outcomes: dict[int, object] = {}
-
-    def run(number: int) -> None:
-        try:
-            outcomes[number] = svc.promote(actor=U1, publication_id=pub["id"], number=number, expected_head=head)
-        except PublicationError as exc:
-            outcomes[number] = exc.code
-
-    threads = [threading.Thread(target=run, args=(v["number"],)) for v in (first, second)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=20)
-
-    codes = sorted(o if isinstance(o, str) else "ok" for o in outcomes.values())
-    assert codes == ["ok", "stale_head"], outcomes
-    winner = next(n for n, o in outcomes.items() if not isinstance(o, str))
-    loser = next(n for n, o in outcomes.items() if isinstance(o, str))
-    assert svc.repo.get(pub["id"])["head_version"] == winner
-    assert svc.repo.get_version(pub["id"], loser)["state"] == "proposed"
-
-
-def test_a_proposal_promoted_meanwhile_is_not_promoted_twice(svc, monkeypatch):
-    """The version's state is re-checked inside the locked transaction too."""
-    pub = _create(svc, accept_versions_mode="shared")
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    stale = svc.repo.get_version(pub["id"], proposal["number"])
-    svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
-    # A request that read the version before the first promotion committed.
-    monkeypatch.setattr(svc, "_require_version", lambda _pid, _n: dict(stale))
-    with pytest.raises(PublicationError) as exc:
-        svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
-    assert exc.value.code == "invalid_state"
-
-
-def test_promote_refuses_anything_but_a_proposal(svc):
+def test_a_version_number_is_never_reused_after_a_delete(svc):
     pub = _create(svc)
-    with pytest.raises(PublicationError) as exc:
-        svc.promote(actor=U1, publication_id=pub["id"], number=1)
-    assert exc.value.code == "invalid_state"
-
-
-def test_withdraw_is_limited_to_the_author_below_manage(svc):
-    pub = _create(svc, accept_versions_mode="anyone")
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "read"})
-    with pytest.raises(PublicationError) as exc:
-        svc.reject_or_withdraw(
-            actor={"id": "someone-else", "level": "read"}, publication_id=pub["id"], number=proposal["number"]
-        )
-    assert exc.value.code == "insufficient_level"
-    svc.reject_or_withdraw(actor={"id": "u2", "level": "read"}, publication_id=pub["id"], number=proposal["number"])
-    assert svc.repo.get_version(pub["id"], proposal["number"]) is None
-
-
-def test_rejecting_a_proposal_queues_its_blobs(svc):
-    pub = _create(svc, accept_versions_mode="shared")
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    svc.reject_or_withdraw(actor=U1, publication_id=pub["id"], number=proposal["number"])
-    queued = {row["object_key"] for row in svc.repo.pending_blob_deletions()}
-    assert proposal["html_key"] in queued
-
-
-def test_a_version_number_is_never_reused_after_a_withdrawal(svc):
-    pub = _create(svc, accept_versions_mode="shared")
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    svc.reject_or_withdraw(actor=U1, publication_id=pub["id"], number=proposal["number"])
-    assert _submit(svc, pub)["number"] == proposal["number"] + 1
+    _submit(svc, pub)
+    third = _submit(svc, pub, base_version=2)
+    svc.set_head(actor=U1, publication_id=pub["id"], mode="pinned", number=2)
+    svc.delete_live_version(actor=U1, publication_id=pub["id"], number=third["number"])
+    assert _submit(svc, pub, base_version=2)["number"] == third["number"] + 1
 
 
 # -- head pinning --------------------------------------------------------
@@ -361,12 +255,11 @@ def test_pinning_the_head_survives_a_later_live_version(svc):
     assert latest["head_mode"] == "latest" and latest["head_version"] == 3
 
 
-def test_only_a_live_version_can_be_pinned(svc):
-    pub = _create(svc, accept_versions_mode="shared")
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
+def test_a_pinned_head_needs_an_existing_version(svc):
+    pub = _create(svc)
     with pytest.raises(PublicationError) as exc:
-        svc.set_head(actor=U1, publication_id=pub["id"], mode="pinned", number=proposal["number"])
-    assert exc.value.code == "invalid_state"
+        svc.set_head(actor=U1, publication_id=pub["id"], mode="pinned", number=99)
+    assert exc.value.code == "not_found"
     with pytest.raises(PublicationError) as exc:
         svc.set_head(actor=U1, publication_id=pub["id"], mode="pinned")
     assert exc.value.code == "invalid_content"
@@ -395,16 +288,17 @@ def test_retention_never_evicts_the_head_the_last_one_or_a_commented_version(svc
     with pytest.raises(PublicationError) as exc:  # the head
         svc.delete_live_version(actor=U1, publication_id=pub["id"], number=2)
     assert exc.value.code == "invalid_state"
-    svc.open_thread(
-        actor_or_guest=U1,
-        publication_id=pub["id"],
-        version_number=1,
-        selector={"exact": "grew 12%"},
-        body="?",
+    # A document comment quotes nothing, so it never pins a version.
+    doc = svc.create_comment(actor=U1, publication_id=pub["id"], version_number=1, body="overall: fine")
+    passage = svc.create_comment(
+        actor=U1, publication_id=pub["id"], version_number=1, selector={"exact": "grew 12%"}, body="?"
     )
-    with pytest.raises(PublicationError) as exc:  # anchored by an open thread
+    with pytest.raises(PublicationError) as exc:  # quoted by an open passage comment
         svc.delete_live_version(actor=U1, publication_id=pub["id"], number=1)
     assert exc.value.code == "invalid_state"
+    svc.set_comment_status(actor=U1, publication_id=pub["id"], thread_id=passage["id"], status="dismissed")
+    svc.delete_live_version(actor=U1, publication_id=pub["id"], number=1)
+    assert svc.comments.get_thread(doc["id"]) is not None
 
 
 # -- retention and quotas ------------------------------------------------
@@ -420,17 +314,6 @@ def test_retention_refuses_at_the_cap_rather_than_evicting(make_svc):
     assert svc.repo.get_version(pub["id"], 1)["state"] == "live"  # nothing was evicted
 
 
-def test_the_proposal_cap_is_separate_from_the_live_one(make_svc):
-    svc = make_svc(limits=_limits(max_proposed_versions=1))
-    pub = _create(svc, accept_versions_mode="shared")
-    contributor = {"id": "u2", "level": "contribute"}
-    _submit(svc, pub, actor=contributor)
-    with pytest.raises(PublicationError) as exc:
-        _submit(svc, pub, actor=contributor)
-    assert exc.value.code == "retention_full"
-    assert _submit(svc, pub)["state"] == "live"  # the live lane is untouched
-
-
 def test_the_daily_version_counter_rejects_and_stays_at_the_cap(make_svc):
     svc = make_svc(limits=_limits(max_versions_per_day=1))
     pub = _create(svc)
@@ -442,8 +325,8 @@ def test_the_daily_version_counter_rejects_and_stays_at_the_cap(make_svc):
 
 def test_the_version_counter_is_charged_per_actor(make_svc):
     svc = make_svc(limits=_limits(max_versions_per_day=1))
-    pub = _create(svc, accept_versions_mode="shared")
-    assert _submit(svc, pub, actor={"id": "u2", "level": "contribute"})["state"] == "proposed"
+    pub = _create(svc)
+    assert _submit(svc, pub, actor={"id": "u2", "level": "manage"})["state"] == "live"
 
 
 def test_oversized_html_is_refused_before_anything_is_stored(make_svc, store):
@@ -458,14 +341,14 @@ def test_the_hourly_comment_counter_is_enforced(make_svc):
     svc = make_svc(limits=_limits(max_comments_per_hour=1))
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
     args = {
-        "actor_or_guest": U1,
+        "actor": U1,
         "publication_id": pub["id"],
         "version_number": 1,
         "selector": {"exact": "grew 12%"},
     }
-    svc.open_thread(body="first", **args)
-    with pytest.raises(PublicationError) as exc:
-        svc.open_thread(body="second", **args)
+    svc.create_comment(body="first", **args)
+    with pytest.raises(PublicationError) as exc:  # a document comment spends the same counter
+        svc.create_comment(actor=U1, publication_id=pub["id"], body="second")
     assert exc.value.code == "quota_exceeded"
 
 
@@ -500,9 +383,14 @@ def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
 def test_update_settings_validates_and_refuses_unknown_fields(svc):
     pub = _create(svc)
     updated = svc.update_settings(
-        actor=U1, publication_id=pub["id"], title="New", reader_menu=False, comments_mode="off"
+        actor=U1, publication_id=pub["id"], title="New", reader_menu=False, comments_open=False, comments_visible=False
     )
-    assert updated["title"] == "New" and updated["reader_menu"] is False and updated["comments_mode"] == "off"
+    assert updated["title"] == "New" and updated["reader_menu"] is False
+    assert updated["comments_open"] is False and updated["comments_visible"] is False
+    for field in ({"comments_mode": "off"}, {"accept_versions_mode": "anyone"}):
+        with pytest.raises(PublicationError) as exc:
+            svc.update_settings(actor=U1, publication_id=pub["id"], **field)
+        assert exc.value.code == "invalid_content"
     for field in ({"password_hash": "x"}, {"share_id": "x"}, {"next_version": 3}):
         with pytest.raises(PublicationError) as exc:
             svc.update_settings(actor=U1, publication_id=pub["id"], **field)
@@ -589,15 +477,13 @@ def test_a_stored_password_goes_inert_on_instance_and_returns_on_public(svc):
     assert back["password_active"] is True
 
 
-def test_rotate_link_burns_the_url_the_epoch_and_the_invitations(svc):
+def test_rotate_link_burns_the_url_and_the_epoch(svc):
     pub = _create(svc)
     svc.set_password(actor=U1, publication_id=pub["id"], password="hunter2")
-    invitation = svc.create_invitation(actor=U1, publication_id=pub["id"], name="Auditor")
     rotated = svc.rotate_link(actor=U1, publication_id=pub["id"])
     assert rotated["share_id"] != pub["share_id"]
     assert rotated["password_epoch"] == 2
     assert rotated["url"] == f"https://{HOST}/p/{rotated['share_id']}"
-    assert svc.resolve_guest(pub["id"], invitation["id"], invitation["secret"]) is None
 
 
 # -- trash, restore, purge -----------------------------------------------
@@ -691,56 +577,172 @@ def test_every_write_on_a_missing_publication_is_a_clean_not_found(svc):
         assert exc.value.code == "not_found" and exc.value.status == 404
 
 
-# -- comments ------------------------------------------------------------
+# -- comments: one model, two kinds, a status ----------------------------
 
 
 def _thread(svc, pub, **over):
     kwargs = {
-        "actor_or_guest": U1,
+        "actor": U1,
         "publication_id": pub["id"],
         "version_number": 1,
         "selector": {"exact": "grew 12%"},
         "body": "why?",
     }
     kwargs.update(over)
-    return svc.open_thread(**kwargs)
+    return svc.create_comment(**kwargs)
 
 
-def test_reply_resolve_and_delete_a_thread(svc):
+def _doc(svc, pub, actor=None, **over):
+    kwargs = {"actor": actor or U1, "publication_id": pub["id"], "body": "## Summary\n\nLooks good."}
+    kwargs.update(over)
+    return svc.create_comment(**kwargs)
+
+
+READER = {"user_id": "u2", "level": "read"}
+COMMENTER = {"user_id": "u3", "level": "contribute"}
+EDITOR = {"user_id": "u4", "level": "manage"}
+
+
+def test_a_document_comment_is_unanchored_markdown_about_the_head(svc):
+    pub = _create(svc)
+    thread = _doc(svc, pub, actor=READER, title="  Round   one ")
+    assert thread["kind"] == "document" and thread["selector"] is None
+    assert thread["version_number"] == 1 and thread["title"] == "Round one"
+    assert thread["status"] == "open" and thread["author_user_id"] == "u2"
+
+
+def test_a_document_comment_takes_200_kb_but_not_more(svc):
+    pub = _create(svc)
+    big = "x" * (200 * 1024)
+    assert _doc(svc, pub, body=big)["kind"] == "document"
+    with pytest.raises(PublicationError) as exc:
+        _doc(svc, pub, body=big + "y")
+    assert exc.value.code == "too_large"
+    with pytest.raises(PublicationError) as exc:
+        _doc(svc, pub, body="   ")
+    assert exc.value.code == "invalid_content"
+
+
+def test_a_passage_comment_needs_its_version(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    with pytest.raises(PublicationError) as exc:
+        _thread(svc, pub, version_number=None)
+    assert exc.value.code == "invalid_content"
+
+
+def test_reply_status_and_delete_a_thread(svc):
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
     thread = _thread(svc, pub)
-    reply = svc.reply(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"], body="because")
+    reply = svc.reply(actor=U1, publication_id=pub["id"], thread_id=thread["id"], body="because")
     assert reply["id"].startswith("pcr_")
-    resolved = svc.resolve(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"])
-    assert resolved["resolved"] is True and resolved["resolved_by"] == "u1"
-    svc.delete_thread(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"])
+    _submit(svc, pub)
+    addressed = svc.set_comment_status(
+        actor=U1, publication_id=pub["id"], thread_id=thread["id"], status="addressed", addressed_in_version=2
+    )
+    assert addressed["status"] == "addressed" and addressed["addressed_in_version"] == 2
+    assert addressed["status_by"] == "u1" and addressed["status_at"] is not None
+    reopened = svc.set_comment_status(actor=U1, publication_id=pub["id"], thread_id=thread["id"], status="open")
+    assert reopened["status"] == "open" and reopened["addressed_in_version"] is None and reopened["status_by"] is None
+    svc.delete_thread(actor=U1, publication_id=pub["id"], thread_id=thread["id"])
     assert svc.comments.get_thread(thread["id"]) is None
 
 
-def test_comments_off_refuses_a_reader(svc):
-    pub = _create(svc, comments_mode="off")
+def test_addressed_needs_a_real_version(svc):
+    pub = _create(svc)
+    thread = _doc(svc, pub)
     with pytest.raises(PublicationError) as exc:
-        _thread(svc, pub, actor_or_guest={"user_id": "u2", "level": "read"}, selector={"exact": "a"})
-    assert exc.value.code == "insufficient_level"
-
-
-def test_only_the_author_or_a_manager_resolves_a_thread(svc):
-    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
-    thread = _thread(svc, pub, actor_or_guest={"user_id": "u2", "level": "read"})
+        svc.set_comment_status(actor=U1, publication_id=pub["id"], thread_id=thread["id"], status="addressed")
+    assert exc.value.code == "invalid_content"
     with pytest.raises(PublicationError) as exc:
-        svc.resolve(
-            actor_or_guest={"user_id": "someone", "level": "read"},
-            publication_id=pub["id"],
-            thread_id=thread["id"],
+        svc.set_comment_status(
+            actor=U1, publication_id=pub["id"], thread_id=thread["id"], status="addressed", addressed_in_version=9
         )
+    assert exc.value.code == "not_found"
+
+
+def test_only_an_editor_moves_a_comment_and_the_author_may_withdraw(svc):
+    pub = _create(svc)
+    thread = _doc(svc, pub, actor=READER)
+    for actor in (READER, COMMENTER):
+        with pytest.raises(PublicationError) as exc:
+            svc.set_comment_status(
+                actor=actor,
+                publication_id=pub["id"],
+                thread_id=thread["id"],
+                status="addressed",
+                addressed_in_version=1,
+            )
+        assert exc.value.code == "insufficient_level"
+    # A Commenter who is not the author may not even dismiss it.
+    with pytest.raises(PublicationError) as exc:
+        svc.set_comment_status(actor=COMMENTER, publication_id=pub["id"], thread_id=thread["id"], status="dismissed")
     assert exc.value.code == "insufficient_level"
-    # the author may, and so may the owner
-    assert svc.resolve(
-        actor_or_guest={"user_id": "u2", "level": "read"}, publication_id=pub["id"], thread_id=thread["id"]
-    )["resolved"]
-    assert not svc.resolve(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"], resolved=False)[
-        "resolved"
-    ]
+    withdrawn = svc.set_comment_status(
+        actor=READER, publication_id=pub["id"], thread_id=thread["id"], status="dismissed"
+    )
+    assert withdrawn["status"] == "dismissed" and withdrawn["status_note"] == "withdrawn by the author"
+    with pytest.raises(PublicationError) as exc:  # only an open one can be withdrawn
+        svc.set_comment_status(actor=READER, publication_id=pub["id"], thread_id=thread["id"], status="dismissed")
+    assert exc.value.code == "invalid_state"
+    back = svc.set_comment_status(actor=EDITOR, publication_id=pub["id"], thread_id=thread["id"], status="open")
+    assert back["status"] == "open"
+
+
+def test_comments_open_off_limits_commenting_to_commenters_and_editors(svc):
+    pub = _create(svc, comments_open=False)
+    with pytest.raises(PublicationError) as exc:
+        _doc(svc, pub, actor=READER)
+    assert exc.value.code == "insufficient_level"
+    assert _doc(svc, pub, actor=COMMENTER)["kind"] == "document"
+    assert _doc(svc, pub, actor=EDITOR)["kind"] == "document"
+    svc.update_settings(actor=U1, publication_id=pub["id"], comments_open=True)
+    assert _doc(svc, pub, actor=READER)["kind"] == "document"
+
+
+def test_an_anonymous_caller_never_comments(svc):
+    pub = _create(svc)
+    with pytest.raises(PublicationError) as exc:
+        svc.create_comment(actor={}, publication_id=pub["id"], body="hello")
+    assert exc.value.code == "insufficient_level"
+
+
+def test_comments_visible_off_shows_each_reader_only_their_own(svc):
+    pub = _create(svc)
+    mine = _doc(svc, pub, actor=READER)
+    theirs = _doc(svc, pub, actor=COMMENTER)
+    everyone = svc.list_comments(actor=READER, publication_id=pub["id"])
+    assert everyone["scope"] == "all" and {t["id"] for t in everyone["data"]} == {mine["id"], theirs["id"]}
+
+    svc.update_settings(actor=U1, publication_id=pub["id"], comments_visible=False)
+    own = svc.list_comments(actor=READER, publication_id=pub["id"])
+    assert own["scope"] == "own" and [t["id"] for t in own["data"]] == [mine["id"]]
+    assert own["counts"] == {"open": 1, "addressed": 0, "dismissed": 0}
+    editor = svc.list_comments(actor=EDITOR, publication_id=pub["id"])
+    assert editor["scope"] == "all" and len(editor["data"]) == 2 and editor["may_moderate"] is True
+    assert svc.list_comments(actor={}, publication_id=pub["id"])["data"] == []
+    # someone else's hidden thread is not confirmed to exist
+    for call in (
+        lambda: svc.get_comment(actor=READER, publication_id=pub["id"], thread_id=theirs["id"]),
+        lambda: svc.reply(actor=READER, publication_id=pub["id"], thread_id=theirs["id"], body="hi"),
+    ):
+        with pytest.raises(PublicationError) as exc:
+            call()
+        assert exc.value.code == "not_found"
+
+
+def test_list_filters_by_status_and_kind_and_names_authors(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    doc = _doc(svc, pub)
+    passage = _thread(svc, pub)
+    svc.set_comment_status(actor=U1, publication_id=pub["id"], thread_id=doc["id"], status="dismissed")
+    out = svc.list_comments(actor=U1, publication_id=pub["id"], status="open")
+    assert [t["id"] for t in out["data"]] == [passage["id"]]
+    assert out["counts"] == {"open": 1, "addressed": 0, "dismissed": 1}
+    docs = svc.list_comments(actor=U1, publication_id=pub["id"], kind="document")["data"]
+    assert [t["id"] for t in docs] == [doc["id"]]
+    assert docs[0]["author_name"]
+    with pytest.raises(PublicationError):
+        svc.list_comments(actor=U1, publication_id=pub["id"], status="resolved")
 
 
 def test_a_thread_from_another_publication_is_not_found(svc):
@@ -748,19 +750,32 @@ def test_a_thread_from_another_publication_is_not_found(svc):
     other = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
     thread = _thread(svc, pub)
     with pytest.raises(PublicationError) as exc:
-        svc.reply(actor_or_guest=U1, publication_id=other["id"], thread_id=thread["id"], body="hi")
+        svc.reply(actor=U1, publication_id=other["id"], thread_id=thread["id"], body="hi")
     assert exc.value.code == "not_found"
 
 
-def test_resolving_stays_open_on_a_final_publication(svc):
+def test_deciding_stays_open_on_a_final_publication(svc):
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
     thread = _thread(svc, pub)
     svc.update_settings(actor=U1, publication_id=pub["id"], status="final")
     with pytest.raises(PublicationError) as exc:
-        svc.reply(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"], body="more")
+        svc.reply(actor=U1, publication_id=pub["id"], thread_id=thread["id"], body="more")
     assert exc.value.code == "finalized"
-    assert svc.resolve(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"])["resolved"]
-    svc.delete_thread(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"])
+    assert (
+        svc.set_comment_status(actor=U1, publication_id=pub["id"], thread_id=thread["id"], status="dismissed")["status"]
+        == "dismissed"
+    )
+    svc.delete_thread(actor=U1, publication_id=pub["id"], thread_id=thread["id"])
+
+
+def test_only_the_author_or_an_editor_deletes_a_thread(svc):
+    pub = _create(svc)
+    thread = _doc(svc, pub, actor=READER)
+    with pytest.raises(PublicationError) as exc:
+        svc.delete_thread(actor=COMMENTER, publication_id=pub["id"], thread_id=thread["id"])
+    assert exc.value.code == "insufficient_level"
+    svc.delete_thread(actor=READER, publication_id=pub["id"], thread_id=thread["id"])
+    assert svc.comments.get_thread(thread["id"]) is None
 
 
 def test_an_empty_comment_body_is_refused(svc):
@@ -768,67 +783,6 @@ def test_an_empty_comment_body_is_refused(svc):
     with pytest.raises(PublicationError) as exc:
         _thread(svc, pub, body="   ")
     assert exc.value.code == "invalid_content"
-
-
-# -- guests --------------------------------------------------------------
-
-
-def test_an_invitation_secret_is_returned_once_and_stored_hashed(svc):
-    pub = _create(svc)
-    invitation = svc.create_invitation(actor=U1, publication_id=pub["id"], name="Auditor")
-    assert invitation["secret"] and "secret_hash" not in invitation
-    assert invitation["guest_url"].endswith(f"#invite={invitation['id']}.{invitation['secret']}")
-    stored = svc.repo.get_invitation(pub["id"], invitation["id"])
-    assert stored["secret_hash"] != invitation["secret"] and stored["secret_hash"].startswith("$argon2")
-    assert [row["id"] for row in svc.repo.invitations_for(pub["id"])] == [invitation["id"]]
-
-
-def test_resolve_guest_checks_the_hash_revocation_and_expiry(svc):
-    pub = _create(svc)
-    invitation = svc.create_invitation(actor=U1, publication_id=pub["id"], name="Auditor")
-    assert svc.resolve_guest(pub["id"], invitation["id"], invitation["secret"])["name"] == "Auditor"
-    assert svc.resolve_guest(pub["id"], invitation["id"], "wrong") is None
-    assert svc.resolve_guest(pub["id"], "pin_nope", invitation["secret"]) is None
-    svc.revoke_invitation(actor=U1, publication_id=pub["id"], invitation_id=invitation["id"])
-    assert svc.resolve_guest(pub["id"], invitation["id"], invitation["secret"]) is None
-    with pytest.raises(PublicationError) as exc:
-        svc.revoke_invitation(actor=U1, publication_id=pub["id"], invitation_id=invitation["id"])
-    assert exc.value.code == "not_found"
-
-
-def test_an_expired_invitation_resolves_to_nothing(make_svc):
-    svc = make_svc(config=_config(invitation_ttl_days=0))
-    pub = _create(svc)
-    invitation = svc.create_invitation(actor=U1, publication_id=pub["id"], name="Auditor")
-    assert svc.resolve_guest(pub["id"], invitation["id"], invitation["secret"]) is None
-
-
-def test_invitations_are_capped_and_denied_with_external_access_off(make_svc):
-    svc = make_svc(limits=_limits(max_invitations_per_publication=1))
-    pub = _create(svc)
-    svc.create_invitation(actor=U1, publication_id=pub["id"], name="One")
-    with pytest.raises(PublicationError) as exc:
-        svc.create_invitation(actor=U1, publication_id=pub["id"], name="Two")
-    assert exc.value.code == "quota_exceeded"
-
-    closed = make_svc(config=_config(external_access="deny"))
-    other = _create(closed, visibility="instance", instance_audience="shared")
-    with pytest.raises(PublicationError) as exc:
-        closed.create_invitation(actor=U1, publication_id=other["id"], name="Auditor")
-    assert exc.value.code == "external_access_denied"
-
-
-def test_a_guest_comments_and_only_touches_their_own_thread(svc):
-    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"}, comments_mode="shared")
-    invitation = svc.create_invitation(actor=U1, publication_id=pub["id"], name="Auditor")
-    guest = {"guest_id": invitation["id"]}
-    thread = _thread(svc, pub, actor_or_guest=guest)
-    assert thread["author_guest_id"] == invitation["id"] and thread["author_user_id"] is None
-    assert svc.resolve(actor_or_guest=guest, publication_id=pub["id"], thread_id=thread["id"])["resolved"]
-    mine = _thread(svc, pub, actor_or_guest=U1, body="owner thread")
-    with pytest.raises(PublicationError) as exc:
-        svc.delete_thread(actor_or_guest=guest, publication_id=pub["id"], thread_id=mine["id"])
-    assert exc.value.code == "insufficient_level"
 
 
 # -- reads: stream, source, presign, diff, export ------------------------
@@ -1084,7 +1038,8 @@ def test_every_documented_error_code_carries_its_status():
     from src.artifacts.errors import CODE_STATUS
 
     assert CODE_STATUS["not_found"] == 404
-    assert CODE_STATUS["finalized"] == CODE_STATUS["retention_full"] == CODE_STATUS["stale_head"] == 409
+    assert CODE_STATUS["finalized"] == CODE_STATUS["retention_full"] == 409
+    assert "stale_head" not in CODE_STATUS
     assert CODE_STATUS["quota_exceeded"] == 429
     assert CODE_STATUS["too_large"] == 413
     assert CODE_STATUS["anchor_not_found"] == CODE_STATUS["design_system_invalid"] == 422
@@ -1151,7 +1106,6 @@ def test_a_versions_queries_ride_the_same_two_phases_as_its_content(svc, store, 
     assert json.loads(store.objects[version["queries_key"]])["queries"][0]["name"] == "revenue"
     assert len(version["queries_hash"]) == 64
 
-    svc.update_settings(actor=U1, publication_id=pub["id"], accept_versions_mode="anyone")
     v2 = svc.submit_version(
         actor=U1,
         publication_id=pub["id"],
@@ -1188,7 +1142,6 @@ def test_a_remote_table_is_refused_until_the_artifact_allows_it(svc, catalog):
 
     pub = _create(svc)
     svc.repo.set_data_settings(pub["id"], remote_allowed=True)
-    svc.update_settings(actor=U1, publication_id=pub["id"], accept_versions_mode="anyone")
     version = svc.submit_version(
         actor=U1,
         publication_id=pub["id"],
@@ -1200,27 +1153,6 @@ def test_a_remote_table_is_refused_until_the_artifact_allows_it(svc, catalog):
         queries=remote,
     )
     assert version["queries_key"]
-
-
-def test_promote_revalidates_a_proposals_queries_against_current_settings(svc, catalog):
-    """A proposal validated while remote tables were allowed must not become
-    the head after they were switched off — every data request would fail."""
-    remote = [{"name": "sessions", "sql": "SELECT * FROM web_sessions"}]
-    pub = _create(svc, accept_versions_mode="shared")
-    svc.repo.set_data_settings(pub["id"], remote_allowed=True)
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"}, queries=remote)
-    assert proposal["state"] == "proposed"
-    svc.repo.set_data_settings(pub["id"], remote_allowed=False)
-
-    with pytest.raises(PublicationError) as exc:
-        svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
-    assert exc.value.code == "invalid_queries" and exc.value.status == 422
-    assert svc.repo.get(pub["id"])["head_version"] == 1
-    assert svc.repo.get_version(pub["id"], proposal["number"])["state"] == "proposed"
-
-    svc.repo.set_data_settings(pub["id"], remote_allowed=True)
-    promoted = svc.promote(actor=U1, publication_id=pub["id"], number=proposal["number"])
-    assert promoted["head_version"] == proposal["number"]
 
 
 def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(svc, catalog, monkeypatch):
@@ -1353,7 +1285,7 @@ def test_data_settings_default_to_off(svc):
 @pytest.fixture
 def notified(svc, monkeypatch):
     calls: list[tuple[str, str]] = []
-    monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind: calls.append((pub_id, kind)))
+    monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind, **_kw: calls.append((pub_id, kind)))
     return calls
 
 
@@ -1373,22 +1305,13 @@ def test_delete_live_version_notifies_version(svc, notified):
     assert notified == [(pub["id"], "version")]
 
 
-def test_reject_or_withdraw_notifies_proposal(svc, notified):
-    pub = _create(svc, accept_versions_mode="shared")
-    proposal = _submit(svc, pub, actor={"id": "u2", "level": "contribute"})
-    notified.clear()
-    svc.reject_or_withdraw(actor=U1, publication_id=pub["id"], number=proposal["number"])
-    assert notified == [(pub["id"], "proposal")]
-
-
-def test_resolve_and_delete_thread_notify_comment(svc, notified):
+def test_every_comment_change_notifies_comment(svc, notified):
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
     thread = _thread(svc, pub)
-    notified.clear()
-    svc.resolve(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"])
-    assert notified == [(pub["id"], "comment")]
-    svc.delete_thread(actor_or_guest=U1, publication_id=pub["id"], thread_id=thread["id"])
-    assert notified == [(pub["id"], "comment"), (pub["id"], "comment")]
+    svc.reply(actor=U1, publication_id=pub["id"], thread_id=thread["id"], body="more")
+    svc.set_comment_status(actor=U1, publication_id=pub["id"], thread_id=thread["id"], status="dismissed")
+    svc.delete_thread(actor=U1, publication_id=pub["id"], thread_id=thread["id"])
+    assert notified == [(pub["id"], "comment")] * 4
 
 
 def test_a_refused_change_does_not_notify(svc, notified):

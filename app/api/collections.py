@@ -2981,8 +2981,6 @@ async def publish_collection_file(
             content=content,
             visibility=body.visibility or cfg["default_visibility"],
             instance_audience="shared",
-            accept_versions_mode="off",
-            comments_mode="anyone",
             reader_menu=cfg["reader_menu_default"],
             password=None,
             design_system_ref=body.design_system,

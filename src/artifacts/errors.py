@@ -54,7 +54,7 @@ class _Coded(PublicationError):
 
 
 class NotFound(_Coded):
-    """No such publication, version, thread or invitation.
+    """No such publication, version or comment thread.
 
     Also the answer when the caller may not see it at all — existence
     non-leak, the same rule as ``app/api/sharing.py``.
@@ -72,7 +72,7 @@ class Finalized(_Coded):
 
 
 class RetentionFull(_Coded):
-    """The live/proposed version cap is reached.
+    """The version cap (``max_live_versions``) is reached.
 
     Never an eviction: the write is refused and the owner chooses what goes
     (spec §4). Silently deleting somebody's version to make room for a new
@@ -80,13 +80,6 @@ class RetentionFull(_Coded):
     """
 
     CODE = "retention_full"
-    STATUS = 409
-
-
-class StaleHead(_Coded):
-    """``expected_head`` no longer matches — optimistic concurrency lost."""
-
-    CODE = "stale_head"
     STATUS = 409
 
 
@@ -119,7 +112,7 @@ class InvalidState(_Coded):
 
 
 class ExternalAccessDenied(_Coded):
-    """``publications.external_access: deny`` — no public links, no guests."""
+    """``publications.external_access: deny`` — no public links."""
 
     CODE = "external_access_denied"
     STATUS = 403
@@ -195,8 +188,8 @@ class InsufficientLevel(_Coded):
     """The caller can see the publication but not do this to it.
 
     Additive: the route gate (``require_publication_level``) covers the
-    coarse level, but "withdraw your OWN proposal" and "resolve your OWN
-    thread" are per-row decisions only the service can make.
+    coarse level, but "withdraw your OWN comment" and "only an Editor
+    publishes" are decisions only the service can make.
     """
 
     CODE = "insufficient_level"
@@ -212,7 +205,6 @@ CODE_STATUS: dict[str, int] = {
         NotFound,
         Finalized,
         RetentionFull,
-        StaleHead,
         QuotaExceeded,
         TooLarge,
         AnchorNotFound,

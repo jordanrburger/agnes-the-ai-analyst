@@ -61,8 +61,6 @@ def _publication(svc, **over):
         "content": {"markdown": "# Travel policy\n\nEconomy class for flights under 6 hours.\n"},
         "visibility": "instance",
         "instance_audience": "everyone",
-        "accept_versions_mode": "off",
-        "comments_mode": "anyone",
         "reader_menu": True,
         "password": None,
         "design_system_ref": None,
@@ -107,11 +105,12 @@ def _jobs(pg_engine, kind):
 # ---------------------------------------------------------------------------
 
 
-def test_watch_events_match_the_owner_webhook_vocabulary():
+def test_watch_events_are_the_webhook_vocabulary_without_reads():
     from src.artifacts.service import WEBHOOK_EVENTS
     from src.artifacts.watches import WATCH_EVENTS
 
-    assert WATCH_EVENTS == WEBHOOK_EVENTS
+    assert WATCH_EVENTS == ("version", "comment")
+    assert set(WATCH_EVENTS) < set(WEBHOOK_EVENTS) and "read" in WEBHOOK_EVENTS
 
 
 def test_url_channel_shows_its_secret_once(env):
@@ -630,25 +629,24 @@ def test_testing_an_agent_channel_dispatches_one_run(env, pg_engine):
 # ---------------------------------------------------------------------------
 
 
-def test_a_reader_may_watch_new_versions_and_comments_only(env):
+def test_a_watch_takes_new_versions_and_comments_only(env):
     import src.artifacts.watches as w
     from src.artifacts.errors import InvalidContent
 
     pub = _publication(env)
     w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
-    for private in ("feedback", "proposal", "read"):
-        with pytest.raises(InvalidContent) as info:
+    for retired in ("feedback", "proposal", "read"):
+        with pytest.raises(InvalidContent):
             env.create_watch(
-                actor={"id": READER}, publication_id=pub["id"], channel="hook", events=["version", private]
+                actor={"id": READER}, publication_id=pub["id"], channel="hook", events=["version", retired]
             )
-        assert "owner" in str(info.value)
     made = env.create_watch(
         actor={"id": READER}, publication_id=pub["id"], channel="hook", events=["version", "comment"]
     )
     assert made["events"] == ["version", "comment"]
 
 
-def test_the_owner_may_route_every_event_to_their_agent(env, pg_engine):
+def test_the_owner_may_route_every_watch_event_to_their_agent(env, pg_engine):
     import src.artifacts.watches as w
 
     pub = _publication(env)
@@ -658,35 +656,40 @@ def test_the_owner_may_route_every_event_to_their_agent(env, pg_engine):
     assert made["events"] == list(w.WATCH_EVENTS)
 
 
-def test_private_events_never_reach_a_watch_that_does_not_manage(env, pg_engine):
-    """A watch whose user does not manage the artifact — stored with private
-    kinds anyway (before this rule, or since demoted) — never gets a
-    feedback or proposal event queued."""
+def test_hidden_comments_reach_only_editors_and_the_author(env, pg_engine):
+    """With "Comments are visible to everyone" off, a comment change reaches
+    a watcher only when they may see that thread: an Editor always, anyone
+    else only for their own thread. Retired kinds are never queued."""
     import src.artifacts.watches as w
-    from src.repositories import artifact_watches_repo
 
     pub = _publication(env)
-    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook", digest_minutes=0)
-    artifact_watches_repo().create_watch(pub["id"], READER, channel_id=ch["id"], events=["feedback", "proposal"])
-    env.notify_changed(pub["id"], "feedback")
-    env.notify_changed(pub["id"], "proposal")
-    assert _jobs(pg_engine, "artifact-watch-deliver") == []
-    assert artifact_watches_repo().get_channel(ch["id"])["pending_count"] == 0
-
+    env.update_settings(actor={"id": OWNER}, publication_id=pub["id"], comments_visible=False)
+    reader_ch = w.create_channel(
+        READER, name="hook", target_kind="url", url="https://example.com/hook", digest_minutes=0
+    )
+    env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel="hook", events=["comment"])
     _agent(pg_engine, owner=OWNER)
-    mine = w.create_channel(
+    owner_ch = w.create_channel(
         OWNER, name="bot", target_kind="agent", agent="policy-bot", instruction="x", digest_minutes=0
     )
-    env.create_watch(actor={"id": OWNER}, publication_id=pub["id"], channel="bot", events=["feedback"])
+    env.create_watch(actor={"id": OWNER}, publication_id=pub["id"], channel="bot", events=["comment"])
+
+    env.notify_changed(pub["id"], "comment", comment_author="someone-else")
+    assert [j["payload"]["channel_id"] for j in _jobs(pg_engine, "artifact-watch-deliver")] == [owner_ch["id"]]
+    env.notify_changed(pub["id"], "comment", comment_author=READER)
+    channels = {j["payload"]["channel_id"] for j in _jobs(pg_engine, "artifact-watch-deliver")}
+    assert reader_ch["id"] in channels
+
+    # A watch stored with a retired kind before 0130 never gets that kind.
+    before = len(_jobs(pg_engine, "artifact-watch-deliver"))
     env.notify_changed(pub["id"], "feedback")
-    jobs = _jobs(pg_engine, "artifact-watch-deliver")
-    assert [j["payload"]["channel_id"] for j in jobs] == [mine["id"]]
+    env.notify_changed(pub["id"], "proposal")
+    assert len(_jobs(pg_engine, "artifact-watch-deliver")) == before
 
 
-def test_a_digest_drops_private_kinds_for_a_reader(env):
-    """Defence in depth: a change already in the window when the user's
-    manage level went away is delivered without its private kinds."""
-    import src.artifacts.watches as w
+def test_a_digest_drops_retired_kinds(env):
+    """A change queued before 0130 may still name a retired kind; the digest
+    delivers only the kinds a watch may carry."""
     from app.artifacts.watch_delivery import collect
     from src.repositories import users_repo
 
@@ -698,8 +701,6 @@ def test_a_digest_drops_private_kinds_for_a_reader(env):
     ]
     assert [e["kinds"] for e in collect(changes, user)] == [["comment"]]
     assert collect(changes[:1], user) == []
-    assert w.visible_kinds(["feedback", "version"], "owner") == ["feedback", "version"]
-    assert w.visible_kinds(["feedback", "version"], "read") == ["version"]
 
 
 # ---------------------------------------------------------------------------

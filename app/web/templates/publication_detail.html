@@ -118,28 +118,28 @@
   .pd-rowmenu__item.is-danger { color: var(--ds-accent-danger-ink); }
   .pd-rowmenu__item.is-danger:hover, .pd-rowmenu__item.is-danger:focus-visible { background: var(--ds-accent-danger-bg); }
 
-  /* Feedback — one card per contribution: who, which version, status, the
+  /* Comments — one card per thread (passage or document): who, which version, status, the
      first lines, and the full Markdown on expand. */
-  .pd-feedback__filter { margin-bottom: 10px; }
-  .pd-feedback__counts { align-self: center; font-size: 12.5px; color: var(--ds-text-muted); }
-  .pd-feedback__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-  .pd-feedback__item { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 10px 12px; background: var(--ds-surface-sunken); }
-  .pd-feedback__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
-  .pd-feedback__title { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
-  .pd-feedback__meta { color: var(--ds-text-muted); font-size: 12.5px; }
-  .pd-feedback__preview { margin: 6px 0 0; font-size: 13px; color: var(--ds-text-secondary); overflow-wrap: anywhere; }
-  .pd-feedback__body { margin-top: 8px; font-size: 13.5px; line-height: 1.55; color: var(--ds-text-primary); overflow-wrap: anywhere; }
-  .pd-feedback__body[hidden] { display: none; }
-  .pd-feedback__body pre { overflow-x: auto; }
-  .pd-feedback__note { margin: 6px 0 0; font-size: 12.5px; color: var(--ds-text-muted); }
-  .pd-feedback__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-  .pd-feedback__actions .fbar-select select { min-width: 96px; }
-  .pd-feedback__send { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--ds-border); }
-  .pd-feedback__send[hidden] { display: none; }
-  .pd-feedback__send .ds-drawer__field { margin: 0 0 10px; }
-  .pd-feedback__send textarea { width: 100%; min-height: 160px; font-family: var(--ds-font-mono); font-size: 12.5px; }
-  .pd-feedback__heading { margin: 0 0 8px; font-size: 14px; }
-  .pd-feedback__about { margin: 0; align-self: center; }
+  .pd-comments__filter { margin-bottom: 10px; }
+  .pd-comments__counts { align-self: center; font-size: 12.5px; color: var(--ds-text-muted); }
+  .pd-comments__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .pd-comments__item { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 10px 12px; background: var(--ds-surface-sunken); }
+  .pd-comments__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+  .pd-comments__title { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .pd-comments__meta { color: var(--ds-text-muted); font-size: 12.5px; }
+  .pd-comments__preview { margin: 6px 0 0; font-size: 13px; color: var(--ds-text-secondary); overflow-wrap: anywhere; }
+  .pd-comments__body { margin-top: 8px; font-size: 13.5px; line-height: 1.55; color: var(--ds-text-primary); overflow-wrap: anywhere; }
+  .pd-comments__body[hidden] { display: none; }
+  .pd-comments__body pre { overflow-x: auto; }
+  .pd-comments__note { margin: 6px 0 0; font-size: 12.5px; color: var(--ds-text-muted); }
+  .pd-comments__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+  .pd-comments__actions .fbar-select select { min-width: 96px; }
+  .pd-comments__send { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--ds-border); }
+  .pd-comments__send[hidden] { display: none; }
+  .pd-comments__send .ds-drawer__field { margin: 0 0 10px; }
+  .pd-comments__send textarea { width: 100%; min-height: 160px; font-family: var(--ds-font-mono); font-size: 12.5px; }
+  .pd-comments__heading { margin: 0 0 8px; font-size: 14px; }
+  .pd-comments__about { margin: 0; align-self: center; }
 
   /* ── Data: the three modes as selectable choices ─────────────────────
      Form controls, not layout cards: each is one radio with its
@@ -324,21 +324,20 @@
 {# People & access vocabulary — ONE set of words for the section, the rail
    and the header, so a setting is never called two things on one page.
    The stored values are unchanged; only the labels are plain language.
-   Semantics (app/artifacts/access.py): managers may always comment and
-   publish; an invited guest may always comment, and propose when the
-   invitation allows it — whatever these settings say. #}
+   Semantics (app/artifacts/access.py): Reader (read) reads, Commenter
+   (contribute) also comments, Editor (manage) also publishes versions,
+   changes settings and moderates comments. The owner and admins are
+   Editors. #}
 {% set _reach_choice = 'public' if pub.visibility == 'public' else ('everyone' if pub.instance_audience == 'everyone' else 'groups') %}
 {% set _reach_choices = [
      {'value': 'public', 'title': 'Public link', 'desc': 'Anyone with the link can open it, signed in or not.'},
      {'value': 'everyone', 'title': 'Everyone signed in', 'desc': 'Everyone signed in to ' ~ config.INSTANCE_NAME ~ ' can open it.'},
-     {'value': 'groups', 'title': 'Only the groups above', 'desc': 'Only you, the groups listed above and guests you invite.'},
+     {'value': 'groups', 'title': 'Only the groups above', 'desc': 'Only you and the groups listed above.'},
    ] %}
 {% set _reach_label = {'public': 'Public link', 'everyone': 'Everyone signed in', 'groups': 'Only the shared groups'}[_reach_choice] %}
-{% set _comment_labels = {'anyone': 'Everyone who can open it (including invited guests)',
-                          'shared': 'Only groups with Contribute or Manage', 'off': 'Off'} %}
-{% set _version_labels = {'off': 'Only managers publish',
-                          'anyone': 'Anyone who can open it may propose (you review)',
-                          'shared': 'Only groups with Contribute may propose (you review)'} %}
+{% set _role = {'read': 'Reader', 'contribute': 'Commenter', 'manage': 'Editor', 'owner': 'Owner', 'admin': 'Admin'} %}
+{% set _comments_label = ('Anyone who can open it' if pub.comments_open else 'Commenters and Editors')
+                         ~ (' · visible to everyone' if pub.comments_visible else ' · each sees their own') %}
 
 {% set _meta = [{'icon': 'key', 'text': _reach_label}] %}
 {% if pub.head_version %}{% set _ = _meta.append({'icon': 'history', 'text': 'Head v' ~ pub.head_version}) %}{% endif %}
@@ -378,7 +377,7 @@
 {% call detail.hero(
      kind='file', glyph='doc', name=pub.title, compact=True,
      type_label='Artifact', menu=_menu|trim,
-     description='A self-contained document at a stable link, with numbered versions, proposals and inline comments.',
+     description='A self-contained document at a stable link, with numbered versions and comments.',
      meta=_meta, owner_name=owner_label,
      crumbs=[{'href': '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
   {# Open + Copy link: what every reader came for, in the header rather than
@@ -402,16 +401,17 @@
 
 {# ── People & access (PO, 2026-09-23) ────────────────────────────────────
    Sharing lives on the page, not only behind a small dialog: the owner,
-   the groups with access and their level, who can open the link, and what
-   others may do (comment, send feedback, propose versions). ONE place —
-   the Settings panel no longer repeats any of it.
+   the groups with access and their role, who can open the link, who may
+   comment and who sees the comments, and the reader menu. ONE place —
+   the Lifecycle panel keeps only Draft/Final.
 
    Every write goes through the existing APIs, which validate everything:
    groups + levels → `PUT /api/sharing/publication/{id}` (owner/admin),
    the link → `PUT …/visibility` (owner) + `instance_audience` in
-   `PATCH /api/artifacts/{id}` (manage), the two rules → the same PATCH.
-   So the owner edits all of it, a manager edits the two rules, and anybody
-   else reads it — a control the API would refuse is not drawn. #}
+   `PATCH /api/artifacts/{id}` (manage), the two comment toggles and the
+   reader menu → the same PATCH. So the owner edits all of it, an Editor
+   edits the toggles, and anybody else reads it — a control the API would
+   refuse is not drawn. #}
 {% set _access_live = pub.status != 'trashed' %}
 {% set _edit_groups = can_owner and _access_live %}
 {% set _edit_rules = can_manage and _access_live %}
@@ -420,13 +420,14 @@
 <div class="pd-access" id="pd-access-panel"
      data-edit-groups="{{ 'true' if _edit_groups else 'false' }}"
      data-edit-rules="{{ 'true' if _edit_rules else 'false' }}"
+     data-reader-menu="{{ 'true' if pub.reader_menu else 'false' }}"
      data-reach="{{ _reach_choice }}">
   <div class="pd-access__block">
     <h3 class="pd-access__title">Groups with access</h3>
     <p class="pd-access__owner">Owner: <strong>{{ owner_label }}</strong> — full control.</p>
     <div class="data-table-wrap">
       <table class="data-table pd-access__groups" id="pd-access-groups">
-        <thead><tr><th>Group</th><th class="num pd-access__members">Members</th><th>Level</th>{% if _edit_groups %}<th aria-label="Actions"></th>{% endif %}</tr></thead>
+        <thead><tr><th>Group</th><th class="num pd-access__members">Members</th><th>Role</th>{% if _edit_groups %}<th aria-label="Actions"></th>{% endif %}</tr></thead>
         <tbody id="pd-access-tbody">
           {% for g in shared_with %}
           <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}>
@@ -434,11 +435,11 @@
             <td class="num pd-access__members">{{ g.members if (g.members is defined and g.members is not none) else '—' }}</td>
             <td>
               {% if _edit_groups and not g.is_everyone %}
-              <span class="fbar-select"><select data-access-level aria-label="Level for {{ g.name }}">
-                {% for lv in ('read', 'contribute', 'manage') %}<option value="{{ lv }}"{% if g.level == lv %} selected{% endif %}>{{ lv | capitalize }}</option>{% endfor %}
+              <span class="fbar-select"><select data-access-level aria-label="Role for {{ g.name }}">
+                {% for lv in ('read', 'contribute', 'manage') %}<option value="{{ lv }}"{% if g.level == lv %} selected{% endif %}>{{ _role[lv] }}</option>{% endfor %}
               </select></span>
               {% else %}
-              {{ detail.status(g.level | capitalize, 'info' if g.level != 'read' else '') }}
+              {{ detail.status(_role.get(g.level, g.level), 'info' if g.level != 'read' else '') }}
               {% endif %}
             </td>
             {% if _edit_groups %}
@@ -451,9 +452,9 @@
       </table>
     </div>
     <ul class="pd-access__levels">
-      <li><b>Read</b> — open and read (and comment/send feedback if comments allow).</li>
-      <li><b>Contribute</b> — also propose new versions.</li>
-      <li><b>Manage</b> — also promote versions, change settings and moderate.</li>
+      <li><b>Reader</b> — reads.</li>
+      <li><b>Commenter</b> — reads and comments.</li>
+      <li><b>Editor</b> — publishes new versions and changes settings.</li>
     </ul>
     {% if _edit_groups %}
     <div class="pd-access__add">
@@ -462,7 +463,7 @@
       <datalist id="pd-access-add-options"></datalist>
       {{ ds.button('Add group', variant='secondary', size='sm', id='pd-access-add') }}
     </div>
-    <p class="pd-note">You can add the groups you belong to. A new group starts at Read.</p>
+    <p class="pd-note">You can add the groups you belong to. A new group starts as Reader.</p>
     {% endif %}
   </div>
 
@@ -489,40 +490,33 @@
   </div>
 
   <div class="pd-access__rules">
-    {#- The three ways someone else can contribute, so the settings below
-        read against a clear picture (PO feedback: comments vs feedback vs
-        new versions were easy to confuse). -#}
     <div class="pd-access__block pd-contrib">
       <h3 class="pd-access__title">How others can contribute</h3>
       <ul class="pd-contrib__list">
-        <li><strong>Comment</strong> — a short note on a selected passage, for people reading the page.</li>
-        <li><strong>Feedback</strong> — one whole Markdown reply for you (or your assistant) to work into the next version; the document itself does not change.</li>
-        <li><strong>Propose a version</strong> — a complete new text that waits until someone with Manage accepts it.</li>
+        <li><strong>Passage comments</strong> — people on the page select text and comment on it.</li>
+        <li><strong>Document comments</strong> — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed.</li>
       </ul>
     </div>
     <div class="pd-access__block">
-      <h3 class="pd-access__title">Comments &amp; feedback</h3>
+      <h3 class="pd-access__title">Comments</h3>
       {% if _edit_rules %}
-      {{ ds.drawer_select(id='pd-access-comments', label='Who may comment and send feedback', selected=pub.comments_mode, options=[
-           {'value': 'anyone', 'label': _comment_labels['anyone']},
-           {'value': 'shared', 'label': _comment_labels['shared']},
-           {'value': 'off', 'label': _comment_labels['off']}]) }}
+      {{ ds.drawer_checkbox(id='pd-access-comments-open', label='Anyone who can open it may comment', checked=pub.comments_open,
+           hint='Off: only Commenters and Editors may comment.') }}
+      {{ ds.drawer_checkbox(id='pd-access-comments-visible', label='Comments are visible to everyone who can open it', checked=pub.comments_visible,
+           hint='Off: each person sees only their own comments; Editors see all.') }}
       {% else %}
-      <p class="pd-access__value">{{ _comment_labels.get(pub.comments_mode, pub.comments_mode) }}</p>
+      <p class="pd-access__value">{{ 'Anyone who can open it may comment' if pub.comments_open else 'Only Commenters and Editors may comment' }}</p>
+      <p class="pd-note">{{ 'Comments are visible to everyone who can open it.' if pub.comments_visible else 'Each person sees only their own comments; Editors see all.' }}</p>
       {% endif %}
-      <p class="pd-note">This one setting covers both comments and feedback. People with Manage and invited guests can always comment.</p>
     </div>
     <div class="pd-access__block">
-      <h3 class="pd-access__title">New versions from others</h3>
+      <h3 class="pd-access__title">What readers see</h3>
       {% if _edit_rules %}
-      {{ ds.drawer_select(id='pd-access-versions', label='Who may propose', selected=pub.accept_versions_mode, options=[
-           {'value': 'off', 'label': _version_labels['off']},
-           {'value': 'anyone', 'label': _version_labels['anyone']},
-           {'value': 'shared', 'label': _version_labels['shared']}]) }}
+      {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
+           hint='A small menu on the document with comment, versions and copy-link actions.') }}
       {% else %}
-      <p class="pd-access__value">{{ _version_labels.get(pub.accept_versions_mode, pub.accept_versions_mode) }}</p>
+      <p class="pd-access__value">Reader menu {{ 'on' if pub.reader_menu else 'off' }}</p>
       {% endif %}
-      <p class="pd-note">A proposal waits until someone with Manage promotes it. People with Manage publish directly; a guest invitation can allow proposing on its own.</p>
     </div>
   </div>
 
@@ -582,10 +576,8 @@
 {{ detail.section_close() }}
 {% endif %}
 
-{% set _proposed = versions | selectattr('state', 'equalto', 'proposed') | list | length %}
 {{ detail.section_open('Versions', icon='history', id='pd-versions', collapse='artifact-versions',
-     status=(versions | length) ~ ((' · head v' ~ pub.head_version) if pub.head_version else '')
-            ~ ((' · ' ~ _proposed ~ ' proposed') if _proposed else '')) }}
+     status=(versions | length) ~ ((' · head v' ~ pub.head_version) if pub.head_version else '')) }}
   {% if not versions %}
   {{ detail.empty('No versions yet.', icon='file') }}
   {% else %}
@@ -603,20 +595,14 @@
         {% if not _is_head %}{% set _vp.n = _vp.n + 1 %}{% endif %}
         {% set _paged_out = (not _is_head) and _vp.n > (9 if pub.head_version else 10) %}
         {% set _vmenu = [] %}
-        {% if can_manage and v.state == 'proposed' %}
-          {% set _ = _vmenu.append({'action': 'promote', 'label': 'Promote to head'}) %}
-          {% set _ = _vmenu.append({'action': 'reject', 'label': 'Reject'}) %}
-        {% endif %}
-        {% if can_manage and v.state == 'live' and not _is_head %}
+        {% if can_manage and not _is_head %}
           {% set _ = _vmenu.append({'action': 'pin', 'label': 'Pin as head'}) %}
         {% endif %}
         {% if can_manage %}{% set _ = _vmenu.append({'action': 'delete-version', 'label': 'Delete', 'danger': True}) %}{% endif %}
         <tr data-version="{{ v.number }}"{% if _paged_out %} hidden data-paged-out{% endif %}>
           <td class="num">v{{ v.number }}{% if _is_head %} <span class="badge badge--success">head</span>{% endif %}</td>
           <td class="pd-nowrap">
-            {% if v.state == 'live' %}<span class="badge badge--success">live</span>
-            {% else %}<span class="badge badge--info">proposed</span>{% endif %}
-            {% if v.outdated %}<span class="badge badge--warn">outdated</span>{% endif %}
+            <span class="badge badge--success">live</span>
           </td>
           <td class="pd-vnote"{% if v.note %} title="{{ v.note }}"{% endif %}>{{ v.note or '—' }}</td>
           <td class="num">{{ 'v' ~ v.base_version if v.base_version else '—' }}</td>
@@ -649,40 +635,44 @@
   {% endif %}
 {{ detail.section_close() }}
 
-{# ── Feedback (wave 3) ──────────────────────────────────────────────────
-   One long Markdown contribution per reviewer, about one version — not a
-   version, not an anchored comment. The owner/managers see all of it and
-   mark each one addressed in the version that incorporated it (or dismiss
-   it); anyone else sees their own. Filled by JS from `GET …/feedback`;
-   bodies render through AgnesIssueMarkdown (createElement only — feedback
-   is another person's text). The send box stays hidden until the API says
-   `may_submit`. #}
-{{ detail.section_open('Feedback', icon='chat', id='pd-feedback-section', collapse='artifact-feedback') }}
-  <div id="pd-feedback" data-can-manage="{{ 'true' if can_manage else 'false' }}"
-       data-live-versions="{{ versions | selectattr('state', 'equalto', 'live') | map(attribute='number') | join(',') }}">
-    <p class="pd-note">{% if can_manage %}Readers and their assistants send feedback here instead of editing the
-      document. Incorporate it into a new version, then mark it addressed in that version.{% else %}Send the owner
-      one consolidated note about this version, in Markdown. Only the owner publishes new versions.{% endif %}</p>
-    <div class="pd-form-row pd-feedback__filter">
-      {{ ds.drawer_select(id='pd-feedback-status', label='Show', selected='open', options=[
+{# ── Comments ────────────────────────────────────────────────────────────
+   Both kinds of comment in one list: passage comments (a quote, left on the
+   review page) and document comments (a whole Markdown reply — typically
+   what someone's assistant sent). Editors mark each addressed in the
+   version that incorporated it, dismiss it, or reopen it; an author may
+   withdraw their own open comment. Filled by JS from `GET …/comments`;
+   bodies render through AgnesIssueMarkdown (createElement only — a comment
+   is another person's text). The write box stays hidden until the API says
+   `may_comment`. #}
+{{ detail.section_open('Comments', icon='chat', id='pd-comments-section', collapse='artifact-comments',
+     status=(threads_open ~ ' open') if threads_open else 'none open') }}
+  <div id="pd-comments" data-can-manage="{{ 'true' if can_manage else 'false' }}"
+       data-live-versions="{{ versions | map(attribute='number') | join(',') }}"
+       data-review-url="{{ pub.review_url or '' }}">
+    <p class="pd-note">{% if can_manage %}Readers comment on passages on the review page, or send a document comment
+      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% else %}Comment
+      on a passage on the review page, or write a document comment below — your notes or a complete suggested text,
+      in Markdown. Only Editors publish new versions.{% endif %}</p>
+    <div class="pd-form-row pd-comments__filter">
+      {{ ds.drawer_select(id='pd-comments-status', label='Show', selected='open', options=[
            {'value': 'open', 'label': 'Open'},
            {'value': 'addressed', 'label': 'Addressed'},
            {'value': 'dismissed', 'label': 'Dismissed'},
            {'value': '', 'label': 'All'},
          ]) }}
-      <span class="pd-feedback__counts" id="pd-feedback-counts"></span>
+      <span class="pd-comments__counts" id="pd-comments-counts"></span>
     </div>
-    <p class="pd-err" id="pd-feedback-err" hidden></p>
-    <ul class="pd-feedback__list" id="pd-feedback-list"><li class="pd-note">Loading…</li></ul>
+    <p class="pd-err" id="pd-comments-err" hidden></p>
+    <ul class="pd-comments__list" id="pd-comments-list"><li class="pd-note">Loading…</li></ul>
     {% if pub.status not in ('final', 'trashed') %}
-    <div class="pd-feedback__send" id="pd-feedback-send" hidden>
-      <h4 class="pd-feedback__heading">Send feedback</h4>
-      {{ ds.drawer_field(id='pd-feedback-title', label='Title', placeholder='Positioning — round 1', optional=True, attrs='maxlength="200"') }}
-      {{ ds.drawer_field(id='pd-feedback-body', label='Feedback (Markdown)', type='textarea',
-                         placeholder='What works, what to change — Markdown headings and lists welcome', attrs='rows="8" maxlength="204800"') }}
+    <div class="pd-comments__send" id="pd-comments-send" hidden>
+      <h4 class="pd-comments__heading">Write a document comment</h4>
+      {{ ds.drawer_field(id='pd-comments-title', label='Title', placeholder='Positioning — round 1', optional=True, attrs='maxlength="200"') }}
+      {{ ds.drawer_field(id='pd-comments-body', label='Comment (Markdown)', type='textarea',
+                         placeholder='Your notes, or a complete suggested text — Markdown headings and lists welcome', attrs='rows="8" maxlength="204800"') }}
       <div class="pd-form-row">
-        {{ ds.button('Send feedback', variant='primary', size='sm', id='pd-feedback-submit') }}
-        <span class="pd-note pd-feedback__about">About v{{ pub.head_version or '—' }} (the current head).</span>
+        {{ ds.button('Post comment', variant='primary', size='sm', id='pd-comments-submit') }}
+        <span class="pd-note pd-comments__about">About v{{ pub.head_version or '—' }} (the current head).</span>
       </div>
     </div>
     {% endif %}
@@ -706,59 +696,24 @@
 {{ detail.section_close() }}
 {% endif %}
 
-{% if can_manage %}
-{% set _active_inv = invitations | rejectattr('revoked_at') | list | length %}
-{{ detail.section_open('Guest invitations', icon='user', id='pd-invitations', collapse='artifact-invitations',
-     status=((_active_inv ~ ' active') if _active_inv else 'none active'), collapsed=not invitations) }}
-  <p class="pd-note">A guest link is shown once, at creation — copy it before closing that dialog.</p>
-  <div class="pd-form-row">
-    {{ ds.drawer_field(id='pd-invite-name', label='Guest name', placeholder='Acme reviewer') }}
-    {{ ds.button('Create invitation', variant='secondary', size='sm', id='pd-invite-create') }}
-  </div>
-  {% if not invitations %}
-  {{ detail.empty('No invitations yet.', icon='user') }}
-  {% else %}
-  <div class="data-table-wrap">
-    <table class="data-table" id="pd-invitations-table">
-      <thead><tr><th>Name</th><th>Created</th><th>Expires</th><th>Status</th><th>Proposing</th><th></th></tr></thead>
-      <tbody id="pd-invitations-tbody">
-        {% for i in invitations %}
-        <tr data-invitation="{{ i.id }}"{% if loop.index > 10 %} hidden data-paged-out{% endif %}>
-          <td>{{ i.name }}</td>
-          <td>{{ rel_time(i.created_at) }}</td>
-          <td>{{ rel_time(i.expires_at) }}</td>
-          <td>{% if i.revoked_at %}<span class="badge badge--danger">revoked</span>{% else %}<span class="badge badge--success">active</span>{% endif %}</td>
-          <td>
-            {% if i.may_propose %}<span class="badge badge--info" id="pd-may-propose-{{ i.id }}">may propose</span>{% else %}<span class="badge" id="pd-may-propose-{{ i.id }}">read only</span>{% endif %}
-            {% if not i.revoked_at %}
-            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="toggle-may-propose"
-                    data-invitation="{{ i.id }}" data-may-propose="{{ 'true' if i.may_propose else 'false' }}">
-              {{ 'Disable proposing' if i.may_propose else 'Enable proposing' }}
-            </button>
-            {% endif %}
-          </td>
-          <td>{% if not i.revoked_at %}<button type="button" class="btn btn-secondary btn-sm" data-pub-action="revoke-invitation" data-invitation="{{ i.id }}">Revoke</button>{% endif %}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {{ detail.more_pager('pd-invitations-tbody', invitations | length, [invitations | length, 10] | min) }}
-  {% endif %}
-{{ detail.section_close() }}
-{% endif %}
-
 {% if can_manage and pub.status != 'trashed' %}
-{{ detail.section_open('Settings', icon='edit', id='pd-settings', collapse='artifact-settings',
-     status=('Final' if pub.status == 'final' else 'Draft') ~ ' · reader menu ' ~ ('on' if pub.reader_menu else 'off'), collapsed=True) }}
-  {# Who can open the link, comments and proposals moved to People & access
-     — one place for everything about who may do what. #}
+{{ detail.section_open('Lifecycle', icon='edit', id='pd-settings', collapse='artifact-settings',
+     status=('Final' if pub.status == 'final' else 'Draft'), collapsed=True) }}
+  {# Draft/Final only. Who can open the link, comments and the reader menu
+     are in People & access — one place for everything about who may do
+     what. #}
+  <p class="pd-note">Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge.</p>
   <div class="pd-form-row">
     {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
          {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
-    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu) }}
-    {{ ds.button('Save settings', variant='primary', size='sm', id='pd-save-settings') }}
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
   </div>
+  {# A teaser, not a feature: nothing here writes anything. The link opens the
+     "Report a problem" dialog with a prefilled title when it exists on this
+     instance (js/publications.js hides the link otherwise). #}
+  <p class="pd-note pd-lifecycle__soon" id="pd-library-teaser">Coming soon: add a Final artifact to the Library as company
+    knowledge, so agents and colleagues can find and reuse it.
+    <a href="#" id="pd-library-teaser-link" hidden>Tell us what you would need →</a></p>
 {{ detail.section_close() }}
 {% endif %}
 
@@ -904,8 +859,7 @@
 {# ── Webhooks (your artifact) / Watch this artifact (someone else's) ─────
    ONE section, by role — both driven by js/artifact_watch.js:
    - owner / manager → "Webhooks": tell a system (a URL) or your own agent
-     whenever something happens here — every event, feedback and proposals
-     included. A URL target is an artifact webhook (`/webhooks`, with "Send
+     whenever something happens here — new versions, comments and reads. A URL target is an artifact webhook (`/webhooks`, with "Send
      test" before saving, POST …/webhooks/test-url); a "my agent" target is
      your own watch through one of your agent channels (`/watches`). There is
      no "notify me" here: you made the change, you know about it.
@@ -915,9 +869,7 @@
    The signing secret is shown once, in the guide dialog (_webhook_guide.html). #}
 {% set _aw_events = [
      {'value': 'version', 'label': 'New version', 'desc': 'A new version was published.', 'on': True},
-     {'value': 'comment', 'label': 'Comment', 'desc': 'Someone left a note on a passage.', 'on': True},
-     {'value': 'feedback', 'label': 'Feedback', 'desc': 'Someone sent you a whole written reply.', 'on': True},
-     {'value': 'proposal', 'label': 'Proposal', 'desc': 'Someone proposed a new version.', 'on': True},
+     {'value': 'comment', 'label': 'Comment', 'desc': 'Someone commented — on a passage or on the whole document.', 'on': True},
      {'value': 'read', 'label': 'Read', 'desc': 'Someone opened it.', 'on': False},
    ] %}
 {% if can_manage %}
@@ -1014,8 +966,8 @@
        {'key': 'Reach', 'val': _reach_label},
        {'key': 'Password', 'val': ('Set' if pub.password_active else 'Stored, inactive (not a public link)') if pub.has_password else 'None'},
        {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
-       {'key': 'Your level', 'val': level|capitalize},
-       {'key': 'Comments', 'val': _comment_labels.get(pub.comments_mode, '')},
+       {'key': 'Your role', 'val': _role.get(level, level)},
+       {'key': 'Comments', 'val': _comments_label},
        {'key': 'Updated', 'html': True, 'val': rel_time(pub.updated_at) if pub.updated_at else ''},
      ]) }}
 {{ detail.side_close() }}
@@ -1115,7 +1067,7 @@
 
 {% block scripts %}
 {# issue_markdown.js first: both are `defer`, so document order is execution
-   order — the Feedback panel renders bodies with window.AgnesIssueMarkdown. #}
+   order — the Comments panel renders bodies with window.AgnesIssueMarkdown. #}
 <script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
 <script src="{{ static_url('js/detail_sections.js') }}" defer></script>
 <script src="{{ static_url('js/publications.js') }}" defer></script>

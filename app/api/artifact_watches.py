@@ -40,7 +40,7 @@ router = APIRouter(tags=["artifacts"])
 
 _require_read = require_publication_level("read")
 
-_Event = Literal["read", "version", "comment", "proposal", "feedback"]
+_Event = Literal["version", "comment"]
 
 
 class WatchChannelCreate(BaseModel):
@@ -87,8 +87,8 @@ class WatchCreate(BaseModel):
     )
     events: list[_Event] | None = Field(
         default=None,
-        description="Change kinds to deliver; default new versions. feedback, proposal and read are private "
-        "to the artifact's owner and managers — anyone else may watch version and comment only.",
+        description="Change kinds to deliver — version and/or comment; default new versions. A comment "
+        "change reaches you only for comments you may see. Reads go to the owner's webhooks only.",
     )
 
 

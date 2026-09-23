@@ -51,7 +51,6 @@ def fake_config() -> dict:
         "default_visibility": "instance",
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
-        "invitation_ttl_days": 90,
     }
 
 
@@ -128,8 +127,6 @@ def test_publications_page_lists_owned_publication(web_client, owner_headers, fa
         content={"markdown": "# Hi"},
         visibility="instance",
         instance_audience="shared",
-        accept_versions_mode="off",
-        comments_mode="anyone",
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -173,8 +170,6 @@ def test_publication_detail_page_owner_sees_manage_controls(web_client, owner_he
         content={"markdown": "# Hi"},
         visibility="instance",
         instance_audience="everyone",
-        accept_versions_mode="off",
-        comments_mode="anyone",
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -196,8 +191,6 @@ def test_publication_detail_page_viewer_is_read_only(web_client, viewer_headers,
         content={"markdown": "# Hi"},
         visibility="instance",
         instance_audience="everyone",
-        accept_versions_mode="off",
-        comments_mode="anyone",
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -219,8 +212,6 @@ def test_publication_detail_page_404_not_403_for_no_access(web_client, viewer_he
         content={"markdown": "# Hi"},
         visibility="instance",
         instance_audience="shared",
-        accept_versions_mode="off",
-        comments_mode="anyone",
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -236,8 +227,6 @@ def test_publication_detail_page_shows_versions_table(web_client, owner_headers,
         content={"markdown": "# v1"},
         visibility="instance",
         instance_audience="everyone",
-        accept_versions_mode="off",
-        comments_mode="anyone",
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -258,8 +247,6 @@ def _make_pub(fake_service, title="A doc", actor_id="analyst1"):
         content={"markdown": "# Hi"},
         visibility="instance",
         instance_audience="everyone",
-        accept_versions_mode="off",
-        comments_mode="anyone",
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -284,7 +271,7 @@ def test_detail_page_renders_through_the_shared_detail_scaffold(web_client, owne
 def test_detail_page_gives_the_owner_a_share_control_and_a_shared_with_block(
     web_client, owner_headers, fake_service, monkeypatch
 ):
-    """#2502 decision 2 — the owner sets read/contribute/manage per group,
+    """#2502 decision 2 — the owner sets a role (Reader/Commenter/Editor) per group,
     and the page says who has it. Since the PO review of 2026-09-23 that is
     edited ON the page (People & access); the header Share jumps there."""
     monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
@@ -359,7 +346,6 @@ def test_rail_publications_entry_hidden_when_disabled(seeded_app, monkeypatch):
         "default_visibility": "instance",
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
-        "invitation_ttl_days": 90,
     }
     monkeypatch.setattr("app.instance_config.publications_config", lambda: fake_config)
     r = seeded_app["client"].get("/library", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"})
@@ -399,12 +385,11 @@ def test_reader_does_not_see_data_readers_webhooks_panels(web_client, viewer_hea
     assert 'id="pd-webhook-add"' not in text
 
 
-def test_invitation_rows_show_may_propose_badge_and_toggle(web_client, owner_headers, fake_service):
-    pub = _make_pub(fake_service, "Invited doc")
-    fake_service.create_invitation(actor={"id": "analyst1"}, publication_id=pub["id"], name="Guest A", may_propose=True)
+def test_the_guest_invitations_panel_is_gone(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "No guests doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert "may propose" in text
-    assert 'data-pub-action="toggle-may-propose"' in text
+    assert 'id="pd-invitations"' not in text and "Guest invitations" not in text
+    assert "may propose" not in text and "toggle-may-propose" not in text
 
 
 def test_data_panel_hidden_when_trashed(web_client, owner_headers, fake_service):
@@ -614,9 +599,9 @@ def test_list_page_columns_and_row_tags(web_client, owner_headers, fake_service,
     assert "ago" in text or "just now" in text
     assert 'data-hydrated="1"' in text
     assert "Created " in text
-    # Activity: the head version, with zero comment/proposal parts omitted.
+    # Activity: the head version, with a zero comment part omitted.
     assert 'class="art-activity"' in text and ">v1<" in text
-    assert "0 comments" not in text and "0 proposals" not in text
+    assert "0 comments" not in text and "proposal" not in text
     # The title keeps its full text as a tooltip (it ellipsises on one line).
     assert 'title="Board pack"' in text
 
@@ -652,8 +637,6 @@ def test_list_page_groups_shared_rows(web_client, owner_headers, fake_service):
         content={"markdown": "# Hi"},
         visibility="instance",
         instance_audience="everyone",
-        accept_versions_mode="off",
-        comments_mode="anyone",
         reader_menu=True,
         password=None,
         design_system_ref=None,
@@ -678,52 +661,57 @@ def test_list_page_filtered_empty_state_offers_clear(web_client, owner_headers):
 
 
 # ---------------------------------------------------------------------------
-# Wave 3 — Feedback panel
+# Comments panel — passage and document comments in one list
 # ---------------------------------------------------------------------------
-def test_feedback_panel_for_a_manager(web_client, owner_headers, fake_service):
-    """Every reader gets the Feedback panel; the manager's copy knows it may
-    resolve (``data-can-manage``) and which versions are live to address in.
+def test_comments_panel_for_an_editor(web_client, owner_headers, fake_service):
+    """Every reader gets the Comments panel; an Editor's copy knows it may
+    decide (``data-can-manage``) and which versions exist to address in.
     Bodies are rendered by issue_markdown.js (createElement only), loaded
     before publications.js."""
     pub = _make_pub(fake_service, "Positioning")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert 'id="pd-feedback"' in text and 'data-can-manage="true"' in text
+    assert 'id="pd-comments"' in text and 'data-can-manage="true"' in text
     assert 'data-live-versions="1"' in text
-    assert 'id="pd-feedback-list"' in text and 'id="pd-feedback-status"' in text
-    assert 'id="pd-feedback-send"' in text and 'id="pd-feedback-body"' in text
+    assert 'id="pd-comments-list"' in text and 'id="pd-comments-status"' in text
+    for status in ("Open", "Addressed", "Dismissed"):
+        assert f">{status}<" in text
+    assert 'id="pd-comments-send"' in text and 'id="pd-comments-body"' in text
+    assert "Write a document comment" in text
     assert text.index("js/issue_markdown.js") < text.index("js/publications.js")
-    # The webhook vocabulary grew a `feedback` kind.
-    assert 'value="feedback"' in text
+    assert 'id="pd-feedback' not in text and "Send feedback" not in text
 
 
-def test_feedback_panel_for_a_reader_offers_the_send_box(web_client, viewer_headers, fake_service):
+def test_comments_panel_for_a_reader_offers_the_write_box(web_client, viewer_headers, fake_service):
     pub = _make_pub(fake_service, "Positioning for readers")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
-    assert 'id="pd-feedback"' in text and 'data-can-manage="false"' in text
-    # Hidden until the API says `may_submit` — the page does not guess.
-    assert 'id="pd-feedback-send" hidden' in text
-    assert "Only the owner publishes new versions" in text
+    assert 'id="pd-comments"' in text and 'data-can-manage="false"' in text
+    # Hidden until the API says `may_comment` — the page does not guess.
+    assert 'id="pd-comments-send" hidden' in text
+    assert "Only Editors publish new versions" in text
 
 
-def test_feedback_send_box_absent_on_a_final_artifact(web_client, owner_headers, fake_service):
+def test_comments_write_box_absent_on_a_final_artifact(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Frozen")
     fake_service.repo.update_settings(pub["id"], status="final")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert 'id="pd-feedback-list"' in text
-    assert 'id="pd-feedback-send"' not in text
+    assert 'id="pd-comments-list"' in text
+    assert 'id="pd-comments-send"' not in text
 
 
-def test_feedback_panel_js_never_uses_innerhtml():
+def test_comments_panel_js_never_uses_innerhtml():
     """The panel renders another person's text: author fields via
     textContent, the Markdown body via AgnesIssueMarkdown (createElement)."""
     from pathlib import Path
 
     js = Path("app/web/static/js/publications.js").read_text(encoding="utf-8")
-    panel = js[js.index("(function feedbackPanel()") :]
+    panel = js[js.index("(function commentsPanel()") :]
     assert "innerHTML" not in panel
     assert "AgnesIssueMarkdown" in panel
+    assert '"/comments/"' in panel and "addressed_in_version" in panel
+    assert "/feedback" not in js and "/invitations" not in js and "/promote" not in js
 
 
+# ---------------------------------------------------------------------------
 # "Who sees what" card + passwords protect public links only (PO, 2026-09-23)
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("theme", ["paper", "dark"])
@@ -807,8 +795,6 @@ def _create_summarized(fake_service, **over):
         "content": {"markdown": "# Q3"},
         "visibility": "instance",
         "instance_audience": "everyone",
-        "accept_versions_mode": "off",
-        "comments_mode": "anyone",
         "reader_menu": True,
         "password": None,
         "design_system_ref": None,
@@ -1085,11 +1071,11 @@ def test_owner_webhooks_offer_every_event_each_explained(web_client, owner_heade
     pub = _make_pub(fake_service, "Travel policy")
     body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
     events = body.split('id="pd-webhook-events"', 1)[1].split("</fieldset>", 1)[0]
-    for value in ("version", "comment", "feedback", "proposal", "read"):
+    for value in ("version", "comment", "read"):
         assert f'value="{value}"' in events, value
-    assert "Someone left a note on a passage." in events
-    assert "Someone sent you a whole written reply." in events
-    assert "Someone proposed a new version." in events
+    for gone in ("feedback", "proposal"):
+        assert f'value="{gone}"' not in events, gone
+    assert "Someone commented — on a passage or on the whole document." in events
     assert "Someone opened it." in events
 
 
@@ -1100,8 +1086,8 @@ def test_a_reader_gets_watch_only_with_reader_events(web_client, viewer_headers,
     assert 'id="pd-webhooks-part"' not in body and 'id="pd-webhook-test-url"' not in body
     events = body.split("data-aw-events", 1)[1].split("</fieldset>", 1)[0]
     assert 'value="version"' in events and 'value="comment"' in events
-    # Feedback and proposals are private to owners and managers — never offered.
-    assert 'value="feedback"' not in events and 'value="proposal"' not in events and 'value="read"' not in events
+    # Reads go to the owner's URL webhooks only — never offered to a watcher.
+    assert 'value="read"' not in events
 
 
 def test_the_agent_answer_setting_is_explained_and_lists_every_surface(web_client, viewer_headers, fake_service):
@@ -1232,52 +1218,59 @@ def test_owner_edits_people_and_access_on_the_page(web_client, owner_headers, fa
     assert text.count("data-access-level") >= 2
     assert "data-access-remove" in text
     assert 'id="pd-access-add-input"' in text and 'id="pd-access-add"' in text
-    assert "<b>Read</b> — open and read (and comment/send feedback if comments allow)." in text
-    assert "<b>Contribute</b> — also propose new versions." in text
-    assert "<b>Manage</b> — also promote versions, change settings and moderate." in text
+    assert "<b>Reader</b> — reads." in text
+    assert "<b>Commenter</b> — reads and comments." in text
+    assert "<b>Editor</b> — publishes new versions and changes settings." in text
+    for role in ("Reader", "Commenter", "Editor"):
+        assert f">{role}</option>" in text
     # One control for who can open the link, current value checked.
     assert 'name="pd-access-reach" value="public"' in text
     assert 'name="pd-access-reach" value="groups"' in text
     assert 'name="pd-access-reach" value="everyone" checked' in text
-    # Comments & feedback / New versions from others, plain labels.
-    assert (
-        "Comments &amp; feedback" in text
-        and "This one setting covers both comments and feedback." in text
-        and "How others can contribute" in text
-    )
-    assert "Everyone who can open it" in text
-    assert "Only groups with Contribute or Manage" in text
-    assert "New versions from others" in text
-    assert "Only managers publish" in text
-    assert "Anyone who can open it may propose (you review)" in text
-    assert "Only groups with Contribute may propose (you review)" in text
+    # How others contribute (two lines) and the two comment toggles.
+    assert "How others can contribute" in text
+    assert "<strong>Passage comments</strong>" in text and "<strong>Document comments</strong>" in text
+    assert 'id="pd-access-comments-open"' in text and "Anyone who can open it may comment" in text
+    assert 'id="pd-access-comments-visible"' in text
+    assert "Comments are visible to everyone who can open it" in text
+    # The reader menu is about what readers see, so it lives here now.
+    assert 'id="pd-reader-menu"' in text
+    for gone in ("New versions from others", "may propose", "Comments &amp; feedback", "guests you invite"):
+        assert gone not in text
     assert 'id="pd-access-save"' in text
     # Header Share is a shortcut to the section, not a second editing path.
     assert 'href="#pd-access"' in text
     assert "js/components/share_dialog.js" not in text
 
 
-def test_settings_panel_no_longer_duplicates_the_access_controls(web_client, owner_headers, fake_service):
+def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Settings doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    settings = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    assert "Lifecycle" in text.split('id="pd-settings"', 1)[0][-600:] + lifecycle
     for gone in ('id="pd-visibility"', 'id="pd-accept-versions"', 'id="pd-comments-mode"'):
         assert gone not in text
-    assert 'id="pd-status"' in settings and 'id="pd-reader-menu"' in settings
+    assert 'id="pd-status"' in lifecycle and 'id="pd-reader-menu"' not in lifecycle
+    assert "Draft — work in progress" in lifecycle and "readers see a Final badge" in lifecycle
+    # A non-functional teaser; its link is only revealed by JS when the
+    # "Report a problem" dialog exists on the instance.
+    assert 'id="pd-library-teaser"' in lifecycle and "Coming soon" in lifecycle
+    assert 'id="pd-library-teaser-link" hidden' in lifecycle
     assert "Contributors+" not in text and "Accept versions" not in text
 
 
-def test_manager_edits_comment_and_version_settings_but_not_groups(
+def test_editor_edits_the_comment_toggles_but_not_groups(
     web_client, owner_headers, fake_service, fake_repo, monkeypatch
 ):
-    """Sharing and the link are the owner's (the API refuses a manager); the
-    comment and version rules are a manager's to change."""
+    """Sharing and the link are the owner's (the API refuses an Editor); the
+    two comment toggles and the reader menu are an Editor's to change."""
     _with_groups(monkeypatch, _ACCESS_GROUPS)
     pub = _make_pub(fake_service, "Managed doc")
     _as_level(monkeypatch, fake_repo, "manage")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     access = text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
-    assert 'id="pd-access-comments"' in access and 'id="pd-access-versions"' in access
+    assert 'id="pd-access-comments-open"' in access and 'id="pd-access-comments-visible"' in access
+    assert 'id="pd-reader-menu"' in access and 'id="pd-access-versions"' not in access
     assert 'id="pd-access-save"' in access
     assert "data-access-level" not in access and "data-access-remove" not in access
     assert 'id="pd-access-add"' not in access
@@ -1290,11 +1283,11 @@ def test_reader_sees_a_read_only_people_and_access(web_client, viewer_headers, f
     pub = _make_pub(fake_service, "Read access doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
     access = text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
-    assert "Sales" in access and "Finance" in access and "Contribute" in access
+    assert "Sales" in access and "Finance" in access and "Commenter" in access
     assert "<select" not in access and "<input" not in access
     assert 'id="pd-access-save"' not in access
     assert "Everyone signed in" in access
-    assert "Everyone who can open it" in access  # comments, as text
+    assert "Anyone who can open it may comment" in access  # comments, as text
 
 
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):

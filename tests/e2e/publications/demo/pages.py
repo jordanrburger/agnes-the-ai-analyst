@@ -10,7 +10,7 @@ Where the helper lives: the reader host appends `<script
 src="/_static/agnes-artifact.js" data-token=...>` after the document's last
 byte, and only for a reader with a resolved instance identity. So a page
 checks for `window.Agnes` on DOMContentLoaded (by then the appended script
-has run): no `Agnes` means a public or guest reader, and every data panel
+has run): no `Agnes` means an anonymous public-link reader, and every data panel
 says "Sign in to see the data".
 
 Every page also opens with a "Demo note" box (`demo_note`, light blue):
@@ -356,7 +356,7 @@ ANALYTICS_HTML = (
     + demo_note(
         "<b>Who read it, and telling another system.</b> Reader recording is on for this artifact "
         "(the reader menu says so), and the owner can add a webhook that fires on reads, new versions, "
-        "comments and proposals.",
+        "and comments.",
         "anyone signed in. Open it as Bob and as Carol, then check <b>Access analytics</b> on the "
         "artifact page as admin.",
         [
@@ -378,16 +378,17 @@ price book in quotes dated October 1 or later.</p>
 """
 )
 
-GUEST_MARKDOWN = (
+REVIEW_MARKDOWN = (
     demo_note(
-        "<b>A review by an outside guest.</b> The guest has no Agnes account. With a private invitation "
-        "link they can read this document, comment on a selected passage, and propose an edited version, "
-        "which the owner then promotes or rejects.",
-        "a guest, through the invitation link, in a private window. You review the result as admin on "
-        "the artifact page.",
+        "<b>A review with comments.</b> Colleagues comment on a selected passage, or send one "
+        "document comment &mdash; often written by their assistant, sometimes the complete suggested "
+        "text. Only an Editor publishes versions: the author folds the comments into the next "
+        "version and marks each one addressed in it.",
+        "everyone signed in reads it; Sales (Bob, Carol) are Commenters. Someone outside Agnes "
+        "can only read, through a public link (situation C).",
         [
-            "Select a sentence and add a comment.",
-            "Propose a new version; then, as admin, <b>Promote</b> or <b>Reject</b> it under <b>Versions</b>.",
+            "Select a sentence on the review page and add a comment.",
+            "Post a document comment; as admin, publish v2 and mark it <b>addressed in v2</b>.",
         ],
     )
     + """

@@ -111,20 +111,6 @@ def test_mint_refuses_more_than_two_versions_and_an_empty_list(hosts):
     assert _mint(hosts["main"], []).status_code == 422
 
 
-def test_mint_refuses_a_proposal_to_a_plain_reader(hosts, reader_state, instance_publication):
-    from tests.artifacts.reader_fixtures import make_version
-
-    instance_publication["owner_user_id"] = "somebody-else"
-    instance_publication["instance_audience"] = "everyone"  # analyst1 -> read level
-    reader_state["repo"].versions.append(make_version(2, state="proposed", author_user_id="someone-else"))
-    response = _mint(hosts["main"], [1, 2])
-    assert response.status_code == 404
-    assert response.json()["detail"]["error"] == "version_not_found"
-    # Their OWN proposal is fine, the same rule as the reader's version view.
-    reader_state["repo"].versions[-1]["author_user_id"] = OWNER
-    assert _mint(hosts["main"], [1, 2]).status_code == 200
-
-
 def test_mint_refuses_unknown_and_reserved_versions(hosts, reader_state):
     from tests.artifacts.reader_fixtures import make_version
 

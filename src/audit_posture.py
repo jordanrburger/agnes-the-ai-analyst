@@ -810,11 +810,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{publication_id}/restore": "publication.restore",
     "DELETE /api/artifacts/{publication_id}/purge": "publication.purge",
     "POST /api/artifacts/{publication_id}/versions": "publication.version.submit",
-    "POST /api/artifacts/{publication_id}/versions/{number}/promote": "publication.version.promote",
-    # Reject (withdraw a proposal) is the primary/success branch; deleting a
-    # LIVE version is the other branch this same route reaches and writes
-    # its own real "publication.version.delete" row on that path.
-    "DELETE /api/artifacts/{publication_id}/versions/{number}": "publication.version.reject",
+    "DELETE /api/artifacts/{publication_id}/versions/{number}": "publication.version.delete",
     "PUT /api/artifacts/{publication_id}/head": "publication.head.pin",
     # Compare modal, side by side: mints single-use 120 s codes the reader
     # host redeems instead of its session cookie (a cross-site frame never
@@ -825,13 +821,12 @@ POSTURE: dict[str, str] = {
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{publication_id}/data-settings": "publication.data_settings.update",
     "POST /api/artifacts/{publication_id}/data/refresh": "publication.data.refresh",
+    # Comments — passage and document alike (migration 0130). Each handler
+    # writes its own row (thread id, kind, version, size — never the body).
     "POST /api/artifacts/{publication_id}/comments": "publication.comment.create",
     "POST /api/artifacts/{publication_id}/comments/{thread_id}/replies": "publication.comment.reply",
-    "POST /api/artifacts/{publication_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
+    "PATCH /api/artifacts/{publication_id}/comments/{thread_id}": "publication.comment.status",
     "DELETE /api/artifacts/{publication_id}/comments/{thread_id}": "publication.comment.delete",
-    "POST /api/artifacts/{publication_id}/invitations": "publication.invitation.create",
-    "PATCH /api/artifacts/{publication_id}/invitations/{invitation_id}": "publication.invitation.update",
-    "DELETE /api/artifacts/{publication_id}/invitations/{invitation_id}": "publication.invitation.revoke",
     "POST /api/admin/artifacts/{publication_id}/transfer-ownership": "publication.ownership.transfer",
     # The automatic-summaries switch — one overlay leaf with its own route
     # because the `artifacts` section is not editable as a whole; the handler
@@ -844,10 +839,6 @@ POSTURE: dict[str, str] = {
     # Personal tags: the caller's private labels on an artifact they can
     # read. Tag values are the caller's content and never enter params.
     "PUT /api/artifacts/{publication_id}/tags": "artifact.tags.update",
-    # Wave 3 feedback: one Markdown contribution per submit; the route writes
-    # the row itself (feedback id, version, size -- never the body).
-    "POST /api/artifacts/{publication_id}/feedback": "artifact.feedback.submit",
-    "PATCH /api/artifacts/{publication_id}/feedback/{feedback_id}": "artifact.feedback.status",
     # Readers' watches: a user's own channels and the artifacts routed into
     # them (app.api.artifact_watches). Each handler writes its own row.
     "POST /api/artifacts/{publication_id}/webhooks/test-url": "artifact.webhook.test_url",
@@ -888,21 +879,13 @@ POSTURE: dict[str, str] = {
     # on the main origin (every route depends on the host scope tag).
     #
     # The four comment mutations write their OWN row through `_audit_comment`,
-    # which says what the fallback middleware cannot: which thread, and
-    # whether the writer was a guest (a guest has no user id, so the fallback
-    # would attribute the row to nobody). Never both — the middleware only
-    # fires when the handler wrote nothing.
+    # which says what the fallback middleware cannot: which thread (and, for
+    # a new one, its kind). Never both — the middleware only fires when the
+    # handler wrote nothing.
     "POST /_pub/p/{share_id}/comments": "publication.comment.create",
     "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "publication.comment.reply",
-    "POST /_pub/p/{share_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/status": "publication.comment.status",
     "DELETE /_pub/p/{share_id}/comments/{thread_id}": "publication.comment.delete",
-    # Guest proposals (wave 2 spec §4): a signed-in contributor or an
-    # invited guest with `may_propose` submitting a version through the
-    # reader host. Writes its own row through `_audit_version_submit` for
-    # the same reason as the comment mutations above — a guest has no user
-    # id for the fallback middleware to attribute the row to.
-    "POST /_pub/p/{share_id}/versions": "publication.version.submit",
-    "POST /_pub/p/{share_id}/feedback": "artifact.feedback.submit",
     # A successful unlock is a real, security-relevant effect (this browser
     # proved it knows the password), so it is cataloged rather than exempt.
     # FAILED attempts are deliberately not audited: the surface is anonymous
@@ -917,12 +900,6 @@ POSTURE: dict[str, str] = {
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "publication.data.refresh",
     "POST /_pub/p/{share_id}/unlock": "publication.unlock",
-    # A guest invitation link opened in a browser: the secret lives in the URL
-    # fragment, which a navigation never sends, so the gate page exchanges it
-    # once for a path-scoped guest cookie. A real, attributable effect (the
-    # invitation id) — the handler writes the row, since a guest has no user
-    # id for the fallback middleware to attribute it to.
-    "POST /_pub/p/{share_id}/guest/session": "publication.guest_session",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
     "POST /api/support/changes": "issue.external_changes_applied",
@@ -1797,10 +1774,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{publication_id}/versions/{number}": "publication.read",
     "GET /api/artifacts/{publication_id}/diff/{spec}": "publication.read",
     "GET /api/artifacts/{publication_id}/comments": "publication.read",
-    # Wave 3 feedback: reading feedback on an artifact the caller can read,
-    # and turning a reader link's share id into the API id (same read gate).
-    "GET /api/artifacts/{publication_id}/feedback": "publication.read",
-    "GET /api/artifacts/{publication_id}/feedback/{feedback_id}": "publication.read",
+    "GET /api/artifacts/{publication_id}/comments/{thread_id}": "publication.read",
+    # Turning a reader link's share id into the API id (same read gate).
     "GET /api/artifacts/by-share/{share_id}": "publication.read",
     # Readers' watches: the caller's own channels and watches. The admin-only
     # `?all=true` branch of the per-artifact list writes its own
@@ -1808,7 +1783,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/artifact-watch-channels": "exempt:self",
     "GET /api/me/artifact-watches": "exempt:self",
     "GET /api/artifacts/{publication_id}/watches": "exempt:self",
-    "GET /api/artifacts/{publication_id}/invitations": "publication.read",
     # Wave 2 Task 5 (spec §3): a distinct action from "publication.read" —
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{publication_id}/reads": "artifact.read",
@@ -1855,8 +1829,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/versions": "exempt:noise",
     "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
     "GET /_pub/p/{share_id}/comments": "exempt:noise",
-    "GET /_pub/p/{share_id}/feedback": "exempt:noise",
-    "GET /_pub/p/{share_id}/guest": "exempt:noise",
     # Live data (wave 2). A signed-in reader pulling an artifact's catalog
     # rows IS a data read with a named identity, so it gets the real read
     # action rather than the page view's `exempt:noise` -- the same rule that
@@ -2360,22 +2332,20 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # 2026-09-22, action strings frozen) -- same posture as the underlying
     # REST routes each tool self-calls (HTTP_POSTURE / READ_POSTURE above,
     # "-- app.api.artifacts / ... -- (spec 2026-09-15, plan Task 6)"
-    # sections). `artifact_update`/`artifact_propose` are two tool names
-    # over the identical `POST .../versions` call, so both reuse
-    # `publication.version.submit`. The `publication_*`/
+    # sections). The `publication_*`/
     # `admin_publications_gc` rows below are deprecated tool-name aliases of
     # the `artifact_*`/`admin_artifacts_gc` rows above them -- same handler,
     # same action, kept so an existing caller of the old name still audits.
     "artifact_create": "publication.create",
     "artifact_update": "publication.version.submit",
-    "artifact_propose": "publication.version.submit",
-    "artifact_promote": "publication.version.promote",
     "artifact_get": "publication.read",
     "artifact_list": "publication.read",
     "artifact_versions": "publication.read",
     "artifact_diff": "publication.read",
     "artifact_comments": "publication.read",
+    "artifact_comment_get": "publication.read",
     "artifact_comment": "publication.comment.create",
+    "artifact_comment_status": "publication.comment.status",
     # `PUT /api/sharing/publication/{id}` self-writes `publication.share.
     # update` instead of the generic `sharing.state_update` every OTHER
     # resource type's PUT falls back to (see app/api/sharing.py's module
@@ -2394,10 +2364,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
-    "artifact_feedback_send": "artifact.feedback.submit",
-    "artifact_feedback_list": "publication.read",
-    "artifact_feedback_get": "publication.read",
-    "artifact_feedback_resolve": "artifact.feedback.status",
     "artifact_set_summary": "artifact.version.summary.update",
     "artifact_suggest_summary": "artifact.version.summary.suggest",
     "admin_artifacts_audience": "artifact.audience.update",
@@ -2405,9 +2371,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # the web UI's own control calls, so it declares that route's posture.
     # `artifact_settings` may also PUT `/visibility` first (its own
     # `publication.visibility.update` row); `artifact_password(clear=True)`
-    # writes `publication.password.clear`; `artifact_version_delete` on a
-    # LIVE version writes `publication.version.delete` -- the route itself
-    # emits the precise action in each case, these name the primary one.
+    # writes `publication.password.clear` -- the route itself emits the
+    # precise action in each case, these name the primary one.
     "artifact_settings": "publication.settings.update",
     "artifact_share_get": "exempt:ui_support",
     "artifact_unshare": "publication.share.update",
@@ -2416,15 +2381,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_trash": "publication.trash",
     "artifact_restore": "publication.restore",
     "artifact_purge": "publication.purge",
-    "artifact_version_delete": "publication.version.reject",
+    "artifact_version_delete": "publication.version.delete",
     "artifact_pin_head": "publication.head.pin",
     "artifact_comment_reply": "publication.comment.reply",
-    "artifact_comment_resolve": "publication.comment.resolve",
     "artifact_comment_delete": "publication.comment.delete",
-    "artifact_invitation_list": "publication.read",
-    "artifact_invitation_create": "publication.invitation.create",
-    "artifact_invitation_update": "publication.invitation.update",
-    "artifact_invitation_revoke": "publication.invitation.revoke",
     "artifact_webhook_list": "exempt:ui_support",
     "artifact_webhook_remove": "artifact.webhook.delete",
     "artifact_tag_list": "exempt:self",
@@ -2447,8 +2407,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_remove": "artifact.watch.delete",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",
-    "publication_propose": "publication.version.submit",
-    "publication_promote": "publication.version.promote",
     "publication_get": "publication.read",
     "publication_list": "publication.read",
     "publication_versions": "publication.read",

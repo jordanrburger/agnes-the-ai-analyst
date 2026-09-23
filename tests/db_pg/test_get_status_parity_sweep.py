@@ -101,8 +101,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "gate dependency before any other check runs, a PG-only table (F4.2)"
     ),
     "GET /api/v1/agent-runs/attention": (
-        "the attention feed reads `agent_runs`, a PG-only table "
-        "(0121_agent_runs, agent-operations-surface wave 1)"
+        "the attention feed reads `agent_runs`, a PG-only table (0121_agent_runs, agent-operations-surface wave 1)"
     ),
     "GET /api/facts/corrections": (
         "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
@@ -212,6 +211,17 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/admin/artifacts/usage": (
         "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py"
+    ),
+    # Readers' watches (0128) -- `artifact_watches_repo()` is PG-only; DuckDB
+    # answers the typed 501, Postgres the feature-off 503 of a sweep app
+    # without `publications.enabled`.
+    "GET /api/me/artifact-watch-channels": (
+        "artifact_watches_repo() is PG-only (0128_artifact_watches, A3 ratchet); "
+        "see src/repositories/artifact_watches_pg.py"
+    ),
+    "GET /api/me/artifact-watches": (
+        "artifact_watches_repo() is PG-only (0128_artifact_watches, A3 ratchet); "
+        "see src/repositories/artifact_watches_pg.py"
     ),
     # Design systems (spec §12) -- `_repo` resolves `design_systems_repo()`
     # (PG-only) before the handler body runs.

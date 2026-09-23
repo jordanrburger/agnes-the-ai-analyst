@@ -33,8 +33,8 @@ from sqlalchemy.engine import Connection, Engine
 
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
-    "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, accept_versions_mode, "
-    "comments_mode, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
+    "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
+    "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, public_snapshot_allowed, created_at, updated_at"
 )
 
@@ -63,8 +63,8 @@ _SETTINGS_WHITELIST = frozenset(
         "status",
         "head_mode",
         "head_version",
-        "accept_versions_mode",
-        "comments_mode",
+        "comments_open",
+        "comments_visible",
         "reader_menu",
         "visibility",
         "instance_audience",
@@ -98,11 +98,13 @@ _LIST_SORTS = {
 #: Who may see an artifact's open counts in the list: readership must be on,
 #: and the caller must be the owner, hold ``manage`` through a group, or be an
 #: admin — the audience of ``GET /api/artifacts/{id}/reads``.
-_OPENS_VISIBLE = (
-    "(p.readership_enabled AND (:is_admin OR p.owner_user_id = :uid OR EXISTS ("
+#: The caller is an Editor of the row: admin, owner, or a ``manage`` grant.
+_EDITS = (
+    "(:is_admin OR p.owner_user_id = :uid OR EXISTS ("
     "SELECT 1 FROM publication_grants mg WHERE mg.publication_id = p.id "
-    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage')))"
+    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage'))"
 )
+_OPENS_VISIBLE = f"(p.readership_enabled AND {_EDITS})"
 
 #: The caller watches this artifact through any of their channels — the list
 #: page's "Watching" filter and each row's Watch toggle.
@@ -211,8 +213,8 @@ class PublicationsPgRepository:
         title: str,
         visibility: str,
         instance_audience: str,
-        accept_versions_mode: str,
-        comments_mode: str,
+        comments_open: bool = True,
+        comments_visible: bool = True,
         reader_menu: bool,
         created_by_agent_id: str | None = None,
         created_by_context: dict[str, Any] | None = None,
@@ -231,7 +233,7 @@ class PublicationsPgRepository:
                     """
                     INSERT INTO publications
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
-                       visibility, instance_audience, accept_versions_mode, comments_mode, reader_menu,
+                       visibility, instance_audience, comments_open, comments_visible, reader_menu,
                        design_system_ref)
                     VALUES
                       (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm, :ds)
@@ -245,8 +247,8 @@ class PublicationsPgRepository:
                     "title": title,
                     "vis": visibility,
                     "aud": instance_audience,
-                    "avm": accept_versions_mode,
-                    "cm": comments_mode,
+                    "avm": bool(comments_open),
+                    "cm": bool(comments_visible),
                     "rm": reader_menu,
                     "ds": design_system_ref,
                 },
@@ -266,22 +268,6 @@ class PublicationsPgRepository:
         """
         row = (
             conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM publications WHERE id = :v"), {"v": publication_id})
-            .mappings()
-            .first()
-        )
-        return _row(row)
-
-    def lock_in(self, conn: Connection, publication_id: str) -> dict[str, Any] | None:
-        """:meth:`get_in` with a row lock held until the caller's transaction ends.
-
-        Promotion validates a proposal's queries against the publication's
-        ``remote_allowed`` and then moves the head; the lock keeps a concurrent
-        settings write from changing the answer between the two.
-        """
-        row = (
-            conn.execute(
-                sa.text(f"SELECT {_PUB_COLS} FROM publications WHERE id = :v FOR UPDATE"), {"v": publication_id}
-            )
             .mappings()
             .first()
         )
@@ -342,7 +328,8 @@ class PublicationsPgRepository:
         ``owner_email``; ``via_group_ids`` (the caller's groups the row is
         reachable through — ``"everyone"`` for an everyone-scoped grant or
         instance-wide visibility — which is what "Shared with me, by group"
-        groups on); ``open_comments`` / ``open_proposals``; ``opens_total`` /
+        groups on); ``open_comments`` (open threads the caller may see);
+        ``opens_total`` /
         ``opens_unique`` (NULL unless readership is on for the artifact AND
         the caller may see its readership: owner, manage level, or admin —
         the same audience as ``GET /api/artifacts/{id}/reads``); ``my_tags``
@@ -431,9 +418,8 @@ class PublicationsPgRepository:
                      ) via ORDER BY x
                    ) AS via_group_ids,
                    (SELECT COUNT(*) FROM publication_comment_threads t
-                     WHERE t.publication_id = p.id AND NOT t.resolved) AS open_comments,
-                   (SELECT COUNT(*) FROM publication_versions v
-                     WHERE v.publication_id = p.id AND v.state = 'proposed') AS open_proposals,
+                     WHERE t.publication_id = p.id AND t.status = 'open'
+                       AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_total END AS opens_total,
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_unique END AS opens_unique,
                    ARRAY(
@@ -450,7 +436,7 @@ class PublicationsPgRepository:
               {_HEAD_VERSION_JOIN}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
-                       COUNT(DISTINCT COALESCE(r.user_id, r.guest_id)) FILTER (WHERE NOT r.anonymous) AS opens_unique
+                       COUNT(DISTINCT r.user_id) FILTER (WHERE NOT r.anonymous) AS opens_unique
                   FROM artifact_reads r WHERE r.publication_id = p.id
               ) rd ON TRUE
              WHERE {where}
@@ -464,8 +450,7 @@ class PublicationsPgRepository:
         for r in rows:
             row = _row(r) or {}
             total = int(row.pop("total_count") or 0)
-            for key in ("open_comments", "open_proposals"):
-                row[key] = int(row[key] or 0)
+            row["open_comments"] = int(row["open_comments"] or 0)
             for key in ("opens_total", "opens_unique"):
                 if row[key] is not None:
                     row[key] = int(row[key])
@@ -668,7 +653,6 @@ class PublicationsPgRepository:
         html_key: str,
         source_key: str | None,
         design_system_ref: str | None,
-        author_guest_id: str | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
     ) -> None:
@@ -682,11 +666,11 @@ class PublicationsPgRepository:
             sa.text(
                 """
                 INSERT INTO publication_versions
-                  (publication_id, number, state, author_user_id, author_guest_id, author_agent_id, title, note,
+                  (publication_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
                    summary, keywords, summary_source)
                 VALUES
-                  (:pid, :n, 'reserved', :author, :guest, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
+                  (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
                    :summary, CAST(:keywords AS jsonb), :ssource)
                 """
             ),
@@ -697,7 +681,6 @@ class PublicationsPgRepository:
                 "pid": publication_id,
                 "n": number,
                 "author": author_user_id,
-                "guest": author_guest_id,
                 "agent": author_agent_id,
                 "title": title,
                 "note": note,
@@ -720,7 +703,7 @@ class PublicationsPgRepository:
         source_bytes: int,
         html_sha256: str | None,
     ) -> None:
-        """Flip a ``reserved`` row to ``live``/``proposed`` once the blob is up."""
+        """Flip a ``reserved`` row to ``live`` once the blob is up."""
         conn.execute(
             sa.text(
                 """
@@ -799,7 +782,7 @@ class PublicationsPgRepository:
                            keywords = CASE WHEN keywords IS NULL OR jsonb_array_length(keywords) = 0
                                            THEN CAST(:keywords AS jsonb) ELSE keywords END
                      WHERE publication_id = :pid AND number = :n AND summary IS NULL
-                       AND state IN ('live', 'proposed')
+                       AND state = 'live'
                     """
                 ),
                 {"pid": publication_id, "n": number, "summary": summary, "keywords": _json(list(keywords))},
@@ -819,7 +802,7 @@ class PublicationsPgRepository:
         return dict(row) if row else None
 
     def list_versions(
-        self, publication_id: str, *, states: tuple[str, ...] = ("live", "proposed")
+        self, publication_id: str, *, states: tuple[str, ...] = ("live",)
     ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
@@ -834,23 +817,6 @@ class PublicationsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
-
-    def set_version_state(
-        self, conn: Connection, publication_id: str, number: int, state: str, *, from_state: str | None = None
-    ) -> bool:
-        """Set a version's state; with ``from_state``, only if it still has it.
-
-        The conditional form is a compare-and-set: promotion passes
-        ``from_state="proposed"`` so a proposal a concurrent request already
-        promoted (or withdrew) is reported as changed rather than moved again.
-        Returns whether a row was updated.
-        """
-        sql = "UPDATE publication_versions SET state = :state WHERE publication_id = :pid AND number = :n"
-        params: dict[str, Any] = {"state": state, "pid": publication_id, "n": number}
-        if from_state is not None:
-            sql += " AND state = :from_state"
-            params["from_state"] = from_state
-        return bool(conn.execute(sa.text(sql), params).rowcount)
 
     def delete_version(self, conn: Connection, publication_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""
@@ -867,7 +833,7 @@ class PublicationsPgRepository:
         return dict(row)
 
     def recompute_head(self, conn: Connection, publication_id: str) -> int | None:
-        """Re-seat ``head_version`` after a promote, delete or pin change.
+        """Re-seat ``head_version`` after a publish, delete or pin change.
 
         A pin wins while the version it names is still live; otherwise the
         head falls back to the highest live version, and a publication with
@@ -1092,107 +1058,6 @@ class PublicationsPgRepository:
             ).scalars()
             best = max((lv for lv in levels), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None)
         return best
-
-    # -- guest invitations ---------------------------------------------
-    def invitations_for(self, publication_id: str) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT * FROM publication_invitations WHERE publication_id = :pid ORDER BY created_at, id"
-                    ),
-                    {"pid": publication_id},
-                )
-                .mappings()
-                .all()
-            )
-        return [dict(r) for r in rows]
-
-    def create_invitation(
-        self,
-        publication_id: str,
-        *,
-        name: str,
-        secret_hash: str,
-        created_by: str,
-        expires_at: datetime,
-        may_propose: bool = True,
-    ) -> dict[str, Any]:
-        invitation_id = f"pin_{uuid4().hex[:16]}"
-        with self._engine.begin() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        """
-                        INSERT INTO publication_invitations
-                          (id, publication_id, name, secret_hash, created_by, expires_at, may_propose)
-                        VALUES (:id, :pid, :name, :hash, :by, :exp, :may_propose)
-                        RETURNING *
-                        """
-                    ),
-                    {
-                        "id": invitation_id,
-                        "pid": publication_id,
-                        "name": name,
-                        "hash": secret_hash,
-                        "by": created_by,
-                        "exp": expires_at,
-                        "may_propose": may_propose,
-                    },
-                )
-                .mappings()
-                .one()
-            )
-        return dict(row)
-
-    def update_invitation(self, publication_id: str, invitation_id: str, *, may_propose: bool) -> dict[str, Any] | None:
-        with self._engine.begin() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        "UPDATE publication_invitations SET may_propose = :may_propose "
-                        "WHERE publication_id = :pid AND id = :id RETURNING *"
-                    ),
-                    {"may_propose": may_propose, "pid": publication_id, "id": invitation_id},
-                )
-                .mappings()
-                .first()
-            )
-        return dict(row) if row else None
-
-    def get_invitation(self, publication_id: str, invitation_id: str) -> dict[str, Any] | None:
-        """Scoped to its publication on purpose: a guest link is only ever
-        valid for the publication it was minted for."""
-        with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM publication_invitations WHERE publication_id = :pid AND id = :id"),
-                    {"pid": publication_id, "id": invitation_id},
-                )
-                .mappings()
-                .first()
-            )
-        return dict(row) if row else None
-
-    def revoke_invitation(self, publication_id: str, invitation_id: str) -> bool:
-        """Revoke once; a second call returns ``False`` rather than moving the
-        timestamp, so the audit record keeps the first revocation's time."""
-        with self._engine.begin() as conn:
-            updated = conn.execute(
-                sa.text(
-                    "UPDATE publication_invitations SET revoked_at = current_timestamp "
-                    "WHERE publication_id = :pid AND id = :id AND revoked_at IS NULL"
-                ),
-                {"pid": publication_id, "id": invitation_id},
-            ).rowcount
-        return bool(updated)
-
-    def touch_invitation(self, invitation_id: str) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE publication_invitations SET last_used_at = current_timestamp WHERE id = :id"),
-                {"id": invitation_id},
-            )
 
     # -- quota counters ------------------------------------------------
     def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:

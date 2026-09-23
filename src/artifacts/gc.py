@@ -238,7 +238,7 @@ def reconcile(
     """Diff the bucket against the metadata database (spec §6, §18).
 
     Every key under ``publications/`` or ``design-systems/`` that nothing
-    references (not a live/proposed/reserved version, not a design-system
+    references (not a live/reserved version, not a design-system
     bundle version, not already queued on the deletion outbox) is an
     orphan. When its real age is known (see :func:`_object_age_seconds`)
     it is only deleted once it is older than ``grace_seconds`` — an object

@@ -23,7 +23,7 @@ token needed, so the "publish via the API" steps are a plain
 ``httpx.Client`` against ``http://localhost:<port>``. The READER host
 (``http://hub.localhost:<port>``) is unaffected by that flag — its own
 resolver (``app/artifacts/reader_auth.py``) never consults
-``LOCAL_DEV_MODE`` — so the handoff, unlock and guest tests below exercise
+``LOCAL_DEV_MODE`` — so the handoff and unlock tests below exercise
 the real cookie/redirect machinery, not a bypass.
 """
 
@@ -281,57 +281,59 @@ def test_service_worker_registration_fails(publications_e2e, api, page):
 
 
 # ---------------------------------------------------------------------------
-# 4. Review select-to-comment with a guest fragment; forged selection 422
+# 4. Comments: a passage comment, a forged selection 422, a document comment
 # ---------------------------------------------------------------------------
 
 
-def test_guest_comment_and_forged_selection_rejected(publications_e2e, api, page):
-    _, reader_base = publications_e2e
+def test_comments_and_forged_selection_rejected(publications_e2e, api):
+    """A passage comment is verified server-side against the built document
+    (a forged quote is 422); a document comment — what an assistant sends —
+    needs no anchor; an Editor marks it addressed in the next version."""
     body_text = "The getting-started guide covers installation and first sync."
     pub = _create_publication(
         api,
-        title="E2E Guest Comments",
+        title="E2E Comments",
         markdown=f"# Docs\n\n{body_text}",
         visibility="public",
-        comments_mode="shared",
+        comments_open=False,
     )
-    invite_resp = api.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "E2E guest"})
-    assert invite_resp.status_code == 201, invite_resp.text
-    invitation = invite_resp.json()
-    guest_header = f"{invitation['id']}.{invitation['secret']}"
-
-    ctx_request = page.context.request
-
-    # A real quote from the version's text — the server verifies this
-    # server-side against the built document, not against whatever the
-    # (author-controlled) page script claims.
-    ok = ctx_request.post(
-        f"{reader_base}/p/{pub['share_id']}/comments",
-        headers={"X-Publication-Guest": guest_header},
-        data={
+    base = f"/api/artifacts/{pub['id']}/comments"
+    ok = api.post(
+        base,
+        json={
             "version": pub["head_version"],
-            "exact": "getting-started guide",
-            "prefix": "The ",
-            "suffix": " covers",
+            "selector": {"exact": "getting-started guide", "prefix": "The ", "suffix": " covers"},
             "body": "Nice, thanks for the guide!",
         },
     )
-    assert ok.status == 201, ok.text()
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["kind"] == "passage"
 
     # A quote that does not occur anywhere in the version — the forged
     # selection an untrustworthy author script could try to post.
-    forged = ctx_request.post(
-        f"{reader_base}/p/{pub['share_id']}/comments",
-        headers={"X-Publication-Guest": guest_header},
-        data={
+    forged = api.post(
+        base,
+        json={
             "version": pub["head_version"],
-            "exact": "this exact sentence is not anywhere in the document",
-            "prefix": "",
-            "suffix": "",
+            "selector": {"exact": "this exact sentence is not anywhere in the document"},
             "body": "forged quote",
         },
     )
-    assert forged.status == 422, forged.text()
+    assert forged.status_code == 422, forged.text
+
+    doc = api.post(base, json={"body": "## Suggested text\n\nThe guide covers setup.", "title": "Round 1"})
+    assert doc.status_code == 201, doc.text
+    assert doc.json()["kind"] == "document"
+    v2 = api.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={"markdown": "# Docs\n\nThe guide covers setup.", "base_version": 1},
+    )
+    assert v2.status_code == 201, v2.text
+    addressed = api.patch(
+        f"{base}/{doc.json()['id']}", json={"status": "addressed", "addressed_in_version": v2.json()["number"]}
+    )
+    assert addressed.status_code == 200, addressed.text
+    assert api.get(base, params={"status": "open"}).json()["counts"]["addressed"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -343,13 +345,14 @@ def _goto_through_sign_in_gate(page, target: str) -> None:
     """Open an instance-only artifact the way a person does.
 
     The reader host answers a browser with the ``401`` sign-in gate, whose
-    ``gate.js`` continues into the handoff at once (a ``302`` could not: the
-    server never sees a ``#invite=`` fragment). ``commit`` rather than
+    ``gate.js`` continues into the handoff at once. ``commit`` rather than
     ``load`` because the script navigates away while the gate is loading;
-    the gate is the only page carrying ``#gate-guest-error``.
+    the gate is the only page loading ``/_static/gate.js``.
     """
     page.goto(target, wait_until="commit")
-    page.wait_for_function("() => document.readyState === 'complete' && !document.getElementById('gate-guest-error')")
+    page.wait_for_function(
+        "() => document.readyState === 'complete' && !document.querySelector('script[src=\"/_static/gate.js\"]')"
+    )
 
 
 def test_instance_handoff_round_trip(publications_e2e, api, page):
@@ -390,7 +393,7 @@ def test_instance_handoff_round_trip(publications_e2e, api, page):
 
 
 # ---------------------------------------------------------------------------
-# Wave 2: live data, readership, guest proposals, audience rule
+# Wave 2: live data, readership, audience rule
 # ---------------------------------------------------------------------------
 
 import re as _re
@@ -670,37 +673,24 @@ def test_read_recorded_once_per_window(publications_e2e, api, page):
     assert summary["anonymous"] == 1, summary
 
 
-def test_guest_proposal_promotable(publications_e2e, api, page):
-    """A guest invitation with `may_propose=true` (the default) may submit a
-    proposed version through the reader host; a manager+ promotes it like
-    any other proposal (Visibility and sharing → Guest proposals)."""
+def test_a_reader_cannot_publish_and_the_proposal_routes_are_gone(publications_e2e, api):
+    """Only Editors publish; the old proposal, invitation and guest routes
+    answer 404/405 (external sharing is a public link)."""
     _, reader_base = publications_e2e
     pub = _create_publication(
-        api,
-        title="E2E Guest Proposal",
-        markdown="# Base\n\nOriginal content.",
-        visibility="public",
+        api, title="E2E No Proposals", markdown="# Base\n\nOriginal content.", visibility="public"
     )
-    invite_resp = api.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "E2E proposing guest"})
-    assert invite_resp.status_code == 201, invite_resp.text
-    invitation = invite_resp.json()
-    assert invitation.get("may_propose", True) is True
-    guest_header = f"{invitation['id']}.{invitation['secret']}"
-
-    req = page.context.request
-    proposal = req.post(
-        f"{reader_base}/p/{pub['share_id']}/versions",
-        headers={"X-Publication-Guest": guest_header},
-        data={"base_version": pub["head_version"], "markdown": "# Base\n\nA guest-proposed edit."},
-    )
-    assert proposal.status == 201, proposal.text()
-    proposed = proposal.json()
-    assert proposed["state"] == "proposed"
-    assert proposed.get("author_guest_id") == invitation["id"]
-
-    promote = api.post(f"/api/artifacts/{pub['id']}/versions/{proposed['number']}/promote", json={})
-    assert promote.status_code == 200, promote.text
-    assert promote.json()["state"] == "live"
+    assert api.post(f"/api/artifacts/{pub['id']}/versions/1/promote", json={}).status_code in (404, 405)
+    assert api.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "x"}).status_code in (404, 405)
+    with httpx.Client(base_url=reader_base, timeout=30, verify=False) as reader:
+        anon = reader.post(f"/p/{pub['share_id']}/versions", json={"markdown": "# x", "base_version": 1})
+        assert anon.status_code in (404, 405), anon.text
+        assert reader.post(f"/p/{pub['share_id']}/guest/session").status_code in (404, 405)
+        # An anonymous public-link reader reads but never comments.
+        comment = reader.post(
+            f"/p/{pub['share_id']}/comments", json={"body": "hi"}, headers={"Accept": "application/json"}
+        )
+        assert comment.status_code == 403, comment.text
 
 
 def test_audience_rule_refuses_oversharing(publications_e2e, api):

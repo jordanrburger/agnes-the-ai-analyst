@@ -2858,10 +2858,8 @@ _PUBLICATIONS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_versions_per_day": 200,
     "max_comments_per_hour": 100,
     "max_live_versions": 50,
-    "max_proposed_versions": 50,
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
-    "max_invitations_per_publication": 20,
     "diff_max_bytes": 2097152,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
@@ -2973,7 +2971,6 @@ def publications_config() -> dict:
         "default_visibility": str(raw.get("default_visibility") or "instance"),
         "reader_menu_default": bool(raw.get("reader_menu_default", True)),
         "upload_grace_seconds": int(raw.get("upload_grace_seconds") or 900),
-        "invitation_ttl_days": int(raw.get("invitation_ttl_days") or 90),
         # Wave 3: ask the server-side LLM for a summary + keywords when a
         # version is published without an author summary. Off by default —
         # it sends the document's text to the instance's `ai:` provider.

@@ -100,7 +100,7 @@ def test_the_window_is_per_reader_not_per_artifact(repos):
     reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
 
     assert reads.record(publication_id=pub["id"], version_number=1, user_id="u2") is True
-    assert reads.record(publication_id=pub["id"], version_number=1, guest_id="g1") is True
+    assert reads.record(publication_id=pub["id"], version_number=1, anonymous=True) is True
     assert len(reads.list(pub["id"])) == 3
 
 
@@ -126,7 +126,7 @@ def test_anonymous_reads_collapse_onto_one_row_per_window(repos, pg_engine):
 
     rows = reads.list(pub["id"])
     assert len(rows) == 2
-    assert all(r["user_id"] is None and r["guest_id"] is None and r["anonymous"] for r in rows)
+    assert all(r["user_id"] is None and "guest_id" not in r and r["anonymous"] for r in rows)
 
 
 def test_a_new_version_inside_the_window_does_not_re_record(repos):
@@ -280,8 +280,8 @@ def test_reads_straddling_a_window_slot_boundary_count_once(repos, pg_engine):
         )
         held.execute(
             sa.text(
-                "INSERT INTO artifact_reads (id, publication_id, version_number, user_id, guest_id, anonymous, "
-                "source, read_at, window_bucket) VALUES ('ard_held', :pid, 1, 'u1', NULL, false, 'page', "
+                "INSERT INTO artifact_reads (id, publication_id, version_number, user_id, anonymous, "
+                "source, read_at, window_bucket) VALUES ('ard_held', :pid, 1, 'u1', false, 'page', "
                 "now(), to_timestamp(floor(extract(epoch FROM now()) / 900) * 900) - interval '900 seconds')"
             ),
             {"pid": pub["id"]},

@@ -64,7 +64,6 @@ class FakePublicationsRepo:
         self.engine = _FakeEngine()
         self._pubs: dict[str, dict] = {}
         self._versions: dict[tuple[str, int], dict] = {}
-        self._invitations: dict[str, dict] = {}
         self._counters: dict[tuple[str, str, str], int] = {}
         self._grants: dict[tuple[str, str], str] = {}
         self._next_id = 0
@@ -81,9 +80,9 @@ class FakePublicationsRepo:
         title,
         visibility,
         instance_audience,
-        accept_versions_mode,
-        comments_mode,
         reader_menu,
+        comments_open=True,
+        comments_visible=True,
         created_by_agent_id=None,
         created_by_context=None,
         design_system_ref=None,
@@ -105,8 +104,8 @@ class FakePublicationsRepo:
             "head_mode": "latest",
             "head_version": None,
             "next_version": 1,
-            "accept_versions_mode": accept_versions_mode,
-            "comments_mode": comments_mode,
+            "comments_open": comments_open,
+            "comments_visible": comments_visible,
             "reader_menu": reader_menu,
             "design_system_ref": design_system_ref,
             "created_at": _now(),
@@ -153,7 +152,6 @@ class FakePublicationsRepo:
                 "owner_email": None,
                 "via_group_ids": [] if r["owner_user_id"] == user_id else ["everyone"],
                 "open_comments": 0,
-                "open_proposals": 0,
                 "opens_total": None,
                 "opens_unique": None,
                 "my_tags": [],
@@ -179,10 +177,6 @@ class FakePublicationsRepo:
         row = self._pubs[publication_id]
         row["share_generation"] = int(row.get("share_generation") or 0) + 1
         return row["share_generation"]
-
-    def lock_in(self, conn, publication_id: str) -> dict | None:
-        row = self._pubs.get(publication_id)
-        return dict(row) if row else None
 
     def rotate_share_id(self, publication_id: str) -> str:
         new_id = self._new_id("shr_")
@@ -223,7 +217,6 @@ class FakePublicationsRepo:
         html_key,
         source_key,
         design_system_ref,
-        author_guest_id=None,
         queries_key=None,
         queries_hash=None,
         summary=None,
@@ -238,7 +231,6 @@ class FakePublicationsRepo:
             "state": "reserved",
             "author_user_id": author_user_id,
             "author_agent_id": author_agent_id,
-            "author_guest_id": author_guest_id,
             "queries_key": queries_key,
             "queries_hash": queries_hash,
             "title": title,
@@ -284,15 +276,8 @@ class FakePublicationsRepo:
             v["keywords"] = fields["keywords"]
         return dict(v)
 
-    def list_versions(self, publication_id: str, *, states=("live", "proposed")) -> list[dict]:
+    def list_versions(self, publication_id: str, *, states=("live",)) -> list[dict]:
         return [dict(v) for (pid, _n), v in self._versions.items() if pid == publication_id and v["state"] in states]
-
-    def set_version_state(self, conn, publication_id: str, number: int, state: str, *, from_state=None) -> bool:
-        v = self._versions.get((publication_id, number))
-        if v is None or (from_state is not None and v["state"] != from_state):
-            return False
-        v["state"] = state
-        return True
 
     def delete_version(self, conn, publication_id: str, number: int) -> dict:
         row = self._versions.pop((publication_id, number), None)
@@ -313,44 +298,6 @@ class FakePublicationsRepo:
                 pub["head_mode"] = "latest"
         pub["head_version"] = head
         return head
-
-    # -- guest invitations ------------------------------------------------
-    def invitations_for(self, publication_id: str) -> list[dict]:
-        return [dict(i) for i in self._invitations.values() if i["publication_id"] == publication_id]
-
-    def create_invitation(self, publication_id, *, name, secret_hash, created_by, expires_at, may_propose=True) -> dict:
-        inv_id = self._new_id("pin_")
-        row = {
-            "id": inv_id,
-            "publication_id": publication_id,
-            "name": name,
-            "may_propose": may_propose,
-            "secret_hash": secret_hash,
-            "created_by": created_by,
-            "expires_at": expires_at,
-            "revoked_at": None,
-            "last_used_at": None,
-            "created_at": _now(),
-        }
-        self._invitations[inv_id] = row
-        return dict(row)
-
-    def get_invitation(self, publication_id: str, invitation_id: str) -> dict | None:
-        row = self._invitations.get(invitation_id)
-        if row is None or row["publication_id"] != publication_id:
-            return None
-        return dict(row)
-
-    def revoke_invitation(self, publication_id: str, invitation_id: str) -> bool:
-        row = self._invitations.get(invitation_id)
-        if row is None or row["publication_id"] != publication_id or row["revoked_at"] is not None:
-            return False
-        row["revoked_at"] = _now()
-        return True
-
-    def touch_invitation(self, invitation_id: str) -> None:
-        if invitation_id in self._invitations:
-            self._invitations[invitation_id]["last_used_at"] = _now()
 
     # -- quota counters -----------------------------------------------------
     def bump_counter(self, conn, scope: str, key: str, bucket: str) -> int:
@@ -387,21 +334,22 @@ class FakeCommentsRepo:
         self._next_id += 1
         return f"{prefix}{self._next_id}"
 
-    def create_thread(
-        self, *, publication_id, version_number, selector, body, author_user_id=None, author_guest_id=None
-    ) -> dict:
+    def create_thread(self, *, publication_id, version_number, selector, body, title=None, author_user_id=None) -> dict:
         thread_id = self._new_id("pct_")
         row = {
             "id": thread_id,
             "publication_id": publication_id,
             "version_number": version_number,
             "selector": selector,
+            "kind": "passage" if selector else "document",
+            "title": title,
             "body": body,
             "author_user_id": author_user_id,
-            "author_guest_id": author_guest_id,
-            "resolved": False,
-            "resolved_by": None,
-            "resolved_at": None,
+            "status": "open",
+            "addressed_in_version": None,
+            "status_note": None,
+            "status_by": None,
+            "status_at": None,
             "created_at": _now(),
             "replies": [],
         }
@@ -412,19 +360,38 @@ class FakeCommentsRepo:
         row = self._threads.get(thread_id)
         return dict(row) if row else None
 
-    def list_threads(self, publication_id: str, *, version_number=None) -> list[dict]:
+    def list_threads(
+        self, publication_id: str, *, version_number=None, status=None, kind=None, author_user_id=None
+    ) -> list[dict]:
         return [
             dict(t)
             for t in self._threads.values()
             if t["publication_id"] == publication_id
             and (version_number is None or t["version_number"] == version_number)
+            and (status is None or t["status"] == status)
+            and (kind is None or t["kind"] == kind)
+            and (author_user_id is None or t["author_user_id"] == author_user_id)
         ]
 
-    def set_resolved(self, thread_id: str, *, resolved: bool, by) -> dict:
+    def counts(self, publication_id: str, *, author_user_id=None) -> dict:
+        out = {"open": 0, "addressed": 0, "dismissed": 0}
+        for t in self.list_threads(publication_id, author_user_id=author_user_id):
+            out[t["status"]] += 1
+        return out
+
+    def set_status(
+        self, thread_id, *, status, addressed_in_version=None, status_note=None, by=None, expected_status=None
+    ):
         row = self._threads[thread_id]
-        row["resolved"] = resolved
-        row["resolved_by"] = by if resolved else None
-        row["resolved_at"] = _now() if resolved else None
+        if expected_status is not None and row["status"] != expected_status:
+            return None
+        row.update(
+            status=status,
+            addressed_in_version=addressed_in_version if status == "addressed" else None,
+            status_note=None if status == "open" else status_note,
+            status_by=None if status == "open" else by,
+            status_at=None if status == "open" else _now(),
+        )
         return dict(row)
 
     def delete_thread(self, thread_id: str) -> bool:
@@ -436,16 +403,16 @@ class FakeCommentsRepo:
             for t in self._threads.values()
             if t["publication_id"] == publication_id
             and t["version_number"] == version_number
-            and (not open_only or not t["resolved"])
+            and t["selector"]
+            and (not open_only or t["status"] == "open")
         )
 
-    def add_reply(self, thread_id: str, *, body, author_user_id=None, author_guest_id=None) -> dict:
+    def add_reply(self, thread_id: str, *, body, author_user_id=None) -> dict:
         reply = {
             "id": self._new_id("pcr_"),
             "thread_id": thread_id,
             "body": body,
             "author_user_id": author_user_id,
-            "author_guest_id": author_guest_id,
             "created_at": _now(),
         }
         self._threads[thread_id].setdefault("replies", []).append(reply)
@@ -502,7 +469,6 @@ def fake_config() -> dict:
         "default_visibility": "instance",
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
-        "invitation_ttl_days": 90,
     }
 
 
@@ -626,7 +592,7 @@ def test_list_publications_mine(client: TestClient, auth_headers, created_pub):
     assert created_pub["id"] in ids
 
 
-def test_submit_version_and_promote(client: TestClient, auth_headers, created_pub):
+def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_headers, created_pub):
     r = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
         json={"markdown": "# Q3 v2", "base_version": 1},
@@ -639,9 +605,7 @@ def test_submit_version_and_promote(client: TestClient, auth_headers, created_pu
     promote = client.post(
         f"/api/artifacts/{created_pub['id']}/versions/{v['number']}/promote", json={}, headers=auth_headers
     )
-    assert promote.status_code == 409 and promote.json()["detail"]["error"] == "invalid_state", (
-        "a LIVE version cannot be promoted again"
-    )
+    assert promote.status_code in (404, 405), "proposed versions and their promotion are gone"
 
 
 def test_comment_thread_roundtrip(client: TestClient, auth_headers, created_pub):
@@ -660,26 +624,55 @@ def test_comment_thread_roundtrip(client: TestClient, auth_headers, created_pub)
     )
     assert reply.status_code == 201, reply.text
 
-    resolved = client.post(
-        f"/api/artifacts/{created_pub['id']}/comments/{thread_id}/resolve",
-        json={"resolved": True},
+    listed = client.get(f"/api/artifacts/{created_pub['id']}/comments?status=open", headers=auth_headers).json()
+    assert [t["id"] for t in listed["data"]] == [thread_id] and listed["data"][0]["kind"] == "passage"
+    assert listed["counts"]["open"] == 1 and listed["may_comment"] is True and listed["may_moderate"] is True
+
+    addressed = client.patch(
+        f"/api/artifacts/{created_pub['id']}/comments/{thread_id}",
+        json={"status": "addressed", "addressed_in_version": 1},
         headers=auth_headers,
     )
-    assert resolved.status_code == 200 and resolved.json()["resolved"] is True
+    assert addressed.status_code == 200, addressed.text
+    assert addressed.json()["status"] == "addressed" and addressed.json()["addressed_in_version"] == 1
 
     deleted = client.delete(f"/api/artifacts/{created_pub['id']}/comments/{thread_id}", headers=auth_headers)
     assert deleted.status_code == 204
 
 
-def test_invitation_create_and_revoke(client: TestClient, auth_headers, created_pub):
-    r = client.post(f"/api/artifacts/{created_pub['id']}/invitations", json={"name": "Guest A"}, headers=auth_headers)
-    assert r.status_code == 201, r.text
-    body = r.json()
-    assert "secret" in body and "secret_hash" not in body
-    inv_id = body["id"]
+def test_document_comment_roundtrip(client: TestClient, auth_headers, created_pub):
+    pid = created_pub["id"]
+    made = client.post(
+        f"/api/artifacts/{pid}/comments",
+        json={"body": "## Summary\n\nRewrite section 2.", "title": "Round 1"},
+        headers=auth_headers,
+    )
+    assert made.status_code == 201, made.text
+    thread = made.json()
+    assert thread["kind"] == "document" and thread["selector"] is None and thread["title"] == "Round 1"
+    assert thread["version_number"] == 1 and thread["mine"] is True
+    one = client.get(f"/api/artifacts/{pid}/comments/{thread['id']}", headers=auth_headers)
+    assert one.status_code == 200 and one.json()["body"].startswith("## Summary")
+    docs = client.get(f"/api/artifacts/{pid}/comments?kind=document", headers=auth_headers).json()["data"]
+    assert [t["id"] for t in docs] == [thread["id"]]
+    dismissed = client.patch(
+        f"/api/artifacts/{pid}/comments/{thread['id']}",
+        json={"status": "dismissed", "note": "later"},
+        headers=auth_headers,
+    )
+    assert dismissed.json()["status"] == "dismissed" and dismissed.json()["status_note"] == "later"
 
-    revoke = client.delete(f"/api/artifacts/{created_pub['id']}/invitations/{inv_id}", headers=auth_headers)
-    assert revoke.status_code == 204
+
+def test_the_invitation_and_feedback_routes_are_gone(client: TestClient, auth_headers, created_pub):
+    pid = created_pub["id"]
+    for method, path in (
+        ("post", f"/api/artifacts/{pid}/invitations"),
+        ("get", f"/api/artifacts/{pid}/invitations"),
+        ("post", f"/api/artifacts/{pid}/feedback"),
+        ("get", f"/api/artifacts/{pid}/feedback"),
+    ):
+        response = getattr(client, method)(path, headers=auth_headers, **({"json": {}} if method == "post" else {}))
+        assert response.status_code in (404, 405), (method, path, response.status_code)
 
 
 def test_trash_and_purge_require_trashed_first(client: TestClient, auth_headers, created_pub):

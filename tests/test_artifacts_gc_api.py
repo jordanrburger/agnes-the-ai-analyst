@@ -23,7 +23,6 @@ def _enable_publications(monkeypatch) -> None:
             "default_visibility": "instance",
             "reader_menu_default": True,
             "upload_grace_seconds": 900,
-            "invitation_ttl_days": 90,
         },
     )
 

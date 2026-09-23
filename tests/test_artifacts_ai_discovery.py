@@ -10,7 +10,7 @@ the assistant can work out what it is holding:
   password-locked) gets content negotiation instead of a bare JSON ``401``:
   JSON when it asks for JSON, a sign-in gate page for any HTML client (its
   script continues a person's browser into sign-in, or first redeems a
-  ``#invite=`` guest fragment), and Markdown instructions for everything else.
+  sign-in), and Markdown instructions for everything else.
 
 Nothing in the negotiated answer names the artifact beyond the share id the
 caller already has — the tests pin that the title and the body never leak.
@@ -22,7 +22,6 @@ import pytest
 
 from app.artifacts import reader_auth
 from app.artifacts.headers import CONTENT_CSP, GATE_CSP
-from app.artifacts.reader_auth import GUEST_HEADER
 from src.artifacts.secrets import hash_secret
 from tests.artifacts import reader_fixtures as _fx
 
@@ -212,9 +211,8 @@ def test_sign_in_page_has_a_strict_csp(reader_client, instance_only):
 
 
 def test_browser_navigation_gets_the_gate_that_continues_into_sign_in(reader_client, instance_only):
-    """No 302 any more: the server cannot see a ``#invite=`` fragment, so the
-    gate page's script decides between guest and sign-in (it continues into
-    the same handoff URL at once when there is no invitation)."""
+    """No 302: the gate page is also what an assistant's fetcher reads, so a
+    browser gets it too and its script continues into the same handoff URL."""
     response = reader_client.get(f"/p/{SHARE}", headers=BROWSER_NAV, follow_redirects=False)
     assert response.status_code == 401
     assert 'src="/_static/gate.js"' in response.text
@@ -281,7 +279,10 @@ def test_context_describes_negotiation_and_links_llms(reader_client):
     assert auth["personal_access_token_page"] == f"{MAIN_URL}/me/profile#tokens"
     assert "text/markdown" in auth["unauthenticated_response"]["default"]
     assert body["llms_txt"] == "/llms.txt"
-    assert "queries" in body["guest_proposals"]["description"]
+    assert "guest_proposals" not in body and "feedback" not in body
+    assert body["comments"]["statuses"] == ["open", "addressed", "dismissed"]
+    assert set(body["roles"]) >= {"reader", "commenter", "editor"}
+    assert "guest_header" not in body["authentication"]
 
 
 def test_llms_txt_describes_negotiation_and_links_context(reader_client):
@@ -291,99 +292,6 @@ def test_llms_txt_describes_negotiation_and_links_context(reader_client):
     assert "Markdown" in text and "401" in text
     assert "comments" in text.lower()
     assert "live data" in text.lower()
-
-
-# -- 4. a guest invitation link opened in a browser ------------------------------
-#
-# The invitation secret lives in the URL fragment (``/review#invite=<id>.<secret>``)
-# and a navigation never sends it, so the gate page's gate.js posts it once, in
-# the header, to ``/guest/session`` and the browser gets a path-scoped cookie.
-
-
-@pytest.fixture
-def invited(instance_only):
-    guest = {"id": "pin_1", "name": "Dana", "expires_at": "2026-12-01T00:00:00+00:00"}
-    instance_only["service"].guests[("pin_1", "s3cret")] = guest
-    instance_only["repo"].invitations = [{"id": "pin_1", "name": "Dana"}]
-    return instance_only
-
-
-def _exchange(client, secret="s3cret", **extra):
-    return client.post(
-        f"/p/{SHARE}/guest/session",
-        headers={GUEST_HEADER: f"pin_1.{secret}", "Accept": "application/json", **extra},
-    )
-
-
-def test_gate_script_is_served_from_the_allowlist(reader_client):
-    response = reader_client.get("/_static/gate.js")
-    assert response.status_code == 200
-    body = response.text
-    assert "invite=" in body and "/guest/session" in body
-    assert "X-Publication-Guest" in body
-    assert "location.replace" in body
-
-
-def test_invitation_exchange_gives_the_browser_a_guest_session(reader_client, invited):
-    response = _exchange(reader_client)
-    assert response.status_code == 200
-    cookie = response.headers["set-cookie"]
-    assert cookie.startswith(f"pub_guest_{SHARE}=")
-    assert f"Path=/p/{SHARE}" in cookie
-    assert "HttpOnly" in cookie
-    assert "s3cret" not in cookie
-    # The review page (and the document) now load for this browser without
-    # any header — exactly what a navigation needs. The test client ignores
-    # the cookie Path, so the cookie is re-set without one for the follow-up.
-    value = response.cookies[f"pub_guest_{SHARE}"]
-    reader_client.cookies.clear()
-    reader_client.cookies.set(f"pub_guest_{SHARE}", value)
-    assert reader_client.get(f"/p/{SHARE}/review", headers=BROWSER_NAV).status_code == 200
-    assert reader_client.get(f"/p/{SHARE}").status_code == 200
-
-
-def test_a_wrong_secret_gets_no_session(reader_client, invited):
-    response = _exchange(reader_client, secret="wrong")
-    assert response.status_code == 401
-    assert "set-cookie" not in response.headers
-    assert reader_client.get(f"/p/{SHARE}").status_code == 401
-
-
-def test_a_cookie_alone_cannot_mint_a_new_session(reader_client, invited):
-    value = _exchange(reader_client).cookies[f"pub_guest_{SHARE}"]
-    reader_client.cookies.clear()
-    reader_client.cookies.set(f"pub_guest_{SHARE}", value)
-    renewed = reader_client.post(f"/p/{SHARE}/guest/session", headers={"Accept": "application/json"})
-    assert renewed.status_code == 401
-    assert renewed.json()["error"] == "not_a_guest"
-
-
-def test_revoking_the_invitation_ends_the_browser_session(reader_client, invited):
-    value = _exchange(reader_client).cookies[f"pub_guest_{SHARE}"]
-    reader_client.cookies.clear()
-    reader_client.cookies.set(f"pub_guest_{SHARE}", value)
-    assert reader_client.get(f"/p/{SHARE}").status_code == 200
-    invited["service"].guests.clear()  # revoked / expired: resolve_guest_session answers None
-    assert reader_client.get(f"/p/{SHARE}").status_code == 401
-
-
-def test_a_guest_cookie_for_another_artifact_is_ignored(reader_client, invited):
-    from src.artifacts.secrets import mint_guest_cookie
-
-    reader_client.cookies.set(f"pub_guest_{SHARE}", mint_guest_cookie("pin_1", "otherShare", HOST))
-    assert reader_client.get(f"/p/{SHARE}").status_code == 401
-
-
-def test_exchange_refuses_origin_null(reader_client, invited):
-    assert _exchange(reader_client, Origin="null").status_code == 403
-
-
-def test_the_exchange_is_audited_without_the_secret(reader_client, invited, monkeypatch):
-    rows = []
-    monkeypatch.setattr("app.api.artifacts_reader.log_safe", lambda **kw: rows.append(kw))
-    assert _exchange(reader_client).status_code == 200
-    assert [row["action"] for row in rows] == ["publication.guest_session"]
-    assert "s3cret" not in repr(rows)
 
 
 # -- 5. the know-how: /skill and /agent -----------------------------------------

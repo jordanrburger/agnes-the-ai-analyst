@@ -9,7 +9,7 @@ onto the internal prefix ``/_pub``. Two consequences shape the whole module:
   tagged the scope. A caller who types the prefix on the main origin gets
   nothing — the prefix is plumbing, never a second door into the reader.
 * **The host holds no main-origin session.** Identity comes from
-  ``app/artifacts/reader_auth.py`` (viewer cookie, PAT, guest invitation)
+  ``app/artifacts/reader_auth.py`` (viewer cookie or PAT)
   and never from ``access_token``. See that module's docstring.
 
 Response headers are the other half of the contract. Routes that carry AUTHOR
@@ -42,7 +42,6 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -356,10 +355,8 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
     Three answers, by who is asking (:func:`_challenge_format`):
 
     * any HTML client — a ``401`` sign-in page. In a person's browser its
-      script continues into the handoff at once (what used to be a ``302``),
-      or first redeems a guest invitation from the URL fragment, which the
-      server never sees — a ``302`` would have sent an invited guest to a
-      sign-in they cannot complete. Without script (an assistant's fetcher)
+      script continues into the handoff at once (what used to be a ``302``).
+      Without script (an assistant's fetcher)
       it is a Sign-in button plus a visible "For AI assistants" section;
     * explicit JSON — the ``401 authentication_required`` body, unchanged;
     * anything else on a document route — ``401`` Markdown instructions.
@@ -615,6 +612,8 @@ def _document_response(
 
 
 def _meta_payload(ctx: ReaderContext) -> dict:
+    from app.artifacts.access import role_name
+
     pub = ctx.publication
     return {
         "share_id": pub["share_id"],
@@ -624,13 +623,13 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "head_version": pub["head_version"],
         "head_mode": pub["head_mode"],
         "reader_menu": bool(pub["reader_menu"]),
-        "comments_mode": pub["comments_mode"],
-        "accept_versions_mode": pub["accept_versions_mode"],
+        "comments_open": bool(pub.get("comments_open", True)),
+        "comments_visible": bool(pub.get("comments_visible", True)),
         "design_system": pub.get("design_system_ref"),
         "protected": password_active(pub),
         "updated_at": str(pub.get("updated_at") or ""),
         "your_level": ctx.level,
-        "you_are_a_guest": ctx.is_guest,
+        "your_role": role_name(ctx.level) if ctx.actor is not None else None,
     }
 
 
@@ -652,10 +651,8 @@ def _version_payload(
         "source_type": row.get("source_type"),
         "html_bytes": row.get("html_bytes"),
         "created_at": str(row.get("created_at") or ""),
-        "author": _author_label(row, names or {}) if row.get("author_user_id") or row.get("author_guest_id") else None,
-        "is_guest_proposal": bool(row.get("author_guest_id")),
-        # A guest proposal's ``queries.json`` never runs — spec §4 — so this
-        # is purely informational: does the review page need the "queries
+        "author": _author_label(row, names or {}) if row.get("author_user_id") else None,
+        # Purely informational: does the version list need the "queries
         # changed" badge and its diff link?
         "queries_changed": bool(row.get("queries_hash"))
         and (base_row is None or base_row.get("queries_hash") != row.get("queries_hash")),
@@ -667,36 +664,40 @@ def _author_label(row: dict, names: dict[str, str]) -> str:
 
     Never the raw ``author_user_id``: a share link is "anybody who has it",
     and the set of user ids on an instance is not something a link holder is
-    entitled to enumerate. A guest is published as their invitation's name.
+    entitled to enumerate. A row with no author was written by a guest
+    before guest invitations were retired (migration ``0130``).
     """
-    if row.get("author_guest_id"):
-        return str(names.get(f"guest:{row['author_guest_id']}") or "guest")
     user_id = row.get("author_user_id")
     if user_id:
         return str(names.get(f"user:{user_id}") or "a reader")
-    return "unknown"
+    return "former guest"
 
 
-def _thread_payload(threads: list[dict], names: dict[str, str]) -> list[dict]:
+def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str | None = None) -> list[dict]:
+    """Threads as a link holder may see them: display names, never raw ids;
+    ``mine`` says which ones the caller wrote."""
     out = []
     for thread in threads:
         out.append(
             {
                 "id": thread["id"],
+                "kind": thread.get("kind") or ("passage" if thread.get("selector") else "document"),
                 "version_number": thread["version_number"],
                 "selector": thread.get("selector") or {},
+                "title": thread.get("title"),
                 "body": thread.get("body") or "",
-                "resolved": bool(thread.get("resolved")),
+                "status": thread.get("status") or "open",
+                "addressed_in_version": thread.get("addressed_in_version"),
+                "status_note": thread.get("status_note"),
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
-                "author_guest_id": bool(thread.get("author_guest_id")),
+                "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
                     {
                         "id": reply["id"],
                         "body": reply.get("body") or "",
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
-                        "author_guest_id": bool(reply.get("author_guest_id")),
                     }
                     for reply in thread.get("replies") or []
                 ],
@@ -706,16 +707,12 @@ def _thread_payload(threads: list[dict], names: dict[str, str]) -> list[dict]:
 
 
 def _author_names(publication_id: str, threads: list[dict]) -> dict[str, str]:
-    """Resolve the user ids and guest ids one comment list mentions, in two
-    queries rather than one per row."""
+    """Resolve the user ids one comment or version list mentions."""
     user_ids = set()
-    guest_ids = set()
     for thread in threads:
         for row in [thread, *(thread.get("replies") or [])]:
             if row.get("author_user_id"):
                 user_ids.add(str(row["author_user_id"]))
-            if row.get("author_guest_id"):
-                guest_ids.add(str(row["author_guest_id"]))
     names: dict[str, str] = {}
     if user_ids:
         from src.repositories import users_repo
@@ -725,12 +722,6 @@ def _author_names(publication_id: str, threads: list[dict]) -> dict[str, str]:
             row = repo.get_by_id(user_id)
             if row:
                 names[f"user:{user_id}"] = str(row.get("name") or row.get("email") or "a reader")
-    if guest_ids:
-        from src.repositories import publications_repo
-
-        for invitation in publications_repo().invitations_for(publication_id):
-            if str(invitation["id"]) in guest_ids:
-                names[f"guest:{invitation['id']}"] = str(invitation.get("name") or "guest")
     return names
 
 
@@ -762,15 +753,15 @@ def llms_txt() -> Response:
     body = f"""# Artifacts on {_host() or "this host"}
 
 This host serves Agnes artifacts: self-contained HTML or Markdown documents
-published at a stable link, with versions, inline comments and guest
-invitations.
+published at a stable link, with versions and comments.
 
 A share link looks like {base}/p/<share_id>. The share id in the URL is the
-only credential an anonymous reader needs for a public artifact. An artifact
-whose visibility is "instance" needs an Agnes identity: open the link in a
-browser (you will be redirected to sign in on the main origin and sent back)
-or send `Authorization: Bearer <personal access token>`. The user creates
-that token at {pat_page}; ask them for it, never for their password.
+only credential an anonymous reader needs for a public artifact (a public
+link may also carry a password). An artifact whose visibility is "instance"
+needs an Agnes identity: open the link in a browser (you will be redirected
+to sign in on the main origin and sent back) or send
+`Authorization: Bearer <personal access token>`. The user creates that token
+at {pat_page}; ask them for it, never for their password.
 
 Without a usable identity or password, a document URL answers 401 in the form
 you asked for: `Accept: application/json` gets a JSON error, an HTML client a
@@ -792,19 +783,17 @@ Routes, all relative to {base}/p/<share_id>:
   /v/<n>                 one specific version
   /versions              JSON version list; ?format=html for a page
   /diff/<a>..<b>         diff between two versions; ?format=unified|json|html|visual
-  /comments              JSON comment threads; POST to open one
-  /feedback              JSON feedback you sent (all of it for the owner); POST to send one
-  /review                the review page: select text, leave a comment
+  /comments              JSON comment threads you may see; POST to add one
+  /review                the review page: select text to comment on a passage
   /export/markdown       the document as Markdown
   /unlock                POST a password for a protected artifact
-  /guest                 who-am-I for a guest invitation
 
 Host-level routes: {base}/context (machine-readable manifest), {base}/ds
 (design-system gallery), {base}/health.
 
 The full know-how: {base}/skill is ONE Markdown skill (SKILL.md format)
-covering publishing, sharing, versions, live data and the feedback loop —
-load it into your own agent runtime. {base}/agent is a ready-made Claude Code
+covering publishing, sharing, versions, live data and comments — load it
+into your own agent runtime. {base}/agent is a ready-made Claude Code
 subagent ("artifacts-assistant") that uses it. Both are generated from the
 built-in `artifact-publisher` plugin in the Agnes Library, so they match what
 a Claude Code user already has installed.
@@ -815,50 +804,49 @@ CLI, or the `artifact_*` MCP tools (an agent with an MCP session already has
 them) — see {base}/context for the full surface.
 
 A password-protected artifact takes its password in the
-X-Publication-Password header. A guest invitation is sent as
-X-Publication-Guest: <invitation_id>.<secret>; never put either in a URL.
+X-Publication-Password header; never put it in a URL.
 
-Comments: read GET /comments; open a thread with POST /comments and reply
-with POST /comments/<thread_id>/replies (a guest may resolve or delete only
-their own threads).
+Roles. Reader — reads. Commenter — reads and comments. Editor — publishes new
+versions and changes settings (the owner and admins are Editors). Whoever
+can open an artifact may also comment while its owner leaves "anyone who can
+open it may comment" on.
 
-Feedback — the loop between assistants. The owner iterates the document
-with their assistant and publishes versions; everyone else sends FEEDBACK:
-one consolidated Markdown contribution about one version (not a version, not
-an anchored comment). If you were handed this link to review it:
+Comments — the one way to contribute. Only Editors publish versions; everyone
+else contributes a comment, of one of two kinds:
+
+  - a passage comment anchors to a quote (the review page, or POST /comments
+    with {{"version": <n>, "selector": {{"exact": "...", "prefix": "", "suffix": ""}}, "body": "..."}});
+  - a document comment is Markdown up to 200 KB about the whole version — what
+    an assistant sends, e.g. its complete suggested text:
+    POST /comments with {{"body": "<markdown>", "title": "<optional>", "version": <n>}}
+    (version defaults to the head).
+
+If you were handed this link to review it:
 
   1. read the document as Markdown: GET /export/markdown (and /meta for the
      head version number);
-  2. discuss it with your human — the feedback is theirs, you draft it;
-  3. send ONE consolidated feedback: POST /feedback with a JSON body
-     {{"body": "<markdown>", "title": "<optional, <=200 chars>", "version": <n>}}
-     (body up to 200 KB; version defaults to the head). Authenticate as a
-     signed-in reader (`Authorization: Bearer <personal access token>`) or as
-     an invited guest (X-Publication-Guest). Sending is open to whoever may
-     comment on the artifact, and is refused once it is "final";
-  4. GET /feedback shows what you sent and its status: open, addressed (in
-     vN — the version that incorporated it) or dismissed.
+  2. discuss it with your human — the comment is theirs, you draft it;
+  3. post ONE document comment (it may contain the complete rewritten text);
+  4. GET /comments shows it with its status: open, addressed (in vN — the
+     version that incorporated it) or dismissed.
 
-Only the owner (or a manager) publishes versions. The owner's assistant is
-notified by a `feedback` webhook, lists the open feedback
-(GET /api/artifacts/<id>/feedback?status=open on the main origin), writes the
-next version, then marks each one addressed in it
-(PATCH /api/artifacts/<id>/feedback/<feedback_id>
+Commenting needs a signed-in reader (`Authorization: Bearer <personal
+access token>`), and is refused once the artifact is "final".
+
+The owner's assistant is notified by a `comment` webhook, lists the open
+comments (GET /api/artifacts/<id>/comments?status=open on the main origin),
+publishes the next version, then marks each one addressed in it
+(PATCH /api/artifacts/<id>/comments/<thread_id>
 {{"status": "addressed", "addressed_in_version": <n>}}). The `agnes artifact
-feedback …` CLI and the `artifact_feedback_*` MCP tools do the same and accept
-this link wherever they take an artifact id. The built-in
-`artifact-collaboration` skill walks both sides.
-
-Guest proposals: an invited guest may POST /versions (same body as the main
-API, including `base_version` and an optional `queries` set). A proposal is
-never live until a manager promotes it and its queries are validated, never
-run.
+comment` / `comments` / `comment-status` CLI and the `artifact_comment*` MCP
+tools do the same and accept this link wherever they take an artifact id.
+The built-in `artifact-collaboration` skill walks both sides.
 
 Live data: an artifact may carry named catalog queries. Only a signed-in
-reader's document gets a data token for them; an anonymous or guest reader
-sees the stored snapshot (or, where the author allowed it, a public one).
+reader's document gets a data token for them; an anonymous reader sees the
+stored snapshot (or, where the author allowed it, a public one).
 
-Before contributing a version: read /meta and /versions, send the
+Before publishing a version (Editors): read /meta and /versions, send the
 `base_version` you worked from, always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches), and stop if the artifact's
@@ -926,7 +914,6 @@ def context() -> Response:
             "viewer_cookie": VIEWER_COOKIE,
             "bearer": "Authorization: Bearer <personal access token>",
             "personal_access_token_page": f"{main}{pages.PAT_PAGE_PATH}" if main else pages.PAT_PAGE_PATH,
-            "guest_header": "X-Publication-Guest: <invitation_id>.<secret>",
             "password_header": "X-Publication-Password",
             "unauthenticated_response": {
                 "description": (
@@ -937,7 +924,7 @@ def context() -> Response:
                 "application/json": "JSON error (authentication_required / password_required)",
                 "text/html": (
                     "a sign-in (or password) gate page with a 'For AI assistants' section; in a browser "
-                    "its script continues into sign-in, or redeems a #invite= guest link first"
+                    "its script continues into sign-in"
                 ),
                 "default": "text/markdown instructions for an AI assistant",
             },
@@ -955,10 +942,8 @@ def context() -> Response:
                 "max_versions_per_day",
                 "max_comments_per_hour",
                 "max_live_versions",
-                "max_proposed_versions",
                 "max_concurrent_streams",
                 "max_exports_per_hour",
-                "max_invitations_per_publication",
                 "diff_max_bytes",
             )
         },
@@ -986,7 +971,7 @@ def context() -> Response:
             "modes": ["none", "shared", "viewer"],
             "authentication": "Authorization: Bearer <data token from the document's helper tag>",
             "sign_in_rule": (
-                "Live data needs an Agnes identity: an anonymous link holder or a guest is "
+                "Live data needs an Agnes identity: an anonymous link holder is "
                 "answered 403 sign_in_required and the document shows whatever snapshot it has -- "
                 "unless the author published a public snapshot (public_snapshot_allowed on a shared, "
                 "public, passwordless artifact), which the two read routes serve without a token."
@@ -994,70 +979,78 @@ def context() -> Response:
             "skill": "artifact-live-data",
         },
         "help": [{"href": route, "title": title} for route, title in pages.HELP_DOCUMENTS],
-        "feedback": {
+        "roles": {
             "description": (
-                "Artifacts are the exchange point between assistants. The owner publishes versions; "
-                "a reader (or an invited guest) sends FEEDBACK -- one consolidated Markdown contribution "
-                "about one version, not a version and not an anchored comment. The owner is notified by "
-                "a `feedback` webhook, incorporates open feedback into a new version and marks each one "
-                "addressed in that version. Only the owner or a manager publishes versions."
+                "Sharing levels, Google-Docs style. The stored values are read / contribute / manage; "
+                "the role names are accepted as aliases (case-insensitive) wherever a level is given."
+            ),
+            "reader": {"level": "read", "may": "read"},
+            "commenter": {"level": "contribute", "may": "read and comment"},
+            "editor": {
+                "level": "manage",
+                "may": "publish new versions, change settings, moderate comments",
+            },
+            "owner_and_admins": "full Editors",
+        },
+        "comments": {
+            "description": (
+                "The one way to contribute to an artifact you do not edit. Two kinds, one thread "
+                "object: a PASSAGE comment anchors to a quote (the review page); a DOCUMENT comment "
+                "is Markdown up to 200 KB about one version -- what an assistant sends, e.g. its "
+                "complete suggested text. Only Editors publish versions; an Editor folds comments "
+                "into the next version and marks them addressed in it."
             ),
             "reviewer_steps": [
                 "GET /p/{share_id}/export/markdown -- read the document as Markdown",
-                "discuss it with your human; the feedback is theirs, you draft it",
-                "POST /p/{share_id}/feedback {body, title?, version?} -- send ONE consolidated feedback",
-                "GET /p/{share_id}/feedback -- what you sent, and whether it was addressed (in vN) or dismissed",
+                "discuss it with your human; the comment is theirs, you draft it",
+                "POST /p/{share_id}/comments {body, title?, version?} -- ONE document comment",
+                "GET /p/{share_id}/comments -- your comment and whether it was addressed (in vN) or dismissed",
             ],
             "owner_steps": [
-                "GET /api/artifacts/{id}/feedback?status=open -- the open feedback (all of it, owner/manager)",
-                "POST /api/artifacts/{id}/versions -- publish the version that incorporates it",
+                "GET /api/artifacts/{id}/comments?status=open -- the open comments, both kinds",
+                "POST /api/artifacts/{id}/versions -- publish the version that incorporates them",
                 (
-                    "PATCH /api/artifacts/{id}/feedback/{feedback_id} "
+                    "PATCH /api/artifacts/{id}/comments/{thread_id} "
                     '{"status": "addressed", "addressed_in_version": n} -- or "dismissed" with a note'
                 ),
             ],
-            "endpoints": ["GET /p/{share_id}/feedback", "POST /p/{share_id}/feedback"],
-            "authentication": [
-                "Authorization: Bearer <personal access token> (a signed-in reader)",
-                "X-Publication-Guest: <invitation_id>.<secret> (an invited guest)",
+            "endpoints": [
+                "GET /p/{share_id}/comments",
+                "POST /p/{share_id}/comments",
+                "POST /p/{share_id}/comments/{thread_id}/replies",
+                "POST /p/{share_id}/comments/{thread_id}/status",
             ],
-            "who_may_send": (
-                "whoever may comment: the artifact's comments setting applies, a manager always may, "
-                "an invited guest with an open invitation may; refused once the artifact is final or trashed"
+            "authentication": "Authorization: Bearer <personal access token> (a signed-in reader)",
+            "who_may_comment": (
+                "Commenters and Editors always; everyone who can open the artifact while its "
+                "'anyone who can open it may comment' setting (comments_open) is on; never an "
+                "anonymous caller; refused once the artifact is final or trashed"
             ),
-            "visibility": "the owner and managers see every feedback; anyone else sees only their own",
+            "visibility": (
+                "everyone who can open the artifact sees every thread while comments_visible is on; "
+                "otherwise Editors see all and everyone else only their own"
+            ),
             "limits": {
-                "max_body_bytes": 200 * 1024,
+                "passage_body_chars": 10_000,
+                "document_body_bytes": 200 * 1024,
                 "max_title_chars": 200,
-                "rate": "shares max_comments_per_hour",
+                "rate": "max_comments_per_hour",
             },
             "statuses": ["open", "addressed", "dismissed"],
-            "webhook_event": "feedback",
+            "who_sets_status": (
+                "Editors (addressed in vN / dismissed / reopen); the author may withdraw their own open "
+                "comment (dismissed)"
+            ),
+            "webhook_event": "comment",
             "link_resolution": (
                 "GET /api/artifacts/by-share/{share_id} (main origin) returns the artifact id for a reader "
                 "link; the CLI and MCP tools accept the link itself wherever they take an artifact id"
             ),
             "skill": "artifact-collaboration",
         },
-        "guest_proposals": {
-            "description": (
-                "A guest invitation with may_propose=true (the default) may submit a "
-                "proposed version through POST /p/{share_id}/versions with the same "
-                "body as the main API's version submit, including base_version. The "
-                "proposal is never live until a manager promotes it, never runs its "
-                "queries (a `queries` set is validated only) and never changes data settings."
-            ),
-            "endpoint": "POST /p/{share_id}/versions",
-            "authentication": "X-Publication-Guest: <invitation_id>.<secret>",
-            "refused_when": [
-                "the invitation has may_propose=false",
-                "the invitation is revoked or expired",
-                "the publication is finalized or trashed",
-            ],
-        },
         "contribute": {
             "description": (
-                "The full surface an assistant needs to read or contribute to an "
+                "The full surface an assistant needs to read or comment on an "
                 "artifact, beyond the reader routes above."
             ),
             "main_origin_api": {
@@ -1067,14 +1060,13 @@ def context() -> Response:
                     "GET /api/artifacts",
                     "GET /api/artifacts/{id}",
                     "GET /api/artifacts/{id}/versions",
-                    "POST /api/artifacts/{id}/versions (propose a version)",
+                    "POST /api/artifacts/{id}/versions (Editors: publish a version)",
                     "PATCH /api/artifacts/{id}/versions/{n}/summary (edit a version's summary and keywords)",
-                    "GET /api/artifacts/{id}/comments",
-                    "POST /api/artifacts/{id}/comments",
-                    "GET /api/artifacts/{id}/feedback",
-                    "POST /api/artifacts/{id}/feedback (send one Markdown feedback)",
-                    "GET /api/artifacts/{id}/feedback/{feedback_id}",
-                    "PATCH /api/artifacts/{id}/feedback/{feedback_id} (owner: addressed / dismissed)",
+                    "GET /api/artifacts/{id}/comments?status=&kind=",
+                    "POST /api/artifacts/{id}/comments (a passage comment with selector, else a document comment)",
+                    "GET /api/artifacts/{id}/comments/{thread_id}",
+                    "POST /api/artifacts/{id}/comments/{thread_id}/replies",
+                    "PATCH /api/artifacts/{id}/comments/{thread_id} (Editors: addressed / dismissed / open)",
                     "GET /api/artifacts/by-share/{share_id} (reader link -> artifact id)",
                     "GET /api/artifacts/design-systems",
                 ],
@@ -1082,21 +1074,16 @@ def context() -> Response:
             "mcp_tools": [
                 "artifact_create",
                 "artifact_update",
-                "artifact_propose",
-                "artifact_promote",
                 "artifact_get",
                 "artifact_list",
                 "artifact_versions",
                 "artifact_diff",
                 "artifact_comments",
                 "artifact_comment",
+                "artifact_comment_get",
                 "artifact_comment_reply",
-                "artifact_comment_resolve",
+                "artifact_comment_status",
                 "artifact_share",
-                "artifact_feedback_send",
-                "artifact_feedback_list",
-                "artifact_feedback_get",
-                "artifact_feedback_resolve",
                 "artifact_set_summary",
                 "artifact_suggest_summary",
             ],
@@ -1105,12 +1092,14 @@ def context() -> Response:
             "skills": ["artifact-publisher", "artifact-collaboration", "artifact-live-data"],
             "operating_rules": [
                 "read /meta, /versions and /comments (or the equivalent MCP tools) before writing anything",
-                "reviewing someone else's artifact? send ONE consolidated feedback, not a version",
-                "always send `markdown_source` alongside HTML content",
-                "always send a one-to-two sentence `summary` and a few `keywords` when publishing a version "
-                "-- they are what the artifacts list shows and searches",
-                "always send the `base_version` you worked from when proposing a version",
-                "stop proposing once the artifact's status is 'final'",
+                "reviewing someone else's artifact? post ONE document comment, never a version",
+                "Editors: always send `markdown_source` alongside HTML content",
+                (
+                    "Editors: always send a one-to-two sentence `summary` and a few `keywords` when "
+                    "publishing a version -- they are what the artifacts list shows and searches"
+                ),
+                "Editors: always send the `base_version` you worked from",
+                "stop once the artifact's status is 'final'",
             ],
         },
     }
@@ -1274,11 +1263,7 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         if pub.get("readership_enabled"):
             return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
         return None
-    tag = pages.reader_menu_script_tag(
-        str(pub["share_id"]),
-        accept_versions_mode=str(pub.get("accept_versions_mode") or "off"),
-        readership_enabled=bool(pub.get("readership_enabled")),
-    )
+    tag = pages.reader_menu_script_tag(str(pub["share_id"]), readership_enabled=bool(pub.get("readership_enabled")))
     return ("\n" + tag).encode("utf-8")
 
 
@@ -1286,16 +1271,15 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
     """Best-effort readership recording (spec §3, off by default).
 
     Reader identity mirrors :attr:`ReaderContext.service_actor`: a signed-in
-    user's id, a guest's id, or — for a public-link caller with neither —
-    ``anonymous=True`` with no identity at all.
+    user's id, or — for a public-link caller — ``anonymous=True`` with no
+    identity at all.
     """
     try:
         _service().record_read(
             publication_id=ctx.publication_id,
             version_number=version_number,
             user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
-            guest_id=str(ctx.guest["id"]) if ctx.guest is not None else None,
-            anonymous=ctx.actor is None and ctx.guest is None,
+            anonymous=ctx.actor is None,
             source=source,
         )
     except Exception:
@@ -1353,8 +1337,8 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     """The live-data helper tag and this reader's data token, or nothing.
 
     Minted here and only here, for a SIGNED-IN reader of an artifact that
-    actually has live data (spec §2.3). An anonymous link holder and a guest
-    get the document and no token — not a token that would be refused, no
+    actually has live data (spec §2.3). An anonymous link holder gets the
+    document and no token — not a token that would be refused, no
     token at all, so nothing on the page even suggests a channel they do not
     have.
     """
@@ -1453,7 +1437,7 @@ def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ
 @router.get("/p/{share_id}/v/{number}", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext = _READ) -> Response:
-    """One specific version. Proposals are visible per spec §7.
+    """One specific (live) version.
 
     ``?raw=1`` suppresses the reader menu, matching ``/raw``'s contract for a
     non-head version.
@@ -1472,7 +1456,7 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
 
     The compare modal's "Side by side" tab (``/artifacts/{id}``) renders two
     of these next to each other. Same access as :func:`one_version` (the
-    reader's own session, proposal visibility), but:
+    reader's own session, live versions only), but:
 
     * ``frame-ancestors`` names exactly the main origin and no
       ``X-Frame-Options`` is sent (:func:`app.artifacts.headers.embed_csp`);
@@ -1540,9 +1524,8 @@ def _read_for_diff(ctx: ReaderContext, number: int) -> str | None:
 def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     """The changed-blocks island + highlighter tag for a side-by-side embed.
 
-    The other version is loaded only if THIS reader may see it (the same
-    proposal rule as the embed itself), so ``vs`` cannot be used to learn
-    anything about a draft the reader has no access to. ``side`` is
+    The other version is loaded only if it is a live version (the same rule
+    as the embed itself), so ``vs`` cannot reach anything else. ``side`` is
     ``"new"`` for the later of the two versions, ``"old"`` for the earlier.
     The JSON escapes every ``<`` so author text can never close the island.
     """
@@ -1630,34 +1613,14 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
 
 
 def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
-    """A proposal is not readable by just any link holder (spec §7).
-
-    Manager and above see every proposal; a contributor (signed in, or a
-    guest by invitation) sees their own; an anonymous or read-level caller
-    sees none. A refused proposal answers
-    ``404`` rather than ``403`` — the existence of somebody's draft revision
-    is itself information.
-    """
-    from app.artifacts.access import at_least
+    """The version, when it is live — anything else (a reserved row still
+    uploading, a number that never existed) answers ``404``."""
     from src.repositories import publications_repo
 
     version = publications_repo().get_version(ctx.publication_id, number)
-    if version is None or version["state"] == "reserved":
+    if version is None or version["state"] != "live":
         raise NotFound(f"no such version: v{number}")
-    if version["state"] != "proposed":
-        return version
-    if at_least(ctx.level, "manage"):
-        return version
-    actor_id = (ctx.actor or {}).get("id")
-    if actor_id and str(version.get("author_user_id") or "") == str(actor_id):
-        return version
-    # A guest's proposal is stored under their invitation id. ``ctx.guest``
-    # is only ever set for an invitation that is still open (reader_auth
-    # re-resolves it on every request), so a revoked guest loses it here too.
-    guest_id = (ctx.guest or {}).get("id") if ctx.guest is not None else None
-    if guest_id and str(version.get("author_guest_id") or "") == str(guest_id):
-        return version
-    raise NotFound(f"no such version: v{number}")
+    return version
 
 
 @router.get("/p/{share_id}/review/frame", dependencies=[Depends(_require_host_scope)])
@@ -1691,7 +1654,7 @@ def source(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     (or escaped HTML) so a browser shows it rather than rendering it — which
     is why this route is NOT a content route."""
     if v is not None:
-        # ``?v=N`` must not reach a proposal the version view would hide.
+        # ``?v=N`` must name a live version.
         _require_version_visibility(ctx, v)
     result = _service().read_source(ctx.publication_id, v)
     if result is None:
@@ -1717,15 +1680,15 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
 
     The export counter is charged per publication per CLIENT, and the client
     key is derived here (the service cannot know who "the client" is): the
-    signed-in user, the guest, or the trusted client IP.
+    signed-in user or the trusted client IP.
     """
     from app.auth.client_ip import trusted_client_ip
 
     if v is not None:
-        # Same rule as ``/source``: no side door around proposal visibility.
+        # Same rule as ``/source``: only a live version.
         _require_version_visibility(ctx, v)
     actor = ctx.actor or {}
-    client_key = str(actor.get("id") or (ctx.guest or {}).get("id") or trusted_client_ip(request) or "anonymous")
+    client_key = str(actor.get("id") or trusted_client_ip(request) or "anonymous")
     filename, content_type, body, kind = _service().export_markdown(ctx.publication_id, v, client_key=client_key)
     response = PlainTextResponse(body, media_type=content_type)
     response.headers["content-disposition"] = f'attachment; filename="{filename}"'
@@ -1760,15 +1723,14 @@ def live(ctx: ReaderContext = _META) -> Response:
     Kept explicit so a field added later cannot silently start triggering
     every open review page's refresh.
     """
-    from src.repositories import publication_comments_repo, publications_repo
+    from src.repositories import publications_repo
 
     versions = publications_repo().list_versions(ctx.publication_id)
     payload = {
         "head_version": ctx.publication.get("head_version"),
         "updated_at": str(ctx.publication.get("updated_at") or ""),
         "versions_count": len(versions),
-        "proposed_count": sum(1 for v in versions if v["state"] == "proposed"),
-        "comment_threads": len(publication_comments_repo().list_threads(ctx.publication_id)),
+        "comment_threads": len(_visible_threads(ctx)),
         "status": ctx.publication["status"],
     }
     response = JSONResponse(payload)
@@ -1784,17 +1746,9 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
 
     rows = publications_repo().list_versions(ctx.publication_id)
     head = ctx.publication.get("head_version")
-    visible = []
-    for row in rows:
-        if row["state"] == "proposed":
-            try:
-                _require_version_visibility(ctx, row["number"])
-            except NotFound:
-                continue
-        visible.append(row)
-    names = _author_names(ctx.publication_id, visible)
+    names = _author_names(ctx.publication_id, rows)
     by_number = {r["number"]: r for r in rows}
-    payload = [_version_payload(row, head, names=names, by_number=by_number) for row in visible]
+    payload = [_version_payload(row, head, names=names, by_number=by_number) for row in rows]
 
     response: Response
     if format == "html":
@@ -1804,7 +1758,6 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
                 str(ctx.publication["title"]),
                 payload,
                 head,
-                accept_versions=str(ctx.publication["accept_versions_mode"]) != "off",
                 protected=password_active(ctx.publication),
                 base_url=_host_origin(),
             )
@@ -1816,82 +1769,13 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
                 "head_version": head,
                 "head_mode": ctx.publication["head_mode"],
                 "status": ctx.publication["status"],
-                "may_submit": at_least(ctx.level, "contribute")
-                or str(ctx.publication["accept_versions_mode"]) == "anyone"
-                or (ctx.is_guest and bool((ctx.guest or {}).get("may_propose", True))),
+                # Only an Editor publishes; everyone else comments.
+                "may_publish": ctx.actor is not None and at_least(ctx.level, "manage"),
                 "versions": payload,
             }
         )
     apply_chrome_headers(response)
     return response
-
-
-@router.post("/p/{share_id}/versions", status_code=201, dependencies=[Depends(_require_host_scope)])
-async def submit_version(request: Request, ctx: ReaderContext = _READ) -> Response:
-    """Add a version through the reader host — a signed-in contributor's
-    proposal/live version, or a guest's proposal when their invitation has
-    ``may_propose`` (spec §4). Same body as the main API's
-    ``POST /api/artifacts/{id}/versions``; the service decides live vs.
-    proposed vs. refused, including the guest branch."""
-    from pydantic import ValidationError
-
-    from app.api.artifacts import VersionSubmit
-
-    body = await _json_body(request)
-    if body.get("base_version") is None:
-        raise PublicationError("invalid_body", 400, "base_version is required")
-    if body.get("queries") is not None and not isinstance(body["queries"], list):
-        raise PublicationError("invalid_body", 400, "queries must be a list of query objects")
-    # The reader host parses an untyped JSON object, so it validates through
-    # the main API's own model: a malformed field (a non-integer
-    # base_version, an over-long note) is the caller's 400, never a 500 from
-    # a bare int() -- and both hosts accept exactly the same body. Only the
-    # offending field names are echoed, never their (possibly content) values.
-    try:
-        submit = VersionSubmit.model_validate(body)
-    except ValidationError as exc:
-        fields = sorted({".".join(str(part) for part in err["loc"]) for err in exc.errors()})
-        raise PublicationError("invalid_body", 400, "invalid field(s): " + ", ".join(fields)) from exc
-    queries = submit.queries
-    v = _service().submit_version(
-        actor=ctx.service_actor,
-        publication_id=ctx.publication_id,
-        content=submit.content(),
-        note=submit.note,
-        base_version=submit.base_version,
-        title=submit.title,
-        design_system_ref=submit.design_system,
-        # A guest's proposal may change the queries too; they are validated
-        # and stored with the version and stay inert until a manager promotes
-        # it (spec section 4) -- a proposal is never a head, and only the
-        # head's manifest is ever run or served.
-        queries=queries,
-        # A guest's summary is theirs to write, same as a signed-in author's.
-        summary=submit.summary,
-        keywords=submit.keywords,
-    )
-    _audit_version_submit(ctx, v)
-    response = JSONResponse(jsonable_encoder({**v, **_service().reader_urls(ctx.publication)}), status_code=201)
-    apply_chrome_headers(response)
-    return response
-
-
-def _audit_version_submit(ctx: ReaderContext, version: dict) -> None:
-    """One audit row per version submitted on the host — says what the
-    fallback middleware cannot: which version, its resulting state, and
-    whether the writer was a guest (see ``_audit_comment`` for why)."""
-    log_safe(
-        user_id=(ctx.actor or {}).get("id"),
-        action="publication.version.submit",
-        resource=f"publication:{ctx.share_id}",
-        params={
-            "number": version["number"],
-            "state": version["state"],
-            "guest": ctx.is_guest,
-            "guest_id": (ctx.guest or {}).get("id") if ctx.is_guest else None,
-            "surface": "reader_host",
-        },
-    )
 
 
 @router.get("/p/{share_id}/diff/{spec}", dependencies=[Depends(_require_host_scope)])
@@ -1965,9 +1849,8 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             ctx.share_id,
             str(ctx.publication["title"]),
             version=v if v is not None else ctx.publication.get("head_version"),
-            comments_open=may_comment(ctx.level, ctx.publication, is_guest=ctx.is_guest),
+            comments_open=ctx.actor is not None and may_comment(ctx.level, ctx.publication),
             signed_in=ctx.actor is not None,
-            guest_hint=ctx.is_guest,
             base_url=_host_origin(),
         )
     )
@@ -1981,21 +1864,32 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
 # ---------------------------------------------------------------------------
 
 
-@router.get("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
-def list_comments(ctx: ReaderContext = _READ) -> Response:
-    from app.artifacts.access import may_comment
-    from src.repositories import publication_comments_repo
+def _visible_threads(ctx: ReaderContext) -> list[dict]:
+    """The threads this caller may see (service rule: everyone while comments
+    are visible to everyone, else Editors all and the rest their own)."""
+    return _service().list_comments(actor=ctx.service_actor, publication_id=ctx.publication_id)["data"]
 
-    threads = publication_comments_repo().list_threads(ctx.publication_id)
-    names = _author_names(ctx.publication_id, threads)
+
+@router.get("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
+def list_comments(status: str | None = None, kind: str | None = None, ctx: ReaderContext = _READ) -> Response:
+    """Passage and document comments the caller may see, with ``counts`` per
+    status, ``scope`` (``all`` / ``own``) and ``may_comment``."""
+    out = _service().list_comments(
+        actor=ctx.service_actor, publication_id=ctx.publication_id, status=status, kind=kind
+    )
+    names = _author_names(ctx.publication_id, out["data"])
     response = JSONResponse(
         {
             "share_id": ctx.share_id,
             "status": ctx.publication["status"],
-            "comments_mode": ctx.publication["comments_mode"],
-            "may_comment": may_comment(ctx.level, ctx.publication, is_guest=ctx.is_guest)
-            and ctx.publication["status"] != "final",
-            "threads": _thread_payload(threads, names),
+            "head_version": ctx.publication.get("head_version"),
+            "comments_open": bool(ctx.publication.get("comments_open", True)),
+            "comments_visible": bool(ctx.publication.get("comments_visible", True)),
+            "scope": out["scope"],
+            "counts": out["counts"],
+            "may_comment": out["may_comment"],
+            "may_moderate": out["may_moderate"],
+            "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id")),
         }
     )
     apply_chrome_headers(response)
@@ -2006,45 +1900,65 @@ def _require_comment_gate(ctx: ReaderContext) -> None:
     """Refuse a write the reader plainly may not make, before the service.
 
     The service re-checks this (``_require_comment_authority``) and is the
-    authority; doing it here as well means an anonymous link holder on a
-    ``comments_mode=shared`` publication gets a ``403`` from the route instead
-    of a stack trip through the storage layer. Both must agree, and
+    authority; doing it here as well means an anonymous link holder, or a
+    Reader while commenting is limited to Commenters, gets a ``403`` from the
+    route instead of a trip through the storage layer. Both must agree, and
     ``app.artifacts.access.may_comment`` is the one function they share.
     """
     from app.artifacts.access import may_comment
     from src.artifacts.errors import InsufficientLevel
 
-    if not may_comment(ctx.level, ctx.publication, is_guest=ctx.is_guest):
-        raise InsufficientLevel("commenting is not open to you on this publication")
+    if ctx.actor is None:
+        raise InsufficientLevel("commenting needs a signed-in reader", hint="sign in to this Agnes instance")
+    if not may_comment(ctx.level, ctx.publication):
+        raise InsufficientLevel("commenting is not open to you on this artifact")
 
 
 @router.post("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
-async def open_thread(request: Request, ctx: ReaderContext = _READ) -> Response:
-    """Open a thread anchored to a quote in one version.
+async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """Add a comment.
 
-    The quote is re-verified SERVER-side against that version's text by
-    ``PublicationsService.open_thread`` — the selector arrived from a page
-    that embedded author-controlled script, so "the author's script says this
-    quote is in its document" is not evidence (spec §8.4).
+    With ``exact`` (and optionally ``prefix``/``suffix``) it is a PASSAGE
+    comment anchored to that quote in ``version`` (the head by default) — the
+    quote is re-verified SERVER-side against that version's text by the
+    service, because the selector arrived from a page that embedded
+    author-controlled script (spec §8.4). Without ``exact`` it is a DOCUMENT
+    comment: ``{"body": "<markdown>", "title"?, "version"?}``.
     """
     _require_comment_gate(ctx)
     body = await _json_body(request)
-    version = body.get("version") or ctx.publication.get("head_version")
-    if version is None:
-        raise NotFound("this publication has no live version")
-    thread = _service().open_thread(
-        actor_or_guest=ctx.service_actor,
-        publication_id=ctx.publication_id,
-        version_number=int(version),
-        selector={
-            "exact": body.get("exact") or "",
-            "prefix": body.get("prefix") or "",
-            "suffix": body.get("suffix") or "",
-        },
-        body=body.get("body") or "",
+    raw_version = body.get("version")
+    version = raw_version if isinstance(raw_version, int) and not isinstance(raw_version, bool) else None
+    text = body.get("body") if isinstance(body.get("body"), str) else ""
+    exact = body.get("exact") if isinstance(body.get("exact"), str) else ""
+    if exact:
+        number = version if version is not None else ctx.publication.get("head_version")
+        if number is None:
+            raise NotFound("this publication has no live version")
+        thread = _service().create_comment(
+            actor=ctx.service_actor,
+            publication_id=ctx.publication_id,
+            body=text,
+            version_number=int(number),
+            selector={
+                "exact": exact,
+                "prefix": body.get("prefix") or "",
+                "suffix": body.get("suffix") or "",
+            },
+        )
+    else:
+        thread = _service().create_comment(
+            actor=ctx.service_actor,
+            publication_id=ctx.publication_id,
+            body=text,
+            version_number=version,
+            title=body.get("title") if isinstance(body.get("title"), str) else None,
+        )
+    _audit_comment(ctx, "publication.comment.create", thread["id"], kind=thread["kind"])
+    response = JSONResponse(
+        {"id": thread["id"], "kind": thread["kind"], "version_number": thread["version_number"], "status": "open"},
+        status_code=201,
     )
-    _audit_comment(ctx, "publication.comment.create", thread["id"])
-    response = JSONResponse({"id": thread["id"], "version_number": thread["version_number"]}, status_code=201)
     apply_chrome_headers(response)
     return response
 
@@ -2054,7 +1968,7 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
     _require_comment_gate(ctx)
     body = await _json_body(request)
     row = _service().reply(
-        actor_or_guest=ctx.service_actor,
+        actor=ctx.service_actor,
         publication_id=ctx.publication_id,
         thread_id=thread_id,
         body=body.get("body") or "",
@@ -2065,118 +1979,36 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
     return response
 
 
-@router.post("/p/{share_id}/comments/{thread_id}/resolve", dependencies=[Depends(_require_host_scope)])
-async def resolve_thread(thread_id: str, request: Request, ctx: ReaderContext = _READ) -> Response:
-    """Resolve or reopen. NOT gated by ``_require_comment_gate``: tidying up a
-    thread you opened stays available when commenting is closed or the
-    publication is ``final`` — the service's per-row "your own thread" rule is
-    the authority here."""
+@router.post("/p/{share_id}/comments/{thread_id}/status", dependencies=[Depends(_require_host_scope)])
+async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = _READ) -> Response:
+    """``{"status": "addressed"|"dismissed"|"open", "addressed_in_version"?,
+    "note"?}``. NOT gated by ``_require_comment_gate``: deciding on a comment
+    stays available when commenting is closed or the artifact is ``final``
+    — the service's rule (Editors; an author withdrawing their own open
+    comment) is the authority here."""
     body = await _json_body(request)
-    resolved = body.get("resolved")
-    row = _service().resolve(
-        actor_or_guest=ctx.service_actor,
+    raw_version = body.get("addressed_in_version")
+    row = _service().set_comment_status(
+        actor=ctx.service_actor,
         publication_id=ctx.publication_id,
         thread_id=thread_id,
-        resolved=True if resolved is None else bool(resolved),
+        status=str(body.get("status") or ""),
+        addressed_in_version=raw_version if isinstance(raw_version, int) and not isinstance(raw_version, bool) else None,
+        note=body.get("note") if isinstance(body.get("note"), str) else None,
     )
-    _audit_comment(ctx, "publication.comment.resolve", thread_id)
-    response = JSONResponse({"id": row["id"], "resolved": bool(row.get("resolved"))})
+    _audit_comment(ctx, "publication.comment.status", thread_id, status=row["status"])
+    response = JSONResponse(
+        {"id": row["id"], "status": row["status"], "addressed_in_version": row.get("addressed_in_version")}
+    )
     apply_chrome_headers(response)
     return response
 
 
 @router.delete("/p/{share_id}/comments/{thread_id}", dependencies=[Depends(_require_host_scope)])
 def delete_thread(thread_id: str, ctx: ReaderContext = _READ) -> Response:
-    _service().delete_thread(actor_or_guest=ctx.service_actor, publication_id=ctx.publication_id, thread_id=thread_id)
+    _service().delete_thread(actor=ctx.service_actor, publication_id=ctx.publication_id, thread_id=thread_id)
     _audit_comment(ctx, "publication.comment.delete", thread_id)
     response = Response(status_code=204)
-    apply_chrome_headers(response)
-    return response
-
-
-# ---------------------------------------------------------------------------
-# feedback (wave 3): one long Markdown contribution to one version
-# ---------------------------------------------------------------------------
-
-
-def _feedback_payload(row: dict, ctx: ReaderContext) -> dict:
-    """A feedback row as a link holder may see it: the author's frozen
-    display name, never a raw user or invitation id."""
-    actor = ctx.service_actor
-    mine = (
-        row.get("author_guest_id") == actor.get("guest_id")
-        if actor.get("guest_id")
-        else bool(actor.get("id")) and row.get("author_user_id") == actor.get("id")
-    )
-    return {
-        "id": row["id"],
-        "version_number": row["version_number"],
-        "title": row.get("title"),
-        "body_markdown": row.get("body_markdown") or "",
-        "status": row["status"],
-        "addressed_in_version": row.get("addressed_in_version"),
-        "status_note": row.get("status_note"),
-        "author_name": row.get("author_label") or "a reader",
-        "mine": bool(mine),
-        "created_at": str(row.get("created_at") or ""),
-        "updated_at": str(row.get("updated_at") or ""),
-    }
-
-
-@router.get("/p/{share_id}/feedback", dependencies=[Depends(_require_host_scope)])
-def list_feedback(status: str | None = None, ctx: ReaderContext = _READ) -> Response:
-    """The caller's own feedback — or all of it for an owner/manager — plus
-    whether sending is open to them. An anonymous link holder gets an empty
-    list and ``may_submit: false``: there is no one to attribute feedback to."""
-    from app.artifacts.access import may_comment
-
-    out = _service().list_feedback(actor_or_guest=ctx.service_actor, publication_id=ctx.publication_id, status=status)
-    identified = bool(ctx.actor or ctx.guest)
-    response = JSONResponse(
-        {
-            "share_id": ctx.share_id,
-            "status": ctx.publication["status"],
-            "head_version": ctx.publication.get("head_version"),
-            "scope": out["scope"],
-            "may_submit": identified
-            and may_comment(ctx.level, ctx.publication, is_guest=ctx.is_guest)
-            and ctx.publication["status"] not in ("final", "trashed"),
-            "counts": out.get("counts"),
-            "feedback": [_feedback_payload(row, ctx) for row in out["data"]],
-        }
-    )
-    apply_chrome_headers(response)
-    return response
-
-
-@router.post("/p/{share_id}/feedback", dependencies=[Depends(_require_host_scope)])
-async def submit_feedback(request: Request, ctx: ReaderContext = _READ) -> Response:
-    """Send ONE Markdown feedback: ``{"body", "title"?, "version"?}`` (the
-    head when ``version`` is omitted). Open to whoever may comment — a
-    signed-in reader (bearer token or viewer session) or a guest with an open
-    invitation (``X-Publication-Guest``). Versions stay owner/manager-only."""
-    _require_comment_gate(ctx)
-    body = await _json_body(request)
-    version = body.get("version")
-    row = _service().submit_feedback(
-        actor_or_guest=ctx.service_actor,
-        publication_id=ctx.publication_id,
-        body=body.get("body") if isinstance(body.get("body"), str) else "",
-        title=body.get("title") if isinstance(body.get("title"), str) else None,
-        version_number=int(version) if isinstance(version, int) and not isinstance(version, bool) else None,
-    )
-    log_safe(
-        user_id=(ctx.actor or {}).get("id"),
-        action="artifact.feedback.submit",
-        resource=f"publication:{ctx.share_id}",
-        params={
-            "feedback": row["id"],
-            "version": row["version_number"],
-            "guest": ctx.is_guest,
-            "surface": "reader_host",
-        },
-    )
-    response = JSONResponse(_feedback_payload(row, ctx), status_code=201)
     apply_chrome_headers(response)
     return response
 
@@ -2191,19 +2023,18 @@ async def _json_body(request: Request) -> dict:
     return payload
 
 
-def _audit_comment(ctx: ReaderContext, action: str, thread_id: str) -> None:
+def _audit_comment(ctx: ReaderContext, action: str, thread_id: str, **extra: Any) -> None:
     """One audit row per comment mutation on the host.
 
-    Says more than the fallback middleware could: WHICH thread, and whether
-    the writer was a guest (the middleware sees no user at all for a guest and
-    would attribute the row to nobody). No body, no quote, no selector —
-    content never enters ``params``.
+    Says more than the fallback middleware could: WHICH thread (and, for a
+    new one, its kind). No body, no quote, no selector — content never enters
+    ``params``.
     """
     log_safe(
         user_id=(ctx.actor or {}).get("id"),
         action=action,
         resource=f"publication:{ctx.share_id}",
-        params={"thread": thread_id, "guest": ctx.is_guest, "surface": "reader_host"},
+        params={"thread": thread_id, **extra, "surface": "reader_host"},
     )
 
 
@@ -2335,7 +2166,7 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
 
 
 # ---------------------------------------------------------------------------
-# unlock + guests
+# unlock
 # ---------------------------------------------------------------------------
 
 
@@ -2436,83 +2267,6 @@ def _charge_unlock_attempt(publication_id: str) -> None:
             "too many unlock attempts on this publication in the last hour",
             hint="wait for the hour to roll over",
         )
-
-
-@router.get("/p/{share_id}/guest", dependencies=[Depends(_require_host_scope)])
-@limiter.limit(_GUESS_LIMIT)
-def guest_identity(request: Request, ctx: ReaderContext = _READ) -> Response:
-    """Who-am-I for an invitation — the review page's validation step.
-
-    Rate-limited for the same reason ``/unlock`` is: a caller with the
-    invitation ID but not the secret would otherwise have an unthrottled
-    oracle. ``resolve_guest`` already answers ``None`` identically for
-    unknown, revoked, expired and wrong-secret, so a refusal leaks nothing
-    about which it was.
-    """
-    if not ctx.is_guest:
-        raise PublicationError(
-            "not_a_guest",
-            401,
-            "no valid guest invitation on this request",
-            hint="send X-Publication-Guest: <invitation_id>.<secret>",
-        )
-    guest = ctx.guest or {}
-    response = JSONResponse(
-        {"id": guest.get("id"), "name": guest.get("name"), "expires_at": str(guest.get("expires_at") or "")}
-    )
-    apply_chrome_headers(response)
-    return response
-
-
-@router.post("/p/{share_id}/guest/session", dependencies=[Depends(_require_host_scope)])
-@limiter.limit(_GUESS_LIMIT)
-def guest_session(request: Request, ctx: ReaderContext = _READ) -> Response:
-    """Exchange a guest invitation for a browser guest session on one artifact.
-
-    Why it exists: an invitation link is ``/p/<share>/review#invite=<id>.<secret>``
-    and a browser never sends the fragment, so on an instance-only artifact
-    the first request is anonymous and used to be sent to a sign-in the guest
-    cannot complete. The gate page's script (``/_static/gate.js``) posts the
-    invitation here in the ``X-Publication-Guest`` HEADER (never a URL), and
-    this mints ``pub_guest_<share_id>``: HttpOnly, host-only, ``Path=/p/<share_id>``,
-    carrying the invitation id and never its secret. The reader re-checks the
-    invitation is still open on every request.
-
-    Only a header-presented invitation is exchanged — an existing cookie
-    cannot mint a fresh one, so a session never outlives its 12 h ceiling
-    by renewing itself. Rate-limited like ``/guest``; the resolver already
-    refuses ``Origin: null`` and a cross-site page cannot attach the custom
-    header without a CORS preflight this host never grants.
-    """
-    from app.artifacts.reader_auth import _guest_credential, guest_cookie_name
-    from src.artifacts.secrets import mint_guest_cookie
-
-    if not ctx.is_guest or _guest_credential(request) is None:
-        raise PublicationError(
-            "not_a_guest",
-            401,
-            "no valid guest invitation on this request",
-            hint="send X-Publication-Guest: <invitation_id>.<secret>",
-        )
-    invitation_id = str((ctx.guest or {}).get("id") or "")
-    response = JSONResponse({"guest": True})
-    response.set_cookie(
-        guest_cookie_name(ctx.share_id),
-        mint_guest_cookie(invitation_id, ctx.share_id, _host()),
-        max_age=DEFAULT_COOKIE_TTL_SECONDS,
-        httponly=True,
-        secure=request.url.scheme == "https",
-        samesite="lax",
-        path=f"/p/{ctx.share_id}",
-    )
-    apply_chrome_headers(response)
-    log_safe(
-        user_id=None,
-        action="publication.guest_session",
-        resource=f"publication:{ctx.share_id}",
-        params={"guest": invitation_id, "surface": "reader_host"},
-    )
-    return response
 
 
 # ---------------------------------------------------------------------------

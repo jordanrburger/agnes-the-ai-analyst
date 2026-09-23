@@ -21,7 +21,7 @@ turns into a typed ``501``.
 
 ``head_version`` deliberately carries NO composite foreign key to
 ``publication_versions``: the head is recomputed inside the same transaction
-that promotes or deletes a version (``PublicationsPgRepository.recompute_head``),
+that publishes or deletes a version (``PublicationsPgRepository.recompute_head``),
 and a real FK there would need to be DEFERRABLE to survive the intermediate
 state of those transactions. The invariant is enforced by the service, and
 the repository's recompute is the single writer.
@@ -54,9 +54,10 @@ PUBLICATION_VISIBILITIES: tuple[str, ...] = ("instance", "public")
 PUBLICATION_AUDIENCES: tuple[str, ...] = ("everyone", "shared")
 PUBLICATION_STATUSES: tuple[str, ...] = ("draft", "final", "trashed")
 HEAD_MODES: tuple[str, ...] = ("latest", "pinned")
-ACCEPT_VERSIONS_MODES: tuple[str, ...] = ("off", "anyone", "shared")
-COMMENTS_MODES: tuple[str, ...] = ("anyone", "shared", "off")
-VERSION_STATES: tuple[str, ...] = ("reserved", "live", "proposed")
+VERSION_STATES: tuple[str, ...] = ("reserved", "live")
+#: Stored sharing levels above plain read. Product names (2026-09-23):
+#: ``read`` = Reader, ``contribute`` = Commenter, ``manage`` = Editor — see
+#: ``app.artifacts.access.ROLE_NAMES``. The stored values never changed.
 GRANT_LEVELS: tuple[str, ...] = ("contribute", "manage")
 SOURCE_TYPES: tuple[str, ...] = ("html", "markdown")
 #: Who wrote a version's summary (wave 3): the publisher or their assistant
@@ -72,13 +73,14 @@ DATA_MODES: tuple[str, ...] = ("none", "shared", "viewer")
 #: Where a recorded read came from (wave 2 readership).
 READ_SOURCES: tuple[str, ...] = ("page", "raw", "review")
 
-#: The one webhook event wave 2 ships; the payload names the changed
-#: kinds and the receiver reads details back through the API.
-WEBHOOK_KINDS: tuple[str, ...] = ("read", "version", "comment", "proposal", "feedback")
+#: Change-notification kinds. ``read`` reaches owner webhooks only; a
+#: reader's watch may ask for ``version`` and ``comment``.
+WEBHOOK_KINDS: tuple[str, ...] = ("read", "version", "comment")
 
-#: Wave 3 feedback lifecycle. A submitter withdrawing their own open
-#: feedback lands on ``dismissed`` with a note; nothing is ever deleted.
-FEEDBACK_STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
+#: A comment thread's lifecycle (migration ``0130``), passage and document
+#: comments alike. An author withdrawing their own open comment lands on
+#: ``dismissed`` with a note; nothing is ever deleted by a status change.
+COMMENT_STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
 
 
 class Publication(Base):
@@ -99,8 +101,11 @@ class Publication(Base):
     head_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'latest'"))
     head_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     next_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
-    accept_versions_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'off'"))
-    comments_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'anyone'"))
+    # -- migration 0130 -- who may comment and who sees the threads. With
+    # ``comments_open`` off only Commenters and Editors may comment; with ``comments_visible`` off a non-Editor sees only the
+    # threads they started.
+    comments_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    comments_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     reader_menu: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2: live data, readership (migration 0123_artifacts_live_data) --
@@ -144,7 +149,6 @@ class PublicationVersion(Base):
     number: Mapped[int] = mapped_column(Integer, primary_key=True)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'reserved'"))
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    author_guest_id: Mapped[str | None] = mapped_column(String, nullable=True)
     author_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -180,7 +184,8 @@ class PublicationVersion(Base):
 
 
 class PublicationGrant(Base):
-    """``contribute`` / ``manage`` above the plain read grant.
+    """``contribute`` (Commenter) / ``manage`` (Editor) above the plain read
+    grant (Reader).
 
     Plain read for an ``instance/shared`` publication stays an ordinary
     ``resource_grants`` row so ``/admin/access`` and the Share dialog keep
@@ -201,6 +206,15 @@ class PublicationGrant(Base):
 
 
 class PublicationCommentThread(Base):
+    """One comment thread — the only way someone else contributes.
+
+    Two kinds (migration ``0130``): a **passage** comment anchors to a quote
+    (``selector`` set, W3C TextQuoteSelector); a **document** comment has no
+    anchor (``selector`` NULL), an optional ``title`` and a Markdown body of
+    up to 200 KB. ``status`` is the lifecycle an Editor moves it through;
+    ``addressed`` always names the version that addressed it.
+    """
+
     __tablename__ = "publication_comment_threads"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -208,18 +222,27 @@ class PublicationCommentThread(Base):
         String, ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
     )
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    selector: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    selector: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    author_guest_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    resolved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
-    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
+    addressed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
-    __table_args__ = (Index("ix_pub_comment_threads_pub_version", "publication_id", "version_number"),)
+    __table_args__ = (
+        Index("ix_pub_comment_threads_pub_version", "publication_id", "version_number"),
+        Index("ix_pub_comment_threads_pub_status", "publication_id", "status", "created_at"),
+        CheckConstraint("status IN ('open', 'addressed', 'dismissed')", name="ck_pub_comment_threads_status"),
+        CheckConstraint(
+            "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_pub_comment_threads_addressed"
+        ),
+    )
 
 
 class PublicationCommentReply(Base):
@@ -231,36 +254,11 @@ class PublicationCommentReply(Base):
     )
     body: Mapped[str] = mapped_column(Text, nullable=False)
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    author_guest_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
     __table_args__ = (Index("ix_pub_comment_replies_thread", "thread_id"),)
-
-
-class PublicationInvitation(Base):
-    __tablename__ = "publication_invitations"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    publication_id: Mapped[str] = mapped_column(
-        String, ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
-    )
-    name: Mapped[str] = mapped_column(Text, nullable=False)
-    secret_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    created_by: Mapped[str] = mapped_column(String, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # -- wave 2 -- may this guest submit a proposed version? Defaults to
-    # true: a guest who may read and comment already participates, and a
-    # proposal is inert until a manager promotes it.
-    may_propose: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
-    )
-
-    __table_args__ = (Index("ix_pub_invitations_pub", "publication_id"),)
 
 
 class PublicationCounter(Base):
@@ -355,7 +353,7 @@ class ArtifactRead(Base):
     return rather than an integrity error the caller must catch.
 
     A public-link reader with no Agnes identity is stored as ``anonymous``
-    with both id columns NULL — a count, never a person.
+    with ``user_id`` NULL — a count, never a person.
     """
 
     __tablename__ = "artifact_reads"
@@ -366,7 +364,6 @@ class ArtifactRead(Base):
     )
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    guest_id: Mapped[str | None] = mapped_column(String, nullable=True)
     anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'page'"))
     read_at: Mapped[datetime] = mapped_column(
@@ -383,7 +380,6 @@ class ArtifactRead(Base):
             "ux_artifact_reads_window",
             "publication_id",
             text("COALESCE(user_id, '')"),
-            text("COALESCE(guest_id, '')"),
             "anonymous",
             "window_bucket",
             unique=True,
@@ -442,52 +438,6 @@ class ArtifactUserTag(Base):
     )
 
     __table_args__ = (Index("ix_artifact_user_tags_user_tag", "user_id", "tag"),)
-
-
-class ArtifactFeedback(Base):
-    """One document-level Markdown feedback on one version (migration ``0127``).
-
-    Not a version and not an anchored comment: a reader's (or a guest's)
-    consolidated notes, which the owner incorporates into a later version and
-    marks ``addressed`` in it. ``author_label`` freezes the author's display
-    name at submit time. Validation (body <= 200 KB, title <= 200 chars, who
-    may submit/see/resolve) lives in ``src/artifacts/service.py``; the table
-    guarantees only the status vocabulary, that someone wrote it, and that
-    ``addressed`` always names the version that addressed it.
-    """
-
-    __tablename__ = "artifact_feedback"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    publication_id: Mapped[str] = mapped_column(
-        String, ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
-    )
-    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    author_guest_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    author_label: Mapped[str] = mapped_column(Text, nullable=False)
-    title: Mapped[str | None] = mapped_column(Text, nullable=True)
-    body_markdown: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
-    addressed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    status_note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
-    )
-
-    __table_args__ = (
-        CheckConstraint("status IN ('open', 'addressed', 'dismissed')", name="ck_artifact_feedback_status"),
-        CheckConstraint(
-            "author_user_id IS NOT NULL OR author_guest_id IS NOT NULL", name="ck_artifact_feedback_author"
-        ),
-        CheckConstraint(
-            "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_artifact_feedback_addressed"
-        ),
-        Index("ix_artifact_feedback_pub_status_created", "publication_id", "status", "created_at"),
-    )
 
 
 class ArtifactWatchChannel(Base):

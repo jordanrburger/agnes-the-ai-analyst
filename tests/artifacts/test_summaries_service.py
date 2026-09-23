@@ -23,7 +23,8 @@ from tests.artifacts.test_service import (  # noqa: F401  (fixtures re-exported)
 
 #: A reader with the level already resolved, as every route passes it.
 U2 = {"id": "u2", "level": "read"}
-U2_CONTRIBUTOR = {"id": "u2", "level": "contribute"}
+U2_EDITOR = {"id": "u2", "level": "manage"}
+U2_READER = {"id": "u2", "level": "read"}
 
 
 class _Jobs:
@@ -140,16 +141,14 @@ def test_a_reader_who_is_neither_author_nor_manager_is_refused(svc, jobs):
         svc.set_version_summary(actor=U2, publication_id=pub["id"], number=1, summary="Mine now.")
 
 
-def test_the_version_author_may_edit_their_own_proposal(svc, jobs):
-    pub = _create(svc, accept_versions_mode="anyone")
-    proposal = _submit(svc, pub, actor=U2_CONTRIBUTOR)
-    assert proposal["state"] == "proposed"
-    row = svc.set_version_summary(
-        actor=U2_CONTRIBUTOR, publication_id=pub["id"], number=proposal["number"], summary="Fix."
-    )
+def test_the_version_author_may_edit_their_own_version_even_after_losing_editor(svc, jobs):
+    pub = _create(svc)
+    version = _submit(svc, pub, actor=U2_EDITOR)
+    assert version["state"] == "live"
+    row = svc.set_version_summary(actor=U2_READER, publication_id=pub["id"], number=version["number"], summary="Fix.")
     assert row["summary"] == "Fix."
     with pytest.raises(InsufficientLevel):
-        svc.set_version_summary(actor=U2_CONTRIBUTOR, publication_id=pub["id"], number=1, summary="Not mine.")
+        svc.set_version_summary(actor=U2_READER, publication_id=pub["id"], number=1, summary="Not mine.")
 
 
 def test_unknown_version_is_not_found(svc, jobs):

@@ -3421,11 +3421,12 @@ and `AGNES_SUPPORT_PUSH_SECRET` in the environment only.
 ### `/api/artifacts` — Artifacts (spec 2026-09-15)
 
 Self-contained HTML/Markdown documents published at a stable link on a
-dedicated reader host, with versions, proposals, inline comments, guests and
-passwords. `app/api/artifacts.py` (collection + version + invitation
-routes), `app/api/artifact_comments.py` (comment threads),
+dedicated reader host, with versions, comments (passage and document),
+Reader/Commenter/Editor roles and passwords. `app/api/artifacts.py`
+(collection + version routes), `app/api/artifact_comments.py` (comment
+threads and their status),
 `app/api/artifacts_admin.py` (usage + ownership transfer + GC trigger). The
-reader host itself (`/p/{share_id}`, `/ds`, guest unlock, review page) is a
+reader host itself (`/p/{share_id}`, `/ds`, password unlock, review page) is a
 separate surface — see `docs/artifacts.md`.
 
 Every route below that backs a web-UI action is also reachable from the CLI
@@ -3446,26 +3447,20 @@ browser-only route is `embed-codes` (the compare modal's visual side-by-side).
 - /api/artifacts/{publication_id}/purge
 - /api/artifacts/{publication_id}/versions
 - /api/artifacts/{publication_id}/versions/{number}
-- /api/artifacts/{publication_id}/versions/{number}/promote
-- /api/artifacts/{publication_id}/versions/{number}/summary — `PATCH {summary?, keywords?}` edits one version's summary and keywords; only the fields sent change, `summary: null` clears it. For the version's author or a manager (`403 insufficient_level` otherwise; `404` when the artifact or version is not visible). Returns the version row with `summary`, `keywords`, `summary_source` (`author` | `llm`). A new version inherits no summary. With `artifacts.summaries.llm_enabled` on, a version published without one gets an LLM summary via the `artifacts-summarize` worker job, never overwriting an author's. An optional `suggestion_token` (from `…/summary/suggest`) stores the text as `summary_source: llm` when it is saved exactly as suggested; edited text is the author's.
+- /api/artifacts/{publication_id}/versions/{number}/summary — `PATCH {summary?, keywords?}` edits one version's summary and keywords; only the fields sent change, `summary: null` clears it. For the version's author or an Editor (`403 insufficient_level` otherwise; `404` when the artifact or version is not visible). Returns the version row with `summary`, `keywords`, `summary_source` (`author` | `llm`). A new version inherits no summary. With `artifacts.summaries.llm_enabled` on, a version published without one gets an LLM summary via the `artifacts-summarize` worker job, never overwriting an author's. An optional `suggestion_token` (from `…/summary/suggest`) stores the text as `summary_source: llm` when it is saved exactly as suggested; edited text is the author's.
 - /api/artifacts/{publication_id}/versions/{number}/summary/suggest — `POST` (no body): the instance's server-side model writes a summary + keywords for that version and they are RETURNED, not saved: `{summary, keywords, suggestion_token}`. Same permission as editing the summary, independent of `artifacts.summaries.llm_enabled`. `409 llm_not_configured` when no server-side model is configured, `409 empty_document` when the version has no text, `502 llm_failed` on a provider error or past `artifacts.summaries.suggest_timeout_seconds` (default 60), `429 rate_limited` past `artifacts.summaries.suggest_per_minute` per user (default 10). Recorded in the `llm_calls` ledger as workload `artifacts`, purpose `artifact_summary_suggest`. CLI `agnes artifact summary <id> --suggest [--apply]`, MCP `artifact_suggest_summary`.
 - /api/artifacts/{publication_id}/head
 - /api/artifacts/{publication_id}/diff/{spec}
-- /api/artifacts/{publication_id}/embed-codes — `POST {versions: [n, ...]}` (read level, 1-2 versions) → `{codes: {"<n>": code}, expires_in: 120}`. UI-only helper for the detail page's compare modal: each code is single-use, lives 120 s, is bound to the artifact, that version, the caller and the reader host, is stored hashed and never logged, and is redeemed by `GET https://<reader host>/p/{share_id}/v/{n}/embed?c=<code>` instead of the reader-host session cookie (a browser does not send that cookie into a cross-site frame). A proposal is codeable only by a manager or its author (`404 version_not_found` otherwise); an agent principal gets `403 embed_codes_interactive_only`. The reader host re-checks current access and that the artifact is not trashed; any failed redemption renders the same embed gate as a signed-out frame and sets no cookie.
-- /api/artifacts/{publication_id}/comments
-- /api/artifacts/{publication_id}/comments/{thread_id}
-- /api/artifacts/{publication_id}/comments/{thread_id}/replies
-- /api/artifacts/{publication_id}/comments/{thread_id}/resolve
-- /api/artifacts/{publication_id}/feedback — Feedback (wave 3): one long Markdown contribution to one version. `POST {body, title?, version?}` (read level; open to whoever may comment — the artifact's `comments_mode`, managers always; `409 finalized` once final; body ≤200 KB → `413 too_large`, title ≤200 chars; spends the hourly comment counter → `429 quota_exceeded`; `version` defaults to the head) returns the row `201`. `GET [?status=open|addressed|dismissed]` returns `{data, scope, may_submit, counts?}`: owner/managers see every feedback (`scope: "all"`, per-status `counts`), anyone else only their own (`scope: "own"`). Each row: `id, publication_id, version_number, author_user_id|author_guest_id, author_label, title, body_markdown, status, addressed_in_version, status_note, created_at, updated_at, mine`. Fires the `feedback` webhook event.
-- /api/artifacts/{publication_id}/feedback/{feedback_id} — `GET` one (the author's own, or any for owner/managers; `404` otherwise). `PATCH {status, addressed_in_version?, note?}`: owner/managers set `addressed` (needs a LIVE `addressed_in_version`), `dismissed` (optional `note` ≤500) or back to `open`; the author may only set `dismissed` on their own OPEN feedback (a withdrawal, noted "withdrawn by the author"); anything else `403 insufficient_level`. Fires the `feedback` webhook event.
-- /api/artifacts/{publication_id}/invitations
-- /api/artifacts/{publication_id}/invitations/{invitation_id} — `PATCH` (may_propose) and `DELETE` (revoke)
-- /api/artifacts/{publication_id}/reads — manage-only (the detail page's *Access analytics*): recent reads, a `{readers, unique_readers, anonymous, total, last_read_at, by_version}` summary, and `readers` — one row per reader with `kind` (`user`/`guest`/`anonymous`), `name`, `email`, `opens`, `last_read_at` and the `version_number` of their latest open (wave 2 Task 5, spec §3).
+- /api/artifacts/{publication_id}/embed-codes — `POST {versions: [n, ...]}` (read level, 1-2 versions) → `{codes: {"<n>": code}, expires_in: 120}`. UI-only helper for the detail page's compare modal: each code is single-use, lives 120 s, is bound to the artifact, that version, the caller and the reader host, is stored hashed and never logged, and is redeemed by `GET https://<reader host>/p/{share_id}/v/{n}/embed?c=<code>` instead of the reader-host session cookie (a browser does not send that cookie into a cross-site frame). Only a live version is codeable (`404 version_not_found` otherwise); an agent principal gets `403 embed_codes_interactive_only`. The reader host re-checks current access and that the artifact is not trashed; any failed redemption renders the same embed gate as a signed-out frame and sets no cookie.
+- /api/artifacts/{publication_id}/comments — the one way someone who is not an Editor contributes (migration `0130`). `POST {body, selector?, version?, title?}` (read level): with `selector` (`{exact, prefix?, suffix?}`, `version` required) a **passage** comment, anchored and re-verified against that version's text (`422 anchor_not_found`), body ≤10 000 chars; without it a **document** comment, Markdown ≤200 KB (`413 too_large`), optional `title` ≤200 chars, about the head unless `version` names another. Open to `may_comment` — Commenters and Editors always, every reader while `comments_open` is on, never an anonymous caller (`403 insufficient_level`); `409 finalized` once final; spends the hourly comment counter (`429 quota_exceeded`). `GET [?status=open|addressed|dismissed&kind=passage|document&version=N]` returns `{data, scope: "all"|"own", counts, may_comment, may_moderate}` — `scope: "own"` (only the caller's threads) when `comments_visible` is off and the caller is not an Editor. Each thread: `id, kind, version_number, selector, title, body, author_user_id, author_name, status, addressed_in_version, status_note, status_by, status_at, created_at, replies, mine`. Fires the `comment` webhook event.
+- /api/artifacts/{publication_id}/comments/{thread_id} — `GET` one (`404` when it is someone else's hidden thread). `PATCH {status, addressed_in_version?, note?}`: an Editor sets `addressed` (needs `addressed_in_version`), `dismissed` (optional `note` ≤500) or back to `open`; the author may only set `dismissed` on their own OPEN comment (a withdrawal, noted "withdrawn by the author"); anything else `403 insufficient_level`. `DELETE` — its author or an Editor. Each fires the `comment` event.
+- /api/artifacts/{publication_id}/comments/{thread_id}/replies — `POST {body}` (whoever may comment and may see the thread).
+- /api/artifacts/{publication_id}/reads — manage-only (the detail page's *Access analytics*): recent reads, a `{readers, unique_readers, anonymous, total, last_read_at, by_version}` summary, and `readers` — one row per reader with `kind` (`user`/`anonymous`), `name`, `email`, `opens`, `last_read_at` and the `version_number` of their latest open (wave 2 Task 5, spec §3).
 - /api/artifacts/{publication_id}/webhooks — `GET`/`POST` (manage), ≤5 per artifact; `POST` returns the signing secret once.
 - /api/artifacts/{publication_id}/webhooks/{webhook_id} — `DELETE` (manage).
 - /api/artifacts/{publication_id}/webhooks/test-url — `POST {url}` (manage): one signed `kinds: ["test"]` delivery to a URL that is not a webhook yet — the detail page's *Send test* next to the URL field. Same SSRF validation (`400 invalid_content` when refused) and body as a real delivery, signed with a throwaway key; `{status_code, ok, error, duration_ms}` (`200` whatever the receiver answered); `429 quota_exceeded` past `publications.limits.max_webhook_tests_per_hour` (default 20) per caller. Audited `artifact.webhook.test_url` (outcome only, never the URL).
 - /api/artifacts/{publication_id}/webhooks/{webhook_id}/test — `POST` (manage): delivers one signed `kinds: ["test"]` notification synchronously through the same SSRF-pinned transport as real deliveries and answers `{status_code, ok, error, duration_ms}` (`200` even when the receiver fails — that is the answer). Never counts toward the failure/auto-disable counter.
-- /api/artifacts/{publication_id}/watches — readers' watches (any READ level). `POST {channel, events?}` routes this artifact into one of the caller's own watch channels (by id or name; `events` ⊆ read|version|comment|proposal|feedback, default `["version"]`; one watch per (artifact, channel) → `409 watch_exists`). `GET` lists the caller's OWN watches (`scope: "own"`) — an owner or manager never sees who watches; `GET ?all=true` lists every user's, admin only (`403` otherwise; audited `artifact.watch.list_all`). Restricted (in-sandbox agent) principals may not create or delete a watch (`403 watch_requires_user_credential`).
+- /api/artifacts/{publication_id}/watches — readers' watches (any READ level). `POST {channel, events?}` routes this artifact into one of the caller's own watch channels (by id or name; `events` ⊆ version|comment, default `["version"]`; one watch per (artifact, channel) → `409 watch_exists`). `GET` lists the caller's OWN watches (`scope: "own"`) — an owner or manager never sees who watches; `GET ?all=true` lists every user's, admin only (`403` otherwise; audited `artifact.watch.list_all`). Restricted (in-sandbox agent) principals may not create or delete a watch (`403 watch_requires_user_credential`).
 - /api/artifacts/{publication_id}/watches/{watch_id} — `DELETE` your own watch (`404` for anyone else's).
 - /api/me/artifact-watches — `GET` every artifact the caller watches, each with `artifact_title`, `channel_name`, `events` and its last `last_status`/`last_error` (`skipped` when access was revoked or the artifact trashed).
 - /api/me/artifact-watch-channels — the caller's reusable delivery channels (≤ `publications.limits.max_watch_channels_per_user`, default 20). `POST {name, target_kind: url|agent, url?, agent?, instruction? (≤4000), deliver_to: agnes|telegram|slack, digest_minutes: 0-1440 (default 15)}` → `201`; a `url` channel's `secret` is shown once and is the signing key (verify with `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`); an `agent` channel needs agent profiles on (`409 agent_profiles_disabled`) and an agent the caller may run (own slug/id or a shared agent's id, `404` otherwise), and `deliver_to` must be a surface the caller has linked (`409 surface_unavailable`). `GET` returns `{data, surfaces: {agnes, telegram, slack}, max_channels}`.
@@ -3483,31 +3478,32 @@ browser-only route is `embed-codes` (the compare modal's visual side-by-side).
 /api/artifacts` need only a signed-in caller (an `AgentPrincipal` may
 publish; it resolves to its owner). Every `/{publication_id}...` route
 depends on `require_publication_level(level)`: owner/Admin short-circuit,
-then the strongest of a `publication_grants` row (`contribute`/`manage`) or
-a plain `resource_grants` read grant/`instance_audience=everyone`. An
+then the strongest of a `publication_grants` row (`contribute` = Commenter,
+`manage` = Editor) or a plain `resource_grants` read grant (Reader) /
+`instance_audience=everyone`. An
 artifact the caller cannot see at all answers `404
 publication_not_found`, **never** `403` — the same existence non-leak
 `app/api/sharing.py` uses. `visibility`/`password`/`rotate-link`/`purge`
-need `owner`; settings/trash/restore/promote/head/invitations need
-`manage`; versions/comments need `read` plus the service's own
-`may_submit_version`/`may_comment` check (mode `anyone`/`shared`/`off`,
-spec §7 table). `/api/admin/artifacts/*` is `require_admin`.
+need `owner`; settings/trash/restore/head need `manage`; publishing a
+version needs `manage` (the service refuses anyone else, pointing them at a
+document comment); comments need `read` plus the service's own
+`may_comment` check (`comments_open`) and `may_see_all_comments`
+(`comments_visible`). `/api/admin/artifacts/*` is `require_admin`.
 
 **Body models.** `POST /api/artifacts` and `POST …/versions` take
 `{title?, html?, markdown?, markdown_source?, ...}` — exactly one of
 `html`/`markdown` (400 `invalid_content` otherwise); `markdown_source` is
 retained alongside an HTML publish so `/export/markdown` on the reader host
 can return the author's own source instead of a converted one.
-`base_version` is **required** on `POST …/versions` (what makes a
-proposal's `outdated` flag meaningful). Every response that returns an
+`base_version` is **required** on `POST …/versions` (the version the
+edit was made against). Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `publications.host` — callers never compose reader URLs by hand;
-they are omitted (`{}`) when the host is unset. `POST …/invitations` takes
-`{name, may_propose?}` (default `true`); `PATCH …/invitations/{id}` takes
-`{may_propose}`. The reader host's `POST /p/{share_id}/versions` (spec
-§4, `docs/artifacts.md` → "Guest proposals") takes the same body as
-`POST …/versions` and accepts either a signed-in contributor or a guest
-whose invitation has `may_propose` via `X-Publication-Guest`.
+they are omitted (`{}`) when the host is unset. `PATCH
+/api/artifacts/{id}` takes `comments_open` / `comments_visible` (booleans)
+alongside title, status, reader menu and readership. Sharing levels in
+`PUT /api/sharing/publication/{id}` accept the role names `reader` /
+`commenter` / `editor` as aliases of `read` / `contribute` / `manage`.
 
 **Live data** (wave 2 Task 4, spec §2.1/§2.3/§6). `GET`/`PUT
 …/data-settings` (manage) read/write `data_mode` (`none`/`shared`/`viewer`),
@@ -3562,7 +3558,7 @@ response and carried on the injected `<script src="/_static/agnes-artifact.js"
 data-token=… data-share=…>` tag, sent back as `Authorization: Bearer`. Every
 call re-resolves the artifact and refuses a token whose `art` names another
 artifact, whose `gen` predates a sharing change, or whose reader has lost
-access (`403 invalid_data_token` / `404`); an anonymous or guest reader gets
+access (`403 invalid_data_token` / `404`); an anonymous reader gets
 no token at all and every data route answers `403 sign_in_required`. A
 `shared` artifact shared with a group outside its backing account's
 `artifact_audience` answers `403 audience_exceeded`. Content documents'

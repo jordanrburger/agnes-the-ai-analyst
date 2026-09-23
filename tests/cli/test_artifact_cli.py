@@ -144,18 +144,24 @@ def test_update_prints_version_state(runner, api, tmp_path):
     api.route(
         "POST",
         "/api/artifacts/p1/versions",
-        httpx.Response(201, json={"number": 2, "state": "proposed", "url": "https://hub.agnes.example.com/p/p1"}),
+        httpx.Response(201, json={"number": 2, "state": "live", "url": "https://hub.agnes.example.com/p/p1"}),
     )
     result = runner.invoke(app, ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"])
     assert result.exit_code == 0, result.output
-    assert "v2 — proposed" in result.output
+    assert "v2 — live" in result.output
 
 
-def test_promote(runner, api):
-    api.route("POST", "/api/artifacts/p1/versions/2/promote", httpx.Response(200, json={"head_version": 2}))
-    result = runner.invoke(app, ["artifact", "promote", "p1", "2"])
+def test_the_proposal_commands_are_gone(runner, api):
+    for cmd in (["promote", "p1", "2"], ["propose", "p1"], ["reject", "p1", "2"], ["resolve", "p1", "t"]):
+        result = runner.invoke(app, ["artifact", *cmd])
+        assert result.exit_code == 2, (cmd, result.output)
+
+
+def test_delete_version(runner, api):
+    api.route("DELETE", "/api/artifacts/p1/versions/2", httpx.Response(204))
+    result = runner.invoke(app, ["artifact", "delete-version", "p1", "2"])
     assert result.exit_code == 0, result.output
-    assert "head_version=2" in result.output
+    assert "v2 deleted" in result.output
 
 
 def test_head_latest(runner, api):
@@ -197,10 +203,72 @@ def test_comment_opens_thread(runner, api):
     )
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"] == {
-        "version": 1,
-        "selector": {"exact": "hello", "prefix": "", "suffix": ""},
         "body": "nice",
+        "selector": {"exact": "hello", "prefix": "", "suffix": ""},
+        "version": 1,
     }
+
+
+def test_comment_from_a_file_is_a_document_comment(runner, api, tmp_path):
+    notes = tmp_path / "notes.md"
+    notes.write_text("## Summary\n\nRewrite section 2.")
+    api.route(
+        "POST",
+        "/api/artifacts/p1/comments",
+        httpx.Response(201, json={"id": "pct_2", "kind": "document", "version_number": 3}),
+    )
+    result = runner.invoke(app, ["artifact", "comment", "p1", "--file", str(notes), "--title", "Round 1"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"body": "## Summary\n\nRewrite section 2.", "title": "Round 1"}
+    assert "document comment pct_2 on v3" in result.output
+
+
+def test_comment_needs_exactly_one_of_file_or_body(runner, api, tmp_path):
+    notes = tmp_path / "n.md"
+    notes.write_text("x")
+    assert runner.invoke(app, ["artifact", "comment", "p1"]).exit_code == 2
+    assert runner.invoke(app, ["artifact", "comment", "p1", "--file", str(notes), "--body", "y"]).exit_code == 2
+    assert runner.invoke(app, ["artifact", "comment", "p1", "--quote", "q", "--body", "y"]).exit_code == 2
+
+
+def test_comments_list_passes_the_filters(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/comments",
+        httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "pct_1",
+                        "kind": "document",
+                        "version_number": 2,
+                        "status": "addressed",
+                        "addressed_in_version": 3,
+                        "title": "Round 1",
+                        "author_name": "Pavel",
+                        "body": "x",
+                    }
+                ],
+                "scope": "all",
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "comments", "p1", "--status", "addressed", "--kind", "document"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"] == {"status": "addressed", "kind": "document"}
+    assert "addressed in v3 — Pavel: [document] Round 1" in result.output
+
+
+def test_comments_thread_prints_the_body(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/comments/pct_1",
+        httpx.Response(200, json={"id": "pct_1", "kind": "document", "status": "open", "body": "# Full text"}),
+    )
+    result = runner.invoke(app, ["artifact", "comments", "p1", "--thread", "pct_1"])
+    assert result.exit_code == 0, result.output
+    assert "# Full text" in result.output
 
 
 def test_comment_replies_to_thread(runner, api):
@@ -217,11 +285,28 @@ def test_comment_delete_thread(runner, api):
     assert "thread pct_1 deleted" in result.output
 
 
-def test_resolve_thread(runner, api):
-    api.route("POST", "/api/artifacts/p1/comments/pct_1/resolve", httpx.Response(200, json={"id": "pct_1"}))
-    result = runner.invoke(app, ["artifact", "resolve", "p1", "pct_1"])
+@pytest.mark.parametrize(
+    ("flags", "body"),
+    [
+        (["--addressed-in", "3"], {"status": "addressed", "addressed_in_version": 3}),
+        (["--dismiss", "--note", "later"], {"status": "dismissed", "note": "later"}),
+        (["--reopen"], {"status": "open"}),
+    ],
+)
+def test_comment_status(runner, api, flags, body):
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1/comments/pct_1",
+        httpx.Response(200, json={"id": "pct_1", "status": body["status"], "version_number": 1}),
+    )
+    result = runner.invoke(app, ["artifact", "comment-status", "p1", "pct_1", *flags])
     assert result.exit_code == 0, result.output
-    assert api.calls[-1][2]["json"] == {"resolved": True}
+    assert api.calls[-1][2]["json"] == body
+
+
+def test_comment_status_needs_exactly_one_decision(runner, api):
+    result = runner.invoke(app, ["artifact", "comment-status", "p1", "pct_1", "--dismiss", "--reopen"])
+    assert result.exit_code == 2
 
 
 def test_share_grants_a_group_read(runner, api):
@@ -252,6 +337,20 @@ def test_share_grants_manage_level(runner, api):
     assert api.calls[-1][2]["json"] == {"group_ids": ["g1"], "levels": {"g1": "manage"}}
 
 
+@pytest.mark.parametrize(("role", "stored"), [("Editor", "manage"), ("commenter", "contribute")])
+def test_share_accepts_the_role_names(runner, api, role, stored):
+    api.route("GET", "/api/sharing/publication/p1", httpx.Response(200, json={"group_ids": [], "levels": {}}))
+    api.route("PUT", "/api/sharing/publication/p1", httpx.Response(200, json={"group_ids": ["g1"], "levels": {}}))
+    result = runner.invoke(app, ["artifact", "share", "p1", "--group", "g1", "--level", role])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"group_ids": ["g1"], "levels": {"g1": stored}}
+
+
+def test_share_refuses_an_unknown_role(runner, api):
+    result = runner.invoke(app, ["artifact", "share", "p1", "--group", "g1", "--level", "owner"])
+    assert result.exit_code == 2
+
+
 def test_purge_requires_yes(runner, api):
     result = runner.invoke(app, ["artifact", "purge", "p1"])
     assert result.exit_code == 2
@@ -265,19 +364,9 @@ def test_purge_with_yes(runner, api):
     assert "purged" in result.output
 
 
-def test_invite_prints_guest_url_once(runner, api):
-    api.route(
-        "POST",
-        "/api/artifacts/p1/invitations",
-        httpx.Response(
-            201,
-            json={"id": "pin_1", "guest_url": "https://hub.agnes.example.com/p/xyz/review/frame#invite=pin_1.secret"},
-        ),
-    )
-    result = runner.invoke(app, ["artifact", "invite", "p1", "--name", "Reviewer"])
-    assert result.exit_code == 0, result.output
-    assert "#invite=pin_1.secret" in result.output
-    assert "shown once" in result.output
+def test_the_invitation_commands_are_gone(runner, api):
+    for cmd in (["invite", "p1", "--name", "X"], ["invitations", "p1"], ["revoke-invite", "p1", "i"]):
+        assert runner.invoke(app, ["artifact", *cmd]).exit_code == 2, cmd
 
 
 def test_501_prints_message(runner, api):
@@ -440,7 +529,7 @@ def test_webhook_add(runner, api):
     result = runner.invoke(app, ["artifact", "webhook", "add", "p1", "--url", "https://receiver.example.com/hook"])
     assert result.exit_code == 0, result.output
     assert "s3cr3t" in result.output
-    assert api.calls[-1][2]["json"]["events"] == ["read", "version", "comment", "proposal", "feedback"]
+    assert api.calls[-1][2]["json"]["events"] == ["read", "version", "comment"]
 
 
 def test_webhook_list(runner, api):
@@ -483,29 +572,6 @@ def test_webhook_test_exits_nonzero_when_the_receiver_fails(runner, api):
     result = runner.invoke(app, ["artifact", "webhook", "test", "p1", "wh1"])
     assert result.exit_code == 1
     assert "HTTP 500" in result.output
-
-
-def test_invite_no_propose(runner, api):
-    api.route(
-        "POST",
-        "/api/artifacts/p1/invitations",
-        httpx.Response(201, json={"id": "pin_1", "guest_url": "https://hub/invite"}),
-    )
-    result = runner.invoke(app, ["artifact", "invite", "p1", "--name", "Guest", "--no-propose"])
-    assert result.exit_code == 0, result.output
-    assert api.calls[-1][2]["json"] == {"name": "Guest", "may_propose": False}
-
-
-def test_invitation_update(runner, api):
-    api.route(
-        "PATCH",
-        "/api/artifacts/p1/invitations/pin_1",
-        httpx.Response(200, json={"id": "pin_1", "may_propose": False}),
-    )
-    result = runner.invoke(app, ["artifact", "invitation-update", "p1", "pin_1", "--no-may-propose"])
-    assert result.exit_code == 0, result.output
-    assert "may_propose=False" in result.output
-    assert api.calls[-1][2]["json"] == {"may_propose": False}
 
 
 def test_admin_artifacts_audience_set(runner, api):
@@ -935,10 +1001,8 @@ def test_settings_patches_only_the_flags_given(runner, api):
             "p1",
             "--status",
             "final",
-            "--accept-versions",
-            "off",
-            "--comments",
-            "shared",
+            "--comments-limited",
+            "--comments-visible",
             "--no-reader-menu",
             "--readership",
             "--audience",
@@ -953,8 +1017,8 @@ def test_settings_patches_only_the_flags_given(runner, api):
         "title": "Q3",
         "status": "final",
         "instance_audience": "shared",
-        "accept_versions_mode": "off",
-        "comments_mode": "shared",
+        "comments_open": False,
+        "comments_visible": True,
         "reader_menu": False,
         "readership_enabled": True,
     }
@@ -980,8 +1044,8 @@ def test_settings_without_flags_shows_the_current_settings(runner, api):
                 "status": "draft",
                 "visibility": "instance",
                 "instance_audience": "everyone",
-                "accept_versions_mode": "anyone",
-                "comments_mode": "shared",
+                "comments_open": False,
+                "comments_visible": True,
                 "reader_menu": True,
                 "readership_enabled": False,
             },
@@ -989,7 +1053,7 @@ def test_settings_without_flags_shows_the_current_settings(runner, api):
     )
     result = runner.invoke(app, ["artifact", "settings", "p1"])
     assert result.exit_code == 0, result.output
-    assert "accept_versions_mode=anyone" in result.output
+    assert "comments_open=False" in result.output
     assert not [c for c in api.calls if c[0] in ("PATCH", "PUT")]
 
 
@@ -1030,8 +1094,8 @@ def test_share_without_flags_shows_the_current_sharing(runner, api):
     )
     result = runner.invoke(app, ["artifact", "share", "p1"])
     assert result.exit_code == 0, result.output
-    assert "g1" in result.output and "read" in result.output
-    assert "g2" in result.output and "manage" in result.output
+    assert "g1  Reader" in result.output
+    assert "g2  Editor" in result.output
     assert not [c for c in api.calls if c[0] == "PUT"]
 
 

@@ -182,7 +182,6 @@
   var script = document.currentScript;
   if (!script) { return; }
   var share = String(script.getAttribute("data-share") || "");
-  var mode = String(script.getAttribute("data-accept-versions") || "off");
   var readershipOn = script.getAttribute("data-readership") === "1";
   if (!share) { return; }
 
@@ -308,27 +307,18 @@
 
   item(
     link(base + "/review", "Comment on this document"),
-    "Select a passage, write a note. You need to be signed in to this Agnes " +
-      "instance, or to open an invitation link from the owner."
+    "Select a passage and write a note, or leave a comment on the whole " +
+      "document. You need to be signed in to this Agnes instance."
   );
   item(
     link(base + "/versions?format=html", "Versions and history"),
     "Every version this publication has had, who submitted it and what changed."
   );
-  /* The proposal row follows the publication's own mode: one that takes no
-     contributions says so, instead of teaching a route that would answer 403. */
-  if (mode === "anyone" || mode === "shared") {
-    item(
-      link(base + "/versions?format=html", "Propose a new version"),
-      "Publish your revision with the Artifacts API or `agnes artifact " +
-        "propose`; a manager reviews it before it goes live."
-    );
-  } else {
-    item(
-      el("strong", null, "Propose a new version"),
-      "This publication does not accept proposals."
-    );
-  }
+  item(
+    el("strong", null, "Suggest changes"),
+    "Leave a document comment — your assistant can send one with " +
+      "`agnes artifact comment --file`. The author folds it into a new version."
+  );
   item(
     link(base + "/export/markdown", "Read as Markdown"),
     "Downloads the document as a plain Markdown file, for reading somewhere " +
@@ -349,7 +339,7 @@
   item(
     el("strong", null, "Share with an AI assistant"),
     "Paste this link to your assistant; it reads /context (" + origin +
-      "/context) to learn how to comment or propose a version, or start " +
+      "/context) to learn how to read it and leave comments, or start " +
       "from /llms.txt (" + origin + "/llms.txt) for a plain-language " +
       "orientation.",
     share_extra
