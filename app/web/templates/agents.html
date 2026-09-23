@@ -427,7 +427,9 @@
      (js/components/agent_mark.js) so a card, a chat row and an activity row
      cannot disagree about what an agent looks like or is called. */
   function agentMarkHtml(a) {
-    if (window.agentMark && window.agentMark.forAgent) {
+    // `typeof window` first: tests/test_agents_page_card_parity.py runs this
+    // renderer under node, where `window` is not merely empty but undefined.
+    if (typeof window !== 'undefined' && window.agentMark && window.agentMark.forAgent) {
       var node = window.agentMark.forAgent(a);
       if (node) return '<span class="ag-ava ag-ava--mark">' + node.outerHTML + '</span>';
     }
@@ -435,7 +437,7 @@
   }
 
   function agentName(a) {
-    if (window.agentMark && window.agentMark.agentLabel) {
+    if (typeof window !== 'undefined' && window.agentMark && window.agentMark.agentLabel) {
       return window.agentMark.agentLabel(a) || 'Untitled';
     }
     return a.name || 'Untitled';
