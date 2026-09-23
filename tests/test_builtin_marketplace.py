@@ -777,3 +777,28 @@ def test_hub_sync_signal_ignores_bundled_rows(tmp_path, monkeypatch):
     sig = _resolve_marketplace_sync()
     assert sig is not None and sig.count == 1
     conn.close()
+
+
+def test_artifact_publisher_is_required_for_everyone_on_first_seed(tmp_path, monkeypatch):
+    """The artifacts know-how is in every user's stack by default; an admin's
+    later change to 'available' survives the next boot's re-seed."""
+    conn = _setup_duckdb_repos(tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
+
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
+    from src.repositories import resource_grants_repo
+
+    seed_builtin_marketplace()
+    rid = f"{BUILTIN_MARKETPLACE_SLUG}/artifact-publisher"
+    row = conn.execute(
+        "SELECT id, requirement FROM resource_grants WHERE resource_type = 'marketplace_plugin' AND resource_id = ?",
+        [rid],
+    ).fetchone()
+    assert row is not None and row[1] == "required"
+
+    resource_grants_repo().update_requirement(row[0], "available")
+    seed_builtin_marketplace()
+    again = conn.execute("SELECT requirement FROM resource_grants WHERE id = ?", [row[0]]).fetchone()
+    assert again[0] == "available"
+    conn.close()
