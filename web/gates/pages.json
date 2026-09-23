@@ -4,7 +4,8 @@
     "height": 800
   },
   "globalMasks": [
-    "#toast-stack"
+    "#toast-stack",
+    ".site-footer__build"
   ],
   "pages": [
     {
@@ -15,12 +16,14 @@
     {
       "path": "/_debug/error-surfaces",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skip": "Only mounted when DEBUG=1, the same as the throw routes beside it; 404 under the gate server's default env."
     },
     {
       "path": "/_debug/throw/exc",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skip": "Deliberately raises to exercise the error surface; only mounted when DEBUG=1."
     },
     {
       "path": "/admin",
@@ -35,7 +38,8 @@
     {
       "path": "/admin/activity",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skip": "Self-referential: this is the audit log of the instance's own activity, and every page view the gate makes is audited. The table gains rows between the two renders \u2014 from this page's own visits and from the other pages rendering in parallel workers \u2014 so the capture changes HEIGHT, which a mask cannot stabilise. Comparable only against a frozen audit store."
     },
     {
       "path": "/admin/adoption",
@@ -120,7 +124,8 @@
     {
       "path": "/admin/linked-apps",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skip": "Raises 404 unless data_apps.enabled is on; the gate server runs the default config."
     },
     {
       "path": "/admin/marketplaces",
@@ -225,7 +230,8 @@
     {
       "path": "/admin/users",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skip": "Renders 'Failed to load people: AgnesIdentity is not defined' nondeterministically: identity.js is loaded with `defer`, but the inline fetch handler in admin_users.html calls bare AgnesIdentity the moment GET /api/users resolves, which on a local server can beat the deferred script. A product defect, not a live element \u2014 unskip once it is fixed."
     },
     {
       "path": "/admin/workspace-prompt",

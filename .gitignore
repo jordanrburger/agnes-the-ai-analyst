@@ -78,6 +78,10 @@ eggs/
 lib/
 lib64/
 !cli/lib/
+# ...and the frontend gates' helper modules: `lib/` above is the Python
+# build-artifact rule and matches a directory of that name at ANY depth, so
+# web/gates/lib/ (manifest, render and compare helpers) was invisible to git.
+!web/gates/lib/
 parts/
 sdist/
 var/

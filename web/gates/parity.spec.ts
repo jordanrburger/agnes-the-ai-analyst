@@ -1,0 +1,78 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { test, expect } from '@playwright/test';
+import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest';
+import { renderOnce, runSeed, preparePage } from './lib/render';
+import { comparePng } from './lib/compare';
+
+const manifest = loadManifest();
+const DIFFS = resolve(OUTPUT_DIR, 'diffs');
+mkdirSync(DIFFS, { recursive: true });
+
+function saveTriplet(slug: string, a: Buffer, b: Buffer, diff: Buffer): string {
+  writeFileSync(resolve(DIFFS, `${slug}.a.png`), a);
+  writeFileSync(resolve(DIFFS, `${slug}.b.png`), b);
+  writeFileSync(resolve(DIFFS, `${slug}.diff.png`), diff);
+  return resolve(DIFFS, `${slug}.diff.png`);
+}
+
+test.describe('parity: compare pipeline', () => {
+  test('a deliberately altered render is reported as different', async ({ page }) => {
+    const entry = manifest.pages.find((p) => !p.skip);
+    test.skip(!entry, 'no un-skipped page in pages.json');
+    const a = await renderOnce(page, entry!.path, entry!, manifest);
+    // z-index is load-bearing, not decoration: the marker sits at the viewport's
+    // top-left corner, which on every page of the rail chrome is already covered
+    // by the fixed nav rail. Without it the box paints UNDER the rail, the two
+    // captures come back all but identical, and this test reports the comparer
+    // as broken when it is the marker that was never visible.
+    await page.addStyleTag({
+      content:
+        'body::after{content:"";position:fixed;inset:0 auto auto 0;width:200px;height:200px;background:#000;z-index:2147483647}',
+    });
+    const b = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', scale: 'css' });
+    const result = comparePng(a, b);
+    expect(result.diffRatio).toBeGreaterThan(0.005);
+  });
+});
+
+test.describe('parity: selftest (each page against itself)', () => {
+  for (const entry of manifest.pages) {
+    test(`${entry.path} renders deterministically`, async ({ page }) => {
+      test.skip(Boolean(entry.skip), entry.skip);
+      await runSeed(page, entry);
+      const first = await renderOnce(page, entry.path, entry, manifest);
+      const second = await renderOnce(page, entry.path, entry, manifest);
+      const result = comparePng(first, second);
+      const slug = `selftest-${slugForPath(entry.path)}`;
+      if (result.diffRatio > entry.maxDiffRatio || result.sizeMismatch) {
+        const where = saveTriplet(slug, first, second, result.diff);
+        expect(result.sizeMismatch, `${entry.path}: page size differs between two renders — see ${where}`).toBe(false);
+        expect(result.diffRatio, `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${entry.maxDiffRatio}) — see ${where}; add a 'masks' entry with a 'reason' for a live element, never a blanket tolerance`).toBeLessThanOrEqual(entry.maxDiffRatio);
+      }
+    });
+  }
+});
+
+test.describe('parity: legacy (React page against its Jinja mirror)', () => {
+  const pairs = loadSpaRoutes().filter((r) => r.spa);
+  test.skip(pairs.length === 0, 'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React');
+  for (const route of pairs) {
+    const entry = manifest.pages.find((p) => p.path === route.path);
+    test(`${route.path} matches /_legacy${route.path}`, async ({ page }) => {
+      expect(entry, `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`).toBeDefined();
+      test.skip(Boolean(entry!.skip), entry!.skip);
+      await runSeed(page, entry!);
+      const react = await renderOnce(page, route.path, entry!, manifest);
+      const legacy = await renderOnce(page, `/_legacy${route.path}`, entry!, manifest);
+      const result = comparePng(react, legacy);
+      const slug = `legacy-${slugForPath(route.path)}`;
+      const where = saveTriplet(slug, react, legacy, result.diff);
+      expect(result.sizeMismatch, `${route.path}: React and Jinja pages differ in size — see ${where}`).toBe(false);
+      expect(result.diffRatio, `${route.path}: React render differs from the Jinja page (ratio ${result.diffRatio.toFixed(5)} > ${entry!.maxDiffRatio}) — see ${where}`).toBeLessThanOrEqual(entry!.maxDiffRatio);
+    });
+  }
+});
+
+// preparePage is re-exported for the seed modules' benefit (they run before renderOnce).
+export { preparePage };
