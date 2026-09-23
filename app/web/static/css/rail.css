@@ -1166,6 +1166,9 @@ html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
 }
 /* The in-zone divider `.rail-flat` draws ahead of Activity center — a 1px
    rule inset to the row's text edge, sized by the same gap the rows use. */
+/* Flat foot order: "Take {brand} to your tools" first, then Report a problem
+   (when the instance can take reports), then setup and the profile. */
+html[data-ui-layout="rail"] .rail.rail-flat .rail-foot #nav-connect { order: -1; }
 html[data-ui-layout="rail"] .rail.rail-flat .rail-divider {
     height: 1px;
     flex-shrink: 0;

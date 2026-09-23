@@ -2932,7 +2932,13 @@ async def _render_library(
         library_owners = []
     # Same rule for the Stack toggle: it renders only when flipping it would
     # actually change the page — something is in the Stack, and something isn't.
-    library_stack_toggle = 0 < library_in_stack_count < len(items)
+    # Unnarrowed Library: offer the toggle only when it would change the list.
+    # A destination page: offer it whenever there is anything in the stack —
+    # a control that comes and goes between pages reads as a bug, not a
+    # kindness, to a reader who is learning where things are.
+    library_stack_toggle = (
+        (0 < library_in_stack_count < len(items)) if destination is None else library_in_stack_count > 0
+    )
 
     _tab_counts = {t["key"]: t["count"] for t in library_tabs}
 

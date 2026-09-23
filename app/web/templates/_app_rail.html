@@ -338,6 +338,15 @@
                          )))
                          and not (_on_marketplace or _on_data_packages or _on_memory) %}
     {% set _on_agents = _path == '/agents' %}
+    {# The Agents row, captured ONCE and emitted in exactly one zone: with
+       New chat and Chats under the flat layout (`named_browse_destinations`),
+       in the browse zone otherwise. One element, one id, whichever zone. #}
+    {% set _agents_row %}
+        <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
+            <span class="rail-i-label">Agents</span>
+        </a>
+    {% endset %}
     {% set _on_activity = _path.startswith('/me/activity') or _path == '/activity' %}
 
     {# ── Global search — one box across tables, curated knowledge, and
@@ -471,6 +480,12 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Chats</span>
         </a>
+        {# Flat layout: Agents sits with New chat and Chats — the things you
+           DO — ahead of the divider that opens the places you browse. The row
+           itself is `_agents_row`, captured once above zone 1, so the template
+           carries the Agents link and its element id exactly once whichever
+           zone emits it (tests/test_rail_topbar_overflow.py pins both). #}
+        {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
     </div>
 
     {# Rendered on EVERY rail page, admin included (#1898 item 6). It used to be
@@ -730,12 +745,11 @@
         {# Hidden when the instance-level agent-profiles toggle is off
            (`can_agent_profiles` — same gate as the topnav dropdown entry and
            the command-palette row; the hard gate lives on the routes). #}
-        {% if can_agent_profiles %}
-        <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
-            <span class="rail-i-label">Agents</span>
-        </a>
-        {% endif %}
+        {# Under the flat layout Agents moves UP beside Chats (below); here it
+           renders only for the classic rail. Same element id either way — the
+           topbar's overflow script moves `#nav-agents` by id and must find
+           exactly one. #}
+        {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
         {# Activity center — the promoted `/me/activity` page (design doc
            §3.6). It existed before this switch, reachable only from the
            profile menu; this is its first rail entry, so it is gated on

@@ -126,10 +126,15 @@ class TestRailRowsOn:
         assert positions["data_packages"] < positions["library"]
         assert positions["memory"] < positions["library"]
 
-    def test_activity_center_is_after_agents(self, seeded_app):
+    def test_agents_sits_with_chats_and_activity_center_closes_the_column(self, seeded_app, monkeypatch):
+        _enable_chat(seeded_app, monkeypatch)
         rail = _rail(_get(seeded_app, "/library").text)
-        bottom = rail.split('class="rail-nav rail-nav-bottom"', 1)[1]
-        assert bottom.index('id="nav-agents"') < bottom.index('id="nav-activity"')
+        # Flat order: Chats · Agents · [divider] Marketplace … Library · [divider] Activity center.
+        order = [rail.index('id="nav-chats"'), rail.index('id="nav-agents"'), rail.index('id="nav-marketplace"'),
+                 rail.index('id="nav-artefacts"'), rail.index('id="nav-activity"')]
+        assert order == sorted(order), order
+        top = rail.split('class="rail-nav rail-nav-bottom"', 1)[0]
+        assert 'id="nav-agents"' in top, "Agents belongs with New chat and Chats under the flat layout"
 
     def test_named_beats_bands(self, seeded_app, monkeypatch):
         """Both switches on: the band rows never render at all — no id
@@ -251,7 +256,7 @@ class TestDestinationPages:
     def test_memory_heading_and_lede(self, seeded_app):
         text = _get(seeded_app, "/memory").text
         assert '<h1 class="page-title">Memory</h1>' in text
-        assert "Curated organizational knowledge" in text
+        assert "Good knowledge gets better shared" in text
 
     def test_library_narrows_to_files_and_apps(self, seeded_app):
         text = _get(seeded_app, "/library").text
