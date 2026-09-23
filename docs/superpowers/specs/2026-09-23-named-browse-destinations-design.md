@@ -337,6 +337,18 @@ access to:
   contract test, per the pre-A3 rule for an existing pair. No new app-state
   table, no migration.
 
+**Page structure (revised after a UX audit, 2026-09-23).** The first build kept
+the page's old tab strip between two cards, so the tabs looked like page
+navigation while swapping only one card, and the period picker inside the strip
+did not reach the tabs (tokens were fixed at 30 days, logs unbounded). The page
+is now three sections under ONE control model: the period lives in the head and
+applies to everything; "Your activity" (with a sessions-per-day sparkline) and
+the community panels sit together; "The record behind the numbers" is one card
+whose four views are a segmented control inside its own head, each a real
+`?view=` URL, with no nested collapsibles. The three self-stats endpoints took an
+optional `days` query parameter so the views honour the period. The account
+eyebrow and Profile button left the head (the account menu already has both).
+
 ### 3.7 Redirects, both ways
 
 | URL | switch off | switch on |

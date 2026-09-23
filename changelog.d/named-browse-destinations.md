@@ -17,11 +17,16 @@
   `/corporate-memory`, `/marketplace`) lands on the matching page. Off, the rail
   and `/library` render exactly as before; when both are on, this switch wins
   over `rail_library_bands`.
-- **Activity center.** `/me/activity` (also reachable as `/activity`) opens with
-  a "Your activity" strip — active days, sessions, tools per session, data
-  read, 5/10/20-day milestones and the reader's own prompt counts — and, behind
-  the new off-by-default `activity_leaderboard` switch
-  (`instance.activity_leaderboard` / `AGNES_ACTIVITY_LEADERBOARD`), an
-  instance-wide "A little friendly competition" leaderboard by active days with
-  per-team participation. No panel shows anyone else's prompt text under any
-  switch state.
+- **Activity center.** `/me/activity` (also reachable as `/activity`) is rebuilt
+  around one control model: a single 7 / 30 / 90-day period in the page head
+  applies to everything below it (before, the token view was fixed at 30 days
+  and the logs were unbounded). It opens with a "Your activity" strip — active
+  days, sessions, tools per session, data read, 5/10/20-day milestones, your
+  own prompt counts and a sessions-per-day sparkline — then, behind the new
+  off-by-default `activity_leaderboard` switch (`instance.activity_leaderboard`
+  / `AGNES_ACTIVITY_LEADERBOARD`), an instance-wide "A little friendly
+  competition" leaderboard beside a per-team participation panel. The four
+  detail views (Sessions · Tokens & cost · Data you read · Workspace syncs)
+  live inside one card with their control in its head, each a real URL
+  (`?view=`), and the three self-stats reads take an optional `days` filter.
+  No panel shows anyone else's prompt text under any switch state.
