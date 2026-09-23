@@ -23,8 +23,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/web/gates/output"
 PORT="${AGNES_GATES_PORT:-8000}"
-PIDFILE="$OUT/uvicorn.pid"
-LOG="$OUT/uvicorn.log"
+# Per port, not per checkout: two sessions share this output directory, and with one
+# pidfile between them the second `start` reads the first session's live pid, says
+# "already running", and leaves its own port with nothing listening on it.
+PIDFILE="$OUT/uvicorn-$PORT.pid"
+LOG="$OUT/uvicorn-$PORT.log"
 DATA="${AGNES_GATES_DATA_DIR:-$OUT/data}"
 
 if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/uvicorn" ]; then
@@ -36,10 +39,23 @@ else
 fi
 
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
 
 case "${1:-}" in
   start)
     if running; then echo "gates server already running (pid $(cat "$PIDFILE"))"; exit 0; fi
+    # Adopting a server that is already there is the one failure mode that stays silent:
+    # uvicorn would exit on the bind, the health probe below would be answered by the
+    # OTHER server, and the gates would screenshot and axe-audit ITS data, ITS switches
+    # and ITS session while reporting green about a server this script never configured.
+    if port_busy; then
+      echo "port $PORT already has something listening on it — refusing to start." >&2
+      echo "The gates would measure that server instead of this one. Give this session a" >&2
+      echo "port of its own, and point the gates at it:" >&2
+      echo "  AGNES_GATES_PORT=8101 web/gates/serve.sh start" >&2
+      echo "  AGNES_GATES_BASE_URL=\$(AGNES_GATES_PORT=8101 web/gates/serve.sh url) pnpm --dir web gates" >&2
+      exit 1
+    fi
     rm -rf "$DATA"; mkdir -p "$OUT" "$DATA"
     (
       cd "$ROOT"
@@ -51,7 +67,17 @@ case "${1:-}" in
       nohup "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
       echo $! >"$PIDFILE"
     )
+    PID="$(cat "$PIDFILE")"
     for _ in $(seq 1 90); do
+      # Liveness before health, in that order: a healthy answer proves only that SOME
+      # server holds the port. If ours is gone, whatever answered is not the one the
+      # gates were told to measure, and the honest report is the log it died with.
+      if ! kill -0 "$PID" 2>/dev/null; then
+        echo "gates server exited before it was healthy; tail of $LOG:" >&2
+        tail -40 "$LOG" >&2 || true
+        rm -f "$PIDFILE"
+        exit 1
+      fi
       if curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
         echo "gates server ready on http://127.0.0.1:$PORT"; exit 0
       fi
