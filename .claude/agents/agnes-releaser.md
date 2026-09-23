@@ -109,8 +109,11 @@ PR has merged.
 
 ## Never do
 
-- Never run `gh pr merge` (queueing the cut PR is `release-cut-approve.yml`'s
-  job) and never approve the cut PR yourself.
+- Never approve the cut PR yourself, and never run `gh pr merge` on it while
+  `RELEASE_CUT_APPROVE_TOKEN` is configured (queueing is then
+  `release-cut-approve.yml`'s job). Without the token the workflow does
+  nothing, so a human approves it and queues it with
+  `gh pr merge <N> --merge --auto` — report that; do not do it for them.
 - Never `git push --force`.
 - Never amend commits that are already on `main`.
 - Never tag before merge.

@@ -58,7 +58,7 @@ The orchestrator scans `/data/extracts/*/extract.duckdb`, attaches each into `an
 
 The first three modes are what `agnes pull` distributes to analysts. The fourth is server-side only — analysts query Jira data through the same `agnes pull`-distributed parquets.
 
-Admins manage per-source registrations through the `/admin/tables` UI (per-connector tabs for BigQuery / Keboola / Jira) or the `agnes admin register-table` CLI; per-row "Manage access" deep-links to `/admin/access` for granting tables to user groups via `resource_grants(group, ResourceType.TABLE, table_id)`.
+Admins manage per-source registrations through the `/admin/tables` UI (per-connector tabs for BigQuery / Keboola / Jira) or the `agnes admin register-table` CLI; per-row "Manage access" deep-links to `/admin/access` for granting tables to user groups via `resource_grants(group, ResourceType.TABLE, table_id)` (server-side query access; distribution to laptops goes through data packages — see *Admin: which tables auto-sync to whom* below).
 
 Analysts get a closed loop with Claude Code: `agnes init` writes `<workspace>/.claude/settings.json` with a SessionStart hook (a detached `agnes update --quiet` that converges the CLI, workspace, plugins and pulls fresh RBAC-filtered parquets) and a SessionEnd hook (`agnes push --quiet`) so every session starts current and ends with the session log uploaded back.
 
@@ -115,9 +115,9 @@ Hooks live at workspace level so they only fire in this analyst workspace, not i
 The auto-sync set per analyst is the intersection of:
 
 1. Tables with `query_mode IN ('local', 'materialized')` — these have parquets on disk and end up in the manifest
-2. Tables granted to one of the analyst's groups via `resource_grants(group, ResourceType.TABLE, table_id)` (see [`docs/RBAC.md`](docs/RBAC.md))
+2. Tables that belong to a **data package** granted to one of the analyst's groups (`resource_grants(group, 'data_package', <package-id>)`, see [`docs/RBAC.md`](docs/RBAC.md)). A direct per-table grant (`ResourceType.TABLE`) still controls who may *query* a table server-side, but no longer puts it in anyone's manifest.
 
-To enroll a new table for auto-sync, register it (or update its `query_mode`) and grant it to the relevant groups in `/admin/access`. New analysts get the same set on their next `agnes pull`.
+To enroll a new table for auto-sync, register it (or update its `query_mode`), add it to a data package (`agnes admin data-package add-table`) and grant the package to the relevant groups in `/admin/access` (`agnes admin grant create <group> data_package <package-id>`). With `features.stack_auto_membership` on (the default) every granted package is in the analyst's stack immediately; new analysts get the same set on their next `agnes pull`.
 
 For BigQuery, register a `query_mode='materialized'` table with a SQL body:
 
