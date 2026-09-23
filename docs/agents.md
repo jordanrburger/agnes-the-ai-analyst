@@ -4,6 +4,28 @@ Operator and owner guide to running agent profiles unattended. The API
 contract lives in [`api-reference.md`](api-reference.md); the design is
 [`superpowers/specs/2026-09-23-autonomous-coding-agents-design.md`](superpowers/specs/2026-09-23-autonomous-coding-agents-design.md).
 
+## The `/agents` builder
+
+Everything an owner configures for unattended runs is also in the builder at
+`/agents`, in five sections after **Schedules** (spec §H). They render only for
+an agent you own — a shared agent's builder is view-and-chat only, and every
+route behind them is owner-scoped — and each one is a thin client of the REST
+API below, so the builder, the CLI and a script can never disagree. The code is
+`app/web/static/js/agents_autonomy.js`, composed by `agents.html`.
+
+| Section | What it does | API |
+|---|---|---|
+| **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch server-side; no API reports it). | `/api/v1/agents/{slug}/triggers*` |
+| **Unattended approvals** | Every tool the agent can reach that would ask for approval, grouped by MCP source, each with a "run without asking" toggle, plus one toggle per source that approves all of its tools (`source:<id>`). Mutating tools are flagged: they still need an admin's `allow_mutating` grant. Approvals for tools the agent can no longer reach are kept (they are inert) until you clear them. Saved as one replace. | `GET/PUT /api/v1/agents/{id}/tool-approvals` |
+| **Credentials** | The agent's own credentials: kind, target, last update. Add one for an MCP source you can reach (the source must be in the agent's connection scope, and must use a bearer or basic credential) or a github.com token with its allowed repositories. Values are password fields and never shown again; **Replace** writes a new value (changing a git binding's repositories needs the token again, since the stored one is never read back), **Remove** falls back to your own credential. | `/api/v1/agents/{id}/credentials*` |
+| **Execution** | Sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile. | `GET/PUT /api/v1/agents/{id}/execution-profile` |
+| **Runs** | The last 20 runs, whatever started them: status, trigger kind, start, duration, cost, a "needs you" marker, a **Transcript** link (`/chat?session=<id>`) when the run reached a conversation, and **Details** with the prompt and any reported external outcome (e.g. the PR it opened was merged). Reading runs needs web-chat access, like running the agent. | `GET /api/v1/agents/{slug}/runs*` |
+
+Writes need an interactive login, exactly like the API: the routes refuse
+every personal access token. On an instance still running the DuckDB
+app-state backend every section answers with one notice — it needs the
+Postgres backend — instead of an error.
+
 ## Inbound triggers
 
 A **trigger** lets an external system start one run of an agent by sending it

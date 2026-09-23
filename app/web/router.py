@@ -3038,12 +3038,18 @@ async def agents_page(
     chat_enabled = bool(chat_cfg and chat_cfg.enabled) and (chat_started or not chat_runs_here)
     can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
 
+    # The builder's Triggers section warns when the public fire route is off:
+    # no API reports the flag (the management routes work either way), and
+    # without the warning an owner would hand a sender a URL that 404s.
+    from app.instance_config import get_agent_inbound_triggers_enabled
+
     ctx = _build_context(
         request,
         user=user,
         knowledge_sources=knowledge_sources,
         chat_enabled=chat_enabled,
         can_chat_here=can_chat_here,
+        inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
 
