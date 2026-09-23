@@ -327,7 +327,15 @@ def test_approval_request_then_resolved_moves_awaiting_and_back(manager):
             manager,
             live,
             [{"type": "approval_request", "request_id": "a1", "tool": "Bash", "timeout_seconds": 300}],
-            until=lambda: bool(live.pending_approvals),
+            # `live.pending_approvals` is mutated before the frame's fan-out
+            # (`_broadcast`, which awaits — see its docstring); the status
+            # publish itself only happens afterwards, once the frame's whole
+            # handling block has run. Waiting on the dict alone races the
+            # pump: the poller can observe the dict already populated and
+            # return before `_publish_status` ran, so the pump then gets
+            # cancelled with the frame it saw never actually published.
+            # Wait on the thing under test instead.
+            until=lambda: len(seen) >= 1,
         )
         assert _pairs(seen) == [("awaiting_approval", None)]
 
@@ -335,7 +343,7 @@ def test_approval_request_then_resolved_moves_awaiting_and_back(manager):
             manager,
             live,
             [{"type": "approval_resolved", "request_id": "a1", "decision": "allow"}],
-            until=lambda: not live.pending_approvals,
+            until=lambda: len(seen) >= 2,
         )
         # Back to running: the turn never stopped being in flight.
         assert _pairs(seen) == [("awaiting_approval", None), ("running", None)]
@@ -359,7 +367,11 @@ def test_question_request_publishes_awaiting_answer(manager):
             manager,
             live,
             [{"type": "question_request", "request_id": "q1", "questions": []}],
-            until=lambda: bool(live.pending_questions),
+            # See the analogous wait in
+            # test_approval_request_then_resolved_moves_awaiting_and_back:
+            # `live.pending_questions` is mutated before the status publish,
+            # not after, so waiting on it races the pump's own cancellation.
+            until=lambda: len(seen) >= 1,
         )
         assert _pairs(seen) == [("awaiting_answer", None)]
 
@@ -367,7 +379,7 @@ def test_question_request_publishes_awaiting_answer(manager):
             manager,
             live,
             [{"type": "question_resolved", "request_id": "q1", "decision": "answered"}],
-            until=lambda: not live.pending_questions,
+            until=lambda: len(seen) >= 2,
         )
         assert _pairs(seen) == [("awaiting_answer", None), ("running", None)]
 

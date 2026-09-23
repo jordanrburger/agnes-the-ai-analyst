@@ -168,7 +168,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # by (source, thread_id) so a chat thread and an analyst session id
     # never collide, not "id".
     "session_facets": ["source", "thread_id"],
-    # human annotations on a session (0137) — PG-only with no DuckDB source;
+    # human annotations on a session (0138) — PG-only with no DuckDB source;
     # keyed by the listing's own session_file, not "id".
     "session_annotations": ["session_file"],
 }

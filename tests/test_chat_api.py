@@ -1784,3 +1784,45 @@ def test_messages_page_projects_only_the_returned_rows(api_client: TestClient, l
     body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2}).json()
     assert len(body["messages"]) == 2
     assert len(calls) == 2, f"projected {len(calls)} rows for a 2-row page out of 5"
+
+
+# ---------------------------------------------------------------------------
+# profile_context — per-session context for a profile that takes one
+# ---------------------------------------------------------------------------
+
+
+def test_create_session_refuses_context_for_a_profile_that_takes_none(api_client: TestClient, logged_in_user):
+    r = api_client.post(
+        "/api/chat/sessions",
+        json={"surface": "web", "profile": "data-package-builder", "profile_context": {"x": 1}},
+    )
+    assert r.status_code == 400
+    assert r.json()["detail"]["kind"] == "profile_context_unexpected"
+
+
+def test_create_session_refuses_context_without_a_profile(api_client: TestClient, logged_in_user):
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "profile_context": {"agent_id": "a"}})
+    assert r.status_code == 400
+    assert r.json()["detail"]["kind"] == "profile_context_unexpected"
+
+
+def test_create_session_refuses_a_malformed_builder_context(api_client: TestClient, logged_in_user):
+    r = api_client.post(
+        "/api/chat/sessions",
+        json={"surface": "web", "profile": "agent-builder", "profile_context": {"config": {}}},
+    )
+    assert r.status_code == 400
+    assert r.json()["detail"]["kind"] == "profile_context_invalid"
+
+
+def test_create_session_hands_the_rendered_context_to_the_manager(api_client: TestClient, logged_in_user, monkeypatch):
+    import app.api.chat as chat_mod
+
+    monkeypatch.setattr(chat_mod, "render_profile_context", lambda profile, ctx, user: "## Session context\nagent a1")
+    r = api_client.post(
+        "/api/chat/sessions",
+        json={"surface": "web", "profile": "agent-builder", "profile_context": {"agent_id": "a1"}},
+    )
+    assert r.status_code == 201, r.text
+    mgr = api_client.app.state.chat_manager
+    assert mgr._session_profile_contexts[r.json()["id"]] == "## Session context\nagent a1"

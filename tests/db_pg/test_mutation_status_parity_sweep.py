@@ -85,7 +85,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "POST /api/admin/sessions/views": (
         "saving a named filter set writes `session_saved_views`, a PG-only table "
-        "(0138_session_saved_views, A3 ratchet)"
+        "(0139_session_saved_views, A3 ratchet)"
     ),
     "POST /api/admin/semantic-model/coverage/tags": (
         "coverage tagging writes `resource_source_tags`, a PG-only table (F4.1)"
