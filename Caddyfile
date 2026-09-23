@@ -399,3 +399,65 @@
 		redir https://{$DOMAIN:localhost}{uri} 308
 	}
 }
+
+# Artifacts reader host (`artifacts.host`, docs/artifacts.md) — the dedicated
+# hostname published artifacts are served on, by the SAME app container. Set
+# AGNES_ARTIFACTS_HOST (in .env; the customer-instance module writes it) and
+# point its DNS record at this proxy; unset, this block is inert.
+#
+# Optional the same way the DOMAIN_ALIAS block above is: the default is a
+# non-public loopback address (a resolvable default would make every
+# deployment attempt an ACME issuance for it), on a port distinct from the
+# alias default (two blocks with one address stop Caddy from starting), and
+# docker-compose.yml defaults it again with `:-` so an empty-but-set value is
+# just as inert.
+{$AGNES_ARTIFACTS_HOST:127.0.0.1:8082} {
+	# Access log — site-scoped, see the primary block.
+	log {
+		output stdout
+		format json
+	}
+
+	# NO `tls` directive, for the same reason as the alias block: automatic
+	# HTTPS picks the issuer per name — a normal public ACME certificate for a
+	# real hostname, the internal issuer for the inert default. One fixed
+	# hostname needs no on-demand issuance. A corporate-PKI deployment
+	# (CADDY_TLS unset, certs on disk) should instead put the reader host on
+	# its own SAN cert — this block would try public ACME for it.
+
+	# Security headers: deliberately NOT the primary block's set. The reader
+	# host serves author-controlled HTML under a header posture the app owns
+	# end to end (app/artifacts/headers.py): a sandboxing CSP, per-route
+	# `frame-ancestors` (the review page frames its own host; the main origin's
+	# compare modal frames `/v/<n>/embed`), no-store caching and X-Robots-Tag.
+	# Caddy's `header` SETS values, so copying the primary block's framing
+	# header here would break both embeds. Only additive, posture-neutral
+	# edits: HSTS when the app did not send one (`?` = set only if absent) and
+	# the Server header stripped.
+	header {
+		?Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Internal-scrape-only surface — never through a public site block.
+	@metrics path /metrics
+	respond @metrics 404
+
+	# Same app proxy as the primary block (see there for each line): the
+	# reader host's live-data routes stream, so the immediate flush matters
+	# here too, and XFF is overwritten with the real peer.
+	reverse_proxy app:8000 {
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-For {remote_host}
+		flush_interval -1
+		lb_try_duration 5s
+		lb_try_interval 1s
+	}
+
+	handle_errors 502 503 {
+		root * /caddy-static
+		rewrite * /maintenance.html
+		file_server
+	}
+}

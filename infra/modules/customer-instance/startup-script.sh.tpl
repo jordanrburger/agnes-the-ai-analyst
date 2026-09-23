@@ -2073,6 +2073,25 @@ ${env_name}="$${${env_name}_QUOTED}"
 %{ for secret_name, env_name in runtime_secret_env_multiline ~}
 ${env_name}=$${${env_name}}
 %{ endfor ~}
+%{ if artifacts_host != "" ~}
+# Artifacts (docs/artifacts.md). Rendered only on a VM the module resolved a
+# reader host for (artifacts_enabled + that VM's artifacts_host), so the
+# feature is fully configured by Terraform — no instance.yaml edit. The host
+# has two readers: the app, and Caddy's reader-host site block (via the caddy
+# service's AGNES_ARTIFACTS_HOST in docker-compose.yml). The object-store
+# keys point at the module's bucket; the HMAC pair itself arrives through the
+# runtime_secret_env lines above, named by the two *_KEY_ENV indirections.
+# The prefix carries the VM name so two instances of one module call never
+# share object keys in the one bucket.
+AGNES_ARTIFACTS_ENABLED=true
+AGNES_ARTIFACTS_HOST=${artifacts_host}
+AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=${artifacts_bucket}
+AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=${artifacts_prefix}
+AGNES_ARTIFACTS_OBJECT_STORE_ENDPOINT_URL=https://storage.googleapis.com
+AGNES_ARTIFACTS_OBJECT_STORE_REGION=auto
+AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+%{ endif ~}
 POSTGRES_PASSWORD=$POSTGRES_PASSWORD
 DATABASE_URL=postgresql+psycopg://agnes:$POSTGRES_PASSWORD@postgres:5432/agnes
 # Postgres side-car tuning (TCRD-296), derived from this VM's own RAM/vCPU —

@@ -711,6 +711,19 @@ apply that changes `domain`: the running VM does not serve the new name until
 the `.env` edit or the recreate. That failure is expected — do not let it hold
 up the recreate.
 
+#### Artifacts reader host
+
+The bundled `Caddyfile` has a third, optional site block for the Artifacts
+reader host ([`docs/artifacts.md`](artifacts.md)). Set
+`AGNES_ARTIFACTS_HOST=hub.<DOMAIN>` in `.env` and point that name's DNS
+record at this host: Caddy obtains its own Let's Encrypt certificate for it
+(HTTP-01 on `:80`, like the alias) and proxies it to the same app. Unset or
+empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
+block adds no framing or content headers — the app sets the reader host's
+own. The `customer-instance` Terraform module writes the variable for you
+(`artifacts_enabled` + `artifacts_host`). Setting only `artifacts.host` in
+`instance.yaml` does not reach Caddy.
+
 #### Reverse-proxy access logs — outbound MCP OAuth callback
 
 `GET /api/mcp/oauth-client/callback?code=…&state=…` (the outbound MCP OAuth

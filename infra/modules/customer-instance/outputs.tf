@@ -29,11 +29,16 @@ output "uptime_check_ids" {
 }
 
 output "artifacts_bucket_name" {
-  description = "Name of the Artifacts GCS bucket (empty when artifacts_enabled = false). Copy into config/instance.yaml's artifacts.object_store.bucket."
+  description = "Name of the Artifacts GCS bucket (empty when artifacts_enabled = false). Already written into each Artifacts-enabled VM's .env (AGNES_ARTIFACTS_OBJECT_STORE_BUCKET); shared by every VM of this module call, each under its own prefix."
   value       = try(google_storage_bucket.artifacts[0].name, "")
 }
 
 output "artifacts_host" {
-  description = "The artifacts_host input, echoed back for convenience — copy into config/instance.yaml's artifacts.host and point DNS at this deployment the same way `domain` already is (this module manages no DNS records)."
+  description = "The artifacts_host input (the prod VM's reader host), echoed back. Point DNS for it at the prod VM the same way `domain` already is (this module manages no DNS records)."
   value       = var.artifacts_host
+}
+
+output "artifacts_hosts" {
+  description = "Resolved Artifacts reader host per VM name (\"\" = Artifacts off on that VM). Each non-empty name needs a DNS A record pointing at that VM's static IP."
+  value       = local.artifacts_host_by_vm
 }

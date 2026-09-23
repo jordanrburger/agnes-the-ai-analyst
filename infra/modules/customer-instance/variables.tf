@@ -150,6 +150,10 @@ variable "prod_instance" {
     #      the session cookie then rides to every unrelated host under it)
     # Use `apps.<this VM's domain>`, never `apps.<registrable domain>`.
     data_apps_subdomain_base = optional(string, "")
+    # Artifacts reader host for THIS VM (needs the module-wide
+    # `artifacts_enabled`). Empty on prod falls back to the module-wide
+    # `artifacts_host`; see that variable. Must differ from `domain`.
+    artifacts_host = optional(string, "")
     # Opt-in embedded kai-agent turn engine on this VM (app >= the /api/kai
     # host wiring, app/api/kai.py). Per-VM (like dispatcher_enabled) so a
     # dev-first rollout doesn't touch prod. Brings up the engine + its own
@@ -581,6 +585,9 @@ variable "dev_instances" {
     # Per-VM app origin base — see prod_instance for the DNS/TLS prerequisites
     # and the session-cookie widening this value drives.
     data_apps_subdomain_base = optional(string, "")
+    # Per-VM Artifacts reader host — see prod_instance. A dev VM does NOT
+    # inherit the module-wide `artifacts_host`; empty = Artifacts off here.
+    artifacts_host = optional(string, "")
     # Per-VM embedded kai-agent turn engine — see prod_instance for the
     # rationale. Same "must be on the type" rule as the fields above.
     kai_agent_enabled = optional(bool, false)
@@ -1109,13 +1116,18 @@ variable "artifacts_enabled" {
     /opt/agnes/.env as AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY /
     _SECRET_KEY through the existing `runtime_secret_env` mechanism.
 
-    This flag ONLY provisions storage + credentials. It does not itself turn
-    the feature on or point a hostname at it — after applying, set
-    `artifacts.enabled: true` and `artifacts.host` (and the bucket
-    name from `artifacts_bucket_name` below) in `config/instance.yaml`,
-    and point `artifacts_host` at this deployment the same way `domain`
-    already is (this module does not manage DNS for any hostname; see
-    docs/artifacts.md).
+    On every VM that resolves a reader host (prod: `artifacts_host` below
+    or its own `prod_instance.artifacts_host`; a dev VM: only its own
+    `artifacts_host`) the startup script also turns the feature on:
+    AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
+    the shipped Caddyfile's reader-host site block, which then gets its own
+    Let's Encrypt certificate) and the object-store settings, with a
+    per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
+    bucket never share object keys. No instance.yaml edit is needed. What
+    stays manual: a DNS record for each reader host pointing at that VM's
+    IP (this module manages no DNS; see docs/artifacts.md). The startup
+    script is ignore_changes on existing VMs — see the `-replace` note on
+    google_compute_instance.vm.
 
     Off by default so existing customer-instance roots see no diff.
   EOT
@@ -1125,11 +1137,13 @@ variable "artifacts_enabled" {
 
 variable "artifacts_host" {
   description = <<-EOT
-    Hostname the Artifacts reader host will be served on (e.g.
-    hub.agnes.example.com) — informational only at the Terraform layer
-    (surfaced back via the `artifacts_host` output for the operator to
-    copy into `config/instance.yaml`'s `artifacts.host` and into DNS).
-    Required (non-empty) when `artifacts_enabled = true`.
+    Artifacts reader hostname for the PROD VM (e.g.
+    hub.agnes.example.com), written into its .env as AGNES_ARTIFACTS_HOST.
+    Module-wide by position only: it applies to prod, never to a dev VM
+    (two VMs claiming one hostname cannot both be reached) — a dev VM sets
+    its own `dev_instances[].artifacts_host`. A non-empty
+    `prod_instance.artifacts_host` wins over this. When
+    `artifacts_enabled = true`, at least one VM must resolve a host.
   EOT
   type        = string
   default     = ""
