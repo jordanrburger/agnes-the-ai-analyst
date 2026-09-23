@@ -207,6 +207,44 @@ actor and any un-share both stay instant. The queue table is Postgres-only
 a non-admin's agent share falls back to the pre-C6 instant grant rather than
 failing — see `docs/api-reference.md` → `/api/admin/share-requests`.
 
+### Authoring an app is its own capability, separate from reading one
+
+`data_app` grants a view of ONE existing app. Creating an app, pushing code to
+its repository and deploying it are granted by `data_app_authoring`, a
+singleton capability with one resource id, `data_app_authoring`.
+
+It is separate because the two sides are not the same risk. Opening someone's
+app renders a page; authoring one ends in arbitrary code running in a
+container that holds the app's own `AGNES_TOKEN`, its viewer secret and its
+git credential — so the authoring right is, in practice, code execution under
+the identity that app's queries run as. It used to be carried by every
+authenticated account (TEAG-138 / AGN-001 in the 2026 internal penetration
+test); it is now default-deny, with the `Admin` group short-circuiting as
+everywhere else, and an admin grants it on `/admin/access` under Capabilities.
+
+Six surfaces check it, all of them write paths: `POST /api/data-apps` (hosted
+modes only), `POST /api/data-apps/{slug}/deploy`,
+`POST /api/data-apps/{slug}/git-credential`, `POST /api/data-apps/{slug}/drafts`,
+`PATCH /api/data-apps/{slug}` when it changes `data_identity` (that branch
+redeploys), and `git-receive-pack` on `/data-apps.git/{slug}`
+(`app/api/data_apps_git.py`). Ownership is still required on the five that name
+an app — the capability is an additional condition, never a replacement for the
+owner check — and it is re-read per request, so withdrawing it stops the owner's
+next push rather than waiting for the 24-hour authoring credential they already
+hold to expire. Reading, listing, stopping and deleting an app are not authoring
+and are unchanged, and so is editing a description.
+
+**What it does not reach: an existing `repo_mode='external'` app.** Its code
+lives in a repository Agnes does not host, and the container clones the branch
+HEAD each time it boots — `deploy` refuses an explicit `sha` with
+`external_repo_sha_unsupported`, because there is no ref for Agnes to pin
+(sha pinning is future work, noted in `app/api/data_apps.py`). Withdrawing the
+capability therefore stops the owner from deploying or re-pointing the app, but
+not from changing what that branch contains and having the next idle-wake pick
+it up. Creating such an app needs the capability, so this reaches only apps
+whose owner held it at the time; an operator who needs it to stop now should
+delete the app rather than rely on the grant.
+
 Governance note for `data_app`, decided deliberately (Devin Review on #1321):
 sharing a hosted app shares its **rendered output**. The app executes under
 its own service credentials regardless of who views it, so a grant — `Everyone`

@@ -65,7 +65,16 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
-from app.auth.access import is_user_admin, require_admin
+from app.auth.access import (
+    _maybe_resync_google_groups,
+    access_denied_detail,
+    can_access,
+    can_access_session,
+    is_user_admin,
+    require_admin,
+    require_resource_access,
+)
+from app.resource_types import ResourceType
 from app.auth.data_app_viewer import can_view_data_app, derive_viewer_secret
 from app.auth.dependencies import (
     _get_db,
@@ -480,6 +489,43 @@ def _tables_left_in_catalog(app_id: str) -> list[str]:
     except Exception as exc:  # noqa: BLE001 — audit enrichment must not break delete
         logger.warning("_tables_left_in_catalog: lookup failed for app %s: %s", app_id, exc)
         return []
+
+
+#: Default-deny; admins short-circuit. Rationale and the full list of
+#: surfaces: docs/RBAC.md -> "Authoring an app is its own capability".
+_AUTHORING_RESOURCE_ID = "data_app_authoring"
+require_data_app_authoring = require_resource_access(ResourceType.DATA_APP_AUTHORING, _AUTHORING_RESOURCE_ID)
+
+
+def _has_data_app_authoring(user: dict) -> bool:
+    """Whether *user* holds the authoring capability.
+
+    Mirrors ``require_resource_access`` rather than calling ``can_access``
+    directly: a restricted principal resolves through the live intersection,
+    and a miss retries once behind a Google-group resync. Without that retry a
+    just-granted analyst is refused here while the routes that use the
+    dependency let them through — the same grant, two answers.
+    """
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    rtype = ResourceType.DATA_APP_AUTHORING.value
+    if isinstance(user, PRINCIPAL_TYPES):
+        return can_access_session(user, rtype, _AUTHORING_RESOURCE_ID)
+    if can_access(user["id"], rtype, _AUTHORING_RESOURCE_ID):
+        return True
+    if _maybe_resync_google_groups(user["id"], user.get("email", "")):
+        return can_access(user["id"], rtype, _AUTHORING_RESOURCE_ID)
+    return False
+
+
+def _require_data_app_authoring(user: dict) -> None:
+    """The gate, for a handler that must read the body before it knows the
+    gate applies. See ``require_data_app_authoring`` for what it protects."""
+    if not _has_data_app_authoring(user):
+        raise HTTPException(
+            status_code=403,
+            detail=access_denied_detail(ResourceType.DATA_APP_AUTHORING, _AUTHORING_RESOURCE_ID),
+        )
 
 
 def _feature_gate() -> None:
@@ -925,6 +971,11 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[st
     owner = users_repo().get_by_id(row["owner_user_id"])
     if not owner:
         raise OwnerNotFoundError(row["owner_user_id"])
+    if not _has_data_app_authoring(owner):
+        # The credential carries the OWNER's identity, so the git gate checks
+        # the owner's capability and refuses. Without this an admin minting for
+        # an owner who lacks it gets 200 and a token that cannot push.
+        raise HTTPException(status_code=409, detail="owner_cannot_author")
     slug = row["slug"]
     token_id = str(uuid.uuid4())
     expires_at = datetime.now(UTC) + _GIT_CREDENTIAL_TTL
@@ -1630,6 +1681,13 @@ async def patch_data_app(
         # as a whole still failed (Devin Review on #2599).
         previous_identity = data_identity_of(row)
         if payload.data_identity is not None:
+            # Before the backend check below: whether the caller may do this at
+            # all does not depend on which app-state backend is running, and an
+            # unauthorised caller should read 403, not a 501 about Postgres.
+            # This branch redeploys, and a redeploy re-clones the app's branch,
+            # so for an external repo it can start code that never went through
+            # the gated deploy route.
+            _require_data_app_authoring(user)
             _reject_linked(row)
             if row.get("is_draft"):
                 raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
@@ -1801,6 +1859,8 @@ async def create_data_app(
     if payload.repo_mode not in ("internal", "external", "linked"):
         raise HTTPException(status_code=400, detail="invalid_repo_mode")
     linked = payload.repo_mode == "linked"
+    if not linked:
+        _require_data_app_authoring(user)
     if linked:
         external_url = _validate_linked_create(payload)
     elif (payload.external_url or "").strip():
@@ -1966,7 +2026,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
 async def deploy_data_app(
     slug: str,
     payload: DeployRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _feature_gate()
@@ -2125,7 +2185,7 @@ async def deploy_data_app(
 async def mint_git_credential(
     slug: str,
     request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
@@ -2213,7 +2273,7 @@ async def create_draft(
     slug: str,
     payload: CreateDraftRequest,
     request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Create a draft copy of the prod app ``slug`` on ``payload.branch``.

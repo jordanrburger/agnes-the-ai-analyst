@@ -21,9 +21,10 @@ Authorization:
     same RBAC gate `require_resource_access(ResourceType.DATA_APP, "{slug}")`
     would apply — owner of the app, Admin, or a group grant on
     `(data_app, <slug>)`.
-  - **push** (git-receive-pack): owner or Admin only. A resource grant is
-    read access, not write access — granted analysts can pull the app's
-    source but not push to it.
+  - **push** (git-receive-pack): owner or Admin, AND holding the
+    `data_app_authoring` capability. A `(data_app, <slug>)` grant is read
+    access, not write access — granted analysts can pull the app's source but
+    not push to it.
 """
 
 from __future__ import annotations
@@ -169,7 +170,16 @@ async def _data_apps_git(slug: str, path: str, request: Request):
             # are unaffected. (agnes-reviewer-rbac on this PR.)
             if payload.get("git_write") is False:
                 return user, app_row, False
-            allowed = is_owner or admin
+            # Ownership alone is no longer enough: pushing code is authoring,
+            # and authoring is a grantable capability that an operator can
+            # withdraw. Checking it HERE — rather than only on the routes that
+            # mint the credential — is what makes a withdrawal take effect on
+            # the next push instead of whenever the 24-hour credential the
+            # owner already holds happens to expire. `can_access` short-circuits
+            # for admins, so an admin still pushes.
+            allowed = (is_owner or admin) and can_access(
+                user["id"], ResourceType.DATA_APP_AUTHORING.value, "data_app_authoring"
+            )
         else:
             allowed = is_owner or admin or can_access(user["id"], ResourceType.DATA_APP.value, slug)
         return user, app_row, allowed

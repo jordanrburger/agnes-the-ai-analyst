@@ -37,6 +37,7 @@ def api_env(e2e_env, monkeypatch, shared_app):
     from src.repositories.access_tokens import AccessTokenRepository
     from src.repositories.user_groups import UserGroupsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.resource_grants import ResourceGrantsRepository
 
     data_dir = e2e_env["data_dir"]
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
@@ -62,6 +63,18 @@ def api_env(e2e_env, monkeypatch, shared_app):
 
         ugm = UserGroupMembersRepository(conn)
         ugm.add_member("admin1", admin_gid, source="system_seed")
+        # `owner1` is a plain (non-admin) account that HOLDS the authoring
+        # capability, `other1` is a plain account that does not. That split is
+        # what lets one file assert both halves of the gate: the authoring
+        # tests read as "an authorised analyst can still do this", and
+        # `TestAuthoringCapabilityGate` as "an ordinary account cannot".
+        authors = ug.create(name="App authors", description="test")
+        ugm.add_member("owner1", authors["id"], source="system_seed")
+        ResourceGrantsRepository(conn).create(
+            group_id=authors["id"],
+            resource_type="data_app_authoring",
+            resource_id="data_app_authoring",
+        )
 
         token_repo = AccessTokenRepository(conn)
         pats: dict[str, str] = {}
@@ -2387,3 +2400,152 @@ class TestOpLeaseCoversTheUpTimeout:
         acquired, _holder = data_apps_api.try_acquire_op_lease("sapp")
         assert acquired
         assert seen == [data_apps_api.op_lease_ttl_s()]
+
+
+def _withdraw_authoring_grant() -> None:
+    """Revoke `(App authors, data_app_authoring)` — what an operator does on
+    /admin/access when someone should stop authoring apps."""
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+
+    conn = get_system_db()
+    try:
+        removed = ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring")
+        assert removed >= 1
+    finally:
+        conn.close()
+
+
+class TestAuthoringCapabilityGate:
+    """Authoring a data app is a grantable capability, not something every
+    authenticated account carries (AGN-001, TEAG-138).
+
+    `client_as_other_user` is an ordinary signed-in analyst: a real account
+    with a valid PAT and no `data_app_authoring` grant. Before this gate
+    existed every one of these calls succeeded for it, which is what turned a
+    plain account into code execution in a container holding the app's own
+    credentials. `client_as_user` holds the grant and `admin_client` is an
+    admin, so each refusal below is paired with the same call succeeding for
+    someone entitled to make it — the gate has to close the hole without
+    taking the feature away.
+    """
+
+    def test_create_is_refused_without_the_capability(self, client_as_other_user):
+        r = client_as_other_user.post("/api/data-apps", json={"slug": "nogrant", "name": "N"})
+        assert r.status_code == 403, r.text
+
+    def test_create_is_allowed_with_the_capability(self, client_as_user):
+        r = client_as_user.post("/api/data-apps", json={"slug": "granted", "name": "G"})
+        assert r.status_code == 201, r.text
+
+    def test_create_is_allowed_for_an_admin(self, admin_client):
+        r = admin_client.post("/api/data-apps", json={"slug": "adminapp", "name": "A"})
+        assert r.status_code == 201, r.text
+
+    def test_owner_loses_deploy_when_the_capability_is_withdrawn(self, client_as_user, seeded_repo_with_commit):
+        """Ownership on its own is not authority to run code.
+
+        A non-owner was already refused these routes before this change, so
+        the case that actually moved is this one: the app's own owner, after
+        an operator withdraws the capability. Deploy, the git credential and
+        a draft all re-check it, so withdrawing it stops further code from
+        reaching a container instead of only stopping the next new app.
+        """
+        _withdraw_authoring_grant()
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 403, r.text
+
+    def test_owner_loses_the_git_credential_when_the_capability_is_withdrawn(
+        self, client_as_user, seeded_repo_with_commit
+    ):
+        _withdraw_authoring_grant()
+        r = client_as_user.post("/api/data-apps/sapp/git-credential", json={})
+        assert r.status_code == 403, r.text
+
+    def test_owner_loses_drafts_when_the_capability_is_withdrawn(self, client_as_user, seeded_repo_with_commit):
+        _withdraw_authoring_grant()
+        r = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        assert r.status_code == 403, r.text
+
+    def test_a_non_owner_without_the_capability_is_still_refused(self, client_as_other_user, seeded_repo_with_commit):
+        """Unchanged behaviour, pinned so the new gate cannot be mistaken for
+        the only thing keeping a stranger out of someone else's app."""
+        for url, body in (
+            ("/api/data-apps/sapp/deploy", {}),
+            ("/api/data-apps/sapp/git-credential", {}),
+            ("/api/data-apps/sapp/drafts", {"branch": "init"}),
+        ):
+            assert client_as_other_user.post(url, json=body).status_code == 403, url
+
+    def test_linking_an_app_does_not_need_the_capability(self, client_as_other_user):
+        """A `repo_mode='linked'` row catalogues an app that runs somewhere
+        else — no repository, no container, no credentials, nothing of ours
+        executes. It is governance, not authoring, so the gate deliberately
+        stops short of it: narrowing the finding must not quietly take away a
+        feature the finding was not about.
+        """
+        r = client_as_other_user.post(
+            "/api/data-apps",
+            json={
+                "slug": "linked1",
+                "name": "Linked",
+                "repo_mode": "linked",
+                "external_url": "https://example.com/app",
+            },
+        )
+        assert r.status_code == 201, r.text
+
+    def test_reading_an_app_does_not_need_the_capability(self, client_as_other_user, api_env):
+        """The gate is on authoring only. Listing stays open to every account
+        — an analyst who may not write an app can still be granted a view of
+        one, which is the `(data_app, <slug>)` grant's whole job."""
+        r = client_as_other_user.get("/api/data-apps")
+        assert r.status_code == 200, r.text
+
+    def test_changing_data_identity_is_refused_when_the_capability_is_withdrawn(
+        self, api_env, seeded_repo_with_commit
+    ):
+        """Changing `data_identity` redeploys, and a redeploy re-clones the
+        app's branch — for an external repo that can start code that never went
+        through the gated deploy. Found by an adversarial review of the first
+        version of this change, which let the route through because it reads as
+        a metadata edit.
+        """
+        _withdraw_authoring_grant()
+        r = api_env["client"].patch(
+            "/api/data-apps/sapp",
+            json={"data_identity": "viewer"},
+            headers=_auth(api_env["owner_pat"]),
+        )
+        assert r.status_code == 403, r.text
+
+    def test_editing_a_description_still_works_without_the_capability(self, api_env, seeded_repo_with_commit):
+        """The same route, the branch that writes a column and starts nothing.
+        Gating the whole handler would have taken this away."""
+        _withdraw_authoring_grant()
+        r = api_env["client"].patch(
+            "/api/data-apps/sapp",
+            json={"description": "still editable"},
+            headers=_auth(api_env["owner_pat"]),
+        )
+        assert r.status_code == 200, r.text
+
+    def test_minting_a_credential_fails_when_the_owner_cannot_author(self, admin_client, seeded_repo_with_commit):
+        """The credential carries the OWNER's identity, so an admin minting one
+        for an owner without the capability would get a token the git gate
+        refuses. Fail here instead of handing back a dead credential."""
+        _withdraw_authoring_grant()
+        r = admin_client.post("/api/data-apps/sapp/git-credential", json={})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "owner_cannot_author"
+
+    def test_capability_is_revocable_between_requests(self, client_as_user, api_env):
+        """Withdrawing the grant takes effect on the next request — the check
+        is live, not baked into the caller's token at sign-in."""
+        r = client_as_user.post("/api/data-apps", json={"slug": "before", "name": "B"})
+        assert r.status_code == 201, r.text
+
+        _withdraw_authoring_grant()
+
+        r = client_as_user.post("/api/data-apps", json={"slug": "after", "name": "A"})
+        assert r.status_code == 403, r.text

@@ -1,0 +1,104 @@
+"""Every write route on the data-apps router states its authoring posture.
+
+AGN-001 (TEAG-138) was a route that should have been privilege-gated being
+gated on authentication instead, and the penetration test's structural note
+asks for the check that would have caught it: enumerate the routes and assert
+each one's declared authorisation against what it is expected to be.
+
+This is that check, scoped to the router the finding was in. A new mutating
+route is refused by default — the author either gates it or names it here with
+a reason, and the reason is what a reviewer reads.
+
+Two routes carry the check inside the handler instead of on the signature,
+because whether it applies depends on the body. Their reasons say so; a reason
+that claims a route "runs no new code" has to be true of every branch in it.
+"""
+
+from __future__ import annotations
+
+from fastapi.routing import APIRoute
+
+from app.api.data_apps import require_data_app_authoring, router
+
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+#: Write routes that deliberately do NOT require the authoring capability.
+#: Each reason has to say why the route cannot put new code into a container.
+NOT_AUTHORING: dict[str, str] = {
+    "POST /api/data-apps": (
+        "Checked inside the handler instead: a linked app is a catalogue row "
+        "with no repo and no container, so only a hosted create is authoring."
+    ),
+    "PATCH /api/data-apps/{slug}": (
+        "Checked inside the handler, on the one branch that needs it: changing "
+        "`data_identity` redeploys, and a redeploy re-clones the app's branch. "
+        "Description and sharing edits write columns and start nothing."
+    ),
+    "POST /api/data-apps/{slug}/preview-grant": "Mints a short-lived VIEWER token; owner-or-admin.",
+    "POST /api/data-apps/{slug}/stop": "Stops a container. Removing compute, not adding it.",
+    "DELETE /api/data-apps/{slug}": "Tears the app down; owner-or-admin.",
+    "DELETE /api/data-apps/{slug}/drafts/{draft_slug}": "Tears a draft down; owner-or-admin.",
+    "PUT /api/data-apps/{slug}/secrets": (
+        "Sets the app's own secrets; owner-or-admin. Changes what the app's code can read, never what code runs."
+    ),
+    "POST /api/data-apps/runner-events": "Called by the runner sidecar with its shared token, not by a user.",
+    "POST /api/data-apps/reap-idle": "Internal idle sweep, runner-token gated.",
+}
+
+
+def _dependency_callables(route: APIRoute) -> set:
+    found, stack = set(), [route.dependant]
+    while stack:
+        node = stack.pop()
+        if getattr(node, "call", None) is not None:
+            found.add(node.call)
+        stack.extend(getattr(node, "dependencies", None) or [])
+    return found
+
+
+def _write_routes() -> dict[str, APIRoute]:
+    out = {}
+    for route in router.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        for method in sorted((route.methods or set()) & WRITE_METHODS):
+            out[f"{method} {route.path}"] = route
+    return out
+
+
+class TestAuthoringPostureIsDeclared:
+    def test_every_write_route_is_gated_or_named(self):
+        ungated = [
+            name
+            for name, route in _write_routes().items()
+            if require_data_app_authoring not in _dependency_callables(route) and name not in NOT_AUTHORING
+        ]
+        assert not ungated, (
+            "These data-app write routes neither require the authoring capability nor "
+            f"appear in NOT_AUTHORING with a reason: {ungated}. If the route can put new "
+            "code into a container, gate it with Depends(require_data_app_authoring); if "
+            "it cannot, add it to NOT_AUTHORING saying why."
+        )
+
+    def test_the_exemption_list_has_no_stale_entries(self):
+        """A route that was renamed or gated must leave the list, or the next
+        reader trusts a reason that no longer describes anything."""
+        routes = _write_routes()
+        stale = [
+            name
+            for name in NOT_AUTHORING
+            if name not in routes or require_data_app_authoring in _dependency_callables(routes[name])
+        ]
+        assert not stale, f"NOT_AUTHORING names routes that are gone or now gated: {stale}"
+
+    def test_the_code_path_routes_are_actually_gated(self):
+        """The four that carry the dependency, named so a silent removal fails
+        here rather than only in a behavioural test someone might delete."""
+        routes = _write_routes()
+        for name in (
+            "POST /api/data-apps/{slug}/deploy",
+            "POST /api/data-apps/{slug}/git-credential",
+            "POST /api/data-apps/{slug}/drafts",
+        ):
+            assert name in routes, name
+            assert require_data_app_authoring in _dependency_callables(routes[name]), name

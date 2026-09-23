@@ -277,6 +277,18 @@ def data_apps_git_env(e2e_env, monkeypatch, shared_app):
         ugm = UserGroupMembersRepository(conn)
         ugm.add_member("admin1", admin_gid, source="system_seed")
 
+        # `owner1` owns the app AND holds the authoring capability — pushing
+        # needs both (TEAG-138). `other1` holds neither.
+        from src.repositories.resource_grants import ResourceGrantsRepository as _Grants
+
+        authors = ug.create(name="App authors", description="test")
+        ugm.add_member("owner1", authors["id"], source="system_seed")
+        _Grants(conn).create(
+            group_id=authors["id"],
+            resource_type="data_app_authoring",
+            resource_id="data_app_authoring",
+        )
+
         apps = DataAppsRepository(conn)
         apps.create(slug="sales", name="Sales App", owner_user_id="owner1")
 
@@ -361,6 +373,49 @@ class TestDataAppsGitHttp:
         )
         assert r.status_code == 200
         assert "git-receive-pack" in r.headers["content-type"]
+
+    def test_push_denied_for_owner_without_the_authoring_capability(self, data_apps_git_env):
+        """Owning the app is not enough to push code into it.
+
+        The credential a container holds carries the owner's own identity, so
+        ownership was the whole push check — and it cannot be withdrawn. The
+        authoring capability can, and it is re-read on every push, so revoking
+        it stops the next push rather than waiting out a credential.
+        """
+        from src.db import get_system_db
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            assert ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+        finally:
+            conn.close()
+
+        c = data_apps_git_env["client"]
+        r = c.get(
+            "/data-apps.git/sales/info/refs?service=git-receive-pack",
+            headers={"Authorization": _basic("x", data_apps_git_env["owner_pat"])},
+        )
+        assert r.status_code == 403
+
+    def test_fetch_still_allowed_for_owner_without_the_authoring_capability(self, data_apps_git_env):
+        """Reading the source is not authoring — withdrawing the capability
+        must not take away the owner's clone."""
+        from src.db import get_system_db
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring")
+        finally:
+            conn.close()
+
+        c = data_apps_git_env["client"]
+        r = c.get(
+            "/data-apps.git/sales/info/refs?service=git-upload-pack",
+            headers={"Authorization": _basic("x", data_apps_git_env["owner_pat"])},
+        )
+        assert r.status_code == 200
 
     def test_push_allowed_for_admin(self, data_apps_git_env):
         c = data_apps_git_env["client"]
