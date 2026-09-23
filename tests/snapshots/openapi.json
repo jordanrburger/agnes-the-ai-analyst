@@ -5276,6 +5276,17 @@
       },
       "FactsConfigPatch": {
         "properties": {
+          "cache_user_turn": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache User Turn"
+          },
           "provider": {
             "anyOf": [
               {
@@ -52321,7 +52332,7 @@
     },
     "/api/issues/{issue_id}": {
       "get": {
-        "description": "One report and its comment thread \u2014 the reporter's own, or any as admin.",
+        "description": "One report and its comment thread \u2014 the reporter's own, or any as admin.\n\nEach upload carries ``deletable``: whether THIS caller may delete it\n(:func:`delete_comment_upload`'s rule \u2014 their own comment, not sent, not\nremoved). Decided here rather than in the page, which does not know who\nis looking; the route still decides again on the request itself.",
         "operationId": "get_issue_api_issues__issue_id__get",
         "parameters": [
           {
@@ -52744,6 +52755,71 @@
       }
     },
     "/api/issues/{issue_id}/uploads/{upload_id}": {
+      "delete": {
+        "description": "Delete a file the caller attached, while it has not left this instance.\n\n**Only while no send has been attempted.** Not merely \"the tracker holds\nno id\": a send that timed out leaves the id NULL, and the tracker may\nhave stored the file anyway. Once one may have crossed, deleting the\nlocal copy would remove nothing support can see and leave the reporter\nbelieving it gone; the answer is ``409 already_sent`` with a hint to ask\nsupport, who can remove it in the tracker \u2014 which then reaches this\ninstance as a tombstone (``removed_attachments`` on the push).\n\n**CSRF**: ``DELETE`` is outside what a cross-origin HTML form can send, so\na forged request must come from ``fetch``, which the browser preflights\nand this app does not answer cross-origin \u2014 the reasoning\n:func:`post_comment_upload` gives for its fixed content type, reached here\nby the method alone. ``CsrfOriginMiddleware`` refuses a cookie-borne\ncross-site one as well.\n\n**Whose file**: the comment's author only, the rule the upload route\napplies, and narrower than ``_owned_or_admin``. An admin reads the thread\nand may not take a reporter's file off it. Every refusal about WHICH file\nis a 404, like every other ownership refusal here.\n\n**Never under a send.** The file's claim (``claim_upload_send``) is what\nthe sender holds while its bytes are on the wire, and the guarded UPDATE\nrefuses while it is held: ``409 upload_in_flight``, because a delete that\nwon would tell the reporter a file was gone that support is about to\nreceive. Once a send has been attempted at all (``send_attempted_at``,\nstamped before the request) the answer is ``already_sent``, even if that\nsend crashed with no answer recorded. That UPDATE decides, not the reads\nabove it. A failed unlink answers ``503 delete_failed`` with the row\nalready removed, and repeating the delete finishes it.",
+        "operationId": "delete_comment_upload_api_issues__issue_id__uploads__upload_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Comment Upload",
+        "tags": [
+          "issues"
+        ]
+      },
       "get": {
         "description": "Stream a file the reporter attached to one of their own comments.\n\n**A separate route segment from inbound's ``/attachments/``, and it has\nto be.** The two read different tables, and an id minted here can equal a\ntracker's id \u2014 one route trying both would authorize a file with the\nother direction's rules and serve the wrong bytes to a caller who is\ngenuinely allowed to see *a* file with that id. Staying off\n``/attachments/`` also keeps these files outside ``MINTED_ATTACHMENT_RE``,\nwhich is correct: a reporter's own upload is never referenced from a\nmarkdown body.\n\nEverything below the authorization is :func:`_serve_stored_file`, the\nsame function :func:`get_comment_attachment` calls \u2014 the id\nre-validation, the containment, the inline allowlist and the headers are\none security contract and they get one copy. What is left here is the\npart that genuinely differs: which table the row comes from, and that the\nfile on disk is named by its own primary key rather than by a tracker's\nid. The media type it carries was chosen by the person who picked the\nfile rather than by a tracker \u2014 a different author, the same trust level.",
         "operationId": "get_comment_upload_api_issues__issue_id__uploads__upload_id__get",

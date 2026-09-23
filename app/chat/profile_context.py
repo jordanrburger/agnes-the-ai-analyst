@@ -30,7 +30,7 @@ def profile_takes_context(profile: str) -> bool:
 def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | None:
     """What this profiled session is authoring, as an id — or None.
 
-    Stored on the session row (0140) so the conversation belongs to the thing
+    Stored on the session row (0144) so the conversation belongs to the thing
     it builds: the rail leaves it out and the builder finds it again when the
     owner reopens that draft. Kept beside the renderer because the answer is
     per-profile, and a profile that takes no context has no subject.

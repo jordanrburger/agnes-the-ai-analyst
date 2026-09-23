@@ -33,8 +33,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0140_chat_sessions_profile"
-down_revision: str | None = "0139_comment_uploads_pending"
+revision: str = "0144_chat_sessions_profile"
+down_revision: str | None = "0143_issue_removed_ids"
 branch_labels = None
 depends_on = None
 

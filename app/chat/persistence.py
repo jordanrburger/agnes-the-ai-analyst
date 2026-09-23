@@ -207,7 +207,7 @@ class ChatRepository:
         # `profile` column and gains none, so the marker is accepted and
         # dropped. Everything it drives — the rail's exclusion, the builder
         # finding its conversation again — then reads as "not a builder
-        # session", which is this backend's behaviour before 0140.
+        # session", which is this backend's behaviour before 0144.
         chat_id = session_id or _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
@@ -242,7 +242,7 @@ class ChatRepository:
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
 
-        A builder conversation (``profile`` set, 0140) is NOT one of them: it
+        A builder conversation (``profile`` set, 0144) is NOT one of them: it
         belongs to the agent or package it is building, which is where it is
         reachable from, and listing it here put four "Agent builder · Untitled"
         rows in one user's rail. ``include_profiled=True`` is for the callers
@@ -1192,7 +1192,7 @@ class ChatRepository:
 
         Always None on the frozen DuckDB app-state backend, which stores no
         marker: the builder then opens a fresh session exactly as it did
-        before 0140 — degraded, not broken.
+        before 0144 — degraded, not broken.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.find_profile_session(user_email, profile, profile_subject_id)

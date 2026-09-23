@@ -50,7 +50,7 @@ def _row_to_session(row) -> ChatSession:
             int(row["relay_protocol_version"]) if row["relay_protocol_version"] is not None else None
         ),
         pinned_at=row["pinned_at"],
-        # `.get`, not `[...]`: these arrive with migration 0140 and a repo
+        # `.get`, not `[...]`: these arrive with migration 0144 and a repo
         # reading a row from a database one revision behind must degrade to
         # "not a builder session", not raise.
         profile=row.get("profile"),
@@ -85,7 +85,7 @@ class ChatSessionPgRepository:
         docstring for why an external turn engine needs it. Omitted ⇒
         generated, as before.
 
-        ``profile``/``profile_subject_id`` (0140) mark a builder conversation
+        ``profile``/``profile_subject_id`` (0144) mark a builder conversation
         and what it is building, so the rail can leave it out and the builder
         can find it again. The DuckDB sibling accepts and drops them."""
         chat_id = session_id or _gen_id("chat")
@@ -147,7 +147,14 @@ class ChatSessionPgRepository:
         sql = "SELECT * FROM chat_sessions WHERE user_email = :user_email"
         params: dict = {"user_email": user_email, "null_ts": _NULL_TS_SENTINEL}
         if not include_profiled:
-            sql += " AND profile IS NULL"
+            # Only the builders whose own page can find the conversation
+            # again — see RESUMABLE_PROFILES. A profiled session with no
+            # restore path stays in the rail, which is the only way back to
+            # it (Devin Review, #2736).
+            from app.chat.profiles import RESUMABLE_PROFILES
+
+            sql += " AND (profile IS NULL OR profile <> ALL(:resumable))"
+            params["resumable"] = list(RESUMABLE_PROFILES)
         if archived_only:
             sql += " AND archived = TRUE"
         elif not include_archived:
@@ -178,7 +185,7 @@ class ChatSessionPgRepository:
 
         Live, so an archived one is not resurrected under the reader — that is
         what archiving a builder conversation means here: start over. Newest
-        first because a row predating 0140 carries no marker and a user may
+        first because a row predating 0144 carries no marker and a user may
         legitimately hold more than one (two tabs on the same draft); the most
         recent is the one whose transcript the page would show.
         """

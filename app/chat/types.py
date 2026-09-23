@@ -78,7 +78,7 @@ class ChatSession:
     #: the user's chat history: the rail hides these and the builder finds its
     #: own again by (owner, profile, subject). Postgres-only under the A3
     #: ratchet — both read back None on the frozen DuckDB app-state backend,
-    #: which degrades to the pre-0140 behaviour rather than failing.
+    #: which degrades to the pre-0144 behaviour rather than failing.
     profile: Optional[str] = None
     profile_subject_id: Optional[str] = None
 

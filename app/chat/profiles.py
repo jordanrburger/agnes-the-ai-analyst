@@ -459,6 +459,22 @@ _AGENT_BUILDER = ChatProfile(
     ),
 )
 
+#: Profiles whose conversation is reachable from the thing it builds, and so
+#: does not belong in the chat rail — a builder session marked with one of
+#: these is left out of a history listing (``list_sessions``) because its
+#: OWN page finds it again by ``(profile, profile_subject_id)``.
+#:
+#: Membership is the restore path, not the profile's kind: hiding a builder
+#: that cannot be reopened would make its conversation unreachable, which is
+#: worse than the clutter it saves (Devin Review, #2736). A builder earns its
+#: place here on the day its page learns to resume.
+#:
+#: Not the same question as the corpus exclusion in
+#: ``list_completed_between``: THAT one leaves out every profiled session,
+#: resumable or not, because configuring an agent is not a conversation about
+#: the owner's data whoever can reach it afterwards.
+RESUMABLE_PROFILES: frozenset[str] = frozenset({AGENT_BUILDER_SLUG})
+
 _PROFILES: dict[str, ChatProfile] = {
     _DATA_PACKAGE_BUILDER.slug: _DATA_PACKAGE_BUILDER,
     _AGENT_BUILDER.slug: _AGENT_BUILDER,

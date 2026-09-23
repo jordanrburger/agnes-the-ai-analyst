@@ -1,7 +1,7 @@
 """A builder conversation belongs to the draft it builds, not to the rail.
 
-Postgres-only (migration 0140, A3 ratchet): the DuckDB app-state backend
-stores no marker and keeps its pre-0140 behaviour, which
+Postgres-only (migration 0144, A3 ratchet): the DuckDB app-state backend
+stores no marker and keeps its pre-0144 behaviour, which
 ``test_chat_sessions_contract.py`` pins from the other side — accept the
 marker, drop it, answer "not a builder session".
 
@@ -124,7 +124,7 @@ def test_an_archived_builder_conversation_is_not_resumed(repo):
 
 
 def test_the_newest_conversation_wins(repo):
-    """Two tabs on one draft, or a row predating 0140 that carries no marker
+    """Two tabs on one draft, or a row predating 0144 that carries no marker
     at all: the transcript the page shows is the most recent one."""
     _builder(repo, subject="agent-1")
     newer = _builder(repo, subject="agent-1")
@@ -148,6 +148,49 @@ def test_the_corpus_export_skips_builder_conversations(repo):
     builder = _builder(repo)
     with repo._engine.begin() as conn:
         for sid in (plain.id, builder.id):
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET last_message_at = :t WHERE id = :id"),
+                {"t": now - timedelta(minutes=1), "id": sid},
+            )
+
+    rows = repo.list_completed_between(now - timedelta(hours=1), now + timedelta(hours=1))
+
+    assert [r["id"] for r in rows] == [plain.id]
+
+
+def test_a_builder_with_no_way_back_stays_in_the_history(repo):
+    """Hiding is earned by the restore path, not by being a builder.
+
+    Only the agent builder's page can find its conversation again. A
+    data-package or skill-author session hidden the same way would be
+    unreachable — the rail is the only way back to it (Devin Review, #2736).
+    """
+    other = repo.create_session(
+        user_email="owner@x",
+        surface=Surface.WEB,
+        title="Data package builder · Untitled",
+        profile="data-package-builder",
+        profile_subject_id=None,
+    )
+    hidden = _builder(repo)
+
+    listed = [s.id for s in repo.list_sessions("owner@x")]
+
+    assert other.id in listed
+    assert hidden.id not in listed
+
+
+def test_the_corpus_export_skips_every_builder_resumable_or_not(repo):
+    """The corpus asks a different question: configuring anything is not a
+    conversation about the owner's data, whoever can reach it afterwards."""
+    now = datetime.now(UTC)
+    other = repo.create_session(
+        user_email="owner@x", surface=Surface.WEB, title="Skill author · Untitled",
+        profile="skill-author", profile_subject_id=None,
+    )
+    plain = _plain(repo)
+    with repo._engine.begin() as conn:
+        for sid in (other.id, plain.id):
             conn.execute(
                 sa.text("UPDATE chat_sessions SET last_message_at = :t WHERE id = :id"),
                 {"t": now - timedelta(minutes=1), "id": sid},
