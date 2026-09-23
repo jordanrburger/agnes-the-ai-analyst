@@ -11,8 +11,7 @@
   `uv.lock`, `audit_log` has a daily retention job, `is_system` retired in
   `0098`, `prompt_version` is part of the facets cache key) and broken links,
   across `CLAUDE.md`, `README.md`, `ARCHITECTURE.md`, `SECURITY.md`, `docs/`,
-  connector READMEs, `dev_docs/` and the `.claude/` dev-agent kit. No code
-  changes.
+  connector READMEs, `dev_docs/` and the `.claude/` dev-agent kit. No behaviour change beyond the two `Fixed` items below.
 
 ### Fixed
 - **`admin_elevation_resumed` is now a cataloged audit action.** `app/api/me.py`

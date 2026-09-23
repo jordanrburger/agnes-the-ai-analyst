@@ -328,7 +328,7 @@ T+400ms  Server: GET SLA fields via JSM service account (cloud API)
 T+500ms  Server: Save JSON (with SLA overlay) to raw/jira/issues/
 T+600ms  Server: Download attachments (parallel)
 T+800ms  Server: Incremental transform → update monthly Parquet
-T+900ms  Server: Update extract.duckdb / rebuild_source("jira")
+T+900ms  Server: Enqueue `jira-refresh` (a worker runs rebuild_source("jira") after the 200)
 T+1000ms Server: Return 200 OK to Jira
 
 (analyst sync - any time)

@@ -269,7 +269,7 @@ What this means for a seed author:
 
 ```
 operator → push to seed repo's main branch
-operator → click "Sync now" in /admin/prompts (Repositories tab)
+operator → click "Sync now" in /admin/prompts?tab=repo (Template repository tab)
    ↓
 Agnes server: clone --depth=1 (or fetch+reset on subsequent syncs)
    ↓
@@ -397,7 +397,7 @@ vim workspace/.claude/skills/connector-asana/SKILL.md
 # 3. Push to your fork
 
 # 4. Register the fork URL in your Agnes instance via /admin/prompts →
-#    Repositories tab (the Initial Workspace Template URL points at your
+#    Template repository tab, /admin/prompts?tab=repo (the Initial Workspace Template URL points at your
 #    fork's HTTPS clone URL)
 ```
 

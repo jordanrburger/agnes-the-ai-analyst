@@ -4536,7 +4536,7 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 Read/search over `glossary_terms`, populated by the Keboola semantic-layer
 importer (on the `semantic-sources-refresh` sweep) — see
-`docs/superpowers/specs/2026-07-15-keboola-semantic-layer-importer-design.md`.
+`docs/semantic-layer.md`.
 Relevance-ranked search uses DuckDB FTS BM25 with an ILIKE fallback.
 
 - /api/glossary

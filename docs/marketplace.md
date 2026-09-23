@@ -97,7 +97,7 @@ A grant is eligibility, not inclusion: the served set is
 for the granted groups' members (no subscription row needed, unsubscribe
 returns 409) — the same tier semantics the StackResolver applies to data
 packages. The former global `marketplace_plugins.is_system` flag was retired
-in migration `0098` — an instance-wide mandatory plugin is now a
+in migration `0098_everyone_becomes_a_scope` — an instance-wide mandatory plugin is now a
 `requirement='required'` grant at `scope='everyone'`; the column survives only
 as a legacy read for the DuckDB-side reconcile.
 

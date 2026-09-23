@@ -1748,7 +1748,7 @@ CREATE TABLE IF NOT EXISTS user_journey_state (
 );
 
 -- glossary_terms: v93. Keboola semantic-glossary import destination
--- (docs/superpowers/specs/2026-07-15-keboola-semantic-layer-importer-design.md).
+-- (docs/semantic-layer.md).
 -- id = "keboola/{model_uuid}/{slug(term)}" for Keboola-sourced rows, or
 -- admin-chosen for source='manual' rows. see_also is an opaque string
 -- list (not resolved/validated against other Metastore types).
@@ -7084,7 +7084,7 @@ def _v91_to_v92(conn: duckdb.DuckDBPyConnection) -> None:
 
 def _v92_to_v93(conn: duckdb.DuckDBPyConnection) -> None:
     """v92→v93: ``glossary_terms`` — Keboola semantic-glossary import
-    destination (docs/superpowers/specs/2026-07-15-keboola-semantic-layer-importer-design.md).
+    destination (docs/semantic-layer.md).
 
     Additive-only; ``_SYSTEM_SCHEMA`` already creates the table on fresh
     installs (no-op ``CREATE TABLE IF NOT EXISTS`` here).

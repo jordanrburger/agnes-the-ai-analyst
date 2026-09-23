@@ -209,7 +209,7 @@ your-template-repo/
             └── update-agnes-plugins.md
 ```
 
-**Register via** the admin UI at `/admin/prompts` → Repositories tab
+**Register via** the admin UI at `/admin/prompts` → *Template repository* tab (`?tab=repo`)
 (`/admin/initial-workspace` redirects there) → URL + branch + (optional) PAT. Sync is manual ("Sync now"
 button); the repo is cloned into `${DATA_DIR}/initial-workspace/`.
 
@@ -289,7 +289,7 @@ For a greenfield customer following Pattern A, in order:
 4. **Tier 3** — optionally register one or more curated marketplace repos via
    `/admin/marketplaces`. Skip if the bundled Agnes skills are enough.
 5. **Tier 4** — optionally register an initial-workspace template repo via
-   `/admin/prompts` (Repositories tab). Skip if the bundled `CLAUDE.md` + default hooks
+   `/admin/prompts` (*Template repository* tab, `?tab=repo`). Skip if the bundled `CLAUDE.md` + default hooks
    are fine.
 6. **Tier 5** — if migrating from a predecessor, plan the cutover for the
    business-semantic layer; expect this to be the slow part.

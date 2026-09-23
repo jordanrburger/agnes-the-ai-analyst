@@ -61,7 +61,8 @@ Triggered by the user / main agent saying "review the release-cut PR" or
 You do NOT run `gh pr merge` — `daily-cut.yml` deliberately does not arm
 auto-merge; `release-cut-approve.yml` approves the cut once its content
 verifies and queues it in the same run (without `RELEASE_CUT_APPROVE_TOKEN`
-it needs one human approval). Report it as awaiting approval, and never
+the workflow does nothing, so a human must approve it AND queue it with
+`gh pr merge <N> --merge --auto`). Report it as awaiting approval, and never
 approve it yourself.
 
 ## Phase 2 — post-merge (now automatic; this is the repair path)

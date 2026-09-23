@@ -192,7 +192,7 @@ jobs:
             echo
             echo "**Approve this PR — that is the only thing it needs from you.**"
             echo
-            echo "Once approved, \`release-cut-approve.yml\` queues this PR against the verified commit and the merge queue lands it (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
+            echo "With \`RELEASE_CUT_APPROVE_TOKEN\` configured, \`release-cut-approve.yml\` approves this PR and queues it against the verified commit; without it, approve it AND run \`gh pr merge --merge --auto\` yourself (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
             echo
             echo "If that automatic run ever fails, the repair is the same command it would have run:"
             echo

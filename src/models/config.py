@@ -66,7 +66,7 @@ class MetricDefinition(Base):
 
 class GlossaryTerm(Base):
     """Keboola semantic-glossary import destination
-    (docs/superpowers/specs/2026-07-15-keboola-semantic-layer-importer-design.md).
+    (docs/semantic-layer.md).
 
     ``id`` is ``keboola/{model_uuid}/{slug(term)}`` for Keboola-sourced rows.
     ``see_also`` is an opaque string list — not resolved/validated against

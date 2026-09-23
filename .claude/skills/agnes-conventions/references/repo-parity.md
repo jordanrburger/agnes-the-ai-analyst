@@ -12,7 +12,7 @@ instantiate a repo class directly.
 1. `src/repositories/<name>_pg.py` — Postgres impl: `class <Name>PgRepository`
    taking a SQLAlchemy `Engine`; `sa.text(...)` with `:named` binds; reads under
    `with self._engine.connect()`, writes under `with self._engine.begin()`. Shape:
-   `src/repositories/sync_state_pg.py:21`. **No `src/repositories/<name>.py`
+   `src/repositories/sync_state_pg.py::SyncStatePgRepository`. **No `src/repositories/<name>.py`
    DuckDB module.**
 2. `src/repositories/__init__.py` — THREE edits:
    - add `"<name>_repo"` to `__all__`;

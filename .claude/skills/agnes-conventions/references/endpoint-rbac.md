@@ -4,7 +4,7 @@
 
 1. `app/api/<feature>.py` — define `router = APIRouter(prefix="/api/<feature>", tags=["<feature>"])`.
 2. `app/main.py` — import + `app.include_router(<feature>_router)` (imports block
-   ~`app/main.py:656`, include block ~`app/main.py:3226`).
+   ~`app/main.py:656`, include block the `include_router` block in `app/main.py`).
 
 ## Choose the gate (both in `app/auth/access.py`)
 
@@ -15,7 +15,7 @@
   (`app/auth/access.py:777`) — entity-scoped access. It's a FACTORY returning a
   dependency; the 2nd arg is a format string resolved against the route's
   path params at request time; admins short-circuit. Examples:
-  `app/api/marketplace.py:1736` (interpolated), `app/api/chat.py:61` (fixed id).
+  `app/api/marketplace.py:1736` (interpolated), `app/api/chat.py::require_chat_access` (fixed id).
 
 ```python
 from app.auth.access import require_resource_access
@@ -68,6 +68,6 @@ must be classified triple-surface or exempt) and `tests/test_api_docs_coverage.p
 ## Anchors
 
 - gates: `app/auth/access.py:573`, `app/auth/access.py:777`
-- gated examples: `app/api/admin_bigquery_test.py:33`, `app/api/marketplace.py:1736`, `app/api/chat.py:61`
+- gated examples: `app/api/admin_bigquery_test.py:33`, `app/api/marketplace.py:1736`, `app/api/chat.py::require_chat_access`
 - resource types: `app/resource_types.py:38`, `app/resource_types.py:1053`
-- router registration: `app/main.py:656` (imports), `app/main.py:3226` (includes)
+- router registration: `app/main.py:656` (imports), `app/main.py` `include_router` block (includes)

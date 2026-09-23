@@ -7,7 +7,7 @@
 - Extend `base_ds.html` directly only for bespoke full-width layout (override
   `{% block layout %}`).
 - **Never `base.html`** — legacy. `ds.*` macros are auto-imported
-  (`app/web/templates/base_ds.html:154`) — no `{% import %}` needed.
+  (the `{% import '_components.html' as ds %}` line in `app/web/templates/base_ds.html`) — no `{% import %}` needed.
 
 ## Files
 
@@ -81,7 +81,7 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 
 ## Anchors
 
-- bases: `app/web/templates/base_ds.html:154`, `app/web/templates/base_page.html:33`
+- bases: `app/web/templates/base_ds.html` (the `ds` import), `app/web/templates/base_page.html:33`
 - real page: `app/web/templates/admin_users.html:1`
-- route: `app/web/router.py:11649`
-- contract: `tests/test_design_system_contract.py:397`
+- route: `app/web/router.py::admin_users_page`
+- contract: `tests/test_design_system_contract.py`

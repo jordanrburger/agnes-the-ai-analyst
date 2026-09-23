@@ -285,7 +285,7 @@ callers (`tagger.py`, `entities.py`, `contradiction.py`, `governance.py`,
 `src/store_guardrails/` (guardrails LLM review — see `llm_review.py` /
 `craft_review.py` / `runner.py::default_api_key_loader`),
 `src/table_autodoc.py` + `cli/commands/admin_autodoc.py`,
-`src/knowledge_digests.py`, `app/api/admin_usage.py` (`POST /api/admin/usage/ask`),
+`src/knowledge_digests.py`, `app/api/admin_usage.py` (`POST /api/admin/telemetry/ask`),
 and the admin builder endpoints (`app/api/package_builder.py`,
 `app/api/mcp_builder.py`, `app/api/entity_builder.py`,
 `app/api/agent_builder.py`, `app/api/memory.py`). `src/ingest/vision.py`

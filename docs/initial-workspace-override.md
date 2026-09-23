@@ -64,7 +64,7 @@ responsibilities listed below.
 
 ## Configuration
 
-On the admin UI at `/admin/prompts` → Repositories tab (in the Admin → Agent
+On the admin UI at `/admin/prompts` → *Template repository* tab (`?tab=repo`) (in the Admin → Agent
 Experience menu; `/admin/initial-workspace` redirects there):
 
 1. Click **Link to Template Repository**.
