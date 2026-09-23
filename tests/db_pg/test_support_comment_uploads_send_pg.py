@@ -802,17 +802,51 @@ class TestOneDeliveryAtATime:
     it to the second, so two deliveries that read different file sets would
     each record their own set against a thread that holds only one of them."""
 
-    def test_a_second_claim_on_the_same_comment_is_refused(self, state_backend, seeded_app_both, configured):
+    def test_a_second_claim_on_the_same_comment_is_refused(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
         _pg_only(state_backend)
+        _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file(c, tok)  # unfiled, so nothing delivers these comments meanwhile
+        one = _comment(c, tok, row["id"], expect=0)["id"]
+        other = _comment(c, tok, row["id"], expect=0, body="another")["id"]
         repo = _repo()
-        with repo.claim_comment_delivery("isc_claimed") as first:
+        with repo.claim_comment_delivery(one) as first:
             assert first is True
-            with repo.claim_comment_delivery("isc_claimed") as second:
+            with repo.claim_comment_delivery(one) as second:
                 assert second is False, "a second process must not deliver it concurrently"
-            with repo.claim_comment_delivery("isc_other") as unrelated:
+            with repo.claim_comment_delivery(other) as unrelated:
                 assert unrelated is True, "the claim is per comment"
-        with repo.claim_comment_delivery("isc_claimed") as again:
+        with repo.claim_comment_delivery(one) as again:
             assert again is True, "released on exit"
+
+    def test_a_claim_is_a_lease_not_a_held_connection(self, state_backend, seeded_app_both, configured, monkeypatch):
+        """The claim lives in the row, in short transactions, so a delivery
+        waiting on the tracker holds no pooled connection — and a delivery
+        that crashed without releasing is reclaimable once its lease is up."""
+        _pg_only(state_backend)
+        _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file(c, tok)
+        cid = _comment(c, tok, row["id"], expect=0)["id"]
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comments SET delivery_claimed_until = :t WHERE id = :id"),
+                {"t": datetime.now(UTC) + timedelta(minutes=5), "id": cid},
+            )
+        with _repo().claim_comment_delivery(cid) as won:
+            assert won is False, "a live lease is honoured"
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comments SET delivery_claimed_until = :t WHERE id = :id"),
+                {"t": datetime.now(UTC) - timedelta(seconds=1), "id": cid},
+            )
+        with _repo().claim_comment_delivery(cid) as won:
+            assert won is True, "an expired lease — a crashed delivery — is reclaimable"
+        assert _comment_row(cid)["delivery_claimed_until"] is None
 
     def test_a_comment_being_delivered_elsewhere_is_left_to_that_delivery(
         self, state_backend, seeded_app_both, configured, monkeypatch
@@ -890,9 +924,13 @@ class TestAnUnlinkMidFlight:
         _repo().clear_external_link(row_id)
         _repo().mark_external_filed(row_id, external_key="SUP-8")
 
-    def test_a_comment_sent_to_the_old_ticket_stays_queued_for_the_new(
+    def test_a_comment_that_reached_the_old_ticket_is_not_sent_again(
         self, state_backend, seeded_app_both, configured, monkeypatch
     ):
+        """The tracker accepted it, so it is on the old ticket. Its id is not
+        recorded — that ticket is no longer the report's — but re-queueing it
+        would post the same reply to the new ticket as well. It is stamped
+        with where it went instead, which leaves the decision to a person."""
         _pg_only(state_backend)
         wire = _Wire(monkeypatch)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
@@ -908,8 +946,10 @@ class TestAnUnlinkMidFlight:
         monkeypatch.setattr(wire.sender, "post_comment", _unlinked_mid_flight)
         assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
 
-        assert _comment_row(comment["id"])["external_comment_id"] is None, "the old ticket's id is not recorded"
-        assert comment["id"] in [cm["id"] for cm in _repo().list_pending_comments()], "still queued for SUP-8"
+        stored = _comment_row(comment["id"])
+        assert stored["external_comment_id"] is None, "the old ticket's id is not recorded"
+        assert "SUP-7" in (stored["external_error"] or ""), "the stamp names where it went"
+        assert comment["id"] not in [cm["id"] for cm in _repo().list_pending_comments()], "not posted twice"
 
     def test_a_refusal_from_the_old_ticket_does_not_strand_the_comment(
         self, state_backend, seeded_app_both, configured, monkeypatch

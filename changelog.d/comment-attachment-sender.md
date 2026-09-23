@@ -14,7 +14,9 @@
 ### Changed
 - The `support-sync` worker gained an upload phase between reports and
   comments, and reports `uploads_sent` in its summary. Postgres-only
-  (migration `0139`, the send-queue index on `issue_comment_uploads`).
+  (migration `0139`: the send-queue index on `issue_comment_uploads`, built
+  concurrently, and the `issue_comments.delivery_claimed_until` lease that lets
+  only one delivery of a comment run at a time).
   **Deploy order:** the support intake must understand
   `op: "comment_attachment"` before this ships; an older one refuses it
   permanently.

@@ -1120,6 +1120,13 @@ class IssueReportsPgRepository:
             issue_key,
         )
 
+    #: How long one delivery's claim lasts. It must outlive the longest
+    #: delivery — five files and the comment, each against a 30 s timeout, is
+    #: three minutes — with room to spare, and it is the delay before a claim
+    #: left by a crashed delivery stops blocking. Released as soon as the
+    #: delivery ends, so it is only ever waited out after a crash.
+    _DELIVERY_LEASE_SECONDS = 600
+
     @contextmanager
     def claim_comment_delivery(self, comment_id: str) -> Iterator[bool]:
         """Hold the right to deliver one comment, across every process.
@@ -1131,21 +1138,38 @@ class IssueReportsPgRepository:
         would then record its OWN file list against a thread that holds only
         one of them. The loser defers: the winner is sending it.
 
-        A session-scoped advisory lock, the shape ``src/db_pg.py``'s leases
-        use, and committed straight after taking it for the reason given
-        there (no snapshot pinned for the length of the delivery). It dies with
-        the connection, so a crashed delivery never leaves a comment claimed.
+        **A lease in the row, not a session lock.** A delivery spends minutes
+        waiting on the tracker, and a session-scoped advisory lock would hold a
+        pooled connection for all of it, so a handful of slow deliveries could
+        drain the pool the API answers from. Taken and released in two short
+        transactions instead; a delivery that dies without releasing it is
+        reclaimable once ``_DELIVERY_LEASE_SECONDS`` have passed.
         """
-        with self._engine.connect() as conn:
-            key = {"k": f"issue-comment-delivery:{comment_id}"}
-            won = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar())
-            conn.commit()
-            try:
-                yield won
-            finally:
-                if won:
-                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
-                    conn.commit()
+        with self._engine.begin() as conn:
+            won = (
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_comments
+                           SET delivery_claimed_until = current_timestamp + make_interval(secs => :lease)
+                         WHERE id = :id
+                           AND (delivery_claimed_until IS NULL OR delivery_claimed_until <= current_timestamp)
+                        RETURNING id
+                        """
+                    ),
+                    {"id": comment_id, "lease": self._DELIVERY_LEASE_SECONDS},
+                ).first()
+                is not None
+            )
+        try:
+            yield won
+        finally:
+            if won:
+                with self._engine.begin() as conn:
+                    conn.execute(
+                        sa.text("UPDATE issue_comments SET delivery_claimed_until = NULL WHERE id = :id"),
+                        {"id": comment_id},
+                    )
 
     def record_failed_upload_send(self, upload_id: str, *, base_seconds: int, max_seconds: int) -> int:
         """A transient send failure: back off, and leave the file queued.

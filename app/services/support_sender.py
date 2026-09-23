@@ -1213,10 +1213,17 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         if not repo.mark_comment_external(
             str(comment["id"]), external_comment_id=result.external_id, issue_key=issue_key
         ):
-            # Unlinked while in flight: the comment reached a ticket the
-            # report no longer points at, and stays queued for the next one.
-            logger.warning(
-                "comment %s reached %s after the report was unlinked from it; left queued", comment["id"], issue_key
+            # Unlinked while in flight, and the tracker ACCEPTED it: the reply
+            # is on a ticket the report no longer points at. Its id is not
+            # recorded (that link is gone), and it is not re-queued either —
+            # the next filing would post the same words to a second ticket.
+            # A terminal stamp naming where it went leaves that choice to a
+            # person, and its files go out of the queue with it.
+            stamp = f"reached {issue_key} after the report was unlinked from it; not re-sent"
+            logger.warning("comment %s %s", comment["id"], stamp)
+            repo.mark_comment_external_error(str(comment["id"]), error=stamp)
+            _stamp_refused_comment_files(
+                repo, str(comment["id"]), error="not in the thread: its comment reached a ticket since unlinked"
             )
             return False
         _record_comment_files(comment, repo, named, result)
@@ -1237,9 +1244,9 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
 _REFUSED_COMMENT_FILE_ERROR = "not in the thread: the tracker refused the comment it belongs to"
 
 
-def _stamp_refused_comment_files(repo: Any, comment_id: str) -> None:
+def _stamp_refused_comment_files(repo: Any, comment_id: str, *, error: str = _REFUSED_COMMENT_FILE_ERROR) -> None:
     try:
-        repo.mark_uploads_left_out(comment_id, named=[], error=_REFUSED_COMMENT_FILE_ERROR)
+        repo.mark_uploads_left_out(comment_id, named=[], error=error)
     except Exception:
         logger.exception(
             "comment %s was refused, but its files could not be stamped; those rows are unmarked", comment_id

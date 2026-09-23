@@ -295,6 +295,10 @@ class IssueComment(Base):
     #: the client can say; ``0`` is what every non-web caller sends and means
     #: "send it now".
     attachments_expected: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: The delivery claim (migration 0139): while in the future, one delivery
+    #: of this comment is running and every other defers. A lease, so a
+    #: delivery that dies without releasing it stops blocking once it lapses.
+    delivery_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),

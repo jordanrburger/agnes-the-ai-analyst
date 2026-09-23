@@ -1,4 +1,4 @@
-"""The send-queue index on ``issue_comment_uploads``, beside its first reader.
+"""The comment-attachment sender's two schema needs: its queue index and its claim.
 
 ``0137`` created the table and deliberately left this out: until the sender
 existed nothing set ``external_attachment_id``, so the partial predicate below
@@ -11,8 +11,17 @@ The same shape as ``idx_issue_comment_attachments_pending`` (``0134``), for
 the same starvation reason: ordered by the schedule first, so a file that
 keeps failing yields its slot instead of heading the window for ever.
 
-PG-ONLY (A3 PG-first ratchet): an index on a Postgres-only table, so Alembic
-only and no ``src/db.py`` ladder step.
+``issue_comments.delivery_claimed_until`` is the per-comment delivery claim: a
+lease in the row, taken and released in two short transactions. Two deliveries
+of one comment would each post their own file list under one idempotency key,
+so only one may run. It is a lease rather than a session advisory lock because
+a delivery spends minutes waiting on the tracker and a session lock would hold
+a pooled connection for all of it; and a lease expires on its own if the
+process holding it dies. Nullable with no default, so adding it is a catalog
+change and does not rewrite the table.
+
+PG-ONLY (A3 PG-first ratchet): Postgres-only tables, so Alembic only and no
+``src/db.py`` ladder step.
 
 Revision ID: 0139_comment_uploads_pending
 Revises: 0138_session_annotations
@@ -33,6 +42,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.add_column("issue_comments", sa.Column("delivery_claimed_until", sa.DateTime(timezone=True), nullable=True))
     # CONCURRENTLY, the note ``0137`` left for this step: the table already
     # holds customer files on an instance running step 2, and a plain
     # ``CREATE INDEX`` would block every upload while it builds. Postgres
@@ -56,3 +66,4 @@ def downgrade() -> None:
             postgresql_concurrently=True,
             if_exists=True,
         )
+    op.drop_column("issue_comments", "delivery_claimed_until")
