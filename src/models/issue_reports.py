@@ -295,6 +295,10 @@ class IssueComment(Base):
     #: the client can say; ``0`` is what every non-web caller sends and means
     #: "send it now".
     attachments_expected: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: The delivery claim (migration 0139): while in the future, one delivery
+    #: of this comment is running and every other defers. A lease, so a
+    #: delivery that dies without releasing it stops blocking once it lapses.
+    delivery_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
@@ -446,13 +450,18 @@ class IssueCommentUpload(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     #: NOT NULL, unlike inbound's: the row is written after the bytes land.
     stored_path: Mapped[str] = mapped_column(Text, nullable=False)
-    #: NULL until the tracker holds it. **The absence IS the send queue.**
-    #: Nothing writes it yet — the sender is step 3 — and it exists now so
-    #: that step is a code change rather than a migration against a table
-    #: already carrying customer files.
+    #: The tracker's own (numeric) id for the file, NULL until it holds it.
+    #: **The absence IS the send queue**, exactly as a NULL
+    #: ``external_comment_id`` is for comments.
     external_attachment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Non-retryable only, the rule the outbound columns on ``IssueReport``
     #: already state: set on a blip and this file is stranded for ever.
+    #:
+    #: One meaning whatever wrote it: **this file is not in the tracker's
+    #: thread**, with the reason. The tracker refused it; its comment went
+    #: without it after the hold gave up; or the tracker holds it but left it
+    #: out of the comment (``dropped_attachment_ids``) — the one case where
+    #: ``external_attachment_id`` is set as well.
     external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     next_attempt_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
@@ -463,9 +472,16 @@ class IssueCommentUpload(Base):
     )
 
     __table_args__ = (
-        # No send-queue index until step 3 has a query for it — see migration
-        # 0137 for why an index whose partial predicate currently matches
-        # every row is a cost with no reader.
+        # The send queue (migration 0139, beside its reader
+        # `list_pending_uploads`). Partial, so it holds only the files still
+        # on their way: a row leaves for good once the tracker has it or it
+        # is stamped.
+        Index(
+            "idx_issue_comment_uploads_pending",
+            "next_attempt_at",
+            "created_at",
+            postgresql_where=text("external_attachment_id IS NULL AND external_error IS NULL"),
+        ),
         Index("idx_issue_comment_uploads_lookup", "issue_id", "id"),
         Index("idx_issue_comment_uploads_comment", "comment_id"),
         # No uniqueness beyond the primary key: two files with one name on one

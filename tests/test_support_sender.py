@@ -17,6 +17,7 @@ misconfiguration and not this report's fault — stays in the queue.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import UTC, datetime
 
@@ -622,8 +623,24 @@ class TestACommentWaitsForItsUploads:
             def oldest_pending_comment_id(self, issue_id):
                 return None
 
-            def mark_comment_external(self, comment_id, *, external_comment_id):
+            @contextlib.contextmanager
+            def claim_comment_delivery(self, comment_id):
+                yield True
+
+            def get_comment(self, comment_id):
+                return {"id": comment_id, "external_comment_id": None, "external_error": None}
+
+            def list_comment_uploads(self, comment_id):
+                # Step 3's phase 1 reads the files it owes; none are rows
+                # here, since what this class pins is the deferral before it.
+                return []
+
+            def mark_comment_external(self, comment_id, *, external_comment_id, issue_key=None):
                 self.marked = (comment_id, external_comment_id)
+                return True
+
+            def mark_uploads_left_out(self, comment_id, *, named, error):
+                return 0
 
         monkeypatch.setattr(sender, "_repo", lambda: _Repo())
 
@@ -676,3 +693,226 @@ class TestACommentWaitsForItsUploads:
         self._repo(monkeypatch, landed=0)
         comment = _comment(attachments_expected=1, created_at="not a datetime")
         assert sender._uploads_still_coming(comment, sender._repo()) is False
+
+
+# ---------------------------------------------------------------------------
+# Step 3: the files a reporter attached go up BEFORE the comment that names them
+# ---------------------------------------------------------------------------
+
+
+def _upload(**over):
+    base = {
+        "id": "9f2c" + "0" * 28,
+        "comment_id": "isc_c1",
+        "issue_id": "iss_abc123",
+        "filename": "console.png",
+        "media_type": "image/png",
+    }
+    return {**base, **over}
+
+
+@pytest.fixture
+def _stored(tmp_path, monkeypatch):
+    """Put an upload's bytes where the upload route would have."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+
+    def _put(upload, data=b"\x89PNG\r\n\x1a\nbytes"):
+        from app.api.issues import upload_dir
+
+        target = upload_dir(upload["issue_id"])
+        target.mkdir(parents=True, exist_ok=True)
+        (target / upload["id"]).write_bytes(data)
+        return data
+
+    return _put
+
+
+class TestPhaseOneCarriesOneFile:
+    """``op: "comment_attachment"``, as the receiver shipped it."""
+
+    def test_the_payload_is_the_contract_shape(self, monkeypatch, _stored):
+        import base64
+
+        up = _upload()
+        data = _stored(up)
+        sent = _capture(
+            monkeypatch,
+            _FakeResponse(
+                200, {"ok": True, "issue_key": "SUP-7", "external_attachment_id": "26872", "replayed": False}
+            ),
+        )
+
+        result = sender.post_comment_attachment(up)
+
+        assert result.ok and result.external_id == "26872"
+        body = sent["json"]
+        assert body["contract_version"] == sender.CONTRACT_VERSION
+        assert body["op"] == "comment_attachment"
+        assert body["issue_id"] == "iss_abc123"
+        assert body["comment_id"] == "isc_c1"
+        # Agnes's own id — what the receiver is idempotent on — not Jira's.
+        assert body["attachment"]["id"] == up["id"]
+        assert body["attachment"]["filename"] == "console.png"
+        assert body["attachment"]["content_type"] == "image/png"
+        assert base64.b64decode(body["attachment"]["data_base64"]) == data
+
+    def test_a_legacy_raw_name_still_sends(self, monkeypatch, _stored):
+        """A row step 2's route wrote before names were normalized can carry a
+        separator, which the receiver refuses permanently. The sender runs the
+        same rule the route now applies, so the file still crosses — under
+        exactly the name a freshly uploaded one would have."""
+        from app.api.issues import normalize_upload_filename
+
+        up = _upload(filename="logs/2026\\run.txt")
+        _stored(up)
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "26872"}))
+
+        assert sender.post_comment_attachment(up).ok
+        assert sent["json"]["attachment"]["filename"] == normalize_upload_filename("logs/2026\\run.txt")
+        assert sent["json"]["attachment"]["filename"] == "logs_2026_run.txt"
+
+    def test_a_normal_name_goes_as_it_is(self, monkeypatch, _stored):
+        up = _upload(filename="Screenshot 2026-09-23 at 10.14.03.png")
+        _stored(up)
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "26872"}))
+
+        sender.post_comment_attachment(up)
+
+        assert sent["json"]["attachment"]["filename"] == "Screenshot 2026-09-23 at 10.14.03.png"
+
+    def test_an_id_that_is_not_digits_is_refused_for_good(self, monkeypatch, _stored):
+        """``op: "comment"`` refuses any ``attachment_ids`` entry that is not
+        1 to 128 digits, permanently, so recording one would strand the
+        COMMENT. And retrying cannot help: the receiver replays the same id
+        for the same upload."""
+        up = _upload()
+        _stored(up)
+        _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "att-26872"}))
+
+        result = sender.post_comment_attachment(up)
+
+        assert not result.ok and result.permanent_error
+
+    def test_digits_means_ascii_digits(self, monkeypatch, _stored):
+        """The receiver's check is JavaScript's ``\\d``, which is ASCII only;
+        Python's is not, so "digits" has to be spelled out here."""
+        up = _upload()
+        _stored(up)
+        _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "\u0663\u0664"}))
+
+        assert not sender.post_comment_attachment(up).ok
+
+    def test_bytes_gone_from_disk_are_permanent(self, monkeypatch, _stored):
+        """Agnes is the only place those bytes ever were; no retry brings
+        them back."""
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "1"}))
+
+        result = sender.post_comment_attachment(_upload())
+
+        assert result.permanent_error and not result.ok
+        assert sent == {}, "nothing to send, so nothing may be sent"
+
+    def test_an_id_that_could_address_another_path_is_refused_before_reading(self, monkeypatch, _stored):
+        """§6: the id is re-validated where it is appended to a directory,
+        rather than trusted because another module minted it."""
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "1"}))
+
+        result = sender.post_comment_attachment(_upload(id="../../state/system"))
+
+        assert result.permanent_error
+        assert sent == {}
+
+
+class TestPhaseTwoNamesTheFiles:
+    def test_the_comment_names_the_tracker_ids(self, monkeypatch):
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_comment_id": "120388"}))
+
+        sender.post_comment(_comment(), attachment_ids=["26872", "26873"])
+
+        assert sent["json"]["comment"]["attachment_ids"] == ["26872", "26873"]
+
+    def test_no_files_means_no_key(self, monkeypatch):
+        """Absent means none on the receiver, and it is the shape every
+        comment carried before this change."""
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_comment_id": "120388"}))
+
+        sender.post_comment(_comment())
+
+        assert "attachment_ids" not in sent["json"]["comment"]
+
+    def test_dropped_ids_come_back_on_the_result(self, monkeypatch):
+        _capture(
+            monkeypatch,
+            _FakeResponse(200, {"ok": True, "external_comment_id": "120388", "dropped_attachment_ids": ["26873"]}),
+        )
+
+        result = sender.post_comment(_comment(), attachment_ids=["26872", "26873"])
+
+        assert result.ok
+        assert result.dropped_attachment_ids == ("26873",)
+
+    def test_numeric_dropped_ids_are_not_thrown_away(self, monkeypatch):
+        _capture(
+            monkeypatch,
+            _FakeResponse(200, {"ok": True, "external_comment_id": "120388", "dropped_attachment_ids": [26873]}),
+        )
+
+        result = sender.post_comment(_comment(), attachment_ids=["26873"])
+
+        assert result.dropped_attachment_ids == ("26873",)
+
+    def test_a_malformed_dropped_list_is_not_believed_into_a_crash(self, monkeypatch):
+        _capture(
+            monkeypatch,
+            _FakeResponse(200, {"ok": True, "external_comment_id": "120388", "dropped_attachment_ids": "26873"}),
+        )
+
+        result = sender.post_comment(_comment(), attachment_ids=["26873"])
+
+        assert result.ok and result.dropped_attachment_ids == ()
+
+
+class TestTheOneFilenameRule:
+    """``normalize_upload_filename``: the single rule for what a reporter's
+    file is called, applied where the name enters and again where it leaves.
+
+    Its target is the receiver's own refusals (``parseAttachment``): a path
+    separator, a blank name, a name over 1,000 characters. Each is
+    ``invalid_payload``, which is permanent, so any of them reaching the wire
+    strands the file behind ``external_error``. Replaced, never refused: a
+    refusal at upload costs the reporter their file over a character they may
+    not have typed.
+    """
+
+    def _rule(self, raw):
+        from app.api.issues import normalize_upload_filename
+
+        return normalize_upload_filename(raw)
+
+    def test_separators_become_underscores(self):
+        assert self._rule("logs/2026\\run.txt") == "logs_2026_run.txt"
+
+    def test_control_characters_become_underscores(self):
+        """Not one of the receiver's refusals, but it builds a multipart
+        header from the name and strips only CR and LF; a NUL or a tab is a
+        header the tracker may answer with a permanent ``jira_rejected``."""
+        assert self._rule("a\x00b\tc\x7fd.png") == "a_b_c_d.png"
+
+    def test_a_normal_name_is_untouched(self):
+        for name in ("console.png", "Screenshot 2026-09-23 at 10.14.03.png", "résumé (final).pdf", "日本語.txt"):
+            assert self._rule(name) == name
+
+    def test_it_is_idempotent(self):
+        for raw in ("a/b\\c.png", "x\x00y", "  padded.txt  ", "console.png"):
+            once = self._rule(raw)
+            assert self._rule(once) == once
+
+    def test_it_never_produces_a_blank_name(self):
+        """Blank is one of the receiver's refusals."""
+        assert self._rule("   ").strip()
+        assert self._rule("").strip()
+
+    def test_length_is_the_routes_rule_not_this_ones(self):
+        """The route refuses over 255 before storing, far inside the
+        receiver's 1,000; this function does not truncate behind its back."""
+        assert self._rule("x" * 300) == "x" * 300

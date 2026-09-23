@@ -16,7 +16,7 @@ rollout. Every renamed table therefore keeps an auto-updatable compatibility
 VIEW under its old name, exposing any renamed column under its old name via
 `AS`. Verified on PG 16: SELECT/INSERT/UPDATE/DELETE and `INSERT .. ON
 CONFLICT` all work through such a view, including inference against the
-functional unique index on `claims`. Revision 0140 (next release) drops the
+functional unique index on `claims`. Revision 0141 (next release) drops the
 views; nothing else.
 
 WHAT IS DELIBERATELY *NOT* RENAMED, and why:
@@ -58,8 +58,8 @@ WHAT IS DELIBERATELY *NOT* RENAMED, and why:
     graph — the repository it calls, the ingest request models, the feature
     switch and the endpoint URL — just not in its own stage vocabulary.
 
-Revision ID: 0139_graph_vocabulary_rename
-Revises: 0138_session_annotations
+Revision ID: 0140_graph_vocabulary_rename
+Revises: 0139_comment_uploads_pending
 Create Date: 2026-09-22
 """
 
@@ -69,8 +69,8 @@ from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "0139_graph_vocabulary_rename"
-down_revision: Union[str, None] = "0138_session_annotations"
+revision: str = "0140_graph_vocabulary_rename"
+down_revision: Union[str, None] = "0139_comment_uploads_pending"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
