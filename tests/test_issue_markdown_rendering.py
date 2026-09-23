@@ -60,6 +60,15 @@ function adopt(parent, node) {
 Frag.prototype.appendChild = function (n) { return adopt(this, n); };
 Elem.prototype.appendChild = function (n) { return adopt(this, n); };
 Elem.prototype.setAttribute = function (k, v) { this.attrs[String(k)] = String(v); };
+Elem.prototype.getAttribute = function (k) {
+  return Object.prototype.hasOwnProperty.call(this.attrs, String(k)) ? this.attrs[String(k)] : null;
+};
+Elem.prototype.replaceChild = function (n, old) {
+  var at = this.childNodes.indexOf(old);
+  if (at < 0) throw new Error("replaceChild: not a child");
+  this.childNodes[at] = n;
+  return old;
+};
 // Kept, not invoked, so a test can fire the handler the renderer registers —
 // which is the only way to see the attachment fallback without a network.
 Elem.prototype.addEventListener = function (type, fn) {
@@ -944,6 +953,10 @@ def _render_comment(comment: dict) -> dict:
         # dependency, and leaving it out would fail every test in this file
         # with a ReferenceError rather than an assertion.
         + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
+        # The removed-file pass runs over every card's body; its failures are
+        # swallowed in `renderComment`, so leaving it out here would pass
+        # silently rather than fail.
+        + _declaration_source("\n  var ATTACHMENT_PATH_RE = ", ";\n")
         + "".join(
             _function_source(name)
             for name in (
@@ -953,6 +966,9 @@ def _render_comment(comment: dict) -> dict:
                 "badge",
                 "commentFacet",
                 "uploadUrl",
+                "removedFileNode",
+                "removedRef",
+                "markRemovedAttachments",
                 "uploadNode",
                 "renderUploads",
                 "renderComment",

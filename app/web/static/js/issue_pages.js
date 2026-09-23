@@ -994,10 +994,81 @@
     // which side the card sits on, and nothing about the body.
     var body = el("div", { className: "iss-comment-body iss-md" });
     renderMarkdownInto(body, c.body);
+    try {
+      markRemovedAttachments(body, c.removed_attachments);
+    } catch (e) {
+      // The body already rendered; a failure here costs only the placeholder.
+    }
     card.appendChild(body);
     var strip = renderUploads(c);
     if (strip) card.appendChild(strip);
     return card;
+  }
+
+  // A file support removed, in the slot it used to fill: its name, and who
+  // took it away. No link — the route answers 404 for it — and no picture.
+  // One node for both directions, so a reporter's own upload and a file
+  // support sent read the same way once support has removed them.
+  // `createElement` only: the name is a string someone outside this instance
+  // chose.
+  function removedFileNode(name) {
+    var slot = el("span", { className: "iss-file-removed" });
+    slot.appendChild(el("span", { className: "iss-file-removed-name", text: name || "attachment" }));
+    slot.appendChild(el("span", { className: "iss-file-removed-note", text: "Removed by support" }));
+    return slot;
+  }
+
+  // The minted inbound-attachment path, capturing the tracker id. The same
+  // shape `MINTED_ATTACHMENT_RE` in issue_markdown.js admits, so every URL the
+  // renderer will draw is one this can recognise.
+  var ATTACHMENT_PATH_RE = /^\/api\/issues\/[A-Za-z0-9_-]{1,128}\/attachments\/([A-Za-z0-9_-]{1,128})$/;
+
+  // **Inbound files support removed, found in the RENDERED body.** A synced
+  // comment draws its files from minted URLs in its own text, so the gap is
+  // where the renderer put the picture (or, for a non-image, the link). That
+  // renderer is issue_markdown.js and stays ignorant of removals: it turns a
+  // dialect into nodes and nothing else, and teaching it to consult the
+  // thread's state would give the one module that must stay free of
+  // `innerHTML` a second job. So this walks what it built instead.
+  //
+  // An image is replaced WITH ITS WRAPPER, never on its own. The wrapper is
+  // what the renderer's error handler rewrites to "(not available)" when
+  // the load fails — and a removed file's load does fail — so replacing only
+  // the <img> would leave that handler free to overwrite the placeholder.
+  // Runs before the card is attached, so nothing has been fetched yet.
+  function markRemovedAttachments(body, removed) {
+    if (!removed || !removed.length) return;
+    // No prototype: a tracker id is data, and `names["constructor"]` is not.
+    var names = Object.create(null);
+    removed.forEach(function (r) {
+      names[r.id] = r.filename;
+    });
+    (function visit(parent) {
+      for (var i = 0; i < parent.childNodes.length; i++) {
+        var node = parent.childNodes[i];
+        if (node.nodeType !== 1) continue;
+        var ref = removedRef(node);
+        if (ref !== null && ref in names) {
+          parent.replaceChild(removedFileNode(names[ref]), node);
+        } else {
+          visit(node);
+        }
+      }
+    })(body);
+  }
+
+  // Which tracker file this element draws, as its id, or null. A link names
+  // it in `href`; a picture is the renderer's wrapper around one <img>.
+  function removedRef(node) {
+    var url = null;
+    if (node.tagName === "A") {
+      url = node.getAttribute("href");
+    } else if (node.tagName === "SPAN" && node.childNodes.length === 1) {
+      var img = node.childNodes[0];
+      if (img.nodeType === 1 && img.tagName === "IMG") url = img.getAttribute("src");
+    }
+    var m = url === null ? null : ATTACHMENT_PATH_RE.exec(url);
+    return m ? m[1] : null;
   }
 
   // The files this comment carries, as a strip under its words.
@@ -1033,10 +1104,76 @@
   function uploadNode(issueId, u) {
     var href = uploadUrl(issueId, u.id);
     var name = u.filename || "attachment";
-    if (INLINE_MEDIA_TYPES[String(u.media_type || "").toLowerCase()] === 1) {
-      return el("img", { className: "iss-upload-img", attrs: { src: href, alt: name } });
+    if (u.removed) return removedFileNode(name);
+    var file =
+      INLINE_MEDIA_TYPES[String(u.media_type || "").toLowerCase()] === 1
+        ? el("img", { className: "iss-upload-img", attrs: { src: href, alt: name } })
+        : el("a", { className: "iss-upload-link", text: name, attrs: { href: href, download: name } });
+    if (!u.deletable) return file;
+    var item = el("span", { className: "iss-upload" });
+    item.appendChild(file);
+    item.appendChild(uploadDeleteButton(issueId, u.id, name, item));
+    return item;
+  }
+
+  // The uploader's own delete, offered only on a file that has not left this
+  // instance (`deletable`, decided by the server for this caller). Once it
+  // has, the server answers 409 with a hint to ask support, which is shown as
+  // it is and takes the control away: the file is theirs now, not ours.
+  function uploadDeleteButton(issueId, uploadId, name, item) {
+    var btn = el("button", {
+      className: "iss-upload-delete",
+      text: "\u00d7",
+      attrs: { type: "button", "aria-label": "Delete " + name, title: "Delete this file" },
+    });
+    function refused(body, status) {
+      toast("warn", deleteRefusal(body));
+      var sent = status === 409 && body && body.detail && body.detail.error === "already_sent";
+      if (sent && btn.parentNode) btn.parentNode.removeChild(btn);
+      else btn.disabled = false;
     }
-    return el("a", { className: "iss-upload-link", text: name, attrs: { href: href, download: name } });
+    btn.addEventListener("click", function () {
+      var ask = window.confirmModal
+        ? window.confirmModal({
+            title: "Delete " + name + "?",
+            message: "It has not been sent to support yet, so it is removed for good.",
+            confirmText: "Delete",
+            danger: true,
+          })
+        : Promise.resolve(window.confirm("Delete " + name + "?"));
+      ask.then(function (yes) {
+        if (!yes) return;
+        btn.disabled = true;
+        fetch(uploadUrl(issueId, uploadId), { method: "DELETE", credentials: "include" }).then(
+          function (r) {
+            if (r.status === 204) {
+              if (item.parentNode) item.parentNode.removeChild(item);
+              return;
+            }
+            return r.json().then(
+              function (body) {
+                refused(body, r.status);
+              },
+              function () {
+                refused(null, r.status);
+              }
+            );
+          },
+          function () {
+            refused({ detail: "Couldn't delete the file — check your connection." }, 0);
+          }
+        );
+      });
+    });
+    return btn;
+  }
+
+  // A refusal's message AND its hint: for `already_sent` the hint is the
+  // whole way forward (ask support), so dropping it would leave only "no".
+  function deleteRefusal(body) {
+    var detail = body && body.detail;
+    var msg = detailMessage(body, "Couldn't delete the file.");
+    return detail && typeof detail === "object" && detail.hint ? msg + " " + detail.hint : msg;
   }
 
   // Put one freshly-uploaded file into a card already on screen, creating the
