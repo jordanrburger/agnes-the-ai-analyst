@@ -153,8 +153,7 @@ bot credential in *The approval is automatic too* is configured:
 | Step | Who |
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
-| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists |
-| Approve the cut PR | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
+| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
 | Merge it | the merge queue, as soon as the approval lands |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
 
@@ -501,8 +500,11 @@ writes that field, there is no drift to reconcile and no need to cross-check
   is not a required check either, but its clean verdict is what supplies the
   approving review an organization member's PR needs to enter the queue (see
   § Landing PRs through the merge queue).
-- **`enforce_admins: true`** in branch protection means `--admin` flag on
-  `gh pr merge` does NOT bypass. Don't try; just fix the underlying block.
+- **`--admin` is not a general escape hatch.** Only members of the `internal`
+  team can bypass the ruleset (`gh pr merge --admin` or the "bypass rules"
+  checkbox — see § Landing PRs through the merge queue for when that is
+  legitimate); for everyone else the flag does nothing, so fix the underlying
+  block instead.
 - **A cut PR's CI needs one click before it can merge.** See § A cut PR
   arrives with its CI unapproved below.
 - **`lint-workflows.yml` is advisory.** Triggered on changes to

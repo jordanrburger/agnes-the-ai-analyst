@@ -22,7 +22,7 @@ On Windows (or anywhere GNU Make / bash aren't available), `scripts\run-local-de
 What `make local-dev` actually does:
 
 - Stacks three Compose files: `docker-compose.yml` (base) + `docker-compose.dev.yml` (hot-reload + source bind mount) + `docker-compose.local-dev.yml` (LOCAL_DEV_MODE overlay).
-- Seeds `LOCAL_DEV_GROUPS` with a sensible default (engineers + admins on `example.com`) so `/me/profile` is non-empty on first boot.
+- Seeds `LOCAL_DEV_GROUPS` with a sensible default (engineers + admins on `example.com`); today that value is only validated and echoed in the startup banner — see *Groups in dev mode* below.
 - Touches an empty `.env` if missing — Compose validates `env_file:` paths even for services that never start, and the local-dev overlay drops the env-file requirement for the services that do.
 
 `make local-dev-down` stops the stack; `make local-dev-logs` tails it.
@@ -49,58 +49,35 @@ NEVER enable this in a deployment reachable from the internet.
 
 If you don't see that banner at boot, dev mode isn't on — check `LOCAL_DEV_MODE=1` made it into the container's env.
 
-## Mocking Google Workspace groups
+## Groups in dev mode
 
-> **Status (verified against current code):** `session.google_groups` no longer exists — the OAuth
-> callback now writes Workspace memberships into `user_group_members` (`app/auth/group_sync.py`), and
-> `/me/profile` lists those memberships, not session groups. Today `LOCAL_DEV_GROUPS` is parsed by
-> `app/auth/dependencies.py::get_local_dev_groups` and reported in the startup banner only; nothing
-> else reads it, so the mocked groups do not reach `/me/profile` or any group-aware code path. The
-> rest of this section describes the pre-v12 behaviour.
+Group membership is not mocked. The dev user (`dev@localhost`, or
+`LOCAL_DEV_USER_EMAIL`) is seeded at startup by `app/main.py` and made an
+`Admin`, so every group-gated code path answers as an admin. Memberships for
+any other user come from `user_group_members` exactly as in production — the
+OAuth callback writes them via `app/auth/group_sync.py`, and `/me/profile`
+lists those rows. To exercise a *non-admin* group path in dev, add a group
+and members with `agnes admin group …` (or `/admin/access`) and use
+`/admin/view-as` to browse as that user.
 
-`/me/profile` and any future group-aware code path read `session.google_groups`. In production that field gets populated by the OAuth callback (`app/auth/providers/google.py`) from a Cloud Identity `searchTransitiveGroups` call. In dev there's no OAuth round-trip, so the field stays empty unless we mock it.
-
-`LOCAL_DEV_GROUPS` is a JSON array of objects matching the production shape:
-
-```bash
-export LOCAL_DEV_GROUPS='[{"id":"engineers@example.com","name":"Engineering"},{"id":"admins@example.com","name":"Admins"}]'
-```
-
-The values flow into `session.google_groups` on every dev-bypass request, so group-aware code sees something realistic. Same `{id, name}` shape the OAuth callback writes.
-
-### How `make local-dev` seeds it
-
-`scripts/run-local-dev.sh` sets a default if you haven't already (engineers + admins on `example.com`), so first-boot is non-empty. Three ways to control it:
+`LOCAL_DEV_GROUPS` still exists but does less than its name suggests: it is a
+JSON array of `{id, name}` objects that `app/auth/dependencies.py::get_local_dev_groups`
+parses and that `app/main.py` validates and prints in the startup banner —
+nothing else reads it. Malformed input is logged at `WARNING` and treated as
+empty, so it can never break the dev flow:
 
 ```bash
-make local-dev                                          # default mock — engineers + admins
-LOCAL_DEV_GROUPS='[{"id":"qa@x.com","name":"QA"}]' make local-dev   # custom mock
-LOCAL_DEV_GROUPS= make local-dev                         # empty — exercise the no-groups path
+export LOCAL_DEV_GROUPS='[{"id":"engineers@example.com","name":"Engineering"}]'
+LOCAL_DEV_GROUPS= make local-dev   # empty — the banner just omits the groups line
 ```
-
-### Verifying the mock
-
-Two checks:
-
-1. **Boot banner** logs the parsed group IDs (or warns loudly if the JSON is malformed):
-    ```
-    LOCAL_DEV_GROUPS: mocking 2 group(s) into session: local-dev-engineers@example.com, local-dev-admins@example.com
-    ```
-    A typo (e.g. unbalanced bracket) shows up here — not silently on the first authenticated request.
-
-2. **`/me/profile`** renders the mocked groups in a list. If you set `LOCAL_DEV_GROUPS=` (empty), you'll see *"No Google groups available"*.
-
-### Edge case: clearing stale groups mid-session
-
-If you previously had `LOCAL_DEV_GROUPS` set, then unset it and made a request, the dev-bypass path now writes `[]` into the session — same semantics as the production OAuth callback, which always rewrites `session.google_groups` on each login. You won't get stuck looking at stale mocked groups after toggling the env var.
 
 ## What's NOT mocked
 
 `LOCAL_DEV_MODE` is intentionally narrow. These still need real configuration if you exercise them:
 
-- **Cloud Identity API.** No real call ever fires in dev. `LOCAL_DEV_GROUPS` populates `session.google_groups` directly without going through `_fetch_google_groups`. To debug the actual API call, use `scripts/debug/probe_google_groups.py` against a real OAuth token.
+- **Workspace group sync.** No Google/Microsoft Graph call ever fires in dev — there is no OAuth callback to trigger it, and `LOCAL_DEV_GROUPS` does not stand in for it (see above). To debug the real Google call, use `scripts/debug/probe_google_groups.py` against a real OAuth token.
 - **Real OAuth round-trip.** Google login button is hidden / no-op in dev mode. To test the full OAuth flow, follow `docs/auth-google-oauth.md` (or `docs/auth-microsoft-oauth.md` for Entra ID) and unset `LOCAL_DEV_MODE`.
-- **Admin Workspace permissions.** The mocked groups are not authoritative — they live only in your browser session. They don't grant any real access to anything outside Agnes; they let you exercise group-aware code paths inside the app.
+- **Admin Workspace permissions.** Nothing in dev mode grants access outside Agnes; the dev user's admin authority exists only inside this instance.
 - **PAT (Personal Access Token) flow.** PATs work normally in dev mode; the dev bypass only short-circuits cookie/session auth. Token-bearer requests still hit the JWT validation path.
 
 ## Security model
@@ -110,7 +87,7 @@ If you previously had `LOCAL_DEV_GROUPS` set, then unset it and made a request, 
 - **`docker-compose.local-dev.yml` is a separate overlay**, never stacked into `docker-compose.prod.yml`. Production deployments never see it.
 - **The startup banner is loud and unmissable** — `WARNING` level, repeated 60-character separator. Anyone reading container logs at startup will spot it immediately.
 - **`is_local_dev_mode()` reads `os.environ` fresh on every call** — no startup-time cache that could be poisoned.
-- **`LOCAL_DEV_GROUPS` is honored only inside the `if is_local_dev_mode():` block** in `get_current_user`. Setting it without `LOCAL_DEV_MODE=1` does nothing.
+- **`LOCAL_DEV_GROUPS` is read only inside the `if is_local_dev_mode():` startup block** in `app/main.py`. Setting it without `LOCAL_DEV_MODE=1` does nothing.
 
 If you ever see the dev banner in a real deployment's logs, treat it as a P0 incident: the auth boundary is gone.
 

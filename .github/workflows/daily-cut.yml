@@ -13,9 +13,10 @@ name: Daily release cut
 # `[Unreleased]` empty on a given day is not an error — the run is a no-op
 # and no PR is opened.
 #
-# Everything after the approval is automatic. This workflow arms auto-merge
-# on the PR it opens, so the queue lands it as soon as it is approved; the
-# merge to main then triggers release.yml's `:stable` image build AND
+# Everything after the approval is automatic. This workflow deliberately
+# does NOT arm auto-merge (see the comment after `gh pr create` below);
+# release-cut-approve.yml approves the PR and queues it in the same run,
+# against the exact commit it verified; the merge to main then triggers release.yml's `:stable` image build AND
 # tag-release.yml, which creates the vX.Y.Z tag, publishes the GitHub Release
 # and pushes server.json to the MCP registry off the version bump this PR
 # carries. Approving the PR is the one step left to a person — see
@@ -191,7 +192,7 @@ jobs:
             echo
             echo "**Approve this PR — that is the only thing it needs from you.**"
             echo
-            echo "Auto-merge is already armed, so the merge queue lands it as soon as the approval is in. Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
+            echo "Once approved, \`release-cut-approve.yml\` queues this PR against the verified commit and the merge queue lands it (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
             echo
             echo "If that automatic run ever fails, the repair is the same command it would have run:"
             echo

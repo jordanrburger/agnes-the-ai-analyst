@@ -13,3 +13,12 @@
   across `CLAUDE.md`, `README.md`, `ARCHITECTURE.md`, `SECURITY.md`, `docs/`,
   connector READMEs, `dev_docs/` and the `.claude/` dev-agent kit. No code
   changes.
+
+### Fixed
+- **`admin_elevation_resumed` is now a cataloged audit action.** `app/api/me.py`
+  emitted it alongside `admin_elevation_paused`, but only the latter was in
+  `src/audit_events.py`'s `CATALOG`, so the resume half of an admin's
+  elevation toggle was an unregistered action string.
+- **The app imports again on Python 3.11, the floor `pyproject.toml` still
+  declares.** `connectors/llm/deadline.py` used PEP 695 generic syntax
+  (`def f[T](…)`, 3.12+); it is spelled with a `TypeVar` until the floor moves.

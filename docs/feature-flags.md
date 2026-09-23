@@ -108,7 +108,9 @@ operator-facing toggle. Each entry declares:
 - `name`, `config_keys`, `env_var` — identity and where the value can come
   from, in the resolution order above.
 - `kind`, `default`, `options` — `kind="bool"` for a toggle; `kind="select"`
-  with `options` for an enum knob (`experience`, `nav_style`). `theme` is
+  with `options` for an enum knob (`experience`, `nav_style`); `kind="int"`
+  for a bounded integer knob (`acl_max_stale_hours`, `acl_sync_interval_hours`,
+  `access_policy_auto_snapshot_max_bytes`). `theme` is
   still resolved by its own function outside the registry, pending migration.
 - `on_invalid` — what a `select` switch does with a token not in `options`:
   `"default"` (the default) falls back to `default` silently, `"raise"`

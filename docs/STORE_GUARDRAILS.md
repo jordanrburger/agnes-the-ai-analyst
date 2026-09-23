@@ -434,16 +434,17 @@ endpoint carries the triple-surface contract).
 
 ## Disabling the pipeline
 
-Three ways:
+Two ways:
 
 1. `guardrails.enabled: false` in `instance.yaml` — explicit operator
    choice. Inline checks still run; LLM step + pending hold are skipped.
-2. ~~Don't set `ANTHROPIC_API_KEY` / `LLM_API_KEY`~~ — this is **not** a
-   way to disable it: with `guardrails.enabled: true` and no provider key,
-   submissions are held at `pending_llm` for an admin retry (fail-CLOSED, see
-   the matrix above) and a boot-time warning is logged. Use option 1.
-3. Per-submission admin override — for known-good uploads that trip a
+2. Per-submission admin override — for known-good uploads that trip a
    false positive.
+
+Not a way to disable it: leaving `ANTHROPIC_API_KEY` / `LLM_API_KEY` unset.
+With `guardrails.enabled: true` and no provider key, submissions are held at
+`pending_llm` for an admin retry (fail-CLOSED, see the matrix above) and a
+boot-time warning is logged. Use option 1.
 
 There is no per-uploader bypass and no bypass for admins on their own
 uploads. Admins do see their own pending submissions in the flea browse

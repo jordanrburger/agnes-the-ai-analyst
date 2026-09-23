@@ -242,7 +242,8 @@ Table definitions: DuckDB `table_registry` table in `system.duckdb`.
 # Setup
 python3 -m venv .venv && source .venv/bin/activate
 # `extraction` + `session-analysis` are not optional for the test lanes: the
-# image installs them, so without them ~31 tests fail locally with
+# image installs both and CI's test shards install `dev server extraction`
+# (`.github/workflows/ci.yml`), so without them tests fail locally with
 # `extraction_dependencies_missing` while CI is green.
 uv pip install ".[dev,server,extraction,session-analysis]"
 # Changed a dependency in pyproject.toml? Re-lock and commit uv.lock — the

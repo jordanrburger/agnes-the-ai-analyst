@@ -85,11 +85,14 @@ analyst-supplied SQL or free text is in scope.
 Two layers, always both:
 
 1. **Validate** the segment: single path component, no `..`, no `/`/`\`
-   (`_SAFE_SEGMENT_RE = ^[A-Za-z0-9._-]+$` **plus** an explicit `..`/`.` reject).
+   (`cli/lib/pull_sync.py::_SAFE_SEGMENT_RE = ^[A-Za-z0-9_.\-]+$` **plus** an
+   explicit `..`/`.` reject; `connectors/databricks/extractor.py` keeps a stricter
+   `^[A-Za-z0-9_]+$` for catalog segments).
 2. **Contain**: before writing/reading, assert
    `resolved.resolve().relative_to(base.resolve())` (or `os.path.commonpath`).
 
-Applies to curator plugin names (`src/marketplace_asset_mirror.py`) and any
+Applies to curator plugin names (`src/marketplace_asset_mirror.py` does the
+`relative_to` containment) and any
 caller-supplied path opened by a service (Telegram `send_photo`).
 
 ## 7. Secrets never on argv or in URLs (F7, F13, F14)

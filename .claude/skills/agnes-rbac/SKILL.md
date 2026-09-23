@@ -56,7 +56,13 @@ Auth providers live in `app/auth/`:
 - **Google OAuth** — sign-in via Google. Workspace group memberships are
   pulled at sign-in (see `docs/auth-groups.md` for GCP setup checklist + the
   `security` label gotcha).
+- **Microsoft Entra ID** — single-tenant OIDC; optional Graph group sync
+  (`source='microsoft_sync'`, off by default). See `docs/auth-microsoft-oauth.md`.
+- **Generic SSO (Entra ID, runtime-configured)** — `app/auth/providers/sso.py`;
+  see `docs/auth-sso-entra.md`.
+- **Keboola** — OAuth via the Keboola stack (project-bound).
 - **Email magic link** — itsdangerous token.
+- **Password** — local accounts (`app/auth/providers/password.py`).
 - **Desktop JWT** — for the CLI / API.
 
 ## Admin UI and CLI

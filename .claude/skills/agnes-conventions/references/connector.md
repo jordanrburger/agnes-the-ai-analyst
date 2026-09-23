@@ -30,7 +30,9 @@ CREATE TABLE _meta (
 ```
 
 The orchestrator skips any `_meta` row whose `table_name` lacks a matching
-view/table object in the extract (`src/orchestrator.py:459`).
+view/table object in the extract (the `inner_objects` check in
+`src/orchestrator.py`'s rebuild loop: it reads `information_schema.tables`
+for the attached catalog and logs "Skipping master view … — no inner object").
 
 ## query_mode
 

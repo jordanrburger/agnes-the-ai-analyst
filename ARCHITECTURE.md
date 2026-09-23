@@ -175,10 +175,10 @@ The `_meta` table (required):
 CREATE TABLE _meta (
     table_name   VARCHAR,
     description  VARCHAR,
-    rows         INTEGER,
-    size_bytes   INTEGER,
+    rows         BIGINT,
+    size_bytes   BIGINT,
     extracted_at TIMESTAMP,
-    query_mode   VARCHAR   -- 'local' or 'remote'
+    query_mode   VARCHAR   -- 'local' | 'remote' | 'materialized'
 );
 ```
 
