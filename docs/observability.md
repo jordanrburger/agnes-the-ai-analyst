@@ -394,6 +394,50 @@ companion states are `reviewed` and `unreviewed`, and `unreviewed` means
 nobody has said either way — a session somebody tagged without reviewing is
 still unreviewed.
 
+### Saved views
+
+A named filter set on `/admin/sessions`, per user:
+`GET/POST /api/admin/sessions/views` and `DELETE /api/admin/sessions/views/{view_id}`.
+A view stores every filter the page can apply — window, anchor, user, model,
+surface, outcome, review state, tag, rating, errors-only, search term, sort —
+and nothing else. The page offset is deliberately excluded: a view that opens
+on page 3 of a list nobody has seen page 1 of is a bug report waiting to
+happen. Capped at 100 per user, and saving a name that already exists
+replaces that view (two identical names in a dropdown are worse than an
+overwrite; a replacement is exempt from the cap, or a user at the limit could
+no longer edit what they have).
+
+**Applying a view lands on exactly what was saved.** A key the view does not
+carry goes back to its default, never to whatever the operator had open — so
+a view holding only `outcome` applies the default window, anchor and sort,
+and shows the same rows to everybody.
+
+The picker only claims a view while the filters still are that view: editing
+any filter by hand, sorting, or resetting drops it back to `None`.
+
+A view stores only values the page could apply: the search term is held to
+the same length `/search` accepts, the sort to a column the listing can
+actually sort by, and the window to the range `/list` takes. Storing
+something outside those would save cleanly and fail on apply. Where a saved
+value is legal but outside a control's own option list — a custom window, or
+a user with no sessions in the window — the control gains that option rather
+than quietly reading "Any" next to filtered rows.
+
+Postgres-only (`session_saved_views`, migration `0144`, A3 ratchet); a
+DuckDB-backed instance answers the typed `501` and the page hides the
+control, the same way it hides the annotation filters.
+
+The audit page's own saved views (`/api/admin/observability/views`,
+`user_observability_views`) are a separate, older store and are untouched.
+Sharing that one looked cheaper — until you notice it has a single
+`UNIQUE (user_id, name)` namespace, so encoding the page in the stored name
+makes an audit view somebody had already called `sessions:Failed` and a
+sessions view called `Failed` the same row, and the second save replaces the
+first. No escaping fixes that after the fact, because the ambiguity is in
+rows that already exist. A scope is a column, and a column there would need
+a `src/db.py` ladder step the A3 ratchet forbids — so saved views for this
+page are a new table, which is what the ratchet asks for anyway.
+
 ## LLM call ledger — every call, priced once
 
 `llm_calls` (Postgres-only, migration `0117_llm_observability`, A3 ratchet —
