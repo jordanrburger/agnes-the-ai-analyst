@@ -9,11 +9,21 @@ on:
     branches: [main, integration]
   push:
     branches: [main]
+  # Inert until this workflow is a required check, and it has to be here BEFORE
+  # that: the merge queue runs only workflows that listen for `merge_group` on
+  # its synthetic merge commit, so a required check without this trigger is not
+  # red on the queue — it is absent, and the entry waits for a result nobody
+  # will ever post. Same reason, same shape as `ci.yml`.
+  merge_group:
   workflow_dispatch:
 
 concurrency:
   group: frontend-gates-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Only a superseded PR head is worthless in flight. A `main` push and a
+  # merge-group commit each answer for a commit of their own, and a cancelled
+  # run reports as a failed required check — which drops the PR out of the
+  # queue rather than merging it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

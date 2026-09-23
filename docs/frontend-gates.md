@@ -165,7 +165,11 @@ across 62 pages. From then on:
 
 To re-record after fixing a batch of findings: `pnpm --dir web
 gates:record-a11y` against a running server, then read the diff of the
-allowlist before committing. Recording stamps every new entry with a
+allowlist before committing. A recording pass writes exactly the pages the
+manifest has: a page that left `pages.json` is dropped rather than carried
+over, and a page still listed whose test did not run in that pass — a
+`--grep`-filtered or interrupted run — keeps the entries it had, since that
+baseline was measured, just not re-measured now. Recording stamps every new entry with a
 placeholder reason; replace it with what the finding actually is before the
 entry is committed. A reason is not a formality — it is the difference
 between a baseline you can shrink deliberately and one nobody dares touch.

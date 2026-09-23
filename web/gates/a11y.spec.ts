@@ -5,6 +5,7 @@ import { installClock, settle, gotoPage, runSeed } from './lib/render';
 import {
   A11Y_TAGS, RECORD, RECORDED_REASON, keyOf, loadAllowlist, saveAllowlist, violationKeys,
 } from './lib/allowlist';
+import type { AllowEntry } from './lib/allowlist';
 
 const manifest = loadManifest();
 const allowlist = loadAllowlist();
@@ -81,7 +82,18 @@ test('a11y: allowlist only names pages this gate audits', () => {
 
 test.afterAll(() => {
   if (!RECORD) return;
-  saveAllowlist({ pages: { ...allowlist.pages, ...recorded } });
+  // Reconcile against the manifest rather than merging over the old allowlist: a page REMOVED
+  // from pages.json never gets a `recorded` key, so spreading the old pages first carried its
+  // findings through every re-record and only a hand edit could ever clear them — while the
+  // orphan test above, which is the thing that reports them, is skipped during recording.
+  // A page still in the manifest whose test did not run (a `--grep`-filtered pass, an
+  // interrupted one) keeps what it had: that baseline was measured, just not re-measured now.
+  const pages: Record<string, AllowEntry[]> = {};
+  for (const entry of manifest.pages) {
+    const entries = recorded[entry.path] ?? allowlist.pages[entry.path];
+    if (entries) pages[entry.path] = entries;
+  }
+  saveAllowlist({ pages });
   // eslint-disable-next-line no-console
   console.log(`recorded a11y baseline for ${Object.keys(recorded).length} pages → web/gates/a11y-allowlist.json`);
 });
