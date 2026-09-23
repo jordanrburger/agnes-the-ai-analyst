@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import json
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -158,6 +160,31 @@ class PublicationsPgRepository:
     def engine(self) -> Engine:
         """The SQLAlchemy engine, so a caller can own a multi-step transaction."""
         return self._engine
+
+    @contextmanager
+    def reach_lock(self, publication_id: str) -> Iterator[None]:
+        """Serialize every change to WHO an artifact's data reaches.
+
+        The sharing route (grant rows) and the data-settings / visibility
+        writes (backing account, ``data_mode``, public or instance-wide
+        reach) each validate the audience rule against the OTHER side's
+        stored state. Run concurrently, both can pass against the old state
+        and commit a combination neither would accept. Each takes this lock,
+        re-reads under it, validates, writes, and releases it only after its
+        writes committed — so the second always validates against the first.
+
+        A transaction-scoped advisory lock rather than ``SELECT … FOR
+        UPDATE`` on the publication row: the writes it guards commit through
+        their own connections (the generic grants repository, the
+        share-generation bump), and a row lock held here would make those
+        UPDATEs wait on the very request that holds it.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"artifact-reach:{publication_id}"},
+            )
+            yield
 
     # -- the publication row ------------------------------------------
     def create(

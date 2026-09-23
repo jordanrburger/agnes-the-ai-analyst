@@ -50,9 +50,12 @@ matching every other resource type.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin
 from app.auth.dependencies import get_current_user
@@ -399,6 +402,88 @@ def _guard_publication_audience(resource_id: str, group_ids: list[str]) -> None:
         )
 
 
+@contextmanager
+def _publication_reach_lock(resource_type: str, resource_id: str) -> Iterator[None]:
+    """Hold the artifact's reach lock across a publication share (tenth review).
+
+    The audience rule couples this route to the data-settings / visibility
+    writes in ``src.artifacts.service``: each validates against the other's
+    stored state, so run concurrently both could pass and commit a
+    combination neither accepts (an account's data reaching a group outside
+    its audience). All of them take ``publications_repo().reach_lock``, and
+    the validation below re-reads the publication under it. Every other
+    resource type is untouched.
+    """
+    if resource_type != "publication":
+        yield
+        return
+    from src.repositories import publications_repo
+
+    with publications_repo().reach_lock(resource_id):
+        yield
+
+
+def _validate_and_write_shares(
+    resource_type: str,
+    resource_id: str,
+    payload: SetSharesRequest,
+    publication_levels: dict[str, str] | None,
+    user: dict,
+    admin: bool,
+) -> dict:
+    """The validation + writes of ``put_share_state`` — for a publication,
+    run under :func:`_publication_reach_lock`."""
+    if resource_type == "publication":
+        # Validate EVERYTHING before the first write (ninth review):
+        # `set_shares` and `_apply_publication_levels` commit separately, so
+        # a refusal discovered by the second used to leave the first's grants
+        # in place behind a 403. A `contribute`/`manage` level alone gives
+        # read access (`effective_level`), so the groups it names are part of
+        # both the shareable-set check and the audience the backing account
+        # must cover — not just `group_ids`.
+        from app.services.library_sharing import shareable_group_ids as _shareable
+
+        level_groups = list(publication_levels or {})
+        audience = list(dict.fromkeys([*payload.group_ids, *level_groups]))
+        if {g for g in audience if g} - _shareable(user["id"], is_admin=admin):
+            raise HTTPException(status_code=403, detail="group_not_shareable")
+        _guard_publication_audience(resource_id, audience)
+    try:
+        result = set_shares(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            group_ids=payload.group_ids,
+            actor_id=user["id"],
+            is_admin=admin,
+        )
+        if publication_levels is not None:
+            _apply_publication_levels(resource_id, publication_levels, actor_id=user["id"], is_admin=admin)
+        if resource_type == "publication":
+            from src.repositories import publications_repo
+
+            repo = publications_repo()
+            with repo.engine.begin() as conn:
+                repo.bump_share_generation(conn, resource_id)
+    except ValueError as e:
+        # Stable machine token: the caller asked for a group they may not
+        # share into (or, for publications, an out-of-vocabulary level).
+        # 403 (not 404) — the item itself is theirs.
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    return result
+
+
+def _locked_validate_and_write_shares(
+    resource_type: str,
+    resource_id: str,
+    payload: SetSharesRequest,
+    publication_levels: dict[str, str] | None,
+    user: dict,
+    admin: bool,
+) -> dict:
+    with _publication_reach_lock(resource_type, resource_id):
+        return _validate_and_write_shares(resource_type, resource_id, payload, publication_levels, user, admin)
+
+
 @router.put("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def put_share_state(
     resource_type: str,
@@ -443,42 +528,11 @@ async def put_share_state(
     if resource_type == "publication" and payload.levels is not None:
         publication_levels, read_groups = _normalize_publication_levels(payload.levels)
         payload.group_ids = list(dict.fromkeys([*payload.group_ids, *read_groups]))
-    if resource_type == "publication":
-        # Validate EVERYTHING before the first write (ninth review):
-        # `set_shares` and `_apply_publication_levels` commit separately, so
-        # a refusal discovered by the second used to leave the first's grants
-        # in place behind a 403. A `contribute`/`manage` level alone gives
-        # read access (`effective_level`), so the groups it names are part of
-        # both the shareable-set check and the audience the backing account
-        # must cover — not just `group_ids`.
-        from app.services.library_sharing import shareable_group_ids as _shareable
-
-        level_groups = list(publication_levels or {})
-        audience = list(dict.fromkeys([*payload.group_ids, *level_groups]))
-        if {g for g in audience if g} - _shareable(user["id"], is_admin=admin):
-            raise HTTPException(status_code=403, detail="group_not_shareable")
-        _guard_publication_audience(resource_id, audience)
-    try:
-        result = set_shares(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            group_ids=payload.group_ids,
-            actor_id=user["id"],
-            is_admin=admin,
-        )
-        if publication_levels is not None:
-            _apply_publication_levels(resource_id, publication_levels, actor_id=user["id"], is_admin=admin)
-        if resource_type == "publication":
-            from src.repositories import publications_repo
-
-            repo = publications_repo()
-            with repo.engine.begin() as conn:
-                repo.bump_share_generation(conn, resource_id)
-    except ValueError as e:
-        # Stable machine token: the caller asked for a group they may not
-        # share into (or, for publications, an out-of-vocabulary level).
-        # 403 (not 404) — the item itself is theirs.
-        raise HTTPException(status_code=403, detail=str(e)) from e
+    # Off the event loop: for a publication this may wait on another
+    # process's reach lock, and a lock wait must not stall every request.
+    result = await run_in_threadpool(
+        _locked_validate_and_write_shares, resource_type, resource_id, payload, publication_levels, user, admin
+    )
     logger.info(
         "sharing: %s %s/%s -> %s (added=%s removed=%s queued=%s) by %s",
         SHAREABLE_TYPES.get(resource_type, resource_type),
