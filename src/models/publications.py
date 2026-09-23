@@ -490,7 +490,6 @@ class ArtifactFeedback(Base):
     )
 
 
-
 class ArtifactWatchChannel(Base):
     """Where a user's artifact watches deliver (migration ``0128``).
 
@@ -526,8 +525,12 @@ class ArtifactWatchChannel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    # The channel "Watch" on the artifacts list reuses (migration 0129) — at
+    # most one per user.
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
+        Index("uq_artifact_watch_channels_default", "user_id", unique=True, postgresql_where=text("is_default")),
         CheckConstraint("target_kind IN ('url', 'agent')", name="ck_artifact_watch_channels_kind"),
         CheckConstraint(
             "(target_kind = 'url' AND url IS NOT NULL AND signing_key IS NOT NULL) OR "

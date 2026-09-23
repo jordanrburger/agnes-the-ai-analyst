@@ -14100,7 +14100,6 @@ def publications_handoff(
     code nor the nonce is ever logged, on any branch.
     """
     import json as _json
-
     from html import escape as html_escape
 
     from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS, reader_level
@@ -14393,6 +14392,8 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     sort = qp.get("sort") if qp.get("sort") in dict(_ARTIFACT_LIST_SORTS) else "updated"
     status = qp.get("status") if qp.get("status") in ("draft", "final", "trashed") else None
     live = qp.get("live") == "1"
+    # "Watching": only artifacts the caller watches (any of their channels).
+    watching = qp.get("watching") == "1"
     q = (qp.get("q") or "").strip()[:200]
     try:
         offset = max(0, int(qp.get("offset") or 0))
@@ -14435,6 +14436,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         status=status,
         include_trashed=status == "trashed",
         has_live_data=True if live else None,
+        watching=watching,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -14470,6 +14472,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         decorated.setdefault("my_tags", [])
         decorated["owner_label"] = row.get("owner_name") or row.get("owner_email") or row.get("owner_user_id")
         decorated["is_mine"] = row.get("owner_user_id") == uid
+        decorated["i_watch"] = bool(row.get("i_watch"))
         decorated["age_label"] = _relative_time(row.get("created_at"), now)
         decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
         # The sharing badge is the row's share CONTROL for an owner/Admin and
@@ -14509,13 +14512,14 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
             "keyword": keyword,
             "status": status,
             "live": "1" if live else None,
+            "watching": "1" if watching else None,
             "sort": sort if sort != "updated" else None,
             "group": group_by if grouped and group_by != "group" else None,
         }
         params.update(over)
         return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
 
-    filters_active = bool(q or tag or keyword or status or live)
+    filters_active = bool(q or tag or keyword or status or live or watching)
 
     # "What can artifacts do?" (templates/_artifacts_landing.html): the full
     # landing replaces an empty, unfiltered view; a list with rows gets the
@@ -14562,6 +14566,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
             "keyword": keyword,
             "status": status,
             "live": live,
+            "watching": watching,
             "my_tags": my_tags,
             "filters_active": filters_active,
             "landing_mode": landing_mode,

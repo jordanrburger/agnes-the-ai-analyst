@@ -104,6 +104,10 @@ _OPENS_VISIBLE = (
     "AND mg.group_id = ANY(:groups) AND mg.level = 'manage')))"
 )
 
+#: The caller watches this artifact through any of their channels — the list
+#: page's "Watching" filter and each row's Watch toggle.
+_I_WATCH = "EXISTS (SELECT 1 FROM artifact_watches aw WHERE aw.publication_id = p.id AND aw.user_id = :uid)"
+
 
 def _escape_like(value: str) -> str:
     """Make ``value`` a literal inside an ``ILIKE ... ESCAPE '\\'`` pattern."""
@@ -312,6 +316,7 @@ class PublicationsPgRepository:
         status: str | None = None,
         include_trashed: bool = True,
         has_live_data: bool | None = None,
+        watching: bool = False,
         sort: str = "updated",
         limit: int = 50,
         offset: int = 0,
@@ -352,7 +357,9 @@ class PublicationsPgRepository:
         head version's summary and keywords, case-insensitively, as a literal
         substring (``%``/``_`` escaped). ``tag`` must already be normalized;
         ``keyword`` (normalized too) keeps rows whose head version carries
-        exactly that keyword. Returns ``(rows, total)``.
+        exactly that keyword. ``watching`` keeps only rows the caller watches
+        (``artifact_watches``), and every row carries ``i_watch``. Returns
+        ``(rows, total)``.
         """
         if view not in ("mine", "shared", "all", "instance"):
             raise ValueError(f"unknown view: {view!r}")
@@ -392,6 +399,8 @@ class PublicationsPgRepository:
                 "AND ut.publication_id = p.id AND ut.tag = :tag)"
             )
             params["tag"] = tag
+        if watching:
+            where += f" AND {_I_WATCH}"
         if keyword:
             where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
             params["keyword"] = json.dumps([keyword])
@@ -434,6 +443,7 @@ class PublicationsPgRepository:
                    hv.summary AS head_summary,
                    hv.keywords AS head_keywords,
                    hv.summary_source AS head_summary_source,
+                   {_I_WATCH} AS i_watch,
                    COUNT(*) OVER () AS total_count
               FROM publications p
               LEFT JOIN users u ON u.id = p.owner_user_id

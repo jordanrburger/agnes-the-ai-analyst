@@ -924,18 +924,18 @@ def test_watch_panel_is_offered_to_a_plain_reader(web_client, viewer_headers, fa
     text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
     assert 'id="aw-panel"' in text and f'data-watches-url="/api/artifacts/{pub["id"]}/watches"' in text
     assert 'data-aw-mode="watch"' in text and 'id="aw-channel"' in text
-    # Both targets, the example instruction, and the events — new versions by default.
+    # Both targets, the ready-to-use instruction, and the reader's events.
     assert 'value="agent" checked' in text and 'value="url"' in text
-    assert "summarize what changed and tell me whether it affects my team" in text
+    assert "tell me in two sentences what changed and whether it affects me" in text
     assert 'value="version" checked' in text
     assert "js/artifact_watch.js" in text and "css/artifact_watch.css" in text
 
 
-def test_watch_panel_is_not_drawn_on_a_trashed_artifact(web_client, owner_headers, fake_service):
+def test_watch_panel_is_not_drawn_on_a_trashed_artifact(web_client, owner_headers, viewer_headers, fake_service):
     pub = _make_pub(fake_service, "Old policy")
     fake_service.repo.update_settings(pub["id"], status="trashed")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert 'id="aw-panel"' not in text
+    assert 'id="aw-panel"' not in web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="aw-panel"' not in web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
 
 
 def test_my_watches_page_renders(web_client, viewer_headers):
@@ -969,9 +969,7 @@ def test_empty_view_shows_the_full_landing_instead_of_the_table(web_client, owne
     assert text.count('class="btn btn-secondary btn-sm al-try"') == 6
     for skill in ("artifact-publisher", "artifact-live-data", "artifact-collaboration"):
         assert f"Using the Agnes {skill} skill" in text
-    assert (
-        'data-try-docs="/marketplace/curated/agnes-builtin/artifact-publisher/skill/artifact-collaboration"' in text
-    )
+    assert 'data-try-docs="/marketplace/curated/agnes-builtin/artifact-publisher/skill/artifact-collaboration"' in text
     # No empty table, no search bar over nothing; the one dialog and its script.
     assert 'id="publications-table"' not in text
     assert 'role="search"' not in text
@@ -1049,7 +1047,7 @@ def test_landing_css_uses_design_tokens_and_narrow_layout():
 
 
 # ---------------------------------------------------------------------------
-# Notifications panel: "Notify me" (readers) + "Artifact webhooks" (managers)
+# By role: "Webhooks" on your own artifact, "Watch this artifact" on a shared one
 # ---------------------------------------------------------------------------
 
 
@@ -1057,28 +1055,102 @@ def _snippet(text: str, lang: str) -> str:
     import html
     import re
 
-    m = re.search(r'<code data-snippet="' + lang + r'">(.*?)</code>', text, re.S)
+    m = re.search(r'<code data-snippet="' + lang + r'">(.*?)</code>', text, re.DOTALL)
     assert m, f"no {lang} snippet on the page"
     return html.unescape(m.group(1))
 
 
-def test_one_notifications_panel_for_a_manager(web_client, owner_headers, fake_service):
-    pub = _make_pub(fake_service, "Travel policy")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+def _notifications(text: str) -> str:
+    """The one role-based section — Webhooks or Watch this artifact."""
     assert text.count('id="pd-notifications"') == 1
-    assert ">Webhooks<" not in text and ">Watch<" not in text  # the two old panels are gone
-    assert "Notify me" in text and "Artifact webhooks" in text
-    # "Send test" works before saving, and the agent path is one click away.
-    assert f'data-test-url="/api/artifacts/{pub["id"]}/webhooks/test-url"' in text
-    assert 'id="pd-webhook-test-url"' in text and "data-aw-use-agent" in text
-    assert 'id="aw-guide"' in text
+    return text.split('id="pd-notifications"', 1)[1].split('id="aw-guide"', 1)[0]
 
 
-def test_a_reader_gets_notify_me_but_not_the_webhooks(web_client, viewer_headers, fake_service):
+def test_the_owner_gets_webhooks_only(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Travel policy")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
-    assert 'id="aw-panel"' in text and "Notify me" in text
-    assert 'id="pd-webhooks-part"' not in text and 'id="pd-webhook-test-url"' not in text
+    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    assert "Webhooks" in body and 'id="pd-webhooks-part"' in body
+    # No "notify me" on your own artifact — you made the change.
+    assert 'id="aw-panel"' not in body and "Notify me" not in body and 'data-aw-mode="watch"' not in body
+    assert "Watching is for artifacts shared with you" in body and 'href="/artifacts?view=shared"' in body
+    # Send to: a URL or my agent (an agent channel under the hood).
+    assert 'name="pd-webhook-target" value="url" checked' in body and 'name="pd-webhook-target" value="agent"' in body
+    assert 'data-aw-mode="agent"' in body and "My agent" in body
+    # "Send test" works before saving.
+    assert f'data-test-url="/api/artifacts/{pub["id"]}/webhooks/test-url"' in body
+    assert 'id="pd-webhook-test-url"' in body and 'id="pd-webhook-add"' in body
+
+
+def test_owner_webhooks_offer_every_event_each_explained(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Travel policy")
+    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    events = body.split('id="pd-webhook-events"', 1)[1].split("</fieldset>", 1)[0]
+    for value in ("version", "comment", "feedback", "proposal", "read"):
+        assert f'value="{value}"' in events, value
+    assert "Someone left a note on a passage." in events
+    assert "Someone sent you a whole written reply." in events
+    assert "Someone proposed a new version." in events
+    assert "Someone opened it." in events
+
+
+def test_a_reader_gets_watch_only_with_reader_events(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Travel policy")
+    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
+    assert "Watch this artifact" in body and 'id="aw-panel"' in body
+    assert 'id="pd-webhooks-part"' not in body and 'id="pd-webhook-test-url"' not in body
+    events = body.split("data-aw-events", 1)[1].split("</fieldset>", 1)[0]
+    assert 'value="version"' in events and 'value="comment"' in events
+    # Feedback and proposals are private to owners and managers — never offered.
+    assert 'value="feedback"' not in events and 'value="proposal"' not in events and 'value="read"' not in events
+
+
+def test_the_agent_answer_setting_is_explained_and_lists_every_surface(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Travel policy")
+    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
+    assert "Send the answer to" not in body
+    deliver = body.split("data-aw-deliver", 1)[1].split("</fieldset>", 1)[0]
+    assert "Where your agent&#39;s answer goes" in deliver or "Where your agent's answer goes" in deliver
+    assert "choose where that note arrives" in deliver
+    assert "bell icon (top right)" in deliver and 'href="/chats"' in deliver
+    # Telegram and Slack are always listed; the script disables the unlinked ones.
+    for surface in ("agnes", "telegram", "slack"):
+        assert f'data-aw-surface="{surface}"' in deliver and f'name="aw-deliver-to" value="{surface}"' in deliver
+
+
+def test_no_agent_is_a_call_to_action(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Travel policy")
+    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
+    assert "You have no agents yet" not in body
+    cta = body.split("data-aw-agent-cta", 1)[1].split("data-aw-copy-instruction", 1)[0]
+    assert "Create a watcher agent" in cta and 'href="/agents?new=1"' in cta and 'target="_blank"' in cta
+    assert "Artifact watcher" in cta
+    assert "tell me in two sentences what changed and whether it affects me" in cta
+    assert body.count("data-aw-refresh-agents") == 2
+
+
+def test_the_send_cadence_is_named_for_what_it_does(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Travel policy")
+    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
+    assert "Bundle changes" not in body
+    digest = body.split('id="aw-digest"', 1)[1].split("</select>", 1)[0]
+    for value, label in (
+        ("0", "Immediately"),
+        ("15", "A summary every 15 minutes"),
+        ("60", "Hourly"),
+        ("1440", "Daily"),
+    ):
+        assert f'value="{value}"' in digest and label in digest
+    assert "Several changes arrive as one message — fewer pings and fewer agent runs." in body
+
+
+def test_watch_script_disables_unlinked_surfaces_with_a_way_to_connect():
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifact_watch.js").read_text(encoding="utf-8")
+    assert "surface_status" in js and 'input.disabled = state !== "ready"' in js
+    assert "Connect Telegram in your profile" in js and "/me/profile#notifications" in js
+    assert "Connect Slack" in js and "/agnes link" in js
+    assert ".innerHTML" not in js
 
 
 def test_webhook_guide_python_snippet_verifies_a_real_delivery(web_client, owner_headers, fake_service):
@@ -1168,7 +1240,11 @@ def test_owner_edits_people_and_access_on_the_page(web_client, owner_headers, fa
     assert 'name="pd-access-reach" value="groups"' in text
     assert 'name="pd-access-reach" value="everyone" checked' in text
     # Comments & feedback / New versions from others, plain labels.
-    assert "Comments &amp; feedback" in text and "This one setting covers both comments and feedback." in text and "How others can contribute" in text
+    assert (
+        "Comments &amp; feedback" in text
+        and "This one setting covers both comments and feedback." in text
+        and "How others can contribute" in text
+    )
     assert "Everyone who can open it" in text
     assert "Only groups with Contribute or Manage" in text
     assert "New versions from others" in text
@@ -1240,3 +1316,67 @@ def test_access_panel_js_never_uses_innerhtml():
     assert "/api/sharing/publication/" in panel and "/api/sharing/groups" in panel
     # Refusals are explained in plain words, not as error codes.
     assert "audience_exceeded" in panel and "group_not_shareable" in panel
+
+
+# ---------------------------------------------------------------------------
+# /artifacts — Watch from the list ("Shared with me", "All I can see")
+# ---------------------------------------------------------------------------
+
+
+def test_shared_rows_carry_a_watch_toggle_and_own_rows_do_not(
+    web_client, owner_headers, viewer_headers, fake_service, fake_repo, monkeypatch
+):
+    theirs = _make_pub(fake_service, "Travel policy")  # owned by analyst1, instance-wide
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        return [{**r, "i_watch": r["id"] == theirs["id"]} for r in rows], total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    shared = web_client.get("/artifacts?view=shared", headers=viewer_headers).text
+    assert f'data-watch-toggle="{theirs["id"]}"' in shared
+    assert 'aria-pressed="true"' in shared and "Watching ✓" in shared
+    # The first watch asks where changes go; the script then reuses the default.
+    assert 'id="aw-list-dialog"' in shared and 'data-aw-mode="watch"' in shared
+    assert "js/artifact_watch.js" in shared and "css/artifact_watch.css" in shared
+
+    mine = web_client.get("/artifacts?view=mine", headers=owner_headers).text
+    assert "data-watch-toggle=" not in mine and 'id="aw-list-dialog"' not in mine
+    everything = web_client.get("/artifacts?view=all", headers=owner_headers).text
+    assert f'data-watch-toggle="{theirs["id"]}"' not in everything  # your own artifact
+
+
+def test_watching_filter_reaches_the_query_and_echoes_as_a_chip(
+    web_client, viewer_headers, fake_service, fake_repo, monkeypatch
+):
+    _make_pub(fake_service, "Travel policy")
+    seen = []
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        seen.append(kw.get("watching"))
+        return original(user_id, **kw)
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    plain = web_client.get("/artifacts?view=shared", headers=viewer_headers).text
+    assert "data-watching-filter" in plain and "watching=1" in plain
+    text = web_client.get("/artifacts?view=shared&watching=1", headers=viewer_headers).text
+    # The first call of each page is the list itself (the landing's guide
+    # lookup may follow).
+    assert seen[0] is False and True in seen
+    assert '<span class="fbar-chip__label">Watching</span>' in text
+    assert '<input type="hidden" name="watching" value="1">' in text
+
+
+def test_list_toggle_script_reuses_the_default_channel():
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifact_watch.js").read_text(encoding="utf-8")
+    toggle = js.split("function listToggles()", 1)[1].split("function watchesPage()", 1)[0]
+    # A watch without a channel: the server uses the default …
+    assert 'api("POST", watchesUrl(id), { events: ["version", "comment"] })' in toggle
+    # … and only when there is none does the dialog ask, then remember the answer.
+    assert '"no_default_channel"' in toggle and "is_default: true" in toggle
+    # Watching → Watch removes every watch of the artifact.
+    assert 'api("DELETE", watchesUrl(id)' in toggle

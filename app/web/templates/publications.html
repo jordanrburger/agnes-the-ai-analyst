@@ -76,6 +76,8 @@
    `.fbar` / `.fbar__search` / `.fbar-seg` / `.fbar-toggle` / `.fbar-select`
    / `.fbar-chip` / `.fbar-grouptoggle` — the same pieces the Library uses. #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
 <style>
   .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
   .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
@@ -398,6 +400,14 @@
             {% elif p.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
             {% else %}<span class="badge">draft</span>{% endif %}
             {% if p.data_mode and p.data_mode != 'none' %}<span class="badge badge--info" title="Refreshes its data from the warehouse">live data</span>{% endif %}
+            {#- Watching is for someone else's artifact — on your own you made the
+                change and know about it (its Webhooks section is the tool
+                there). js/artifact_watch.js drives the toggle. -#}
+            {% if not p.is_mine and p.status != 'trashed' %}
+            <button type="button" class="aw-toggle{{ ' is-on' if p.i_watch }}" data-watch-toggle="{{ p.id }}" data-watch-title="{{ p.title }}"
+                    aria-pressed="{{ 'true' if p.i_watch else 'false' }}"
+                    title="{{ 'You hear about new versions and comments — click to stop' if p.i_watch else 'Hear about new versions and comments' }}">{{ 'Watching ✓' if p.i_watch else 'Watch' }}</button>
+            {% endif %}
             {{ tag_chips(p) }}
           </div>
         </td>
@@ -505,6 +515,7 @@
     {% if keyword %}<input type="hidden" name="keyword" value="{{ keyword }}">{% endif %}
     {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
     {% if live %}<input type="hidden" name="live" value="1">{% endif %}
+    {% if watching %}<input type="hidden" name="watching" value="1">{% endif %}
     {% if grouped and group_by == 'owner' %}<input type="hidden" name="group" value="owner">{% endif %}
     <label class="fbar__search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -517,6 +528,7 @@
       <a class="fbar-seg__btn{{ ' is-active' if status == 'trashed' }}" href="{{ list_url(status='trashed', offset=None) }}">Trash</a>
     </div>
     <a class="fbar-toggle{{ ' is-active' if live }}" href="{{ list_url(live=(None if live else '1'), offset=None) }}" aria-pressed="{{ 'true' if live else 'false' }}">Has live data</a>
+    <a class="fbar-toggle{{ ' is-active' if watching }}" href="{{ list_url(watching=(None if watching else '1'), offset=None) }}" aria-pressed="{{ 'true' if watching else 'false' }}" data-watching-filter>Watching</a>
     <span class="fbar-select">
       <select name="sort" aria-label="Sort artifacts" data-autosubmit>
         {% for key, label in sorts %}<option value="{{ key }}"{{ ' selected' if key == sort }}>{{ label }}</option>{% endfor %}
@@ -531,7 +543,8 @@
     {% if keyword %}<span class="fbar-chip"><span class="fbar-chip__label">Keyword: {{ keyword }}</span><a class="fbar-chip__x" href="{{ list_url(keyword=None, offset=None) }}" aria-label="Clear keyword filter">&times;</a></span>{% endif %}
     {% if status %}<span class="fbar-chip"><span class="fbar-chip__label">Status: {{ status }}</span><a class="fbar-chip__x" href="{{ list_url(status=None, offset=None) }}" aria-label="Clear status filter">&times;</a></span>{% endif %}
     {% if live %}<span class="fbar-chip"><span class="fbar-chip__label">Has live data</span><a class="fbar-chip__x" href="{{ list_url(live=None, offset=None) }}" aria-label="Clear live-data filter">&times;</a></span>{% endif %}
-    <a class="fbar-chips__clear" href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, offset=None) }}">Clear all</a>
+    {% if watching %}<span class="fbar-chip"><span class="fbar-chip__label">Watching</span><a class="fbar-chip__x" href="{{ list_url(watching=None, offset=None) }}" aria-label="Clear watching filter">&times;</a></span>{% endif %}
+    <a class="fbar-chips__clear" href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, watching=None, offset=None) }}">Clear all</a>
   </div>
   {% endif %}
 
@@ -553,9 +566,12 @@
     <section class="art-results" aria-live="polite">
       {% if not publications %}
       <div class="empty-state">
-        {% if filters_active %}
+        {% if watching and not (q or tag or keyword or status or live) %}
+        <p>You are not watching anything here.</p>
+        <p>Use <strong>Watch</strong> on an artifact someone shared with you — <a href="{{ list_url(view='shared', watching=None, offset=None, group=None) }}">Shared with me</a> — to hear about its new versions and comments.</p>
+        {% elif filters_active %}
         <p>No artifacts match these filters.</p>
-        <p><a href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
+        <p><a href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, watching=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
         {% elif view == 'shared' %}
         <p>Nothing shared with you yet.</p>
         <p>Artifacts someone shares with a group you belong to, or with everyone on this instance, show up here.</p>
@@ -597,6 +613,29 @@
   </div>
   {% endif %}
 </div>
+
+{# ── First watch: which channel? ─────────────────────────────────────────
+   Opened by a row's Watch toggle (js/artifact_watch.js) only when the
+   caller has no default channel yet; the channel picked or made here becomes
+   the default, so every later Watch is one click. Drawn once, for any view
+   that can show someone else's artifact. #}
+{% if view != 'mine' %}
+<div id="aw-list-dialog" class="modal-backdrop modal-overlay aw-dialog" role="dialog" aria-modal="true" aria-labelledby="aw-list-dialog-title">
+  <div class="modal-card">
+    <div class="aw-dialog__head">
+      <div>
+        <h3 id="aw-list-dialog-title">Watch this artifact</h3>
+        <p><span data-aw-dialog-artifact></span> — where should its changes go? Your choice is reused for the next
+          artifact you watch.</p>
+      </div>
+      {{ ds.button('Close', variant='secondary', size='sm', attrs='data-aw-dialog-close') }}
+    </div>
+    {% set aw_mode = 'watch' %}
+    {% include "_artifact_watch_form.html" %}
+  </div>
+</div>
+{% include "_webhook_guide.html" %}
+{% endif %}
 
 {# ── New artifact ───────────────────────────────────────────────────── #}
 <div id="pub-new-modal" class="modal-backdrop modal-overlay pub-dialog" role="dialog" aria-modal="true" aria-labelledby="pub-new-title">
@@ -652,6 +691,7 @@
 
 {% block scripts %}
 <script src="{{ static_url('js/publications.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 <script src="{{ static_url('js/artifacts_list.js') }}" defer></script>
 <script src="{{ static_url('js/artifacts_landing.js') }}" defer></script>
 {% endblock %}

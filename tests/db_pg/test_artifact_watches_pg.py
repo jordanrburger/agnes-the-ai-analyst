@@ -34,10 +34,8 @@ def _publications_env(monkeypatch):
 @pytest.fixture
 def env(state_backend, monkeypatch, pg_engine):
     _skip_unless_pg(state_backend)
-    from src.repositories import users_repo
-
     from src.db import SYSTEM_EVERYONE_GROUP
-    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo, users_repo
 
     everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
     for uid in (OWNER, READER, OTHER):
@@ -625,3 +623,138 @@ def test_testing_an_agent_channel_dispatches_one_run(env, pg_engine):
     assert result["ok"] is True and result["job_id"]
     run = _jobs(pg_engine, "agent_response")[0]["payload"]
     assert run["owner_user_id"] == READER and run["metadata"]["test"] is True and "TEST delivery" in run["prompt"]
+
+
+# ---------------------------------------------------------------------------
+# what a reader may be told about — only what a reader can see
+# ---------------------------------------------------------------------------
+
+
+def test_a_reader_may_watch_new_versions_and_comments_only(env):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import InvalidContent
+
+    pub = _publication(env)
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    for private in ("feedback", "proposal", "read"):
+        with pytest.raises(InvalidContent) as info:
+            env.create_watch(
+                actor={"id": READER}, publication_id=pub["id"], channel="hook", events=["version", private]
+            )
+        assert "owner" in str(info.value)
+    made = env.create_watch(
+        actor={"id": READER}, publication_id=pub["id"], channel="hook", events=["version", "comment"]
+    )
+    assert made["events"] == ["version", "comment"]
+
+
+def test_the_owner_may_route_every_event_to_their_agent(env, pg_engine):
+    import src.artifacts.watches as w
+
+    pub = _publication(env)
+    _agent(pg_engine, owner=OWNER)
+    w.create_channel(OWNER, name="bot", target_kind="agent", agent="policy-bot", instruction="Tell me.")
+    made = env.create_watch(actor={"id": OWNER}, publication_id=pub["id"], channel="bot", events=list(w.WATCH_EVENTS))
+    assert made["events"] == list(w.WATCH_EVENTS)
+
+
+def test_private_events_never_reach_a_watch_that_does_not_manage(env, pg_engine):
+    """A watch whose user does not manage the artifact — stored with private
+    kinds anyway (before this rule, or since demoted) — never gets a
+    feedback or proposal event queued."""
+    import src.artifacts.watches as w
+    from src.repositories import artifact_watches_repo
+
+    pub = _publication(env)
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook", digest_minutes=0)
+    artifact_watches_repo().create_watch(pub["id"], READER, channel_id=ch["id"], events=["feedback", "proposal"])
+    env.notify_changed(pub["id"], "feedback")
+    env.notify_changed(pub["id"], "proposal")
+    assert _jobs(pg_engine, "artifact-watch-deliver") == []
+    assert artifact_watches_repo().get_channel(ch["id"])["pending_count"] == 0
+
+    _agent(pg_engine, owner=OWNER)
+    mine = w.create_channel(
+        OWNER, name="bot", target_kind="agent", agent="policy-bot", instruction="x", digest_minutes=0
+    )
+    env.create_watch(actor={"id": OWNER}, publication_id=pub["id"], channel="bot", events=["feedback"])
+    env.notify_changed(pub["id"], "feedback")
+    jobs = _jobs(pg_engine, "artifact-watch-deliver")
+    assert [j["payload"]["channel_id"] for j in jobs] == [mine["id"]]
+
+
+def test_a_digest_drops_private_kinds_for_a_reader(env):
+    """Defence in depth: a change already in the window when the user's
+    manage level went away is delivered without its private kinds."""
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import collect
+    from src.repositories import users_repo
+
+    pub = _publication(env)
+    user = users_repo().get_by_id(READER)
+    changes = [
+        {"publication_id": pub["id"], "watch_id": None, "kinds": ["feedback"], "head_version": 1},
+        {"publication_id": pub["id"], "watch_id": None, "kinds": ["proposal", "comment"], "head_version": 1},
+    ]
+    assert [e["kinds"] for e in collect(changes, user)] == [["comment"]]
+    assert collect(changes[:1], user) == []
+    assert w.visible_kinds(["feedback", "version"], "owner") == ["feedback", "version"]
+    assert w.visible_kinds(["feedback", "version"], "read") == ["version"]
+
+
+# ---------------------------------------------------------------------------
+# the default channel — "Watch" from the list reuses it
+# ---------------------------------------------------------------------------
+
+
+def test_the_first_channel_becomes_the_default_and_a_watch_may_omit_it(env):
+    import src.artifacts.watches as w
+    from src.artifacts.errors import PublicationError
+
+    pub, other = _publication(env), _publication(env, title="Expenses")
+    with pytest.raises(PublicationError) as info:
+        env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel=None)
+    assert info.value.code == "no_default_channel" and info.value.status == 409
+
+    first = w.create_channel(READER, name="first", target_kind="url", url="https://example.com/1")
+    second = w.create_channel(READER, name="second", target_kind="url", url="https://example.com/2")
+    assert first["is_default"] is True and second["is_default"] is False
+    assert w.list_channels(READER)["default_channel_id"] == first["id"]
+
+    made = env.create_watch(actor={"id": READER}, publication_id=pub["id"], channel=None, events=["version"])
+    assert made["channel_id"] == first["id"]
+
+    assert w.update_channel(READER, "second", is_default=True)["is_default"] is True
+    assert {c["name"]: c["is_default"] for c in w.list_channels(READER)["data"]} == {"first": False, "second": True}
+    assert (
+        env.create_watch(actor={"id": READER}, publication_id=other["id"], channel=None)["channel_id"] == second["id"]
+    )
+
+    w.delete_channel(READER, "second")
+    assert w.list_channels(READER)["default_channel_id"] is None
+
+
+def test_surface_status_says_why_telegram_or_slack_is_unavailable(env, monkeypatch):
+    import src.artifacts.watches as w
+
+    assert w.surface_status(READER) == {"agnes": "ready", "telegram": "not_configured", "slack": "not_configured"}
+    monkeypatch.setattr(w, "telegram_token", lambda: "token")
+    monkeypatch.setattr(w, "slack_token", lambda: "token")
+    assert w.surface_status(READER) == {"agnes": "ready", "telegram": "not_linked", "slack": "not_linked"}
+    monkeypatch.setattr(w, "telegram_chat_id", lambda uid: 42)
+    monkeypatch.setattr(w, "slack_user_id", lambda uid: "U123")
+    assert w.surface_status(READER) == {"agnes": "ready", "telegram": "ready", "slack": "ready"}
+    assert w.list_channels(READER)["surface_status"]["slack"] == "ready"
+
+
+def test_watched_artifacts_are_flagged_and_filterable_in_the_list(env):
+    import src.artifacts.watches as w
+    from app.artifacts.access import _group_ids
+
+    a, b = _publication(env), _publication(env, title="Expenses")
+    w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, publication_id=a["id"], channel="hook")
+    rows, _ = env.repo.list_view(READER, group_ids=_group_ids(READER), view="shared")
+    assert {r["id"]: r["i_watch"] for r in rows} == {a["id"]: True, b["id"]: False}
+    only, total = env.repo.list_view(READER, group_ids=_group_ids(READER), view="shared", watching=True)
+    assert [r["id"] for r in only] == [a["id"]] and total == 1

@@ -214,6 +214,33 @@ class ArtifactWatchesPgRepository:
             )
         return _channel(row)
 
+    def set_default_channel(self, user_id: str, channel_id: str | None) -> None:
+        """Make ``channel_id`` (this user's) the default — or none with
+        ``None``. Off first, then on, in one transaction: a unique index is
+        checked row by row, so a single swapping UPDATE could trip it."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_watch_channels SET is_default = FALSE WHERE user_id = :uid AND is_default"),
+                {"uid": user_id},
+            )
+            if channel_id is not None:
+                conn.execute(
+                    sa.text("UPDATE artifact_watch_channels SET is_default = TRUE WHERE id = :cid AND user_id = :uid"),
+                    {"uid": user_id, "cid": channel_id},
+                )
+
+    def default_channel(self, user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM artifact_watch_channels WHERE user_id = :uid AND is_default LIMIT 1"),
+                    {"uid": user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _channel(row)
+
     def delete_channel(self, channel_id: str, user_id: str) -> bool:
         with self._engine.begin() as conn:
             deleted = conn.execute(
@@ -358,6 +385,7 @@ class ArtifactWatchesPgRepository:
 
     _WATCH_JOIN = (
         "SELECT w.*, c.name AS channel_name, c.target_kind, c.active AS channel_active, c.digest_minutes, "
+        "c.agent_slug, c.deliver_to, c.is_default AS channel_is_default, "
         "c.last_status AS channel_last_status, c.last_error AS channel_last_error, "
         "c.last_delivery_at AS channel_last_delivery_at "
         "FROM artifact_watches w JOIN artifact_watch_channels c ON c.id = w.channel_id"
