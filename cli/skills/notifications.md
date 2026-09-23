@@ -1,39 +1,46 @@
 # Notifications — How notifications work
 
-> **Note:** the `da scripts …` commands and `agnes auth telegram-link` below are not part of the current `agnes` CLI (no `scripts` or `telegram-link` command is registered under `cli/`). Telegram linking happens in the web UI via `POST /api/telegram/verify` (`app/api/telegram.py`; see `dev_docs/telegram_bot.md`).
-
 ## Architecture
-1. User creates a Python script (locally or via Claude Code)
-2. Script queries local DuckDB and produces output
-3. Output is sent via Telegram bot or WebSocket gateway
+1. An admin deploys a small Python script to the server (`POST /api/scripts/deploy`).
+2. The scheduler's `script-runner` row calls `POST /api/scripts/run-due` and every
+   due script runs server-side; its stdout is the notification text.
+3. The output is delivered to the user's linked channels: the Telegram bot
+   (`services/telegram_bot/`) and browser/desktop notifications over the
+   `/api/notifications/ws` WebSocket.
 
-## Creating a Notification Script
+There is no `agnes scripts …` CLI subcommand — scripts are managed over REST
+with an admin PAT (`agnes auth token create`), and Telegram is linked from the
+web profile page.
+
+## Writing a script
 ```python
-# user/scripts/sales_alert.py
-"""Sales alert - checks daily revenue."""
+# sales_alert.py — runs on the server, prints the message to send
 import duckdb
 
-conn = duckdb.connect('user/duckdb/analytics.duckdb', read_only=True)
-result = conn.execute("SELECT sum(amount) as revenue FROM orders WHERE date = current_date").fetchone()
-print(f"Today's revenue: ${result[0]:,.2f}")
+conn = duckdb.connect("/data/analytics/server.duckdb", read_only=True)
+revenue = conn.execute(
+    "SELECT sum(amount) FROM orders WHERE order_date = current_date"
+).fetchone()[0]
+print(f"Today's revenue: ${revenue:,.2f}")
 ```
 
-## Running Locally
+## Deploying and running (admin)
 ```bash
-da scripts run sales_alert           # runs on your machine
+# deploy with a schedule (grammar: 'every Nm' / 'every Nh' / 'daily HH:MM')
+curl -X POST "$AGNES_SERVER/api/scripts/deploy" \
+  -H "Authorization: Bearer $AGNES_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"name\": \"sales_alert\", \"schedule\": \"daily 08:00\", \"source\": $(jq -Rs . < sales_alert.py)}"
+
+curl -H "Authorization: Bearer $AGNES_TOKEN" "$AGNES_SERVER/api/scripts"            # list deployed scripts
+curl -X POST -H "Authorization: Bearer $AGNES_TOKEN" "$AGNES_SERVER/api/scripts/<id>/run"   # run one now
 ```
 
-## Deploying to Server
-```bash
-da scripts deploy sales_alert --schedule "0 8 * * MON"  # every Monday 8 AM
-```
+`POST /api/scripts/run` runs an ad-hoc `{name, source}` body once without
+deploying it. All script endpoints are admin-only (`require_admin`).
 
-## Delivery Channels
-- **Telegram**: Link via `agnes auth telegram-link`
-- **Desktop app**: Via WebSocket gateway (automatic if connected)
-
-## Managing Scripts
-```bash
-da scripts list                      # all deployed scripts
-da scripts undeploy <script-id>      # remove from server
-```
+## Delivery channels
+- **Telegram**: open the bot, send `/start` to get a one-time code, then enter it
+  on your profile page (`/me/profile`), which calls `POST /api/telegram/verify`.
+  `POST /api/telegram/unlink` removes the link; `GET /api/telegram/status` shows it.
+- **Browser / desktop**: automatic while a web session or the desktop app holds
+  the `/api/notifications/ws` connection (gateway role; see `docs/architecture.md`).
