@@ -1,0 +1,470 @@
+"""The /agents builder's autonomy sections — §H of
+`docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md`.
+
+Triggers · Unattended approvals · Credentials · Execution · Runs live in
+`app/web/static/js/agents_autonomy.js` and are composed by `agents.html`
+after its Schedules section. Two layers of guard:
+
+- rendered-page checks: `/agents` ships the module, the config island with
+  the inbound-trigger flag, and the host wiring (keys collapsed on open,
+  numbering, close on leave);
+- DOM-level checks: the module runs under node against a minimal
+  window/document shim (no browser), rendering each section body from
+  crafted state — what the owner actually sees for a 501, a shared agent, a
+  fresh secret, an approvals list, a run with an external outcome. The API
+  behaviour itself is covered by each backend's own suite and is not
+  re-tested here.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE = ROOT / "app" / "web" / "templates" / "agents.html"
+MODULE = ROOT / "app" / "web" / "static" / "js" / "agents_autonomy.js"
+BUILDER_SHELL = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js"
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}", "Accept": "text/html"}
+
+
+@pytest.fixture(scope="module")
+def markup() -> str:
+    return TEMPLATE.read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def module_src() -> str:
+    return MODULE.read_text(encoding="utf-8")
+
+
+# ─── the page ships and wires the module ──────────────────────────────────────
+
+
+class TestRenderedPage:
+    def test_the_page_loads_the_module_and_the_config_island(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", raising=False)
+        resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200, resp.text
+        assert "js/agents_autonomy.js" in resp.text
+        island = re.search(r'<script type="application/json" id="ag-autonomy-config">(.*?)</script>', resp.text)
+        assert island, "config island missing"
+        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": False}
+
+    def test_the_island_follows_the_inbound_trigger_flag(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "1")
+        resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["analyst_token"]))
+        island = re.search(r'id="ag-autonomy-config">(.*?)</script>', resp.text)
+        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": True}
+
+    def test_the_module_loads_before_the_page_script(self, markup):
+        """Sync, like builder_shell.js: the builder renders on boot and
+        cfgBodyHtml calls AgentAutonomy directly."""
+        tag = markup.index("js/agents_autonomy.js")
+        assert "defer" not in markup[tag : markup.index("</script>", tag)]
+        assert tag < markup.index("(function () {\n  'use strict';")
+
+
+class TestHostWiring:
+    def test_every_autonomy_section_opens_collapsed(self, markup):
+        assert "AgentAutonomy.KEYS.forEach(function (k) { collapsed[k] = true; });" in markup
+
+    def test_open_and_close_follow_the_builder(self, markup):
+        assert "AgentAutonomy.open(current()" in markup
+        close = re.search(r"function closeBuilder\(opts\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert "AgentAutonomy.close()" in close.group(1)
+
+    def test_sections_sit_between_schedules_and_boundaries(self, markup):
+        body = re.search(r"function cfgBodyHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL).group(1)
+        assert body.index("section('schedules'") < body.index("autonomy +") < body.index("section('boundaries'")
+        assert "autonomy ? 6 + AgentAutonomy.KEYS.length : 6" in body
+
+    def test_the_module_calls_the_real_backend_routes(self, module_src):
+        for route in ("/triggers", "/tool-approvals", "/credentials/", "/execution-profile", "/runs"):
+            assert route in module_src, route
+        assert "/rotate-secret" in module_src
+        assert "/deliveries?limit=" in module_src
+        # Slugs and ids are user-influenced — always URL-encoded into a path.
+        assert "encodeURIComponent(a.slug)" in module_src
+        assert "encodeURIComponent(a.id)" in module_src
+
+    def test_no_native_dialogs(self, module_src):
+        """The design-system guard only walks templates; hold the extracted
+        module to the same rule (modal.js's confirmModal)."""
+        assert not re.search(r"\b(?:window\.)?(?:alert|confirm|prompt)\(", module_src)
+        assert "window.confirmModal" in module_src
+
+
+class TestDesignTokens:
+    def test_page_css_for_the_sections_uses_tokens_only(self, markup):
+        style = markup[markup.index("/* ── Autonomy sections") : markup.index("</style>")]
+        assert not re.search(r"#[0-9a-fA-F]{3,8}\b", style)
+        assert "var(--primary)" not in style
+
+
+# ─── DOM-level: the module under node ─────────────────────────────────────────
+
+_HARNESS = r"""
+const fs = require('fs');
+const listeners = {};
+global.window = {};
+global.document = {
+  getElementById: (id) => id === 'ag-autonomy-config' ? { textContent: process.env.AA_CONFIG || '{}' } : null,
+  querySelector: () => null,
+  addEventListener: (t, fn) => { listeners[t] = fn; },
+  body: { appendChild() {}, removeChild() {} },
+};
+global.navigator = {};
+eval(fs.readFileSync(process.argv[2], 'utf8'));
+eval(fs.readFileSync(process.argv[3], 'utf8'));
+const AA = window.AgentAutonomy, T = AA._test;
+const scenarios = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
+const out = {};
+for (const [name, sc] of Object.entries(scenarios)) {
+  const st = T.freshState(sc.agent);
+  for (const [path, value] of Object.entries(sc.set || {})) {
+    const parts = path.split('.');
+    let o = st;
+    for (const p of parts.slice(0, -1)) o = o[p];
+    o[parts[parts.length - 1]] = value;
+  }
+  T.setState(st);
+  out[name] = {
+    sections: AA.sectionsHtml(sc.agent, 6),
+    applies: AA.appliesTo(sc.agent),
+    bodies: Object.fromEntries(AA.KEYS.map((k) => [k, T.bodyOf(k)])),
+    summaries: Object.fromEntries(AA.KEYS.map((k) => [k, T.summaryOf(k)])),
+  };
+}
+out.errors = {
+  pg: T.loadErr(new T.ApiError(501, { error: 'requires_postgres_backend' })),
+  disabled: T.loadErr(new T.ApiError(403, { detail: { kind: 'agent_profiles_disabled' } })),
+  scope: T.errMsg(new T.ApiError(409, { detail: { code: 'source_not_in_agent_scope', message: 'x' } }), 'fb'),
+  template: T.errMsg(new T.ApiError(422, { detail: { code: 'invalid_prompt_template', message: 'line 1' } }), 'fb'),
+  unknown: T.errMsg(new T.ApiError(422, { detail: { code: 'max_turns_above_ceiling', message: 'max_turns 99 exceeds 50' } }), 'fb'),
+};
+process.stdout.write(JSON.stringify(out));
+"""
+
+MINE = {"id": "ag1", "slug": "pr-bot", "owner_user_id": "u1", "card": {"ownership": {"kind": "mine"}}}
+SHARED = {"id": "ag2", "slug": "their-bot", "owner_user_id": "u2", "card": {"ownership": {"kind": "shared"}}}
+
+SCENARIOS = {
+    "loading": {"agent": MINE},
+    "shared": {"agent": SHARED},
+    "pg": {
+        "agent": MINE,
+        "set": {"trig.err": "pg", "appr.err": "pg", "cred.err": "pg", "exec.err": "pg", "runs.err": "pg"},
+    },
+    "loaded": {
+        "agent": MINE,
+        "set": {
+            "sources": [{"id": "src-lin", "name": "Linear"}, {"id": "src-gh", "name": "GitHub MCP"}],
+            "toolSource": {"t-comment": "src-lin", "t-read": "src-lin"},
+            "trig.rows": [
+                {
+                    "id": "tr1",
+                    "name": "<img src=x onerror=alert(1)>",
+                    "verifier": "github",
+                    "event_filter": ["pull_request.opened"],
+                    "enabled": True,
+                    "rate_limit_per_hour": 60,
+                    "last_fired_at": "2026-09-23T07:00:00+00:00",
+                    "last_status": "accepted",
+                    "fire_url": "https://agnes.example.com/api/v1/triggers/tr1/fire",
+                }
+            ],
+            "trig.revealed": {
+                "name": "pr",
+                "secret": 's3cr3t-"quoted"',
+                "fire_url": "https://agnes.example.com/api/v1/triggers/tr1/fire",
+            },
+            "appr.data": {
+                "approvals": ["tool:t-comment", "agnes:gone_tool"],
+                "available": [
+                    {
+                        "key": "tool:t-comment",
+                        "label": "create_comment",
+                        "source": "Linear",
+                        "mutating": True,
+                        "kind": "passthrough",
+                    },
+                    {
+                        "key": "tool:t-read",
+                        "label": "get_issue",
+                        "source": "Linear",
+                        "mutating": False,
+                        "kind": "passthrough",
+                    },
+                    {
+                        "key": "agnes:report_issue",
+                        "label": "report_issue",
+                        "source": "agnes",
+                        "mutating": True,
+                        "kind": "agnes",
+                    },
+                ],
+            },
+            "appr.working": ["tool:t-comment", "agnes:gone_tool"],
+            "cred.rows": [
+                {
+                    "kind": "git",
+                    "ref": "github.com",
+                    "label": "github.com",
+                    "config": {"allowed_repos": ["acme/api"]},
+                    "updated_at": "2026-09-22T10:00:00+00:00",
+                    "updated_by": "u1",
+                }
+            ],
+            "exec.data": {
+                "profile": {
+                    "sandbox_template": None,
+                    "egress_allow": [],
+                    "max_turns": 80,
+                    "tool_timeout_s": None,
+                    "run_budget_usd": None,
+                },
+                "effective": {
+                    "sandbox_template": None,
+                    "egress_allow": [],
+                    "max_turns": 50,
+                    "tool_timeout_s": None,
+                    "run_budget_usd": None,
+                },
+                "policy": {
+                    "allowed_templates": ["coding"],
+                    "allowed_egress_hosts": ["*.github.com"],
+                    "max_turns_ceiling": 50,
+                    "tool_timeout_s_ceiling": 600,
+                    "run_budget_usd_ceiling": 5.0,
+                },
+            },
+            "exec.form": {
+                "template": "coding",
+                "hosts": ["api.github.com"],
+                "hostsDraft": "",
+                "maxTurns": "80",
+                "toolTimeout": "",
+                "budget": "",
+            },
+            "runs.rows": [
+                {
+                    "id": "run1",
+                    "status": "succeeded",
+                    "trigger_kind": "webhook",
+                    "needs_attention": False,
+                    "session_id": "sess 1",
+                    "started_at": "2026-09-23T07:00:01+00:00",
+                    "duration_ms": 72000,
+                    "cost_usd": 0.4213,
+                    "summary": "Opened PR",
+                },
+                {
+                    "id": "run2",
+                    "status": "failed",
+                    "trigger_kind": "schedule",
+                    "needs_attention": True,
+                    "session_id": None,
+                    "started_at": "2026-09-22T07:00:01+00:00",
+                    "error_code": "timeout",
+                    "error_message": "took too long",
+                },
+            ],
+            "runs.detail": {
+                "run1": {
+                    "prompt": "Review <b>it</b>",
+                    "outcome": {
+                        "external_outcome": {
+                            "kind": "github_pr",
+                            "result": "success",
+                            "url": "https://github.com/acme/api/pull/7",
+                        }
+                    },
+                },
+                "run2": {
+                    "prompt": "x",
+                    "outcome": {
+                        "external_outcome": {"kind": "github_pr", "result": "failure", "url": "javascript:alert(1)"}
+                    },
+                },
+            },
+        },
+    },
+}
+
+
+@pytest.fixture(scope="module")
+def rendered(tmp_path_factory) -> dict:
+    node = shutil.which("node") or ("/opt/node22/bin/node" if Path("/opt/node22/bin/node").exists() else None)
+    if node is None:
+        pytest.skip("node is not installed")
+    d = tmp_path_factory.mktemp("aa")
+    harness, scen = d / "harness.js", d / "scenarios.json"
+    harness.write_text(_HARNESS, encoding="utf-8")
+    scen.write_text(json.dumps(SCENARIOS), encoding="utf-8")
+    result = subprocess.run(
+        [node, str(harness), str(BUILDER_SHELL), str(MODULE), str(scen)],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={"AA_CONFIG": json.dumps({"inbound_triggers_enabled": False}), "PATH": "/usr/bin:/bin"},
+    )
+    return json.loads(result.stdout)
+
+
+class TestSectionScaffold:
+    def test_five_numbered_sections_in_order(self, rendered):
+        html = rendered["loading"]["sections"]
+        found = re.findall(r'data-sec="([a-z]+)".*?<span class="ag-sec-no">(\d+)</span>', html)
+        assert found == [
+            ("triggers", "6"),
+            ("approvals", "7"),
+            ("credentials", "8"),
+            ("execution", "9"),
+            ("runs", "10"),
+        ]
+        # Collapsed unless the host says otherwise (the harness host says nothing).
+        assert html.count('class="ag-sec collapsed"') == 5
+
+    def test_each_body_has_its_own_refresh_target(self, rendered):
+        html = rendered["loading"]["sections"]
+        for key in ("triggers", "approvals", "credentials", "execution", "runs"):
+            assert f'data-aa-body="{key}"' in html
+
+    def test_a_shared_agent_gets_none_of_them(self, rendered):
+        assert rendered["shared"]["applies"] is False
+        assert rendered["shared"]["sections"] == ""
+
+    def test_loading_state_is_named(self, rendered):
+        assert all(v == "…" for v in rendered["loading"]["summaries"].values())
+
+
+class TestErrors:
+    def test_501_is_one_friendly_postgres_notice(self, rendered):
+        bodies = rendered["pg"]["bodies"]
+        for key, body in bodies.items():
+            assert "needs the Postgres app-state backend" in body, key
+            assert "ag-note--err" not in body, key
+        assert set(rendered["pg"]["summaries"].values()) == {"Needs Postgres"}
+
+    def test_error_classification(self, rendered):
+        e = rendered["errors"]
+        assert e["pg"] == "pg"
+        assert e["disabled"] == "disabled"
+        assert "connection scope" in e["scope"]
+        assert e["template"].endswith(": line 1")
+        # An unmapped code falls back to the server's own message.
+        assert e["unknown"] == "max_turns 99 exceeds 50"
+
+
+class TestTriggers:
+    def test_user_values_are_escaped(self, rendered):
+        body = rendered["loaded"]["bodies"]["triggers"]
+        assert "<img src=x" not in body
+        assert "&lt;img src=x onerror=alert(1)&gt;" in body
+
+    def test_the_fresh_secret_is_shown_once_with_copy(self, rendered):
+        body = rendered["loaded"]["bodies"]["triggers"]
+        assert "shown once" in body
+        assert 'value="s3cr3t-&quot;quoted&quot;"' in body
+        assert "data-aa-copy-secret" in body and "data-aa-reveal-done" in body
+
+    def test_fire_url_copy_rotate_deliveries_toggle_delete(self, rendered):
+        body = rendered["loaded"]["bodies"]["triggers"]
+        assert 'data-aa-copy-url="https://agnes.example.com/api/v1/triggers/tr1/fire"' in body
+        for attr in ("data-aa-trig-rotate", "data-aa-trig-deliv", "data-aa-trig-toggle", "data-aa-trig-del"):
+            assert f'{attr}="tr1"' in body
+
+    def test_the_form_hints_the_template_variables(self, rendered):
+        body = rendered["loaded"]["bodies"]["triggers"]
+        for var in ("{{ payload... }}", "{{ event }}", "{{ delivery_id }}"):
+            assert var in body
+        for verifier in ("agnes", "github", "linear"):
+            assert f'<option value="{verifier}"' in body
+
+    def test_the_inbound_flag_notice(self, rendered):
+        assert "data-aa-inbound-off" in rendered["loaded"]["bodies"]["triggers"]
+        assert "agents.inbound_triggers.enabled" in rendered["loaded"]["bodies"]["triggers"]
+
+
+class TestApprovals:
+    def test_grouped_by_source_with_a_source_wide_toggle(self, rendered):
+        body = rendered["loaded"]["bodies"]["approvals"]
+        assert body.index("Linear") < body.index("Agnes tools")
+        assert 'data-aa-appr="source:src-lin"' in body
+        # Agnes tools have no source id — no source-wide key for them.
+        assert "source:agnes" not in body
+
+    def test_mutating_is_flagged_with_the_allow_mutating_caveat(self, rendered):
+        body = rendered["loaded"]["bodies"]["approvals"]
+        assert ">mutating</span>" in body
+        assert "allow_mutating" in body
+
+    def test_toggle_state_and_stale_keys(self, rendered):
+        body = rendered["loaded"]["bodies"]["approvals"]
+        assert re.search(r'class="ag-tglbtn on" data-aa-appr="tool:t-comment"', body)
+        assert re.search(r'class="ag-tglbtn" data-aa-appr="tool:t-read"', body)
+        assert "1 earlier approval is for tools this agent can no longer reach" in body
+        # Unchanged working copy = nothing to save.
+        assert re.search(r"data-aa-appr-save disabled", body)
+
+
+class TestCredentials:
+    def test_list_shows_kind_repos_and_updated(self, rendered):
+        body = rendered["loaded"]["bodies"]["credentials"]
+        assert "Git host" in body and "acme/api" in body
+        assert "Updated 2026-09-22 10:00 UTC by you" in body
+        assert 'data-aa-cred-replace="git:github.com"' in body
+        assert 'data-aa-cred-del="git:github.com"' in body
+
+    def test_values_are_write_only_password_fields(self, rendered):
+        body = rendered["loaded"]["bodies"]["credentials"]
+        assert 'type="password" data-aa-cred-field="value" value=""' in body
+        assert "never shown again" in body
+
+    def test_mcp_sources_offered_from_the_reachable_list(self, rendered):
+        body = rendered["loaded"]["bodies"]["credentials"]
+        assert '<option value="src-lin">Linear</option>' in body
+        assert '<option value="src-gh">GitHub MCP</option>' in body
+
+
+class TestExecution:
+    def test_template_select_from_the_allowlist_and_ceilings(self, rendered):
+        body = rendered["loaded"]["bodies"]["execution"]
+        assert '<option value="coding" selected>coding</option>' in body
+        assert "at most 50" in body and "at most 600 seconds" in body and "at most 5 USD" in body
+        assert "<code>*.github.com</code>" in body
+        assert "api.github.com" in body
+
+    def test_a_clamped_value_is_disclosed(self, rendered):
+        body = rendered["loaded"]["bodies"]["execution"]
+        assert "tightened the bounds" in body and "max turns → 50" in body
+        assert "data-aa-exec-clear" in body
+        assert rendered["loaded"]["summaries"]["execution"] == "Customised"
+
+
+class TestRuns:
+    def test_status_trigger_cost_duration_and_transcript_link(self, rendered):
+        body = rendered["loaded"]["bodies"]["runs"]
+        assert ">succeeded</span>" in body and ">webhook</span>" in body
+        assert "$0.42" in body and "1m 12s" in body
+        assert 'href="/chat?session=sess%201"' in body
+        assert "needs you" in body and "timeout: took too long" in body
+
+    def test_external_outcome_links_only_http(self, rendered):
+        body = rendered["loaded"]["bodies"]["runs"]
+        assert 'href="https://github.com/acme/api/pull/7"' in body
+        assert "github_pr · success" in body
+        assert 'href="javascript:' not in body
+        assert "Review &lt;b&gt;it&lt;/b&gt;" in body
+
+    def test_summary_counts_attention(self, rendered):
+        assert rendered["loaded"]["summaries"]["runs"] == "1 needs you"
