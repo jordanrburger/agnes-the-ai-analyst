@@ -368,7 +368,11 @@ def seed_guest(c, state, groups) -> tuple[dict, str | None]:
     invitations = dc.expect(c.get(f"/api/artifacts/{art['id']}/invitations"), 200).get("data", [])
     live = [i for i in invitations if not i.get("revoked_at") and i.get("name") == "Demo guest reviewer"]
     link = state.get(f"guest_link:{art['id']}")
-    if not live or not link:
+    # The remembered link must still point at an OPEN invitation: someone may
+    # have revoked it while testing (the guide asks them to), and printing a
+    # dead link is worse than minting a fresh one.
+    stored_id = (link or "").split("#invite=", 1)[-1].split(".", 1)[0] if link else ""
+    if not live or not link or stored_id not in {i["id"] for i in live}:
         for inv in live:  # the secret is shown once; mint a fresh one rather than print a stale link
             c.delete(f"/api/artifacts/{art['id']}/invitations/{inv['id']}")
         inv = dc.expect(
