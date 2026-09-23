@@ -931,6 +931,14 @@ Requirements and semantics:
   instance's MCP tool surface (paired with `kai.broker_mcp_enabled`, see
   `docs/feature-flags.md`). `ANTHROPIC_API_KEY` on the Agnes server is still
   required: the engine's LLM traffic rides `/api/broker/anthropic`.
+- **`HOST_BROKER_GIT_URL=<server>/api/broker/git`** is the engine's `git`
+  egress upstream (the git broker for agents — see
+  [`agent-credentials.md`](agent-credentials.md#git-broker)). The
+  `customer-instance` module sets it unconditionally; it is inert until an
+  agent holds a `git` credential, because only then does `/api/kai/tickets`
+  return a `git` ticket (broker scope `kai_git`) and the session JWT's
+  `sandbox_profile` claim carry `git: true` — the flag the engine gates its
+  `https://github.com/` rewrite on.
 - **Session ids are UUIDs.** The engine stores the chat id in a uuid column,
   so engine-backed sessions are created with uuid ids (both the web path and
   the Slack producer path). A conversation created under the docker provider

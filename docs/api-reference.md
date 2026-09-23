@@ -4625,9 +4625,22 @@ the engine exposes nothing.
   kai_credential_scope_mismatch`, so a sandbox that captured one turn's ticket
   cannot refresh itself). Called once per turn by the engine's server, never by
   the sandbox. Returns `{"llm": "<ticket>"}`, plus `"mcp"` when
-  `KAI_BROKER_MCP_ENABLED` is set. Minting retires the session's previous
+  `KAI_BROKER_MCP_ENABLED` is set, and `"git"` (broker scope `kai_git`) when
+  the session's agent holds a `git` credential. Minting retires the session's previous
   *egress* tickets only — one live set per chat, while the session credential
   in its own scope survives (the engine has no way to be handed a replacement).
+- /api/broker/git/{host}/{owner}/{repo}/{path} — `GET`/`POST`, authenticated by
+  a **`git`-scoped** (native relay) or **`kai_git`-scoped** (engine) broker
+  ticket. The git broker for agents: git smart-HTTP (`info/refs` GET with
+  `service=git-upload-pack|git-receive-pack`, `git-upload-pack` POST,
+  `git-receive-pack` POST; `repo` with or without `.git`) relayed to `host`
+  (`github.com` only) with the session's agent's own `git` credential attached
+  server-side as `Basic x-access-token:<token>`. Streamed both ways, no
+  redirects, request body capped at 512 MiB (`413`). `403
+  git_credential_missing` / `git_repo_not_allowed` /
+  `git_not_available_to_co_session`; audited as `agent.git.fetch` /
+  `agent.git.push`. The engine reaches it at `HOST_BROKER_GIT_URL`. Full
+  reference: [agent-credentials.md](agent-credentials.md#git-broker).
 
 - /api/kai/mcp — `POST`, authenticated by a **`kai_mcp`-scoped broker ticket**
   (an `llm` ticket is rejected, and so is the native sandbox's `mcp` — see the

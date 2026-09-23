@@ -2183,7 +2183,11 @@ async def _dispatch_frame(frame: dict, queue: "asyncio.Queue[dict]") -> None:
     """
     if frame.get("type") == "ticket_push":
         if _relay is not None:
-            _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""))
+            # `git` only when the frame carries one (§D git broker): a
+            # session without an agent git credential sends the pre-feature
+            # frame, and the call stays the pre-feature call.
+            extra = {"git": frame["git"]} if frame.get("git") else {}
+            _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""), **extra)
         return
     await queue.put(frame)
 
@@ -3260,7 +3264,41 @@ async def _start_relay() -> int:
         os.environ["CLAUDE_CODE_SKIP_VERTEX_AUTH"] = "1"
         os.environ["ANTHROPIC_VERTEX_PROJECT_ID"] = os.environ.get("AGNES_VERTEX_PROJECT_ID", "")
         os.environ["CLOUD_ML_REGION"] = os.environ.get("AGNES_VERTEX_REGION", "")
+    if os.environ.get("AGNES_GIT_BROKER", "").strip() == "1":
+        _configure_git_broker_env(port)
     return port
+
+
+#: Git hosts the broker serves (mirror of ``app.api.broker_git.GIT_HOSTS`` —
+#: this file runs standalone in the sandbox, so it cannot import that map).
+_GIT_BROKER_HOSTS = ("github.com",)
+
+
+def _configure_git_broker_env(port: int) -> None:
+    """Route ``https://<host>/`` git traffic through the relay's ``/git`` leg.
+
+    Set only when the manager says this session's agent holds a git
+    credential (``AGNES_GIT_BROKER=1``, §D of the autonomous-coding-agents
+    design); the relay's ``git`` ticket arrives with the ``ticket_push``
+    frame, the credential itself never. ``GIT_CONFIG_COUNT``/``KEY_n``/
+    ``VALUE_n`` is git's env-only config channel — no file under ``$HOME`` to
+    stage, and it layers on top of whatever config is already there (an
+    existing ``GIT_CONFIG_COUNT`` is extended, not overwritten).
+    ``GIT_TERMINAL_PROMPT=0`` makes an upstream refusal fail fast rather than
+    wait for a username nobody will type.
+    """
+    base = f"http://127.0.0.1:{port}/git"
+    os.environ["AGNES_GIT_BASE"] = base
+    try:
+        count = int(os.environ.get("GIT_CONFIG_COUNT", "0") or "0")
+    except ValueError:
+        count = 0
+    for host in _GIT_BROKER_HOSTS:
+        os.environ[f"GIT_CONFIG_KEY_{count}"] = f"url.{base}/{host}/.insteadOf"
+        os.environ[f"GIT_CONFIG_VALUE_{count}"] = f"https://{host}/"
+        count += 1
+    os.environ["GIT_CONFIG_COUNT"] = str(count)
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
 
 
 DEFAULT_HARNESS = "claude-code"

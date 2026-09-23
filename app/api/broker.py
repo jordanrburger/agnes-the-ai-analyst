@@ -2127,3 +2127,11 @@ def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:
     except Exception:
         # Audit logging must never break the request path itself.
         pass
+
+
+# Git broker for agents (§D, `app/api/broker_git.py`) — mounted under this
+# router so it shares the `/api/broker` prefix, tag and ticket dependency.
+# Imported last, once `require_broker_ticket` exists.
+from app.api.broker_git import build_router as _build_git_router  # noqa: E402
+
+router.include_router(_build_git_router(require_broker_ticket))

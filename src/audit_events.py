@@ -404,6 +404,16 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An agent's credential bindings were listed (metadata only — values are never returned).",
     ),
+    "agent.git.fetch": AuditEvent(
+        "agent.git.fetch",
+        "read",
+        "An agent fetched from a git host through the git broker under its own credential (or was refused).",
+    ),
+    "agent.git.push": AuditEvent(
+        "agent.git.push",
+        "mutation",
+        "An agent pushed to a git host through the git broker under its own credential (or was refused).",
+    ),
     "datasource.secret.set": AuditEvent(
         "datasource.secret.set", "mutation", "A server-wide datasource vault secret was set/rotated."
     ),
@@ -911,7 +921,9 @@ CATALOG: dict[str, AuditEvent] = {
     "agent_trigger.update": AuditEvent(
         "agent_trigger.update", "mutation", "An owner changed an inbound agent trigger's settings."
     ),
-    "agent_trigger.delete": AuditEvent("agent_trigger.delete", "mutation", "An owner deleted an inbound agent trigger."),
+    "agent_trigger.delete": AuditEvent(
+        "agent_trigger.delete", "mutation", "An owner deleted an inbound agent trigger."
+    ),
     "agent_trigger.rotate_secret": AuditEvent(
         "agent_trigger.rotate_secret",
         "mutation",

@@ -89,6 +89,7 @@ from app.chat import sandbox_uploads
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
+from src.agent_credentials import agent_has_git_credential
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,12 @@ _CREDENTIAL_SCOPE = "kai_session"
 #: which is what made that route reachable from sessions it was never designed
 #: for in the first place. Both halves found by Devin Review on this PR.
 _EGRESS_SCOPES: Dict[str, str] = {"llm": "llm", "mcp": "kai_mcp", "otlp": "kai_otlp"}
+
+#: Broker scope of the engine's `git` egress ticket (§D) — minted per session,
+#: not per instance, so it is added on top of `_EGRESS_SCOPES` only when the
+#: session's agent holds a git credential. Distinct from the native relay's
+#: `git` scope for the same reason `kai_mcp` is distinct from `mcp`.
+_GIT_BROKER_SCOPE = "kai_git"
 
 
 def _secret() -> str:
@@ -417,6 +424,9 @@ def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
     DuckDB app-state backend, where the table cannot exist. A failed profile
     read also omits it (logged): the spend cap the claim carries is enforced
     again, strictly, at the broker on every completion.
+
+    Plus ``git: true`` (§D) when the agent holds a git credential — the one
+    case that emits a claim for an agent with no profile (``{"git": true}``).
     """
     from app import agent_execution_policy as exec_policy
 
@@ -424,7 +434,14 @@ def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
     agent_id = getattr(session, "agent_id", None) if session is not None else None
     if not agent_id:
         return None
-    return exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
+    claim = exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
+    # Git broker (§D/§F): the engine enables its `insteadOf` rewrite only on
+    # `sandbox_profile.git is true`, so the flag rides here under the same
+    # condition `/api/kai/tickets` mints the `git` ticket on — and is emitted
+    # on its own (`{"git": true}`) for an agent with no execution profile.
+    if agent_has_git_credential(agent_id):
+        claim = {**(claim or {}), "git": True}
+    return claim
 
 
 @router.post(
@@ -606,6 +623,14 @@ async def issue_kai_tickets(
         scopes.pop("mcp", None)
     if not _broker_otlp_enabled():
         scopes.pop("otlp", None)
+    # Git broker (§D): a `git` ticket (broker scope `kai_git`, which only
+    # `/api/broker/git/*` accepts) exists only when the session's agent holds a
+    # git credential — the same condition that puts `git: true` in the
+    # engine's `sandbox_profile` claim, so the engine never enables its
+    # `insteadOf` rewrite without a ticket to carry it, or the reverse.
+    agent_id = getattr(row.get("session"), "agent_id", None)
+    if await asyncio.to_thread(agent_has_git_credential, agent_id):
+        scopes["git"] = _GIT_BROKER_SCOPE
     response.headers.update(_NO_STORE)
     return await asyncio.to_thread(_rotate_egress_tickets, row["session_id"], scopes)
 
