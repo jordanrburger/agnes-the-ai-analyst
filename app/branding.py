@@ -4,7 +4,7 @@ Project: Agnes — self-hosted AI harness.
 Module: app/branding.py
 Deps:   jsonschema; app.instance_config (which imports THIS module lazily —
   keep the reverse import at module level here and never the other way round)
-Tested: tests/test_branding.py, tests/test_branding_wiring.py
+Tested: tests/test_branding.py
 
 Key responsibilities:
 - Resolve WHICH brand file applies: ``AGNES_BRAND_FILE`` env > ``instance.brand_file``
