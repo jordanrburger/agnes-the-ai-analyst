@@ -1,37 +1,59 @@
 # Notifications — How notifications work
 
-## Architecture
-1. User creates a Python script (locally or via Claude Code)
-2. Script queries local DuckDB and produces output
-3. Output is sent via Telegram bot or WebSocket gateway
+There are two separate mechanisms, and they do not feed each other:
 
-## Creating a Notification Script
+1. **Server-side scheduled scripts** (`/api/scripts/*`, admin-only) run Python on
+   the server on a schedule and record *only the run status*. Their stdout is
+   captured for the synchronous run endpoints but is **not delivered anywhere**
+   — no Telegram message, no desktop notification.
+2. **Notification delivery** is the Telegram bot service (`services/telegram_bot/`,
+   compose service `telegram-bot`, profile `full`). It runs a *user's own*
+   notification scripts on demand (via the host-side `notify-scripts` helper, as
+   that user), reads the JSON they print, sends it as a Telegram message and
+   publishes the same payload to the user's desktop/browser over the
+   `/api/notifications/ws` WebSocket (`services/telegram_bot/dispatch.py` →
+   `app.notifications.publish_notification`).
+
+There is no `agnes scripts …` or `agnes auth telegram-link` CLI command.
+
+## Notification script contract (Telegram bot path)
+A notification script prints one JSON object. `notify` must be `true` or the bot
+reports "notify=false (no alert)" and sends nothing; `title` and `message` become
+the notification, `image_path` (optional) is attached as a photo:
 ```python
-# user/scripts/sales_alert.py
-"""Sales alert - checks daily revenue."""
-import duckdb
+# sales_alert.py — runs as the owning user on the server
+import duckdb, json
 
-conn = duckdb.connect('user/duckdb/analytics.duckdb', read_only=True)
-result = conn.execute("SELECT sum(amount) as revenue FROM orders WHERE date = current_date").fetchone()
-print(f"Today's revenue: ${result[0]:,.2f}")
+conn = duckdb.connect("/data/analytics/server.duckdb", read_only=True)
+revenue = conn.execute(
+    "SELECT sum(amount) FROM orders WHERE order_date = current_date"
+).fetchone()[0]
+print(json.dumps({"notify": True, "title": "Sales alert", "message": f"Today's revenue: ${revenue:,.2f}"}))
 ```
+Scripts live in the owning user's `~/user/notifications/` directory on the
+server (the `notify-scripts` helper lists and runs them as that user) and are
+triggered from the bot's buttons; `/start` links the account, `/status` lists
+the user's scripts with their run buttons.
 
-## Running Locally
+## Linking channels
+- **Telegram**: send `/start` to the bot to get a one-time code, then enter it on
+  your profile page (`/me/profile`), which calls `POST /api/telegram/verify`.
+  `POST /api/telegram/unlink` removes the link; `GET /api/telegram/status` shows it.
+- **Browser / desktop**: automatic while a web session or the desktop app holds
+  the `/api/notifications/ws` connection (gateway role; see `docs/architecture.md`).
+
+## Server-side scheduled scripts (admin, no delivery)
 ```bash
-da scripts run sales_alert           # runs on your machine
-```
+# deploy with a schedule (grammar: 'every Nm' / 'every Nh' / 'daily HH:MM' / 'cron <expr>')
+curl -X POST "$AGNES_SERVER/api/scripts/deploy" \
+  -H "Authorization: Bearer $AGNES_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"name\": \"nightly_check\", \"schedule\": \"daily 08:00\", \"source\": $(jq -Rs . < nightly_check.py)}"
 
-## Deploying to Server
-```bash
-da scripts deploy sales_alert --schedule "0 8 * * MON"  # every Monday 8 AM
+curl -H "Authorization: Bearer $AGNES_TOKEN" "$AGNES_SERVER/api/scripts"                    # list + last run status
+curl -X POST -H "Authorization: Bearer $AGNES_TOKEN" "$AGNES_SERVER/api/scripts/<id>/run"   # run one now, returns stdout
 ```
-
-## Delivery Channels
-- **Telegram**: Link via `agnes auth telegram-link`
-- **Desktop app**: Via WebSocket gateway (automatic if connected)
-
-## Managing Scripts
-```bash
-da scripts list                      # all deployed scripts
-da scripts undeploy <script-id>      # remove from server
-```
+The scheduler's `script-runner` row calls `POST /api/scripts/run-due`; a due
+script's exit code is recorded as `success`/`failure` on the script row and
+nothing else happens with its output. `POST /api/scripts/run` runs an ad-hoc
+`{name, source}` once without deploying it. All script endpoints require
+`require_admin`.

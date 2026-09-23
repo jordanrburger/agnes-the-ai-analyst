@@ -2,10 +2,10 @@
 
 > Maintained alongside the code — CI checks that every public endpoint is listed here
 > (`tests/test_api_docs_coverage.py`). For the always-current interactive reference, see
-> [Swagger UI](/docs) and [ReDoc](/redoc) (login required).
+> Swagger UI at `/docs` and ReDoc at `/redoc` on your instance (login required).
 
 > **Three surfaces, one source.** This guide is reachable from
-> [`/documentation/api`](/documentation/api) (web), `agnes docs api` (CLI), and the
+> `/documentation/api` (web), `agnes docs api` (CLI), and the
 > `documentation_api` MCP tool (agent / Claude Desktop). All three render the same
 > `docs/api-reference.md` so a public endpoint is documented in lockstep across
 > the surfaces an analyst or agent might reach for.
@@ -733,9 +733,13 @@ Platform-wide settings live here, including the data source connection configura
 | `POST` | `/api/admin/configure` | Full wizard-style setup; missing fields get nulled. Prefer the partial-patch above. |
 
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
-(`instance`, `data_source`, `email`, `telegram`, `jira`, `theme`, `server`, `auth`,
-`ai`, `desktop`, `corporate_memory`, `materialize`, `guardrails`,
-`marketplace`). Sections outside this allowlist are rejected with 400.
+(`instance`, `data_source`, `email`, `telegram`, `theme`, `server`, `auth`,
+`ai`, `corporate_memory`, `materialize`, `marketplace`, `connectors`,
+`extraction`, plus the config section of every editable feature switch —
+`access_policies`, `acl_sync`, `chat`, `facts`, `features`, `guardrails`,
+`library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
+`_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
+rejected with 400.
 
 Sections `auth` and `server` are "danger zones" — mutating them requires sending
 `confirm_danger: true` in the request body, since incorrect values can lock
@@ -4405,7 +4409,7 @@ Linked rows come from two places, and which one a row came from is the
    enabled tool registered with `mode='materialize'` and that tool must be
    *explicitly designated as the app lister*, and the projection runs from
    what that run actually wrote. Concretely,
-   `POST /api/admin/mcp/sources/{id}/materialize` with
+   `POST /api/admin/mcp-sources/{source_id}/materialize` with
    `{"tool_id": "<tool>", "lister": true}` — the `/admin/linked-apps` wizard's
    path — projects the table that tool materialized; a full-source materialize
    (no `tool_id`) projects only a table literally named `keboola_data_apps`. A
@@ -4563,7 +4567,7 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 Read/search over `glossary_terms`, populated by the Keboola semantic-layer
 importer (on the `semantic-sources-refresh` sweep) — see
-`docs/superpowers/specs/2026-07-17-keboola-glossary-import-design.md`.
+`docs/semantic-layer.md`.
 Relevance-ranked search uses DuckDB FTS BM25 with an ILIKE fallback.
 
 - /api/glossary

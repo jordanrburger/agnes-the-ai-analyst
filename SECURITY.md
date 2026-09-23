@@ -22,9 +22,9 @@ detail to reproduce. We aim to acknowledge within a few business days.
 
 ## Supported versions
 
-Agnes is pre-1.0 and released continuously. Security fixes land on `main` and
+Agnes is released continuously. Security fixes land on `main` and
 ship in the next release (the `:stable` image tag and the corresponding
-`v0.X.Y` tag); older releases do not receive backports. Self-hosted operators
+`vX.Y.Z` tag); older releases do not receive backports. Self-hosted operators
 should track `:stable`.
 
 ## Scope
@@ -299,8 +299,10 @@ authority. The feature is **off by default**.
 
 ### Audit is not tamper-evident
 
-`audit_log` is a plain table: no hash chain, no signatures, no append-only
-constraint, and no retention/pruning job. Audit writes are best-effort — a failure
+`audit_log` is a plain table: no hash chain, no signatures, and no append-only
+constraint; retention is a daily scheduler job (`audit-prune`,
+`audit.retention_days`, default 365) that deletes old rows, not an integrity
+control. Audit writes are best-effort — a failure
 is swallowed rather than blocking the audited action. Agent tool-call arguments
 are hashed, not stored. Vault *reads* are not audited.
 
@@ -318,8 +320,9 @@ until it expires (default 15 minutes).
 
 ### Supply chain
 
-Dependencies are declared as ranges; the published image resolves them at build
-time rather than installing from the lockfile. There is **no image signing, no
+Dependencies are declared as ranges in `pyproject.toml` and pinned in `uv.lock`;
+the published image installs from the lockfile (`scripts/ci/install-from-lock.sh`),
+so what CI tested is what ships. There is **no image signing, no
 provenance attestation, and no SBOM**; operators verify by image digest. The
 release pipeline runs a smoke test with automatic rollback, but that is a
 correctness gate, not an integrity one.

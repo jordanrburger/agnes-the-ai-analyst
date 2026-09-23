@@ -32,18 +32,20 @@
 
 5. Verify health:
    ```bash
-   agnes status --server http://your-server:8000
+   agnes setup init --server http://your-server:8000   # records the server URL
+   agnes status
    ```
 
 6. Create first admin user:
    ```bash
+   agnes setup bootstrap admin@company.com   # first admin (POST /auth/bootstrap)
    agnes auth login --server http://your-server:8000
-   agnes admin add-user admin@company.com --role admin
+   # later admins: agnes admin add-user <email> && agnes admin group add-member Admin <email>
    ```
 
 7. Trigger initial data sync:
    ```bash
-   agnes admin trigger-sync
+   agnes admin sync
    ```
 
 8. Verify data:

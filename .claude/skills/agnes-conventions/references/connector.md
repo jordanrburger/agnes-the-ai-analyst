@@ -2,7 +2,7 @@
 
 The orchestrator is **filesystem-driven** — there is no registration step. Write
 `$DATA_DIR/extracts/<name>/extract.duckdb` and `SyncOrchestrator.rebuild()`
-(`src/orchestrator.py:364`) discovers it, ATTACHes it, and creates master views.
+(`src/orchestrator.py::SyncOrchestrator.rebuild`) discovers it, ATTACHes it, and creates master views.
 
 ## Files to create
 
@@ -16,7 +16,7 @@ Do **not** modify `src/orchestrator.py` — the scan is path-driven.
 ## The `_meta` table (required)
 
 Every extract.duckdb must contain `_meta`, one row per table. Exact shape
-(`connectors/keboola/extractor.py:398`):
+(`connectors/keboola/extractor.py`, the `CREATE TABLE _meta` DDL):
 
 ```sql
 CREATE TABLE _meta (
@@ -30,7 +30,9 @@ CREATE TABLE _meta (
 ```
 
 The orchestrator skips any `_meta` row whose `table_name` lacks a matching
-view/table object in the extract (`src/orchestrator.py:459`).
+view/table object in the extract (the `inner_objects` check in
+`src/orchestrator.py`'s rebuild loop: it reads `information_schema.tables`
+for the attached catalog and logs "Skipping master view … — no inner object").
 
 ## query_mode
 
@@ -43,7 +45,7 @@ view/table object in the extract (`src/orchestrator.py:459`).
 
 ## `_remote_attach` (remote mode only)
 
-Shape (`connectors/keboola/extractor.py:411`):
+Shape (`connectors/keboola/extractor.py`, the `_remote_attach` DDL):
 
 ```sql
 CREATE TABLE _remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, token_env VARCHAR)
@@ -51,8 +53,8 @@ CREATE TABLE _remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, toke
 
 `token_env` is the env-var holding the token (`''` for an extension-specific auth
 path, e.g. BigQuery's GCE metadata server). **Gotcha:** the `extension` must be in
-`_COMMUNITY_EXTENSIONS` in `src/orchestrator_security.py:24` (currently
-`{"keboola", "bigquery"}`) or the ATTACH is silently refused at rebuild.
+`_COMMUNITY_EXTENSIONS` in `src/orchestrator_security.py::_COMMUNITY_EXTENSIONS` (currently
+`keboola`, `bigquery`, `uc_catalog`, `delta`, `snowflake`) or the ATTACH is silently refused at rebuild.
 
 ## Steps
 
@@ -60,7 +62,7 @@ path, e.g. BigQuery's GCE metadata server). **Gotcha:** the `extension` must be 
 2. `connectors/<name>/extractor.py`: open `extract.duckdb.tmp`, create `_meta`
    (verbatim DDL), per table write parquet + view + insert `_meta` row; for remote
    add `_remote_attach` (and register the extension). Atomic `shutil.move` the tmp
-   over `extract.duckdb` (`connectors/keboola/extractor.py:753`).
+   over `extract.duckdb` (`connectors/keboola/extractor.py`, the `shutil.move` publish step).
 3. Register tables in `table_registry` (`source_type='<name>'`) via the admin API
    / `TableRegistryRepository` — read by the sync trigger, not by `rebuild()`.
 4. TDD: a test that runs the extractor against a fixture and asserts the
@@ -68,6 +70,6 @@ path, e.g. BigQuery's GCE metadata server). **Gotcha:** the `extension` must be 
 
 ## Anchors
 
-- `_meta` DDL: `connectors/keboola/extractor.py:398`
-- `_remote_attach` + extension allowlist: `connectors/keboola/extractor.py:411`, `src/orchestrator_security.py:24`
-- discovery + ATTACH: `src/orchestrator.py:364`
+- `_meta` DDL: `connectors/keboola/extractor.py`, the `CREATE TABLE _meta` DDL
+- `_remote_attach` + extension allowlist: `connectors/keboola/extractor.py`, the `_remote_attach` DDL, `src/orchestrator_security.py::_COMMUNITY_EXTENSIONS`
+- discovery + ATTACH: `src/orchestrator.py::SyncOrchestrator.rebuild`

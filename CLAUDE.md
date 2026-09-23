@@ -35,7 +35,12 @@ Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/
 │   ├── keboola/            # Keboola: extractor.py (DuckDB extension) + client.py (fallback)
 │   ├── bigquery/           # BigQuery: extractor.py (remote-only via DuckDB BQ extension)
 │   ├── jira/               # Jira: webhook + incremental parquet → extract.duckdb
-│   └── databricks/         # Databricks: SQL-warehouse materialization, per-query remote execution, UC metric-view sync
+│   ├── databricks/         # Databricks: SQL-warehouse materialization, per-query remote execution, UC metric-view sync
+│   ├── snowflake/          # Snowflake: materialized extracts + per-query remote execution (DuckDB community extension)
+│   ├── sharepoint/         # SharePoint: document crawl + ACL sync (rows describe documents, not tables)
+│   ├── mcp/                # Universal MCP connector: ingests data from any external MCP server
+│   ├── internal/           # Agnes serving its own telemetry tables through the same query plumbing
+│   └── llm/                # Provider-agnostic structured-extraction LLM client (Anthropic, OpenAI-compatible, Vertex)
 ├── cli/                    # CLI tool (`agnes pull`, `agnes query`, `agnes admin`)
 ├── app/auth/               # Authentication (FastAPI-based providers)
 ├── services/               # Standalone services (scheduler, telegram_bot, apps_runner sidecar, etc.)
@@ -221,7 +226,7 @@ five ordered rules — explicit user feedback outranks a recorded error, which
 outranks everything inferred from the transcript — and stores which rule won
 on every row, so a surprising verdict is always traceable. Storage
 (`session_facets`, Postgres-only under the A3 ratchet) is cached on
-`(source, thread_id, conversation_end)` so a conversation is billed one LLM
+`(source, thread_id, conversation_end, prompt_version)` so a conversation is billed one LLM
 call only when it actually changes; off by default via
 `session_analysis.enabled`. Full reference: [`docs/session-analysis.md`](docs/session-analysis.md).
 
@@ -237,7 +242,8 @@ Table definitions: DuckDB `table_registry` table in `system.duckdb`.
 # Setup
 python3 -m venv .venv && source .venv/bin/activate
 # `extraction` + `session-analysis` are not optional for the test lanes: the
-# image installs them, so without them ~31 tests fail locally with
+# image installs both and CI's test shards install `dev server extraction`
+# (`.github/workflows/ci.yml`), so without them tests fail locally with
 # `extraction_dependencies_missing` while CI is green.
 uv pip install ".[dev,server,extraction,session-analysis]"
 # Changed a dependency in pyproject.toml? Re-lock and commit uv.lock — the
@@ -518,7 +524,7 @@ The unified Library ([`docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-d
 Two layers, no role hierarchy:
 
 - `user_groups` — named groups. `Admin` (god-mode short-circuit on every authorization check) and `Everyone` (auto-membership) are seeded as `is_system=TRUE`.
-- `user_group_members` — `(user_id, group_id, source)`; `source` segregates writers so Google's nightly sync doesn't clobber admin-added members.
+- `user_group_members` — `(user_id, group_id, source)`; `source` segregates writers so the sign-in-time Google/Microsoft group sync doesn't clobber admin-added members.
 - `resource_grants` — generic `(group, resource_type, resource_id)` triples for any entity-scoped grant.
 
 Gate endpoints with `Depends(require_admin)` (app-level mutations) or `Depends(require_resource_access(ResourceType.X, "{path}"))` (entity-scoped), both from `app.auth.access`. Add a resource type by extending the `ResourceType` `StrEnum` and registering a `ResourceTypeSpec` (with a `list_blocks` projection delegate) in `app/resource_types.py` — no DB migration.
@@ -535,7 +541,7 @@ New connector = `connectors/<name>/extractor.py` producing `extract.duckdb + dat
 ### Authentication
 Auth providers in `app/auth/` (FastAPI-based):
 - **Google**: OAuth via Google (Workspace group memberships pulled at sign-in — see [`docs/auth-groups.md`](docs/auth-groups.md) for the GCP setup checklist + the `security` label gotcha)
-- **Microsoft**: OAuth via Microsoft Entra ID, single-tenant *enforced* — the reserved `common`/`organizations`/`consumers` endpoints are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/memberOf`, `source='microsoft_sync'`) mirrors Google's, gated off by default (`auth.microsoft.group_sync_enabled`); a tenant is not an identity boundary on its own, so pin `auth.allowed_domain` (see [`docs/auth-microsoft-oauth.md`](docs/auth-microsoft-oauth.md))
+- **Microsoft**: OAuth via Microsoft Entra ID, single-tenant *enforced* — the reserved `common`/`organizations`/`consumers` endpoints are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`) mirrors Google's, gated off by default (`auth.microsoft.group_sync_enabled`); a tenant is not an identity boundary on its own, so pin `auth.allowed_domain` (see [`docs/auth-microsoft-oauth.md`](docs/auth-microsoft-oauth.md))
 - **Email**: magic link (itsdangerous token)
 - **Keboola**: OAuth via the Keboola stack (project-bound; optional `X-StorageApi-Token` header auth for existing users, switch-gated)
 - **Desktop**: JWT for API
@@ -569,7 +575,7 @@ A hosted app can also declare **app-owned tables** and append rows to them (`agn
 ### Connector Pattern
 - **Keboola**: `connectors/keboola/extractor.py` uses the DuckDB Keboola extension, falls back to `client.py` (legacy Storage API wrapper).
 - **BigQuery**: `connectors/bigquery/extractor.py` uses the DuckDB BQ extension (remote-only, no download).
-- **Jira**: `connectors/jira/webhook.py` → `incremental_transform.py` → `extract_init.py` updates `_meta`.
+- **Jira**: `app/api/jira_webhooks.py` → `connectors/jira/service.py` → `incremental_transform.py` → `extract_init.py` updates `_meta`.
 - **Databricks**: `connectors/databricks/extractor.py` materializes registered SQL on a SQL warehouse (Statement Execution API → Arrow → parquet, no SDK); `remote.py` ships an analyst's statement to the warehouse per query for `query_mode='remote'` rows; `attach.py` + `extract_init.py` optionally ATTACH Unity Catalog into DuckDB (`uc_catalog`/`delta`, opt-in, experimental) so remote rows can be JOINed locally; `semantic_layer.py` mirrors Unity Catalog metric views into `metric_definitions` (`source='databricks_semantic_layer'`, scoped prune per workspace).
 
 ### LLM cost accounting (`src/llm_pricing.py`)
@@ -582,7 +588,7 @@ surfaces share ONE definition of a chargeable token via `budget_tokens()`:
 `input + output + cache_creation`, cache reads excluded. The chat path
 records all four kinds per message (`chat_messages.cache_read_tokens` /
 `cache_creation_tokens`, PG-only, migration `0092`), which is what makes
-`GET /api/admin/telemetry/chat-cost` (`agnes admin usage chat-cost`) a
+`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`; `usage` is a deprecated alias) a
 measurement rather than a model — see
 [`docs/observability.md`](docs/observability.md) → *Chat cost*. The same
 message row carries the turn's LLM latency as the secret broker measured
@@ -651,7 +657,7 @@ the right tool:
 `agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`
 + `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
 `agnes-decomposer` + `agnes-integrator` (the build team),
-`agnes-releaser` (release).
+`agnes-releaser` (release), `agnes-e2e-tester` (E2E/smoke verification).
 
 **Commands** (`.claude/commands/`): `/agnes-review`, `/agnes-build`.
 
