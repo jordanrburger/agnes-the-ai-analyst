@@ -816,6 +816,12 @@ POSTURE: dict[str, str] = {
     # its own real "publication.version.delete" row on that path.
     "DELETE /api/artifacts/{publication_id}/versions/{number}": "publication.version.reject",
     "PUT /api/artifacts/{publication_id}/head": "publication.head.pin",
+    # Compare modal, side by side: mints single-use 120 s codes the reader
+    # host redeems instead of its session cookie (a cross-site frame never
+    # carries it). A credential issuance, so it is a real action -- the
+    # fallback middleware writes the row; the codes themselves never reach
+    # `params`. Redemption rides the embed route's own posture below.
+    "POST /api/artifacts/{publication_id}/embed-codes": "publication.embed_code.create",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{publication_id}/data-settings": "publication.data_settings.update",
     "POST /api/artifacts/{publication_id}/data/refresh": "publication.data.refresh",

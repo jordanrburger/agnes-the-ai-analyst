@@ -5117,6 +5117,24 @@
         "title": "ElevationRequest",
         "type": "object"
       },
+      "EmbedCodesBody": {
+        "properties": {
+          "versions": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "title": "EmbedCodesBody",
+        "type": "object"
+      },
       "EngineReplyRequest": {
         "description": "One final reply from the engine session, raw, for parsing.\n\nThe page owns the transcript (the session's frames are its), so the page\nsends the reply and the SERVER does the parsing: the trailer is model\noutput and the sanitizer is the trust boundary, exactly as on the\none-shot path. ``config`` and ``plugin_candidates`` mean what they mean\non :class:`BuilderTurnRequest`.",
         "properties": {
@@ -47185,6 +47203,70 @@
           }
         },
         "summary": "Diff Versions",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{publication_id}/embed-codes": {
+      "post": {
+        "description": "One-time codes that let the compare modal frame ``/v/{n}/embed``.\n\nThe modal lives on this origin and frames the READER host. A browser does\nnot send the reader host's ``pub_session`` cookie into a frame whose\ntop-level page is another site, so without this an instance-only artifact\ncould only ever show the embed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller and the reader host,\n  and read-only (the embed has no menu, no data token, no write route);\n* stored hashed (``embed_code_key``) and never logged.\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. A proposal is only codeable by a\nmanager or its author \u2014 the same rule as the reader's version view \u2014 and\nanswers ``404 version_not_found`` otherwise, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.",
+        "operationId": "mint_embed_codes_api_artifacts__publication_id__embed_codes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbedCodesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mint Embed Codes",
         "tags": [
           "artifacts"
         ]

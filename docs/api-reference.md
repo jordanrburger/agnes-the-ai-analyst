@@ -3442,6 +3442,7 @@ separate surface — see `docs/artifacts.md`.
 - /api/artifacts/{publication_id}/versions/{number}/promote
 - /api/artifacts/{publication_id}/head
 - /api/artifacts/{publication_id}/diff/{spec}
+- /api/artifacts/{publication_id}/embed-codes — `POST {versions: [n, ...]}` (read level, 1-2 versions) → `{codes: {"<n>": code}, expires_in: 120}`. UI-only helper for the detail page's compare modal: each code is single-use, lives 120 s, is bound to the artifact, that version, the caller and the reader host, is stored hashed and never logged, and is redeemed by `GET https://<reader host>/p/{share_id}/v/{n}/embed?c=<code>` instead of the reader-host session cookie (a browser does not send that cookie into a cross-site frame). A proposal is codeable only by a manager or its author (`404 version_not_found` otherwise); an agent principal gets `403 embed_codes_interactive_only`. The reader host re-checks current access and that the artifact is not trashed; any failed redemption renders the same embed gate as a signed-out frame and sets no cookie.
 - /api/artifacts/{publication_id}/comments
 - /api/artifacts/{publication_id}/comments/{thread_id}
 - /api/artifacts/{publication_id}/comments/{thread_id}/replies

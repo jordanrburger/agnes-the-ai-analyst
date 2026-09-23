@@ -489,6 +489,10 @@ def test_side_by_side_frames_the_reader_embed_sandboxed(web_client, owner_header
     assert "agnes-artifact-embed-gate" in js
     # Only a message from one of the two frames may raise the hint.
     assert "e.source === frames[k].contentWindow" in js
+    # The reader host's cookie never rides into a cross-site frame: every
+    # load asks this origin for one-time codes and passes them as `?c=`.
+    assert '"/embed-codes"' in js
+    assert '"?c="' in js
 
 
 def test_data_mode_is_three_plain_language_choices(web_client, owner_headers, fake_service):

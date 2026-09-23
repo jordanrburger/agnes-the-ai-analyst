@@ -2541,6 +2541,13 @@ _EXEMPT: dict[str, str] = {
         "for reject — artifact_versions (the /versions list path, already in _COHORT) "
         "is the MCP-visible read"
     ),
+    "/api/artifacts/{publication_id}/embed-codes": (
+        "UI-only helper for the compare modal's side-by-side frames: mints single-use "
+        "codes the reader host redeems instead of its session cookie, which a "
+        "cross-site frame never carries. Refused to agent principals by design; a CLI "
+        "or MCP caller reads a version through artifact show / the reader host with its "
+        "own credentials, so there is nothing to wrap"
+    ),
     "/api/artifacts/{publication_id}/head": (
         "agnes artifact head (Task 9 CLI); no MCP tool — pinning the head is a manager setting"
     ),

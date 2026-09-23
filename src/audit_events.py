@@ -1816,6 +1816,11 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A one-time handoff code was redeemed on the publications host.",
     ),
+    "publication.embed_code.create": AuditEvent(
+        "publication.embed_code.create",
+        "auth",
+        "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
+    ),
     "publication.data.refresh": AuditEvent(
         "publication.data.refresh",
         "mutation",

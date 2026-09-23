@@ -1332,7 +1332,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def version_embed(request: Request, number: int, ctx: ReaderContext = _READ) -> Response:
+def version_embed(request: Request, share_id: str, number: int, c: str = "") -> Response:
     """One version as a read-only preview the MAIN Agnes origin may frame.
 
     The compare modal's "Side by side" tab (``/artifacts/{id}``) renders two
@@ -1346,7 +1346,19 @@ def version_embed(request: Request, number: int, ctx: ReaderContext = _READ) -> 
       session — so ``connect-src`` is ``'none'``;
     * not recorded as a read: the person comparing is managing the
       artifact, not reading it.
+
+    ``?c=<code>`` is the cookie-less way in: a one-time code the main origin
+    minted (``POST /api/artifacts/{id}/embed-codes``), because a browser does
+    not send ``pub_session`` into a frame whose top-level page is another
+    site. See :func:`_embed_code_context`. Without ``c`` the reader's own
+    session decides, as before.
     """
+    if c:
+        ctx = _embed_code_context(request, share_id, number, c)
+        if ctx is None:
+            return _embed_gate_response(request, share_id, "sign_in")
+    else:
+        ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
     parent = main_origin()
     stream = _service().read_html(ctx.publication_id, number)
@@ -1355,6 +1367,68 @@ def version_embed(request: Request, number: int, ctx: ReaderContext = _READ) -> 
     apply_content_headers(response, asset_origin=asset_origin_for(request))
     apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent), parent_origin=parent)
     return response
+
+
+def _embed_code_context(request: Request, share_id: str, number: int, code: str) -> ReaderContext | None:
+    """Redeem a one-time embed code into a read-only :class:`ReaderContext`.
+
+    ``None`` on ANY failure — unknown, spent, expired, minted for another
+    share, version or host, a trashed artifact, a user who no longer exists or
+    no longer has read access — and the caller answers with the embed gate a
+    signed-out frame gets, so a code cannot be used to probe which share ids
+    exist. The code is consumed first (``kv_delete`` is get-and-delete), so a
+    mismatched attempt spends it too. Nothing about the code is logged and no
+    cookie is set: the preview is authorised for this one response only.
+
+    A password-protected artifact still needs its unlock cookie (or manage
+    level) — the code proves who is asking, not that they know the password.
+    """
+    from app.artifacts.access import at_least, human_id
+    from app.artifacts.reader_auth import _password_satisfied, reader_level
+    from app.coordination.factory import coordination
+    from src.artifacts.secrets import embed_code_key
+    from src.repositories import publications_repo, users_repo
+
+    raw = coordination().kv_delete(embed_code_key(code))
+    if not raw:
+        return None
+    try:
+        ticket = json.loads(raw)
+        bound_number = int(ticket.get("number"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if (
+        str(ticket.get("host") or "") != _host()
+        or str(ticket.get("share_id") or "") != share_id
+        or bound_number != int(number)
+        or not ticket.get("user_id")
+    ):
+        return None
+    publication = publications_repo().get_by_share_id(share_id)
+    if (
+        publication is None
+        or publication.get("status") == "trashed"
+        or str(publication.get("id")) != str(ticket.get("publication_id") or "")
+    ):
+        return None
+    user = users_repo().get_by_id(str(ticket["user_id"]))
+    if user is None:
+        return None
+    level = reader_level(user, publication)
+    if level is None:
+        return None
+    if (
+        publication.get("password_hash")
+        and not at_least(level, "manage")
+        and not _password_satisfied(request, publication)
+    ):
+        return None
+    return ReaderContext(
+        publication=publication,
+        actor={"id": human_id(user), "level": level},
+        level=level,
+        read_only=True,
+    )
 
 
 def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:

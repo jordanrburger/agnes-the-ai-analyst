@@ -538,6 +538,85 @@ async def diff_versions(
     return PlainTextResponse(content=body, media_type=content_type)
 
 
+class EmbedCodesBody(BaseModel):
+    versions: list[int] = Field(min_length=1, max_length=2)
+
+
+@router.post("/{publication_id}/embed-codes")
+async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
+    """One-time codes that let the compare modal frame ``/v/{n}/embed``.
+
+    The modal lives on this origin and frames the READER host. A browser does
+    not send the reader host's ``pub_session`` cookie into a frame whose
+    top-level page is another site, so without this an instance-only artifact
+    could only ever show the embed gate there. Each code is:
+
+    * single-use (the reader host redeems it with a get-and-delete),
+    * alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),
+    * bound to this artifact, ONE version, the caller and the reader host,
+      and read-only (the embed has no menu, no data token, no write route);
+    * stored hashed (``embed_code_key``) and never logged.
+
+    The reader host re-checks the caller's CURRENT access and that the
+    artifact is not trashed when the code is spent, so a code outlives
+    neither a revoked grant nor the bin. A proposal is only codeable by a
+    manager or its author — the same rule as the reader's version view — and
+    answers ``404 version_not_found`` otherwise, like an unknown number.
+    A UI helper only: an agent or a script reads a version through
+    ``/versions/{n}`` or the reader host with its own credentials.
+    """
+    import json as _json
+
+    from fastapi.responses import JSONResponse
+
+    from app import instance_config
+    from app.artifacts.access import at_least
+    from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.coordination.factory import coordination
+    from src.artifacts.secrets import embed_code_key, new_handoff_code
+    from src.repositories import publications_repo
+
+    user, pub, level = ctx
+    config = instance_config.publications_config()
+    host = (config.get("host") or "").strip().lower().rstrip(".")
+    if not config.get("enabled") or not host:
+        raise HTTPException(status_code=404, detail={"error": "publications_disabled"})
+    if pub.get("status") == "trashed":
+        raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+    # A restricted principal (agent, data-app viewer, shared session) would
+    # be redeemed as its HUMAN on the reader host — wider than its own scope.
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
+
+    uid = human_id(user)
+    repo = publications_repo()
+    numbers = list(dict.fromkeys(int(n) for n in body.versions))
+    for number in numbers:
+        version = repo.get_version(pub["id"], number)
+        visible = version is not None and version["state"] != "reserved"
+        if visible and version["state"] == "proposed":
+            visible = at_least(level, "manage") or str(version.get("author_user_id") or "") == uid
+        if not visible:
+            raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
+
+    codes: dict[str, str] = {}
+    backend = coordination()
+    for number in numbers:
+        code = new_handoff_code()
+        payload = {
+            "publication_id": str(pub["id"]),
+            "share_id": str(pub["share_id"]),
+            "number": number,
+            "user_id": uid,
+            "host": host,
+            "read_only": True,
+        }
+        backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
+        codes[str(number)] = code
+    return JSONResponse({"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})
+
+
 # ---------------------------------------------------------------------------
 # invitations
 # ---------------------------------------------------------------------------

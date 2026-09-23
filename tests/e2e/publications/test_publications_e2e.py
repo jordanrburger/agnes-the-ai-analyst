@@ -727,3 +727,64 @@ def test_audience_rule_refuses_oversharing(publications_e2e, api):
     )
     assert share_resp.status_code == 409, share_resp.text
     assert share_resp.json()["detail"]["error"] == "audience_exceeded"
+
+
+# ---------------------------------------------------------------------------
+# Compare modal: side by side without reader-host cookies
+# ---------------------------------------------------------------------------
+
+
+def _frame_text(page, frame_id: str, timeout_s: float = 20.0) -> str:
+    """The body text of one compare frame, once its embed document has loaded."""
+    deadline = time.monotonic() + timeout_s
+    text = ""
+    while time.monotonic() < deadline:
+        handle = page.query_selector(f"#{frame_id}")
+        frame = handle.content_frame() if handle else None
+        if frame is not None and "/embed" in (frame.url or ""):
+            try:
+                text = frame.inner_text("body", timeout=2000)
+            except _PlaywrightError:
+                text = ""
+            if text.strip():
+                return text
+        time.sleep(0.3)
+    return text
+
+
+def test_compare_side_by_side_renders_instance_only_without_reader_cookie(publications_e2e, api, page):
+    """The modal on the MAIN origin (http://localhost) frames the reader host
+    (https://hub.localhost) — two different sites, so the reader host's
+    `pub_session` cookie would never ride into the frames. The modal mints
+    one-time embed codes instead: both frames must show the document, not the
+    embed gate's "sign in" notice, and no reader-host cookie may be set."""
+    main_base, _ = publications_e2e
+    pub = _create_publication(
+        api,
+        title="E2E Compare Side By Side",
+        markdown="# First draft\n\nAlpha paragraph for the older version.",
+        visibility="instance",
+    )
+    second = api.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={"markdown": "# Second draft\n\nBeta paragraph for the newer version.", "base_version": 1},
+    )
+    assert second.status_code == 201, second.text
+
+    page.goto(f"{main_base}/artifacts/{pub['id']}")
+    page.click('[data-pub-action="compare"]')
+    page.click("#pd-compare-tab-side")
+
+    older = _frame_text(page, "pd-compare-frame-from")
+    newer = _frame_text(page, "pd-compare-frame-to")
+    assert "Alpha paragraph" in older, older
+    assert "Beta paragraph" in newer, newer
+    assert page.is_hidden("#pd-compare-gate")
+    names = {c["name"] for c in page.context.cookies()}
+    assert "pub_session" not in names, "the embed code must not mint a reader-host session"
+
+    # Single use: the code the frame spent cannot be replayed.
+    src = page.get_attribute("#pd-compare-frame-from", "src") or ""
+    assert "?c=" in src
+    replay = page.context.request.get(src, headers={"Accept": "text/html"})
+    assert replay.status == 401
