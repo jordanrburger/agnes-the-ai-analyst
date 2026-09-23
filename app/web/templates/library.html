@@ -670,7 +670,7 @@
    Table is the default view; the toolbar's view toggle switches to a card grid
    projected client-side from the same rows (shared .fbar-view/.fbar-grid
    component, same control as My Stack). #}
-{% block title %}Library — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{{ destination.label if destination else "Library" }} — {{ config.INSTANCE_NAME }}{% endblock %}
 {% block container_modifier %}container--wide{% endblock %}
 
 {% block body_attrs %}class="library-page"{% endblock %}
