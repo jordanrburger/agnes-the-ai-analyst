@@ -82,3 +82,55 @@ def test_a_knob_that_was_never_renamed_is_untouched(monkeypatch, _quiet_legacy_w
     assert admin._renamed_knob_default(("sharepoint", "enabled"), False) == admin._switch_default_path(
         ("sharepoint", "enabled"), False
     )
+
+
+# ── the admin feature inventory must agree with the runtime ────────────────
+
+
+def _inventory_row(monkeypatch, name: str, stored: dict, env: dict | None = None):
+    from app.api import admin
+
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: stored.get(".".join(keys), default),
+    )
+    for var in ("AGNES_GRAPH_ENABLED", "AGNES_FACTS_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    for k, v in (env or {}).items():
+        monkeypatch.setenv(k, v)
+    return next(r for r in admin._feature_flags_inventory() if r["name"] == name)
+
+
+def test_inventory_reports_the_graph_on_when_only_the_legacy_key_enables_it(
+    monkeypatch, _quiet_legacy_warning
+):
+    """The panel an operator consults to rule out a config problem must not
+    say the opposite of what the instance is doing. With `facts.enabled: true`
+    and no `graph.enabled`, graph requests succeed — so the inventory has to
+    say so, and name config rather than default as the reason.
+    """
+    row = _inventory_row(monkeypatch, "graph", {"facts.enabled": True})
+    assert row["effective"] is True, "the inventory disagreed with the live route gate"
+    assert row["source"] == "config", "a value an operator wrote is not 'default'"
+
+
+def test_inventory_reports_the_graph_on_from_the_legacy_env_var(monkeypatch, _quiet_legacy_warning):
+    row = _inventory_row(monkeypatch, "graph", {}, env={"AGNES_FACTS_ENABLED": "1"})
+    assert row["effective"] is True
+    assert row["source"] == "env"
+
+
+def test_inventory_still_says_default_when_nothing_is_set(monkeypatch, _quiet_legacy_warning):
+    row = _inventory_row(monkeypatch, "graph", {})
+    assert row["effective"] is False
+    assert row["source"] == "default"
+
+
+def test_inventory_select_row_follows_the_legacy_visibility_mode(monkeypatch, _quiet_legacy_warning):
+    """The select path resolves its string through `switch_value`, which is
+    legacy-aware — but its `source` probe was not."""
+    for var in ("AGNES_GRAPH_VISIBILITY_MODE", "AGNES_FACTS_VISIBILITY_MODE"):
+        monkeypatch.delenv(var, raising=False)
+    row = _inventory_row(monkeypatch, "graph_visibility_mode", {"facts.visibility_mode": "all_evidence"})
+    assert row["value_label"] == "all_evidence"
+    assert row["source"] == "config"

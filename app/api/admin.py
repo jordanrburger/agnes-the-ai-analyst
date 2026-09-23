@@ -4113,11 +4113,36 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
     """
     from app.instance_config import (
         FEATURE_FLAGS,
+        LEGACY_CONFIG_KEYS,
+        LEGACY_ENV_VARS,
         PRESET_COUPLED_FLAGS,
-        feature_enabled,
+        feature_enabled_with_legacy,
         get_value,
         preset_flag_default,
     )
+
+    def _flag_source(flag: Any) -> str:
+        """Where a flag's effective value actually came from.
+
+        Legacy-aware on BOTH halves, because the runtime is: a knob renamed by
+        the 2026-09-22 vocabulary alignment is still honoured under its retired
+        spelling for one release, and a probe that checks only the current one
+        reports "default" for an instance that has the flag explicitly set.
+        That makes this panel say the opposite of what the instance is doing —
+        the one thing an operator consults it to rule out. The retired spelling
+        is still `env`/`config`; it is the same operator decision, written
+        differently.
+        """
+        if os.environ.get(flag.env_var) is not None:
+            return "env"
+        if flag.env_var in LEGACY_ENV_VARS and os.environ.get(LEGACY_ENV_VARS[flag.env_var]) is not None:
+            return "env"
+        if get_value(*flag.config_keys, default=_UNSET) is not _UNSET:
+            return "config"
+        legacy_keys = LEGACY_CONFIG_KEYS.get(tuple(flag.config_keys))
+        if legacy_keys and get_value(*legacy_keys, default=_UNSET) is not _UNSET:
+            return "config"
+        return ""
 
     out: list[dict[str, Any]] = []
     for flag in FEATURE_FLAGS:
@@ -4144,11 +4169,7 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                 from app.switches import switch_value
 
                 value = str(switch_value(flag.name))
-                if os.environ.get(flag.env_var) is not None:
-                    source = "env"
-                else:
-                    probe = get_value(*flag.config_keys, default=_UNSET)
-                    source = "default" if probe is _UNSET else "config"
+                source = _flag_source(flag) or "default"
             out.append(
                 {
                     "name": flag.name,
@@ -4172,14 +4193,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             # reports "off/default" while the running instance has the flag
             # on via ``experience: redesign``.
             default_val = preset_flag_default(flag.name) if flag.name in PRESET_COUPLED_FLAGS else flag.default
-            effective = feature_enabled(*flag.config_keys, env_var=flag.env_var, default=default_val)
-            if os.environ.get(flag.env_var) is not None:
-                source = "env"
-            else:
-                probe = get_value(*flag.config_keys, default=_UNSET)
-                if probe is not _UNSET:
-                    source = "config"
-                elif flag.name in PRESET_COUPLED_FLAGS and default_val != flag.default:
+            effective = feature_enabled_with_legacy(*flag.config_keys, env_var=flag.env_var, default=default_val)
+            source = _flag_source(flag)
+            if not source:
+                if flag.name in PRESET_COUPLED_FLAGS and default_val != flag.default:
                     source = "preset"
                 else:
                     source = "default"

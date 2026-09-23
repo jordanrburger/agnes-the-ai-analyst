@@ -145,7 +145,7 @@ def main() -> int:
     _check_health(report, cfg)
     server_config, _admin_ok = _check_auth(report, cfg)
     _check_persona_tokens(report, cfg)
-    _check_feature_flag(report, server_config, "facts", "facts")
+    _check_feature_flag(report, server_config, "graph", "graph")
     _check_feature_flag(report, server_config, "extraction", "extraction")
 
     report.print_table()
