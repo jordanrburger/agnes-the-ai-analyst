@@ -354,8 +354,12 @@ class DockerSandboxProvider:
         egress_proxy_url: str = "",
         max_total_sandboxes: int = 10,
         upload_runner: bool = True,
+        images: "dict[str, str] | None" = None,
     ) -> None:
         self._image = image
+        # ``chat.docker_images`` — template name -> image, for agent
+        # execution profiles (``spawn(sandbox_template=...)``).
+        self._images = dict(images or {})
         self._network = network
         self._mem_limit = mem_limit
         self._cpus = cpus
@@ -524,9 +528,20 @@ class DockerSandboxProvider:
         workdir: Path,
         env: dict[str, str],
         argv: list[str],
+        sandbox_template: "str | None" = None,
     ) -> DockerSandboxHandle:
         if not self._image:
             raise RuntimeError("chat.docker_image missing — refusing to spawn chat sandbox")
+        # An agent execution profile's template picks its image from
+        # ``chat.docker_images``; an unmapped template (possibly meant for the
+        # kai engine only) runs the default image — there is still a sandbox
+        # to run. The sidecar's image-prefix allowlist applies either way.
+        image = self._images.get(sandbox_template, self._image) if sandbox_template else self._image
+        if sandbox_template and sandbox_template not in self._images:
+            logger.info(
+                "chat sandbox template %r has no chat.docker_images entry; running the default image",
+                sandbox_template,
+            )
         chat_id = (env.get("AGNES_SESSION_ID") or "").strip()
         if not chat_id:
             raise RuntimeError("AGNES_SESSION_ID missing from sandbox env — refusing to spawn chat sandbox")
@@ -560,7 +575,7 @@ class DockerSandboxProvider:
 
         spec = {
             "name": name,
-            "image": self._image,
+            "image": image,
             "labels": {OWNER_LABEL: "1", SESSION_LABEL: chat_id},
             "network": self._network_name(),
             "internal_network": self._egress_mode in ("none", "allowlist"),

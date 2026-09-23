@@ -234,6 +234,8 @@ __all__ = [
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
+    # Per-agent execution profiles (0148_agent_execution_profiles) — Postgres-only
+    "agent_execution_profiles_repo",
 ]
 
 
@@ -854,6 +856,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
     },
+    # Per-agent execution profiles (0148_agent_execution_profiles) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_execution_profiles": {
+        PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
+    },
 }
 
 
@@ -1445,3 +1452,11 @@ def session_annotations_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def session_saved_views_repo() -> Any:
     return _build("session_saved_views")
+
+
+# Per-agent execution profiles (0148_agent_execution_profiles) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; enforcement
+# points read it through app.agent_execution_policy.load_effective_profile,
+# which turns that into "no profile".
+def agent_execution_profiles_repo() -> Any:
+    return _build("agent_execution_profiles")

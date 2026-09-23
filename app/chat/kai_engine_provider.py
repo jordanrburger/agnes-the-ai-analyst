@@ -1710,7 +1710,14 @@ class KaiEngineProvider:
             return None
         return user_uploads_dir(user_email) if user_email else None
 
-    async def spawn(self, *, workdir: Path, env: dict, argv: list) -> KaiEngineHandle:
+    async def spawn(
+        self, *, workdir: Path, env: dict, argv: list, sandbox_template: str | None = None
+    ) -> KaiEngineHandle:
+        # ``sandbox_template`` is accepted for the provider protocol and
+        # deliberately unused: the engine learns an agent's template from the
+        # ``sandbox_profile`` claim on its session JWT
+        # (``app.api.kai.mint_engine_session_token``), not from the spawn.
+        del sandbox_template
         return self._handle(
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),

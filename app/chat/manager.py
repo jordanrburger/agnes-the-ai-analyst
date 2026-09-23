@@ -3825,8 +3825,26 @@ class ChatManager:
         # a script. The legacy ``python -m app.chat.runner`` form relied on
         # the host's installed package — there is no ``app.chat.runner``
         # module inside the sandbox.
+        # Agent execution profile (§E of the 2026-09-23 autonomous-coding-
+        # agents design): per-agent turn cap / tool timeout into the runner
+        # env, and a sandbox template for the provider. Read once, off the
+        # event loop; None for an agent-less session, a session whose agent
+        # has no profile, and -- silently -- the DuckDB app-state backend
+        # (the table is Postgres-only). Non-strict: a failed read spawns
+        # with the instance defaults rather than refusing the chat; the
+        # broker's run budget re-reads strictly on every completion.
+        sandbox_template: str | None = None
+        agent_id = getattr(session, "agent_id", None)
+        if agent_id:
+            from app import agent_execution_policy as _exec_policy
+
+            exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
+            env.update(_exec_policy.runner_env_overrides(exec_profile))
+            sandbox_template = (exec_profile or {}).get("sandbox_template")
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
-        handle = await self._spawn_with_capacity_reclaim(workdir=session_dir, env=env, argv=argv)
+        handle = await self._spawn_with_capacity_reclaim(
+            workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
+        )
         # Provider-mediated file staging — runs for EVERY provider, including
         # the ones that mount the workspace themselves.
         await self._stage_boot_files(handle, session)
@@ -7221,7 +7239,9 @@ class ChatManager:
         )
         return True
 
-    async def _spawn_with_capacity_reclaim(self, *, workdir, env, argv) -> SandboxHandle:
+    async def _spawn_with_capacity_reclaim(
+        self, *, workdir, env, argv, sandbox_template: str | None = None
+    ) -> SandboxHandle:
         """``provider.spawn``, but a full host frees a parked slot and retries.
 
         A provider with a host-wide ceiling (the docker one) refuses to spawn
@@ -7240,7 +7260,11 @@ class ChatManager:
         attempts = 0
         while True:
             try:
-                return await self._provider.spawn(workdir=workdir, env=env, argv=argv)
+                # sandbox_template only when a profile set one, so a provider
+                # (or a test double) that predates the keyword keeps its
+                # exact old call shape.
+                extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
+                return await self._provider.spawn(workdir=workdir, env=env, argv=argv, **extra)
             except SandboxCapacityError:
                 attempts += 1
                 if attempts > _SPAWN_RECLAIM_MAX_ATTEMPTS or not await self._reclaim_paused_sandbox():

@@ -1303,6 +1303,12 @@ chat:
   # enforces CHAT_SANDBOX_IMAGE_PREFIX, so a tag outside that prefix is
   # refused at create time.
   # docker_image: "agnes-chat-sandbox:latest"
+  # Per-template images for agent execution profiles (`sandbox_template`,
+  # see `agents.execution` below). A session whose agent picked a mapped
+  # template runs that image; everything else runs docker_image. Same
+  # CHAT_SANDBOX_IMAGE_PREFIX check applies to each entry.
+  # docker_images:
+  #   python-heavy: "agnes-chat-sandbox:heavy"
   # Docker network the sandbox joins. Must be one the Agnes app is also on,
   # or AGNES_SERVER won't resolve from inside the container.
   # docker_network: "agnes-apps"
@@ -2312,6 +2318,24 @@ extraction:
 # whole surface.
 studio:
   enabled: false
+
+
+# Agent execution profiles — the operator's bounds on what an agent's owner
+# may set per agent (GET|PUT /api/v1/agents/{agent_id}/execution-profile,
+# `agnes agent profile set`): sandbox template, extra egress hosts (kai
+# engine, E2B backend only), turn cap, per-tool timeout, per-run USD budget.
+# A value above a ceiling is refused (422); lowering a ceiling clamps saved
+# profiles at their next run. Postgres app-state only. Each template name
+# must map to an image in chat.docker_images (docker provider) and/or
+# KAI_SANDBOX_IMAGES (kai sandbox gateway) or be an E2B template the engine
+# allowlists. See docs/cloud-chat.md -> "Agent execution profiles".
+# agents:
+#   execution:
+#     allowed_templates: []          # e.g. ["python-heavy"]; empty = no template may be picked
+#     allowed_egress_hosts: []       # glob patterns, e.g. ["github.com", "*.github.com"]
+#     max_turns_ceiling: 200
+#     tool_timeout_s_ceiling: 3600
+#     run_budget_usd_ceiling: 50
 
 
 # --- SharePoint ACL mirroring (optional, gated by sharepoint.enabled above) ---

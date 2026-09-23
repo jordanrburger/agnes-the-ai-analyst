@@ -4396,6 +4396,13 @@ KNOWN_UNTESTED = {
     "GET /api/v1/agents/{agent_id}/memories",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}",
+    # Agent execution profile (2026-09-23 autonomous-coding-agents design
+    # section E, PG-only table 0148). Both backends -- PG round trip, ceilings
+    # 422, auth matrix, cascade, and the typed DuckDB 501 -- are covered by
+    # tests/db_pg/test_agent_execution_profiles_pg.py (seeded_app_both);
+    # not duplicated in this smoke sweep.
+    "GET /api/v1/agents/{agent_id}/execution-profile",
+    "PUT /api/v1/agents/{agent_id}/execution-profile",
     # Agent memory write (V1b) — session-scoped "remember" tool write path.
     # Behaviour covered by tests/test_agent_memory_write_api.py; not
     # duplicated in this PG smoke sweep.

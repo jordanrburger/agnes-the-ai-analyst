@@ -318,6 +318,10 @@ services:
       # APPS_RUNNER_TOKEN above; an empty key fails every gateway call closed.
       - KAI_SANDBOX_GATEWAY_KEY=${KAI_SANDBOX_GATEWAY_KEY:-}
       - KAI_SANDBOX_IMAGE=${KAI_SANDBOX_IMAGE:-}
+      # Per-agent sandbox templates (agent execution profiles): JSON
+      # {"<template>": "<image>"}; when set, an unmapped templateID is refused.
+      - KAI_SANDBOX_IMAGES=${KAI_SANDBOX_IMAGES:-}
+      - KAI_SANDBOX_DEFAULT_TEMPLATE=${KAI_SANDBOX_DEFAULT_TEMPLATE:-}
       - KAI_SANDBOX_NETWORK=agnes-kai-sandbox
       - KAI_SANDBOX_MEM_LIMIT=${KAI_SANDBOX_MEM_LIMIT:-}
       - KAI_SANDBOX_CPUS=${KAI_SANDBOX_CPUS:-}

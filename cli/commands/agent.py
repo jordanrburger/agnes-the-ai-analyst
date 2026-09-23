@@ -64,6 +64,11 @@ memory_app = typer.Typer(help="Manage an agent's private memory notebook (owner-
 agent_app.add_typer(memory_app, name="memory")
 schedule_app = typer.Typer(help="Manage an agent's scheduled runs")
 agent_app.add_typer(schedule_app, name="schedule")
+# Execution profile (sandbox template, egress, turn/tool-timeout/USD limits) --
+# its own module (no import back into this one, so no cycle).
+from cli.commands.agent_profile import profile_app  # noqa: E402
+
+agent_app.add_typer(profile_app, name="profile")
 
 # Valid `?status=` filter values for `GET /api/v1/agents/{id}/memories` —
 # mirrors `app/api/agents_admin.py`'s memory-row `status` column (the server

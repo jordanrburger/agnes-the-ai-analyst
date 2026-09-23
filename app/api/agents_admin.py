@@ -45,6 +45,7 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
     agent_artifacts_repo,
+    agent_execution_profiles_repo,
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
@@ -992,6 +993,16 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             "agent.delete cascade: agent_runs is Postgres-only; nothing to delete for agent %s",
             agent_id,
         )
+
+    # The execution profile (0148_agent_execution_profiles) dies with the
+    # agent too. Its FK cascades only on a HARD delete and agents are
+    # soft-deleted, so this is what actually removes it. Same narrow
+    # RequiresPostgresBackend tolerance as agent_runs above: the table is
+    # Postgres-only and never held anything on a DuckDB instance.
+    try:
+        agent_execution_profiles_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
 
 
 @router.put("/{agent_id}/scope")

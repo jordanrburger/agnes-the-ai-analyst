@@ -887,6 +887,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
     ),
+    "agent.execution_profile.update": AuditEvent(
+        "agent.execution_profile.update",
+        "mutation",
+        "An agent's execution profile (sandbox template, egress hosts, turn/tool-timeout/USD limits) "
+        "was set, replaced or cleared by its owner.",
+    ),
     "metadata_cache.refresh_table": AuditEvent(
         "metadata_cache.refresh_table",
         "mutation",

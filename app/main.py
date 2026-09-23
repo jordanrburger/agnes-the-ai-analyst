@@ -693,6 +693,7 @@ from app.api.agent_delegation import router as agent_delegation_router  # noqa: 
 from app.api.agent_webhooks import router as agent_webhooks_router  # noqa: E402
 from app.api.agent_memory import router as agent_memory_router  # noqa: E402
 from app.api.agent_schedules import router as agent_schedules_router  # noqa: E402
+from app.api.agent_execution_profile import router as agent_execution_profile_router  # noqa: E402
 from app.api.v2_catalog import router as v2_catalog_router
 from app.api.v2_schema import router as v2_schema_router
 from app.api.v2_sample import router as v2_sample_router
@@ -2190,6 +2191,7 @@ async def lifespan(app):
                     # configured and the idle/lifetime reapers enforce it.
                     provider = DockerSandboxProvider(
                         image=app.state.chat_config.docker_image,
+                        images=app.state.chat_config.docker_images,
                         network=app.state.chat_config.docker_network,
                         mem_limit=app.state.chat_config.docker_mem_limit,
                         cpus=app.state.chat_config.docker_cpus,
@@ -3286,6 +3288,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
+    app.include_router(agent_execution_profile_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)
