@@ -113,9 +113,12 @@ def read_extracted_at(extract_db_path: Path) -> dict[str, datetime]:
     if not extract_db_path.exists():
         return {}
     try:
-        import duckdb
+        from src.duckdb_conn import _open_duckdb
 
-        conn = duckdb.connect(str(extract_db_path), read_only=True)
+        # Through the shared opener (UTC session timezone), never a bare
+        # `duckdb.connect` — `extracted_at` is a naive TIMESTAMP and a
+        # host-zone session would read it shifted.
+        conn = _open_duckdb(str(extract_db_path), read_only=True)
         try:
             rows = conn.execute(
                 "SELECT table_name, extracted_at FROM _meta WHERE query_mode = 'local' AND extracted_at IS NOT NULL"

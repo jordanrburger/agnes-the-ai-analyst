@@ -22,11 +22,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
 
-import duckdb
 import pytest
 
 from app.api import sync as sync_module
 from connectors.keboola import change_detection as cd
+from src.duckdb_conn import _open_duckdb
 from src.repositories.table_registry import TableRegistryRepository
 
 T0 = datetime(2026, 9, 23, 8, 0, tzinfo=UTC)
@@ -155,7 +155,7 @@ class TestParseStorageTimestamp:
 
 def _write_extract(path: Path, rows: dict[str, datetime | None], query_mode="local") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(path))
+    conn = _open_duckdb(str(path))
     try:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS _meta (table_name VARCHAR, description VARCHAR, rows BIGINT, "
@@ -184,7 +184,7 @@ class TestReadExtractedAt:
 
     def test_an_extract_without_meta_is_not_an_error(self, tmp_path):
         db = tmp_path / "extract.duckdb"
-        duckdb.connect(str(db)).close()
+        _open_duckdb(str(db)).close()
         assert cd.read_extracted_at(db) == {}
 
 
