@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ApiClient } from '../../api/client'
+import { ToastStack, useToasts } from '../../components/Toaster'
+import { digestsApi } from './api'
+import { ConfirmDeleteModal } from './ConfirmDeleteModal'
+import { DigestTable } from './DigestTable'
+import { EditDigestModal } from './EditDigestModal'
+import type { DigestDetail, DigestFormValues, DigestPreview } from './types'
+
+// Legacy quirk kept on purpose: the Jinja page renders this subtitle through
+// `| safe`, so the browser parses the literal `<slug>` as an unknown tag and
+// the visible text reads "ka_.md". Plan B's parity gate compares rendered DOM,
+// so the React twin reproduces the quirk instead of fixing it here (TCRD
+// follow-up: fix both twins in one change once the page is flipped).
+const SUBTITLE_HTML =
+  'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
+
+const QUERY_KEY = ['knowledge-digests'] as const
+
+export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
+  const client = useMemo(() => digestsApi(api), [api])
+  const queryClient = useQueryClient()
+  const { toasts, toast } = useToasts()
+  const [filter, setFilter] = useState('')
+  const [editOpen, setEditOpen] = useState(false)
+  const [editing, setEditing] = useState<DigestDetail | null>(null)
+  const [deleting, setDeleting] = useState<DigestPreview | null>(null)
+
+  const digests = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
+  const collections = useQuery({ queryKey: ['collections'], queryFn: client.collections })
+
+  useEffect(() => {
+    if (collections.error)
+      toast('Failed to load collections: ' + collections.error.message, 'error')
+  }, [collections.error, toast])
+  useEffect(() => {
+    if (digests.error) toast('Failed to load digests: ' + digests.error.message, 'error')
+  }, [digests.error, toast])
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+
+  const save = useMutation({
+    mutationFn: (values: DigestFormValues) =>
+      editing
+        ? client.update(editing.id, {
+            title: values.title,
+            instructions: values.instructions,
+            source_corpus_ids: values.source_corpus_ids,
+          })
+        : client.create({
+            slug: values.slug,
+            title: values.title,
+            instructions: values.instructions,
+            source_corpus_ids: values.source_corpus_ids,
+          }),
+    onSuccess: () => {
+      toast(editing ? 'Digest updated' : 'Digest created', 'success')
+      setEditOpen(false)
+      void invalidate()
+    },
+    onError: (e: Error) => toast('Save failed: ' + e.message, 'error'),
+  })
+
+  const remove = useMutation({
+    mutationFn: (id: string) => client.remove(id),
+    onSuccess: () => {
+      toast('Digest deleted', 'success')
+      setDeleting(null)
+      void invalidate()
+    },
+    onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
+  })
+
+  // Same order as the legacy `saveDigest()`: title → instructions → (create only) slug.
+  const onSave = (raw: DigestFormValues) => {
+    const values = {
+      ...raw,
+      title: raw.title.trim(),
+      slug: raw.slug.trim(),
+      instructions: raw.instructions.trim(),
+    }
+    if (!values.title) return toast('Title is required', 'error')
+    if (!values.instructions) return toast('Instructions are required', 'error')
+    if (!editing && !values.slug) return toast('Slug is required', 'error')
+    save.mutate(values)
+  }
+
+  const openCreate = () => {
+    setEditing(null)
+    setEditOpen(true)
+  }
+  // The detail GET is invisible to users and makes the form independent of
+  // whether the list preview carries `instructions`.
+  const openEdit = (d: DigestPreview) => {
+    client.get(d.id).then(
+      (detail) => {
+        setEditing(detail)
+        setEditOpen(true)
+      },
+      (e: Error) => toast('Failed to load digest: ' + e.message, 'error'),
+    )
+  }
+  const closeEdit = useCallback(() => setEditOpen(false), [])
+  const closeConfirm = useCallback(() => setDeleting(null), [])
+
+  const items = digests.data ?? []
+  const showLoading = digests.isPending || !!digests.error
+  const loadingText = digests.error
+    ? 'Failed to load: ' + digests.error.message
+    : 'Loading digests…'
+
+  return (
+    <>
+      <div className="knowledge-digests-page">
+        <section className="page-header page-header--plain">
+          <div className="page-header__main">
+            <div className="page-header__eyebrow">Agent Experience</div>
+            <h1 className="page-header__title">Knowledge digests</h1>
+            <p
+              className="page-header__subtitle"
+              dangerouslySetInnerHTML={{ __html: SUBTITLE_HTML }}
+            />
+          </div>
+        </section>
+
+        <p className="kd-pointer">
+          Access to a digest's content is granted like any other resource — grants are managed on
+          the <a href="/admin/access">Access workspace</a> (Maintained digests block).
+        </p>
+
+        <div className="kd-toolbar">
+          <input
+            id="kd-search"
+            type="search"
+            className="kd-search"
+            placeholder="Filter by slug or title…"
+            aria-label="Filter by slug or title"
+            autoComplete="off"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-primary"
+            id="open-create-btn"
+            onClick={openCreate}
+          >
+            + New digest
+          </button>
+        </div>
+
+        <DigestTable
+          digests={items}
+          filter={filter}
+          loading={showLoading}
+          loadingText={loadingText}
+          onEdit={openEdit}
+          onDelete={setDeleting}
+        />
+      </div>
+
+      <EditDigestModal
+        open={editOpen}
+        editing={editing}
+        collections={collections.data ?? []}
+        onClose={closeEdit}
+        onSave={onSave}
+      />
+      <ConfirmDeleteModal
+        open={deleting !== null}
+        title={deleting?.title ?? ''}
+        onClose={closeConfirm}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
+      <ToastStack toasts={toasts} />
+    </>
+  )
+}

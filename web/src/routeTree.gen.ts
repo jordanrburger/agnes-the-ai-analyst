@@ -9,27 +9,51 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 
-export interface FileRoutesByFullPath {}
-export interface FileRoutesByTo {}
+const AdminKnowledgeDigestsRoute = AdminKnowledgeDigestsRouteImport.update({
+  id: '/admin/knowledge-digests',
+  path: '/admin/knowledge-digests',
+  getParentRoute: () => rootRouteImport,
+} as any)
+
+export interface FileRoutesByFullPath {
+  '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+}
+export interface FileRoutesByTo {
+  '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+}
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: never
+  fullPaths: '/admin/knowledge-digests'
   fileRoutesByTo: FileRoutesByTo
-  to: never
-  id: '__root__'
+  to: '/admin/knowledge-digests'
+  id: '__root__' | '/admin/knowledge-digests'
   fileRoutesById: FileRoutesById
 }
-export interface RootRouteChildren {}
-
-declare module '@tanstack/react-router' {
-  interface FileRoutesByPath {}
+export interface RootRouteChildren {
+  AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
 }
 
-const rootRouteChildren: RootRouteChildren = {}
+declare module '@tanstack/react-router' {
+  interface FileRoutesByPath {
+    '/admin/knowledge-digests': {
+      id: '/admin/knowledge-digests'
+      path: '/admin/knowledge-digests'
+      fullPath: '/admin/knowledge-digests'
+      preLoaderRoute: typeof AdminKnowledgeDigestsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+  }
+}
+
+const rootRouteChildren: RootRouteChildren = {
+  AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
+}
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
