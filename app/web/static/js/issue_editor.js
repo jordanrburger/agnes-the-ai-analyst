@@ -158,7 +158,148 @@
   //
   // Shape: (doc, from, to, action) -> {from, to, insert, selFrom, selTo}
 
+  /** [from, to] with characters matching `re` (default whitespace) taken
+   *  off both ends.
+   *
+   *  A mark has to sit against the words it wraps: `**this **` is not bold,
+   *  because a closing run with a space before it cannot close, and the
+   *  thread prints the asterisks. Double-clicking a word takes the space
+   *  after it on some platforms and a triple-click takes the newline, so
+   *  an untrimmed selection was the ordinary way to reach that. */
+  function trimSelection(doc, from, to, re) {
+    re = re || /\s/;
+    while (from < to && re.test(doc.charAt(from))) from++;
+    while (to > from && re.test(doc.charAt(to - 1))) to--;
+    return { from: from, to: to };
+  }
+
+  /** What opens a line before its text: indentation, quote markers, a list
+   *  marker with its task box, and a heading's hashes. Every alternative
+   *  consumes at least one character it starts with, so the repetition
+   *  cannot backtrack badly. */
+  var LINE_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))*[ \t]*(?:#{1,6}[ \t]+)?/;
+
+  /** For each line of `doc`, whether a mark may go round its text. A `**`
+   *  round a fence ends the code block, one round a code line or table row
+   *  prints, and one round a rule unmakes it. What those lines ARE is the
+   *  renderer's call (`markableLines`), asked of the whole document so a
+   *  block opened above the selection still counts. Without the renderer
+   *  every line is markable, which is what a plain-text thread shows. */
+  function markableLines(doc) {
+    var md = global.AgnesIssueMarkdown;
+    if (md && md.markableLines) return md.markableLines(doc);
+    return doc.split("\n").map(function () {
+      return true;
+    });
+  }
+
+  /** A mark over a selection spanning lines: each line's text wrapped on
+   *  its own, after that line's prefix, or taken back off when every such
+   *  line already carries it.
+   *
+   *  One pair round the whole selection only works inside one paragraph.
+   *  Across list items the opening `**` landed in front of the first `- `,
+   *  so that line was no longer a list item, and across a blank line or a
+   *  run of quoted lines neither half could close: the thread printed both. */
+  function wrapLines(doc, from, to, action) {
+    var m = action.wrap;
+    // A selection starting mid-line leaves that line's head alone; one
+    // starting at or before the line's first word owns the whole line.
+    var lineStart = lineBounds(doc, from, from).start;
+    var midLine = !!doc.slice(lineStart, from).trim();
+    var start = midLine ? from : lineStart;
+    var markable = markableLines(doc);
+    var firstLine = doc.slice(0, lineStart).split("\n").length - 1;
+    var parts = doc
+      .slice(start, to)
+      .split("\n")
+      .map(function (line, i) {
+        var prefix = i === 0 && midLine ? "" : LINE_PREFIX.exec(line)[0];
+        var t = trimSelection(line, prefix.length, line.length);
+        if (t.from === t.to || !markable[firstLine + i]) return { line: line };
+        return { head: line.slice(0, t.from), text: line.slice(t.from, t.to), tail: line.slice(t.to) };
+      });
+    var stripping =
+      parts.some(function (p) {
+        return p.text !== undefined;
+      }) &&
+      parts.every(function (p) {
+        return p.text === undefined || wrappedIn(p.text, m) > 0;
+      });
+    var insert = parts
+      .map(function (p) {
+        if (p.text === undefined) return p.line;
+        var text = stripping ? p.text.slice(m.length, p.text.length - m.length) : m + p.text + m;
+        return p.head + text + p.tail;
+      })
+      .join("\n");
+    return { from: start, to: to, insert: insert, selFrom: start, selTo: start + insert.length };
+  }
+
+  function runBefore(doc, at, ch) {
+    var n = 0;
+    while (at - n > 0 && doc.charAt(at - n - 1) === ch) n++;
+    return n;
+  }
+
+  function runAfter(doc, at, ch) {
+    var n = 0;
+    while (doc.charAt(at + n) === ch) n++;
+    return n;
+  }
+
+  /** Does a delimiter run `n` long carry mark `m`? Its own length, or for
+   *  asterisks three, which is bold and italic at once. */
+  function runCarries(n, m) {
+    return n === m.length || (m.charAt(0) === "*" && n === 3);
+  }
+
+  /** The length of the delimiter run `text` starts and ends with when that
+   *  run carries mark `m` round text free of its character, else 0. */
+  function wrappedIn(text, m) {
+    var ch = m.charAt(0);
+    var n = runAfter(text, 0, ch);
+    var ok =
+      n === runBefore(text, text.length, ch) &&
+      runCarries(n, m) &&
+      text.length > 2 * n &&
+      text.slice(n, text.length - n).indexOf(ch) < 0;
+    return ok ? n : 0;
+  }
+
+  /** The edit that takes mark `m` back off [from, to], or null when the
+   *  selection is not exactly inside it (or exactly over it).
+   *
+   *  The list buttons toggle, because a reporter who clicks Bullet twice
+   *  means "no bullets". These wrapped a second time instead, so the only
+   *  way to un-bold a word was to find and delete four hidden characters.
+   *  Equal runs on both sides are required, which is what lets Italic nest
+   *  inside bold (`**x**` has runs of two, and two is not italic) rather
+   *  than eat one of its asterisks. */
+  function unwrap(doc, from, to, m) {
+    if (from === to) return null;
+    var ch = m.charAt(0);
+    var k = m.length;
+    var text = doc.slice(from, to);
+    var outside = runBefore(doc, from, ch);
+    var after = runAfter(doc, to, ch);
+    // A delimiter inside the selection means it spans two marks, as in
+    // `**a** and **b**`, and stripping the outer pair would pair them wrong.
+    if (text.indexOf(ch) < 0 && outside === after && runCarries(outside, m)) {
+      return { from: from - k, to: to + k, insert: text, selFrom: from - k, selTo: from - k + text.length };
+    }
+    // A selection over the markers too is the same edit on its content.
+    var lead = wrappedIn(text, m);
+    return lead && outside === 0 && after === 0 ? unwrap(doc, from + lead, to - lead, m) : null;
+  }
+
   function editWrap(doc, from, to, action) {
+    var trimmed = trimSelection(doc, from, to);
+    from = trimmed.from;
+    to = trimmed.to;
+    if (doc.slice(from, to).indexOf("\n") >= 0) return wrapLines(doc, from, to, action);
+    var off = unwrap(doc, from, to, action.wrap);
+    if (off) return off;
     var text = doc.slice(from, to) || action.sample;
     var m = action.wrap;
     return {
@@ -174,6 +315,9 @@
   }
 
   function editLink(doc, from, to, action) {
+    var trimmed = trimSelection(doc, from, to);
+    from = trimmed.from;
+    to = trimmed.to;
     var label = doc.slice(from, to) || action.sample;
     // "url" is selected rather than the label: by the time someone reaches
     // for this button the words are usually typed and the destination never
@@ -184,6 +328,12 @@
   }
 
   function editFence(doc, from, to, action) {
+    // Newlines only: indentation inside a block is part of the code. A
+    // triple-clicked line brings its newline, which otherwise became a
+    // blank line inside the block.
+    var trimmed = trimSelection(doc, from, to, /\n/);
+    from = trimmed.from;
+    to = trimmed.to;
     var text = doc.slice(from, to) || action.sample;
     // A fence owns its line at BOTH ends. Opening one was handled from the
     // start; the closing one was not, so selecting a word out of the middle
@@ -285,50 +435,154 @@
   //
   // ListMark is deliberately absent. A bullet is what a list LOOKS like;
   // hiding it would leave an indented line with nothing to say it is one.
+  //
+  // So are a link's markers (`LinkMark`, `URL`) and a fence's (`CodeInfo`,
+  // its `CodeMark`s): decorateLink and hideFence own those. Everything else
+  // the parser marks with them stays visible, because js/issue_markdown.js
+  // leaves it as source text: `![alt](url)` (it emits images verbatim unless
+  // the URL is one this instance minted), `<https://x>` and a bare address
+  // (no autolink rule), and `[ref]: url` (no reference definitions). Hiding
+  // those would preview a picture or a link the reader never gets.
   var HIDDEN_MARKS = {
     EmphasisMark: true,
     StrikethroughMark: true,
     CodeMark: true,
     HeaderMark: true,
     QuoteMark: true,
-    LinkMark: true,
-    URL: true,
-    CodeInfo: true,
   };
 
-  /** A fence's markers are the only content on their lines, so replacing
-   *  them with nothing leaves two blank lines around the code and no cue
-   *  that it is a block at all. Inline code's backticks sit inside a line
-   *  and can go. */
-  function marksOwnLine(parentName) {
-    return parentName === "FencedCode";
+  /** The construct a marker belongs to: the span the caret has to be
+   *  outside of before the marker hides.
+   *
+   *  Its parent, except for a quote marker. A blockquote holding a code
+   *  block puts the `>` of every line after the first INSIDE the fence's
+   *  node, and read as the fence's marker it stayed on screen while the
+   *  first line's `>` hid. */
+  function ownerOf(node) {
+    var owner = node.parent;
+    if (node.name !== "QuoteMark") return owner;
+    while (owner && owner.name !== "Blockquote") owner = owner.parent;
+    return owner || node.parent;
   }
 
-  /** Constructs js/issue_markdown.js leaves as SOURCE TEXT, whose markers
-   *  must therefore stay visible here.
+  /** Is everything on `line` outside [from, to] whitespace? */
+  function aloneOnLine(doc, line, from, to) {
+    return !doc.sliceString(line.from, from).trim() && !doc.sliceString(to, line.to).trim();
+  }
+
+  /** Hide a code block's fences while the caret is outside the block, the
+   *  same rule every inline mark follows.
    *
-   *  CodeMirror parses more markdown than the thread renders, and `LinkMark`
-   *  and `URL` are shared by links, images and autolinks. Hiding them
-   *  indiscriminately previews `![alt](url)` as the word `alt`, promising a
-   *  picture, and `<https://x>` as a bare link — and the reader gets the raw
-   *  source of both, because the renderer emits images verbatim unless the
-   *  URL is one this instance minted for a support attachment (it will not
-   *  invent a destination nobody asked to visit, and an arbitrary remote
-   *  image is a tracking pixel), and has no autolink rule at all.
+   *  A fence is the only content on its line, so replacing just the
+   *  backticks would leave a blank line above and below the code. When the
+   *  fence owns its line the LINE goes, newline included: the opening fence
+   *  takes the newline after it, the closing one the newline before it.
+   *  Replacing a line break is something CodeMirror accepts only from a
+   *  state field, which is why these decorations come from one.
    *
-   *  **A reporter typing a minted path is the one case where this preview is
-   *  now poorer than the thread**, and it stays that way deliberately: those
-   *  paths are minted by the tracker side for files support sent, so nobody
-   *  types one, and under-promising is the safe direction for this rule. A
-   *  preview that showed a picture the thread might not is the failure worth
-   *  avoiding; this is its harmless mirror.
+   *  A fence that shares its line (`- ` or `> ` in front of it) loses only
+   *  its backticks and info string, because the rest of that line is the
+   *  list item or quote it opens inside.
    *
-   *  That is this file's own opening rule read in the other direction: a
-   *  preview richer than the thread is the two surfaces disagreeing about
-   *  the writer's words, exactly as a button for an unrendered construct
-   *  would be. Ordinary `[text](url)` links are unaffected. */
-  function rendererLeavesLiteral(parentName) {
-    return parentName === "Image" || parentName === "Autolink";
+   *  What a fence IS comes from the syntax tree, never from a pattern here:
+   *  an unterminated fence, a `~~~` one, an info string and a fence inside a
+   *  list are whatever the parser says they are, and it follows the same
+   *  CommonMark rules js/issue_markdown.js does. */
+  function hideFence(state, fence, hide) {
+    if (selectionTouches(state, fence.from, fence.to)) return;
+    var doc = state.doc;
+    var marks = [];
+    var info = null;
+    for (var child = fence.firstChild; child; child = child.nextSibling) {
+      if (child.name === "CodeMark") marks.push(child);
+      else if (child.name === "CodeInfo") info = child;
+    }
+    if (!marks.length) return;
+    var open = marks[0];
+    var openTo = info ? info.to : open.to;
+    var openLine = doc.lineAt(open.from);
+    var taken = -1; // the last position the opening fence's range consumed
+    if (aloneOnLine(doc, openLine, open.from, openTo)) {
+      taken = openLine.to < doc.length ? openLine.to + 1 : openLine.to;
+      hide(openLine.from, taken);
+    } else {
+      hide(open.from, openTo);
+    }
+    // An unterminated fence has one mark and runs to the end of the
+    // document, exactly as it renders.
+    if (marks.length < 2) return;
+    var close = marks[marks.length - 1];
+    var closeLine = doc.lineAt(close.from);
+    if (aloneOnLine(doc, closeLine, close.from, close.to)) {
+      // The newline before it, unless the opening fence already took that
+      // one: an empty block is two adjacent fence lines.
+      var from = closeLine.from > 0 && closeLine.from - 1 >= taken ? closeLine.from - 1 : closeLine.from;
+      hide(from, closeLine.to);
+    } else {
+      hide(close.from, close.to);
+    }
+  }
+
+  // Answers already given, keyed by the link's source. A rebuild runs on
+  // every keystroke and caret move, and the links in a reply rarely change.
+  var linkVerdicts = new Map();
+
+  /** Will the thread render `source`, one `[text](url)` span, as a link?
+   *
+   *  ASKED OF js/issue_markdown.js RATHER THAN DECIDED HERE. The parser in
+   *  this box calls far more things a Link than the renderer builds as one:
+   *  `[WIP]` with no destination at all, `[text][ref]`, `[text](` with no
+   *  closing bracket, `[text]()`, a `javascript:` destination the renderer
+   *  refuses, `[text](<a b>)`. Each of those previewed as underlined link
+   *  text with its brackets hidden, and reached the reader as its own source
+   *  text. Writing the renderer's rules down a second time here is the
+   *  second markdown model the dialect rule forbids, so the renderer is
+   *  asked, on the span alone. A link's meaning does not depend on what
+   *  surrounds it, which is what makes asking on the span alone sound.
+   *
+   *  No renderer on the page means the thread shows plain text, so nothing
+   *  previews as a link either. */
+  function rendersAsLink(source) {
+    if (linkVerdicts.has(source)) return linkVerdicts.get(source);
+    var md = global.AgnesIssueMarkdown;
+    var verdict = false;
+    if (md && typeof md.render === "function") {
+      try {
+        var out = md.render(source);
+        var para = out && out.childNodes && out.childNodes.length === 1 ? out.childNodes[0] : null;
+        var only = para && para.childNodes && para.childNodes.length === 1 ? para.childNodes[0] : null;
+        verdict = !!(para && para.tagName === "P" && only && only.tagName === "A");
+      } catch (e) {
+        // Unrenderable is not a link.
+      }
+    }
+    if (linkVerdicts.size > 500) linkVerdicts.clear();
+    linkVerdicts.set(source, verdict);
+    return verdict;
+  }
+
+  /** A link the thread will render: its text takes the link look, and
+   *  while the caret is outside it `[` and everything from `]` on (the
+   *  destination, a title, the spaces around them) are hidden. A link the
+   *  thread will NOT render gets neither, and reads as the source text it
+   *  will be.
+   *
+   *  An empty label keeps its source too. The renderer shows the address
+   *  in that case, and hiding the markers would leave nothing on screen. */
+  function decorateLink(state, link, hide, look) {
+    var marks = [];
+    for (var child = link.firstChild; child; child = child.nextSibling) {
+      if (child.name === "LinkMark") marks.push(child);
+    }
+    if (marks.length < 2 || marks[0].from !== link.from) return;
+    if (!rendersAsLink(state.doc.sliceString(link.from, link.to))) return;
+    var textFrom = marks[0].to;
+    var textTo = marks[1].from;
+    if (textTo <= textFrom) return;
+    look(textFrom, textTo);
+    if (selectionTouches(state, link.from, link.to)) return;
+    hide(link.from, textFrom);
+    hide(textTo, link.to);
   }
 
   /** Does any cursor or selection touch [from, to]?
@@ -349,53 +603,141 @@
   // every keystroke AND every caret move, so "cheap per rebuild" is the unit
   // that matters here.
   var hiddenMark = null;
+  var linkMark = null;
 
-  function buildMarkerDecorations(v) {
+  /** Every hidden range in `state`, as a decoration set, plus the link
+   *  look on the text of each link the thread will render.
+   *
+   *  Over the whole document rather than the viewport: the box is capped
+   *  at the textarea's `maxlength`, and a state field has no viewport to
+   *  ask about. Pure over the state, so node drives it with the real parser
+   *  and no DOM (tests/test_issue_comment_editor.py). */
+  function buildMarkerDecorations(state) {
     if (!hiddenMark) hiddenMark = CM.Decoration.replace({});
+    if (!linkMark) linkMark = CM.Decoration.mark({ class: linkLook().style([CM.tags.link]) });
     var hidden = hiddenMark;
-    var tree = CM.syntaxTree(v.state);
     var ranges = [];
-    v.visibleRanges.forEach(function (visible) {
-      tree.iterate({
-        from: visible.from,
-        to: visible.to,
-        enter: function (node) {
-          if (!HIDDEN_MARKS[node.name] || node.to <= node.from) return;
-          var owner = node.node.parent;
-          if (owner && marksOwnLine(owner.name)) return;
-          if (owner && rendererLeavesLiteral(owner.name)) return;
-          var from = owner ? owner.from : node.from;
-          var to = owner ? owner.to : node.to;
-          if (selectionTouches(v.state, from, to)) return;
-          ranges.push(hidden.range(node.from, node.to));
-        },
-      });
+    function hide(from, to) {
+      if (to > from) ranges.push(hidden.range(from, to));
+    }
+    function look(from, to) {
+      ranges.push(linkMark.range(from, to));
+    }
+    CM.syntaxTree(state).iterate({
+      enter: function (node) {
+        if (node.name === "Link") {
+          // Its own rule, then on into its children: emphasis inside the
+          // link text follows the ordinary one.
+          decorateLink(state, node.node, hide, look);
+          return;
+        }
+        if (node.name === "FencedCode") {
+          // Its own rule, then on into its children: a quote marker can
+          // sit inside a fence's node (see ownerOf).
+          hideFence(state, node.node, hide);
+          return;
+        }
+        if (!HIDDEN_MARKS[node.name] || node.to <= node.from) return;
+        var owner = ownerOf(node.node);
+        // A fence's backticks are CodeMarks too, and hideFence's.
+        if (owner && owner.name === "FencedCode") return;
+        var from = owner ? owner.from : node.from;
+        var to = owner ? owner.to : node.to;
+        if (selectionTouches(state, from, to)) return;
+        hide(node.from, node.to);
+      },
     });
     // Sorted on the way in: `iterate` walks the TREE, not the document, so
     // a nested mark can arrive before an earlier sibling's.
     return CM.Decoration.set(ranges, true);
   }
 
-  function markerPlugin() {
-    return CM.ViewPlugin.define(
-      function (v) {
-        return {
-          decorations: buildMarkerDecorations(v),
-          update: function (update) {
-            // Selection as well as the document: moving the caret out of a
-            // span is exactly what hides its markers again.
-            if (update.docChanged || update.selectionSet || update.viewportChanged) {
-              this.decorations = buildMarkerDecorations(update.view);
-            }
-          },
-        };
+  function markerField() {
+    return CM.StateField.define({
+      create: buildMarkerDecorations,
+      update: function (decorations, tr) {
+        // Selection as well as the document: moving the caret out of a
+        // span is exactly what hides its markers again. And the tree: the
+        // parser can finish a long document in a later transaction that
+        // changes neither.
+        if (tr.docChanged || tr.selection || CM.syntaxTree(tr.state) !== CM.syntaxTree(tr.startState)) {
+          return buildMarkerDecorations(tr.state);
+        }
+        return decorations;
       },
-      {
-        decorations: function (plugin) {
-          return plugin.decorations;
-        },
+      provide: function (field) {
+        return CM.EditorView.decorations.from(field);
+      },
+    });
+  }
+
+  /** The markdown language the box parses with. One place, because the
+   *  tests build a state with exactly this and nothing else. */
+  function markdownLanguage() {
+    // GFM, not plain CommonMark. `markdown()` defaults to the CommonMark
+    // base, under which `~~struck~~` parses as ordinary text — so the box
+    // showed tildes for a construct the thread renders as strikethrough,
+    // and the StrikethroughMark entry above was dead. The extensions are
+    // in the package either way; only the base has to say so.
+    //
+    // Minus two CommonMark blocks js/issue_markdown.js does not render: a
+    // setext heading (a line underlined with `===` or `---`) and an
+    // indented code block. Parsed here, the first previewed as a heading
+    // with its underline hidden and the second in monospace, and the thread
+    // showed a paragraph (plus a rule, for `---`) in both cases.
+    return CM.markdown({
+      base: CM.markdownLanguage,
+      extensions: { remove: ["SetextHeading", "IndentedCode"] },
+    });
+  }
+
+  /** What the box shows for `doc` with the caret at `anchor`: the text
+   *  with every hidden range cut out, and link-look text between « and ».
+   *  For tests/test_issue_comment_editor.py,
+   *  which hands in the loaded bundle because node has no page to load it
+   *  into. */
+  function previewText(mod, doc, anchor) {
+    CM = CM || mod;
+    var state = CM.EditorState.create({
+      doc: doc,
+      selection: CM.EditorSelection.cursor(anchor),
+      extensions: [markdownLanguage()],
+    });
+    // Character by character: this is test-only, and the plain loop is
+    // easier to trust than an interval merge.
+    var hiddenAt = [];
+    var opens = {};
+    var closes = {};
+    buildMarkerDecorations(state).between(0, doc.length, function (from, to, deco) {
+      if (deco.point) {
+        for (var i = from; i < to; i++) hiddenAt[i] = true;
+      } else {
+        opens[from] = (opens[from] || "") + "\u00ab";
+        closes[to] = (closes[to] || "") + "\u00bb";
       }
-    );
+    });
+    var out = "";
+    for (var at = 0; at <= doc.length; at++) {
+      out += (closes[at] || "") + (opens[at] || "");
+      if (at < doc.length && !hiddenAt[at]) out += doc.charAt(at);
+    }
+    return out;
+  }
+
+  var linkLookStyle = null;
+
+  /** The link look, kept OUT of highlightStyle on purpose. There it would
+   *  land on everything the parser calls a Link, and the parser calls far
+   *  more things a link than the thread renders as one (see rendersAsLink).
+   *  decorateLink applies it instead, to the links the renderer accepts; its
+   *  stylesheet is mounted in `extensions` beside the highlighter's. */
+  function linkLook() {
+    if (!linkLookStyle) {
+      linkLookStyle = CM.HighlightStyle.define([
+        { tag: CM.tags.link, color: "var(--ds-primary)", textDecoration: "underline" },
+      ]);
+    }
+    return linkLookStyle;
   }
 
   /** What the constructs look like once their markers are gone.
@@ -411,7 +753,6 @@
       { tag: t.strikethrough, textDecoration: "line-through" },
       { tag: t.monospace, fontFamily: "var(--ds-font-mono)", fontSize: "0.92em" },
       { tag: t.heading, fontWeight: "600", fontSize: "var(--text-base)" },
-      { tag: t.link, color: "var(--ds-primary)", textDecoration: "underline" },
       { tag: t.url, color: "var(--ds-text-muted)" },
       { tag: t.quote, color: "var(--ds-text-secondary)" },
       { tag: t.list, color: "var(--ds-text-secondary)" },
@@ -539,14 +880,10 @@
     return [
       CM.history(),
       CM.keymap.of(keys.concat(CM.historyKeymap, CM.defaultKeymap)),
-      // GFM, not plain CommonMark. `markdown()` defaults to the CommonMark
-      // base, under which `~~struck~~` parses as ordinary text — so the box
-      // showed tildes for a construct the thread renders as strikethrough,
-      // and the StrikethroughMark entry above was dead. The extensions are
-      // in the package either way; only the base has to say so.
-      CM.markdown({ base: CM.markdownLanguage }),
+      markdownLanguage(),
       CM.syntaxHighlighting(highlightStyle()),
-      markerPlugin(),
+      CM.EditorView.styleModule.of(linkLook().module),
+      markerField(),
       CM.EditorView.lineWrapping,
       CM.placeholder(placeholderText || ""),
       CM.EditorView.contentAttributes.of({ "aria-label": label || "Comment" }),
@@ -719,5 +1056,19 @@
     /** The editing rules, for tests/test_issue_comment_editor.py. They are
      *  pure over a string, so node can drive them with no DOM at all. */
     _edits: { ACTIONS: ACTIONS, editFor: editFor },
+    /** The preview rule, for the same tests: what the box shows for a
+     *  document and a caret, driven through the real parser. */
+    _preview: previewText,
+    /** The node names the box's parser produces for `doc`, same tests. */
+    _nodes: function (mod, doc) {
+      CM = CM || mod;
+      var names = [];
+      CM.syntaxTree(CM.EditorState.create({ doc: doc, extensions: [markdownLanguage()] })).iterate({
+        enter: function (node) {
+          names.push(node.name);
+        },
+      });
+      return names;
+    },
   };
 })(typeof window !== "undefined" ? window : globalThis);
