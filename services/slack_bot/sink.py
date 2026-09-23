@@ -175,8 +175,9 @@ class SlackSinkBridge:
         command = str(data.get("command", "")).strip()
         reason = str(data.get("reason", "")).strip()
         # Fenced, and bounded well under Slack's per-block text cap — the
-        # runner already truncates (2000 chars for a command, 16 000 for a
-        # plan), still far more than belongs in a thread reply. Backticks
+        # runner already bounds both (a command is cut at 2 000 characters,
+        # a plan over `_PLAN_MAX_CHARS` never reaches a card at all), but
+        # either is still far more than belongs in a thread reply. Backticks
         # are stripped first: this is agent-authored text, and text
         # containing ``` would otherwise close the fence and render the
         # rest as live mrkdwn (crafted content could forge link text in the
