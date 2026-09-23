@@ -2292,6 +2292,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mobile behaviour applies either way."
             ),
         },
+        # Named browse destinations — Marketplace, Data Packages, Memory and
+        # Activity center as their own rail rows/pages instead of Library
+        # bands / a hidden profile-menu page. Resolved by
+        # `app/instance_config.py::get_named_browse_destinations_enabled()`.
+        "named_browse_destinations": {
+            "kind": "bool",
+            "default": _flag_default("instance", "named_browse_destinations", False),
+            "hint": (
+                "Named browse destinations instead of a single Library. Off "
+                "(default): the rail and /library render exactly as they do "
+                "today. Wins over library.rail_bands when both are on."
+            ),
+        },
         # Deployment display name — page titles, email subjects, and the
         # /login <h1> + <title> an install agent reads to verify operator
         # identity before trusting the instance (#2329). Left unset, the app

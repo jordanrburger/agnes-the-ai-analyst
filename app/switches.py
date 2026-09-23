@@ -438,6 +438,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="named_browse_destinations",
+        config_keys=("instance", "named_browse_destinations"),
+        env_var="AGNES_NAMED_BROWSE_DESTINATIONS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Named browse destinations instead of a single Library: the rail draws Marketplace, "
+            "Data Packages and Memory as their own pages (not Library bands), Library narrows to "
+            "files and apps, and Activity center joins the rail. Off by default: the rail and "
+            "/library render exactly as they do today. Takes precedence over `rail_library_bands` "
+            "when both are on, since the three band rows would otherwise duplicate the named pages."
+        ),
+    ),
+    Switch(
         name="nav_style",
         config_keys=("instance", "nav_style"),
         env_var="AGNES_NAV_STYLE",

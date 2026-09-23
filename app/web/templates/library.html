@@ -700,6 +700,13 @@
     try {
       if (localStorage.getItem('lib-view') === 'grid') {
         document.documentElement.dataset.libView = 'grid';
+      } else if (localStorage.getItem('lib-view') === null
+                 && {{ 'true' if (destination and destination.default_view == 'grid') else 'false' }}) {
+        // No STORED preference yet — a destination page (or the on-state
+        // Library) defaults to the grid (`defaultView` on the toolbar's
+        // `view` config, see the bootstrap below); a stored 'table' still
+        // wins over it, same as a stored preference always won.
+        document.documentElement.dataset.libView = 'grid';
       }
     } catch (e) { /* private mode — fall through to the table, as before */ }
   })();
@@ -2189,6 +2196,20 @@
          deliberately NOT handled here: it only opens and scrolls to one
          band, every other row stays on screen, so naming it here would
          claim a filtered view this page does not actually have. #}
+      {# A named destination (Marketplace, Data packages, Memory, or the
+         on-state Library — `app/web/browse_destinations.py`) is a REAL
+         narrowing: its `library_sections` below hold ONLY its own kinds, so
+         its heading can say so truthfully — unlike `?section=` on the
+         unnarrowed page, which only opens and scrolls one band (see the note
+         below this branch). `destination` is absent both when the switch is
+         off AND is never set for a bare unnarrowed `/library` hit, so this
+         branch changes nothing about `/library`'s own heading in either of
+         those cases — `tests/test_web_library_entry_heading.py` keeps
+         holding for it. #}
+      {% if destination %}
+      <h1 class="page-title">{{ destination.h1 }}</h1>
+      <p class="page-lede">{{ destination.lede }}</p>
+      {% else %}
       {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
       {# The three rail rows (Marketplace, Data Packages, Memory) and the two
          scope entries are FIVE doors into one page. Every one of them has to
@@ -2239,6 +2260,7 @@
       <p class="page-lede">Everything here is what your agents can draw on. Your admin decides
         what data you can reach; you choose what your agents can do with it.</p>
       {% endif %}
+      {% endif %}{# /destination #}
       {# The count line. `#lib-item-count` is the element the filter engine
          rewrites, so it moved here whole rather than being duplicated. #}
     </div>
@@ -2724,7 +2746,7 @@
 
      No engine change came with the move; the markup simply stopped
      contradicting what the code already did. #}
-    {% if library_tabs %}
+    {% if library_tabs and not destination %}
     {# `.fbar-seg__btn` stays on the buttons: filter_toolbar.js's segment engine
        binds to that class, and it is a wire hook, not a look. The LOOK comes
        from `.tab-strip` around them — the same strip People, Access and Data
@@ -2751,6 +2773,23 @@
         <span>{{ t.label }}</span>
         <span class="fbar-seg__n" data-seg-count="{{ t.key }}">{{ t.count }}</span>
       </button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if destination and destination.tabs %}
+    {# A destination's OWN tab strip — Marketplace's Verified/Community — is
+       real navigation, not the shared Knowledge/Capabilities segmented
+       control above: each button is an `<a>` to `?tab=<key>` (server-
+       filtered — see `_render_library`), the same "every tab stays a URL"
+       rule `app/web/admin_nav.py` documents for the admin sidebar. No JS
+       wiring needed — a click is a normal navigation. #}
+    <div class="tab-strip lib-tabs" role="tablist" aria-label="{{ destination.label }}">
+      {% for t in destination.tabs %}
+      <a class="fbar-seg__btn{% if t.active %} is-active{% endif %}" href="{{ t.href }}"
+         role="tab" aria-selected="{{ 'true' if t.active else 'false' }}">
+        <span>{{ t.label }}</span>
+        <span class="fbar-seg__n">{{ t.count }}</span>
+      </a>
       {% endfor %}
     </div>
     {% endif %}
@@ -2963,6 +3002,21 @@
        do, but it is not the thing standing between them and the content they
        came for. #}
     <button type="button" class="cc-btn" data-new-upload>Upload a file</button>
+    {% endif %}
+    {% elif destination and destination.empty %}
+    {# A destination's own empty copy — Marketplace/Data packages/Memory,
+       none of which had a bespoke branch before they existed as pages. The
+       on-state Library destination sets no `empty` (see
+       `app/web/browse_destinations.py::LIBRARY_NARROW`), so it falls
+       through to the generic branch below unchanged. #}
+    <h3>{{ destination.empty.title }}</h3>
+    <p>{{ destination.empty.body }}</p>
+    {% if destination.empty.actions %}
+    <div class="lib-empty__actions">
+      {% for a in destination.empty.actions %}
+      <a class="cc-btn{% if loop.first %} cc-btn--primary{% endif %}" href="{{ a.href }}">{{ a.label }}</a>
+      {% endfor %}
+    </div>
     {% endif %}
     {% else %}
     <h3>Your library is empty</h3>
@@ -3783,6 +3837,10 @@
       view: {
         buttons: '.fbar-view__btn', tableWrap: '.lib-tablewrap',
         grid: '.fbar-grid', storageKey: 'lib-view', card: buildCard,
+        // A destination page's own default — 'table' everywhere else, same
+        // as before this option existed. A stored preference still wins
+        // (filter_toolbar.js).
+        defaultView: '{{ destination.default_view if destination else "table" }}',
       },
       onApply: () => { syncChildren(); markGroupEnd(); refreshItemCount(); refreshTabCounts(); refreshOptionCounts(); refreshStackCount(); syncEmptyState(); syncCrossTab(); },
     });

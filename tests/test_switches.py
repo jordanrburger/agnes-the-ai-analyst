@@ -389,6 +389,44 @@ class TestSwitchValueRefusesRuntimeViewSwitches:
         assert sw.switch_value("guardrails") is True
 
 
+class TestNamedBrowseDestinationsSwitch:
+    """`named_browse_destinations` — see `app/switches.py` and
+    `app/instance_config.py::get_named_browse_destinations_enabled`.
+    Behavioral coverage (rail rows, redirects, destination pages) lives in
+    `tests/test_rail_named_destinations.py`; this is the registry/resolution
+    contract every other switch here gets.
+    """
+
+    def test_registered_with_a_safe_default(self):
+        entry = get_switch("named_browse_destinations")
+        assert entry.kind == "bool"
+        assert entry.default is False
+        assert entry.env_var == "AGNES_NAMED_BROWSE_DESTINATIONS"
+        assert entry.config_keys == ("instance", "named_browse_destinations")
+
+    def test_default_when_nothing_set(self, monkeypatch):
+        import app.switches as sw
+
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
+        assert sw.switch_value("named_browse_destinations") is False
+
+    def test_env_wins_over_yaml(self, monkeypatch):
+        import app.switches as sw
+
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: False)
+        assert sw.switch_value("named_browse_destinations") is True
+
+    def test_getter_delegates_to_switch_value(self, monkeypatch):
+        from app.instance_config import get_named_browse_destinations_enabled
+
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+        assert get_named_browse_destinations_enabled() is True
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "0")
+        assert get_named_browse_destinations_enabled() is False
+
+
 class TestBackwardCompatibility:
     def test_feature_flags_still_importable_from_instance_config(self):
         from app.instance_config import FEATURE_FLAGS

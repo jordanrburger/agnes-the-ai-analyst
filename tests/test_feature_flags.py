@@ -125,6 +125,7 @@ class TestFeatureFlagsRegistry:
             "nav_style",
             "acl_sync_interval_hours",
             "rail_library_bands",
+            "named_browse_destinations",
         }
 
     def test_every_entry_resolves(self, monkeypatch):
@@ -344,6 +345,7 @@ class TestServerConfigFeatureFlagsInventory:
             "nav_style",
             "acl_sync_interval_hours",
             "rail_library_bands",
+            "named_browse_destinations",
         }
         # The retired `instance.experience` preset no longer leads the
         # inventory as an informational row — it is not an operator switch

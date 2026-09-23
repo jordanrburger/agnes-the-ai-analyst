@@ -476,13 +476,15 @@ def test_explore_your_library_is_completed_by_visiting_the_library():
     step = meta.split("explored_stack: {", 1)[1].split("\n  },", 1)[0]
     assert 'href: "/library"' in step
     assert "tour:" not in step
-    # ...and the page render is what records it. `library_page` delegates its
-    # row-gathering to `app/library_model.py::build_library_model`, but the
-    # journey write stays here: the model is shared with a read-only CLI
+    # ...and the page render is what records it. `library_page` is a thin
+    # wrapper (named-browse-destinations design, 2026-09-23) around
+    # `_render_library`, the shared renderer every browse destination now
+    # calls — the journey write lives THERE, not in `build_library_model`
+    # (`app/library_model.py`): that model is shared with a read-only CLI
     # listing and an API poll (Task 2), neither of which is "looking at the
     # page" (see that module's docstring).
     router = Path("app/web/router.py").read_text(encoding="utf-8")
-    handler = router.split("async def library_page(", 1)[1].split("\nasync def ", 1)[0]
+    handler = router.split("async def _render_library(", 1)[1].split("\nasync def ", 1)[0]
     assert "mark_journey(auth.account_id, explored_stack=True)" in handler
 
 
