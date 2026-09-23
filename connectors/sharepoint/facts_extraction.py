@@ -122,6 +122,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import secrets
 import threading
@@ -1459,7 +1460,21 @@ def resolve_user_turn_cache(
     """
     source = "config"
     enabled = _user_turn_cache_enabled()
-    if connection:
+    # A deployment that exports the env var owns this knob outright, and
+    # the per-connection override must not reach past it. `feature_enabled`
+    # already gives the env precedence over the instance overlay, but it
+    # returns a bare bool — the fact that the ENV supplied it is lost, and
+    # the connection lookup below would then overwrite a deployment-wide
+    # disable. `_validate_extraction_section`'s env lock refuses a
+    # server-config save for exactly this reason (409
+    # `field_locked_by_deployment`); a connection row must not be the hole
+    # in the same fence.
+    if os.environ.get("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN") is not None:
+        # Falls through to the same two forcing rules below rather than
+        # returning early — restating them here is exactly the drift this
+        # module keeps paying for.
+        source = "deployment"
+    elif connection:
         raw = (((connection.get("config") or {}).get("extraction") or {}).get("facts") or {}).get("cache_user_turn")
         if raw is not None:
             if isinstance(raw, bool):
@@ -3693,7 +3708,7 @@ def _fold_accepted_result(
     # there, a resume-only pass reported `docs_extracted: 100` beside
     # `facts_document_chars: 0`.
     report.facts_document_chars += work.sent_chars
-    report.facts_overlap_chars += duplicated_overlap_chars(chunks_within(work.chunk_texts, work.sent_chars))
+    report.facts_overlap_chars += work.overlap_chars
     claim_count = sum(len(f.get("evidence") or []) for f in [*result.nodes, *result.edges])
     shipper.add(
         file_id=work.file_id,
@@ -3745,6 +3760,7 @@ class _Work:
         "filename",
         "mapping",
         "path",
+        "overlap_chars",
         "sent_chars",
         "sha256",
         "tabular",
@@ -3765,6 +3781,7 @@ class _Work:
         user_message: str,
         tabular: bool = False,
         sent_chars: int = 0,
+        overlap_chars: int = 0,
     ) -> None:
         self.file_id = file_id
         self.doc_id = doc_id
@@ -3790,6 +3807,14 @@ class _Work:
         #: `_load_work_for_file` must report the same number as the one
         #: `_plan_documents` built at submission time.
         self.sent_chars = sent_chars
+        #: Of those characters, how many were sent TWICE because
+        #: consecutive chunks overlap. Measured here, against the chunks
+        #: this request actually carried, rather than recomputed at fold
+        #: time: a batch collected by a later pass rebuilds `chunk_texts`
+        #: from the CURRENT document, so computing the overlap then would
+        #: pair a submitted length with collection-time chunks and describe
+        #: neither version of the document.
+        self.overlap_chars = overlap_chars
 
 
 class _DocResult:
@@ -3974,6 +3999,7 @@ def _plan_documents(
                 user_message=build_user_message(metadata, text),
                 tabular=tabular,
                 sent_chars=len(text),
+                overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
             )
 
 
@@ -4581,6 +4607,7 @@ def _load_work_for_file(
         user_message=build_user_message(metadata, text),
         tabular=tabular,
         sent_chars=len(text),
+        overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
     )
     return work, truncated
 
@@ -5572,9 +5599,15 @@ def _run_batch_pass(
                 # the length the request actually carried was recorded at
                 # submission time. Prefer it, and fall back only for an
                 # entry written before this field existed.
+                # Restored as a PAIR. Taking the length from submission
+                # while leaving the overlap recomputed from collection-time
+                # chunks would describe neither version of a document that
+                # changed in flight.
                 recorded_sent = entry.get("sent_chars")
-                if isinstance(recorded_sent, int) and recorded_sent >= 0:
-                    work.sent_chars = recorded_sent
+                recorded_overlap = entry.get("overlap_chars")
+                if isinstance(recorded_sent, int) and isinstance(recorded_overlap, int):
+                    work.sent_chars = max(0, recorded_sent)
+                    work.overlap_chars = max(0, recorded_overlap)
                 if truncated:
                     report.docs_truncated += 1
                 message = getattr(result, "message", None)
@@ -5663,6 +5696,7 @@ def _run_batch_pass(
                 # during the batch's hour-to-24h round trip would otherwise
                 # be measured at its new length.
                 "sent_chars": w.sent_chars,
+                "overlap_chars": w.overlap_chars,
             }
         save_state(connection_id, state)
         logger.info(
@@ -5803,6 +5837,7 @@ def _run_batch_pass(
                         # document edited mid-flight is not measured at its
                         # new length when this batch is collected.
                         "sent_chars": w.sent_chars,
+                        "overlap_chars": w.overlap_chars,
                         "kept_nodes": kept_nodes,
                         "kept_edges": kept_edges,
                         "failed_count": len(failures),

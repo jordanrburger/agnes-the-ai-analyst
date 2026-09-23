@@ -3822,7 +3822,11 @@ def test_the_input_counters_are_folded_from_the_work_item_not_the_plan():
     from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
 
     joined = CHUNK_JOIN_SEPARATOR.join(chunks)
-    work = _work(chunk_texts=chunks, sent_chars=len(joined))
+    work = _work(
+        chunk_texts=chunks,
+        sent_chars=len(joined),
+        overlap_chars=duplicated_overlap_chars(chunks_within(chunks, len(joined))),
+    )
     report, _shipper = _fold(_doc_result([], work=work))
 
     assert report.facts_document_chars == len(joined)
@@ -3896,3 +3900,52 @@ def test_the_submitted_length_is_recorded_on_the_work_item_at_plan_time():
     NEW length when a later pass collects it."""
     work = _work(sent_chars=1234)
     assert work.sent_chars == 1234
+
+
+def test_the_fold_never_recomputes_the_overlap_from_collection_time_chunks():
+    """Both numbers travel on the work item as a PAIR (Devin review on
+    #2739). A batch collected by a later pass rebuilds `chunk_texts` from
+    the CURRENT document, so recomputing the overlap at fold time would
+    pair a submitted length with collection-time chunks and describe
+    neither version. The fold adds what was measured, and nothing else."""
+    stale_chunks, _overlap = _real_chunks(10_000)
+    work = _work(chunk_texts=stale_chunks, sent_chars=4321, overlap_chars=765)
+    report, _shipper = _fold(_doc_result([], work=work))
+
+    assert report.facts_document_chars == 4321
+    assert report.facts_overlap_chars == 765
+
+
+# ---------------------------------------------------------------------------
+# A deployment that exports the env var owns the knob — a per-connection
+# override must not reach past it (Devin review on #2739). The server-config
+# env lock refuses a save for the same reason; a connection row must not be
+# the hole in the same fence.
+# ---------------------------------------------------------------------------
+
+
+def test_a_deployment_pin_outranks_a_connection_override(monkeypatch):
+    _config(monkeypatch, {})
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "0")
+    assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (False, "deployment")
+
+
+def test_a_deployment_pin_that_enables_it_also_wins(monkeypatch):
+    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): False})
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "1")
+    assert resolve_user_turn_cache("on_gate_fail", _conn(False)) == (True, "deployment")
+
+
+def test_a_deployment_pin_still_yields_to_the_forcing_rules(monkeypatch):
+    """`retry_mode: off` and the batch transport are arithmetic, not policy
+    — they outrank every source of the value, the deployment pin included."""
+    _config(monkeypatch, {})
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "1")
+    assert resolve_user_turn_cache("off", None) == (False, "retry_mode_off")
+    assert resolve_user_turn_cache("on_gate_fail", None, "batch") == (False, "transport_batch")
+
+
+def test_without_the_env_var_the_connection_override_still_wins(monkeypatch):
+    _config(monkeypatch, {})
+    monkeypatch.delenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", raising=False)
+    assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (True, "connection")
