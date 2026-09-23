@@ -9,9 +9,9 @@
   (files, outputs and hosted apps only), Agents and Activity center. Each is a
   real page with its own heading, lede and empty state, server-narrowed to its
   own rows, and defaults to card view. The rail itself is flat under the switch:
-  search, New chat, Chats, a divider, then the destinations, with Admin and the
-  connect link at the bottom — the conversation list leaves the rail and lives on
-  the Chats page. Old links keep working in both switch
+  search, New chat, Chats, a divider, the destinations, a second divider, then
+  Activity center and Admin, with the connect link pinned to the bottom — the
+  conversation list leaves the rail and lives on the Chats page. Old links keep working in both switch
   states: `/library?section=…` and `?scope=available` redirect to the owning
   destination when the switch is on, and every retired route (`/catalog`,
   `/corporate-memory`, `/marketplace`) lands on the matching page. Off, the rail

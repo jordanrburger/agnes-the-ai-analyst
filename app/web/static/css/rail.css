@@ -1147,17 +1147,22 @@ html[data-ui-layout="rail"] .rail-admin {
    app/switches.py). The conversation list is not rendered, so nothing grows
    between the two nav zones any more: the browse destinations follow the Chats
    row directly, behind the one divider a non-technical reader needs to see
-   "chat" end and "places" begin, and Admin takes over the `margin-top: auto`
-   that pins the tail of the column to the foot. The topbar block below resets
-   both (a bar has no vertical slack to pin to and no room for a rule), so the
-   flat class is inert there. */
+   "chat" end and "places" begin. Admin follows Activity center directly, as
+   one more row of the group the in-zone divider opens (`.rail-divider`, below)
+   — so it drops its own border and top spacing and sits one row-gap under
+   the row above. The foot keeps its `margin-top: auto`, so "Take {brand} to
+   your tools", setup and the profile stay pinned to the bottom. The topbar
+   block below resets both rules (a bar has no vertical slack and no room for
+   a rule), so the flat class is inert there. */
 html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom {
     margin-top: 8px;
     border-top: 1px solid var(--ds-border);
     padding-top: 8px;
 }
 html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
-    margin-top: auto;
+    margin-top: var(--rail-nav-gap, 3px);
+    border-top: 0;
+    padding-top: 0;
 }
 /* The in-zone divider `.rail-flat` draws ahead of Activity center — a 1px
    rule inset to the row's text edge, sized by the same gap the rows use. */

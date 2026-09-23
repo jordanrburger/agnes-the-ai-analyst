@@ -239,8 +239,9 @@ Admin), `rail_library_bands` still honoured.
 
 **Flat rail (added after review, 2026-09-23).** With the switch on the rail is
 also flat: search · New chat · Chats (a plain row to `/chats`) · one divider ·
-the six destinations directly beneath · Admin and "Take Agnes to your tools"
-pinned to the bottom. The Pinned/Recent conversation list does not render in
+Marketplace · Data packages · Memory · Library · Agents · a second divider ·
+Activity center · Admin, with "Take Agnes to your tools", setup and the
+profile pinned to the bottom. The Pinned/Recent conversation list does not render in
 the rail — two scrolling lists of titles between New chat and Marketplace were
 what made the column read as messy to a non-technical reader; the Chats page
 holds the list. One class on the same `<nav>` (`rail-flat`) plus a `{% if %}`
