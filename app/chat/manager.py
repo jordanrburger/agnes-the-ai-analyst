@@ -512,6 +512,15 @@ class LiveSession:
     # late-seated sinks and persisted as an interrupted message on forced
     # death. Cleared when the turn's assistant_message lands.
     turn_buffer: list[dict] = field(default_factory=list)
+    #: Approval decisions that arrived BEFORE the ``tool_call`` they are
+    #: about, keyed by ``tool_use_id``. The native runner's gate resolves
+    #: inside the SDK's PreToolUse callback while the turn loop is handing
+    #: the same call out as a ``tool_call`` frame; a human answering takes
+    #: seconds, so the call is almost always buffered first, but a gate that
+    #: resolves instantly (a remembered "allow for session", the unattended
+    #: answer) races it. Held here, the decision is stamped onto the call
+    #: when it lands. Per turn, like ``turn_buffer`` — cleared with it.
+    unpaired_approvals: dict[str, str] = field(default_factory=dict)
     #: Approval cards raised but not yet answered, keyed by request_id.
     #: Deliberately NOT in turn_buffer: that is a per-turn replay buffer
     #: with a seq watermark, and a pending approval outlives its turn
@@ -760,7 +769,7 @@ class Delivery(NamedTuple):
         return self.outcome in (DeliveryOutcome.ACCEPTED_LOCAL, DeliveryOutcome.PUBLISHED)
 
 
-def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
+def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
     """Stamp a resolved approval's decision onto the buffered ``tool_call`` it
     was about, so the transcript keeps a trace of it.
 
@@ -782,17 +791,50 @@ def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
     silently kept recording nothing. Its frames now carry the CLI's
     ``tool_use_id`` alongside the request id, so pair on that when it is
     there and fall back to ``request_id`` for the engine provider. A key
-    that matches no buffered call still records nothing — the row cannot
-    claim a decision it cannot pair.
+    that matches no buffered call records nothing HERE — the row cannot
+    claim a decision it cannot pair — and the caller decides whether to hold
+    it for a call still on its way (``_hold_unpaired_approval``).
+
+    Returns True when the decision landed on a buffered call.
     """
     key = str(frame.get("tool_use_id") or frame.get("request_id") or "")
     decision = frame.get("decision")
     if not key or decision not in _RECORDED_APPROVAL_DECISIONS:
-        return
+        return False
     for buffered in reversed(turn_buffer):
         if buffered.get("type") == "tool_call" and str(buffered.get("tool_use_id") or "") == key:
             buffered["approval"] = decision
-            return
+            return True
+    return False
+
+
+def _hold_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
+    """Keep a decision whose ``tool_call`` has not arrived yet.
+
+    Only a frame carrying ``tool_use_id`` is held: that is the native
+    runner, whose gate can resolve before its call is buffered (see
+    ``LiveSession.unpaired_approvals``). An engine-provider frame pairs on
+    ``request_id`` and its call always precedes the card, and an id-less
+    native frame (fake agent, an SDK that passed none) has nothing that
+    could ever pair with it — holding either would only accumulate.
+    """
+    key = str(frame.get("tool_use_id") or "")
+    decision = frame.get("decision")
+    if key and decision in _RECORDED_APPROVAL_DECISIONS:
+        unpaired[key] = decision
+
+
+def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
+    """Stamp a held decision onto the ``tool_call`` it was waiting for.
+
+    Runs BEFORE the frame is broadcast, so the live card is drawn with its
+    decision already on it (the web client reads ``frame.approval`` for a
+    live call exactly as it does for a replayed one) and the buffered copy
+    persists it — one stamp covers both.
+    """
+    decision = unpaired.pop(str(frame.get("tool_use_id") or ""), None)
+    if decision is not None:
+        frame["approval"] = decision
 
 
 #: `ChatManager.cancel`'s outcomes. `turn_changed` is the one a caller has to
@@ -4003,6 +4045,8 @@ class ChatManager:
                 if rid:
                     pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
                     pending[rid] = frame
+            if ftype == "tool_call" and live.unpaired_approvals:
+                _apply_unpaired_approval(live.unpaired_approvals, frame)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
@@ -4015,7 +4059,8 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 live.pending_approvals.pop(frame.get("request_id"), None)
-                _record_approval_on_tool_call(live.turn_buffer, frame)
+                if not _record_approval_on_tool_call(live.turn_buffer, frame):
+                    _hold_unpaired_approval(live.unpaired_approvals, frame)
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
             elif ftype == "error":
@@ -4108,6 +4153,7 @@ class ChatManager:
                 # trace and the usage row price one turn identically.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
@@ -4127,6 +4173,7 @@ class ChatManager:
                 # cancelled or errored turn); a no-op after one.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
@@ -4953,6 +5000,7 @@ class ChatManager:
             self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
+        live.unpaired_approvals.clear()
         live.turn_in_flight = True
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
@@ -6468,6 +6516,7 @@ class ChatManager:
         # answer this method just persisted is what the run points at.
         self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
+        live.unpaired_approvals.clear()
         live.turn_in_flight = False
         # A turn that died without a ``done`` never reaches the pump's status
         # publish, and the rail would keep a torn-down session pulsing
