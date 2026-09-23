@@ -298,7 +298,10 @@ function renderTable() {
     // Classes, not inline `var(--legacy, #hex)` styles: every one of those
     // carried a raw hex fallback, so a cell that failed to resolve its token
     // fell back to the light theme's ink on whatever surface it sat on.
-    const hasData = r.downloaded_at != null;
+    // Any row the extractor can (re)download on request — including a
+    // `manual` table that has never been downloaded, which is exactly when
+    // the button is most needed. Only `remote` rows have nothing to fetch.
+    const hasData = (r.query_mode || "local") !== "remote";
     tr.innerHTML = `
       <td><a class="sync-name" href="/admin/tables">${esc(r.id)}</a></td>
       <td class="sync-sub">${esc(r.source_type || "—")}${r.bucket ? " · " + esc(r.bucket) : ""}</td>

@@ -13,4 +13,5 @@
   and never reached a release, so there is nothing to migrate off of. The
   per-table freshness sidecar (`extracts/keboola/change_detection.json`) now
   also records when each `on_change` table was last checked and what
-  upstream reported, for a future per-table status display.
+  upstream reported — the source of the *Upstream changed* / *Last checked*
+  columns on `/admin/sync`.
