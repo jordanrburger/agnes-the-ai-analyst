@@ -52,6 +52,10 @@ class Destination:
     lede: str = ""
     empty_title: str = ""
     empty_body: str = ""
+    #: What an ADMIN reads in the empty state instead of `empty_body` — the
+    #: member copy says "ask an admin", which is the wrong sentence for the
+    #: one reader who IS the admin.
+    empty_body_admin: str = ""
     empty_actions: tuple[dict[str, str], ...] = ()
     #: Tab keys this destination's OWN strip renders (e.g. ``("verified",
     #: "community")``) — real URLs (`?tab=<key>`), not the shared Knowledge/
@@ -131,8 +135,13 @@ MEMORY = Destination(
         "answers, decisions and how-tos. It shows up here once an admin shares a "
         "memory collection with one of your groups. Not sure who that is? Ask on your team channel."
     ),
+    empty_body_admin=(
+        "Memory is the knowledge your organization has written down for its agents — "
+        "answers, decisions and how-tos. You are the admin here: create a memory collection "
+        "and share it with a group, and it appears on this page for everyone in that group."
+    ),
     # Admins see the one action that fills this page; a member sees the copy alone.
-    empty_actions=({"href": "/admin/corporate-memory", "label": "Curate memory", "admin_only": True},),
+    empty_actions=({"href": "/admin/corporate-memory", "label": "Create memory", "admin_only": True},),
     default_view="grid",
 )
 

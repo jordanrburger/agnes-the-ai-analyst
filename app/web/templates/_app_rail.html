@@ -326,12 +326,12 @@
                                   and not (_band_on_data_packages or _band_on_memory) %}
     {% set _on_marketplace = _path.startswith('/marketplace') if named_browse_destinations
                              else (rail_library_bands and _band_on_marketplace) %}
-    {% set _on_data_packages = (_path.startswith('/data-packages') or _path.startswith('/catalog')) if named_browse_destinations
+    {% set _on_data_packages = (_path.startswith('/data-packages') or _path.startswith('/catalog') or _path.startswith('/semantic-layer')) if named_browse_destinations
                                else (rail_library_bands and _band_on_data_packages) %}
     {% set _on_memory = _path.startswith('/memory') if named_browse_destinations
                         else (rail_library_bands and _band_on_memory) %}
     {% set _on_library = (_path.startswith('/library') or _path == '/artefacts'
-                         or _path.startswith('/semantic-layer')
+                         or (not named_browse_destinations and _path.startswith('/semantic-layer'))
                          or _path.startswith('/apps/detail')
                          or (not named_browse_destinations and (
                              _path.startswith('/catalog') or _path.startswith('/memory/d') or _path.startswith('/marketplace')

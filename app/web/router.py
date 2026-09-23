@@ -754,6 +754,11 @@ def _detail_back(kind: str, href: str, label: str) -> dict[str, str]:
     # that used to hold it — same label, since the LIST that link leads to
     # (every skill, every data package, ...) hasn't changed, only its page.
     if get_named_browse_destinations_enabled():
+        if kind == "semantics":
+            # Metrics and glossary terms describe governed data; the strip
+            # that links here lives on the Data packages page, so back goes
+            # there — not to a Library that no longer shows it.
+            return {"href": "/data-packages", "label": "Data packages"}
         dest = section_owner(kind)
         if dest is not None:
             return {"href": dest.href, "label": rail[1]}
@@ -3033,7 +3038,12 @@ async def _render_library(
             "sections": destination.sections,
             "tabs": destination_tabs,
             "empty": (
-                {"title": destination.empty_title, "body": destination.empty_body, "actions": destination.empty_actions}
+                {
+                    "title": destination.empty_title,
+                    "body": destination.empty_body,
+                    "body_admin": destination.empty_body_admin,
+                    "actions": destination.empty_actions,
+                }
                 if destination.empty_title
                 else None
             ),

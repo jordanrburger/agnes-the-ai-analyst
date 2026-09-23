@@ -472,3 +472,35 @@ class TestFlatRailLayout:
         assert 'class="rail-history-all"' in rail
         chats = _row(rail, "nav-chats")
         assert chats is not None and "rail-i--collapsed-only" in chats
+
+
+@pytest.mark.usefixtures("_named_on")
+class TestAuditFollowUps:
+    """Findings from the hands-on UX audit, pinned so they stay fixed."""
+
+    def test_definitions_page_belongs_to_data_packages(self, seeded_app):
+        resp = _get(seeded_app, "/semantic-layer")
+        assert resp.status_code == 200, resp.text
+        assert 'href="/data-packages"' in resp.text.split("</h1>", 1)[0] or 'href="/data-packages"' in resp.text
+        rail = _rail(resp.text)
+        assert _is_on(_row(rail, "nav-data-packages"))
+        assert not _is_on(_row(rail, "nav-artefacts"))
+
+    def test_memory_empty_state_speaks_to_the_admin_as_the_admin(self, seeded_app):
+        text = _get(seeded_app, "/memory").text
+        assert "You are the admin here" in text
+        assert "Ask on your team channel" not in text
+        assert ">Create memory</a>" in text
+
+    def test_library_add_menu_has_no_empty_heading(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
+        text = _get(seeded_app, "/library").text
+        menu = text.split('id="lib-new-menu"', 1)[1].split("</div>\n      </div>", 1)[0]
+        # With data apps off, the only workspace-level entry the on-state
+        # Library could offer is gone — so its heading must be gone too.
+        assert "Create for the workspace" not in menu
+        assert "Upload a file" in menu
+
+    def test_destination_pages_do_not_persist_a_folded_group(self, seeded_app):
+        text = _get(seeded_app, "/data-packages").text
+        assert "const PERSIST_COLLAPSE = false;" in text

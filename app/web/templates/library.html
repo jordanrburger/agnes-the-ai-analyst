@@ -2443,7 +2443,7 @@
            what a screen reader announces on a <button> that is also
            `title`-explained. #}
         <button type="button" class="fbar-filter__btn" id="lib-filter-btn" disabled aria-disabled="true"
-                title="Nothing to filter yet — filters appear once your library holds a few items">
+                title="Nothing to filter yet — filters appear once this page holds a few items">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
           Filter
         </button>
@@ -2624,7 +2624,7 @@
          are admin doors, `agent` needs agent profiles on. A member on Data
          packages has nothing to create, so no button — a button that opens an
          empty menu is worse than none. #}
-      {% set _ws_keys = (("source", "package", "apps") if user.is_admin else ()) + ("build",) %}
+      {% set _ws_keys = (("source", "package", "tools") if user.is_admin else ()) + (("apps",) if (user.is_admin and data_apps_enabled()) else ()) + ("build",) %}
       {% set _me_keys = ("upload",) + (("agent",) if can_agent_profiles else ()) %}
       {% set _ws_any = _add is none or (_add | select("in", _ws_keys) | list) %}
       {% set _me_any = _add is none or (_add | select("in", _me_keys) | list) %}
@@ -2708,7 +2708,7 @@
             {% if _add is none or "build" in _add %}
             <a class="lib-new__item" href="/skills?type=skill" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.2l5.9-.9z" stroke-linejoin="round"/></svg>
-              <span>Build a skill<small>A recipe an agent loads on demand</small></span>
+              <span>Build a skill<small>Instructions an agent loads on demand</small></span>
             </a>
             <a class="lib-new__item" href="/skills?type=plugin" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>
@@ -3044,7 +3044,7 @@
        `app/web/browse_destinations.py::LIBRARY_NARROW`), so it falls
        through to the generic branch below unchanged. #}
     <h3>{{ destination.empty.title }}</h3>
-    <p>{{ destination.empty.body }}</p>
+    <p>{{ destination.empty.body_admin if (destination.empty.body_admin and user.is_admin) else destination.empty.body }}</p>
     {% if destination.empty.actions %}
     <div class="lib-empty__actions">
       {% for a in destination.empty.actions if (not a.admin_only) or user.is_admin %}
@@ -4262,8 +4262,15 @@
   //    anything at all. A band the caller has closed stays closed — the
   //    preference still persists, only the untouched default flipped.
   const COLLAPSE_KEY = 'lib-collapsed';
+  // A named destination page never REMEMBERS a folded group. With one group
+  // on the page, a fold stored by accident made every later visit read as an
+  // empty Library ("18 items", nothing below) — the group itself can still
+  // be folded for this visit. The unnarrowed Library keeps its preference.
+  const PERSIST_COLLAPSE = {{ 'false' if destination else 'true' }};
   let collapsed = {};
-  try { collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}') || {}; } catch (_) { collapsed = {}; }
+  if (PERSIST_COLLAPSE) {
+    try { collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}') || {}; } catch (_) { collapsed = {}; }
+  }
   const isCollapsed = (key) => (key in collapsed ? !!collapsed[key] : false);
   //    Keyed off the toggle's own `data-sec-toggle` value: the group element is
   //    the single host of both views, and the key is what the persisted state is
@@ -4283,7 +4290,9 @@
     const key = head.dataset.secToggle;
     if (!key) return;
     collapsed[key] = !isCollapsed(key);
-    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch (_) { /* private mode */ }
+    if (PERSIST_COLLAPSE) {
+      try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch (_) { /* private mode */ }
+    }
     applyCollapsed();
   });
   applyCollapsed();
