@@ -129,6 +129,8 @@ const body = new El("body");
 const docListeners = {};
 globalThis.document = {
   body,
+  // Settable per test: the live refresh must not poll a tab nobody can see.
+  hidden: false,
   getElementById: byId,
   createElement: (t) => new El(t),
   createTextNode: (s) => { const n = new El("#text"); n.textContent = String(s); return n; },
@@ -175,10 +177,20 @@ globalThis.history = {
 const TOASTS = [];
 globalThis.appToast = (t) => TOASTS.push(t);
 
+// The live refresh's timers, captured rather than run: a real interval would
+// keep this process alive for good, and firing them by hand is what lets a
+// test say exactly which tick it is describing.
+const INTERVALS = [];
+globalThis.setInterval = (fn, ms) => { INTERVALS.push({ fn, ms }); return INTERVALS.length; };
+const tick = (ms) => INTERVALS.filter((t) => t.ms === ms).forEach((t) => t.fn());
+
 const ASKED = [];
 globalThis.fetch = async (url) => {
   ASKED.push(url);
-  const r = RESPONSES[url];
+  // A list is answered in order, its last entry repeating: how a test says
+  // "the second fetch of this URL sees a comment the first did not".
+  const scripted = RESPONSES[url];
+  const r = Array.isArray(scripted) ? (scripted.length > 1 ? scripted.shift() : scripted[0]) : scripted;
   if (!r) throw new Error("no scripted response for " + url);
   if (r.throws) throw new Error("network");
   return { status: r.status, json: async () => r.body };
@@ -198,7 +210,8 @@ const report = () => ({
   writes: HISTORY_WRITES,
   scroll: body.style.overflow,
   rows: byId("iss-tbody").children.map((tr) => tr.attrs["data-id"]),
-  replies: byId("iss-tbody").children.map((tr) => (tr.querySelector('[data-field="replies"]') || {}).textContent),
+  comments: byId("iss-comments").children.map((c) => c.getAttribute("data-comment-id")),
+  draft: byId("iss-comment-body").value,
   tableHidden: byId("iss-table-wrap").hidden,
 });
 const boot = () => (0, eval)(fs.readFileSync(JS_PATH, "utf8"));
@@ -580,13 +593,10 @@ def test_the_click_path_still_opens_what_was_clicked():
     assert res["url"] == "https://x.example.com/me/issues?report=iss_second"
 
 
-def test_a_comment_from_a_number_link_still_updates_the_list():
-    """The drawer re-pins to the canonical id once the server answers.
-
-    Left as the raw ref, `?report=42` posted its comment fine (the endpoint
-    resolves both spellings) but `bumpReplyCount` matches a row's `data-id`,
-    which is always the `iss_` id — so the Replies cell silently stayed stale
-    until a reload."""
+def test_a_comment_from_a_number_link_addresses_the_canonical_id():
+    """The drawer re-pins to the canonical id once the server answers, so the
+    write goes to one name for the report whichever link opened it, and the
+    list is asked again because the row's Updated cell just moved."""
     res = _run(
         'boot();\nawait settle();\nNODES["iss-comment-body"].value = "thanks";\n'
         'click(NODES["iss-comment-submit"]);\nawait settle();\nemit();\n',
@@ -594,14 +604,100 @@ def test_a_comment_from_a_number_link_still_updates_the_list():
         responses={
             _LIST_URL: _LIST_OK,
             "/api/issues/42": _DETAIL,
-            "/api/issues/iss_abc123/comments": {
-                "status": 201,
-                "body": {"id": "c1", "body": "thanks", "author_kind": "reporter", "created_at": "2026-09-10T11:00:00Z"},
-            },
+            "/api/issues/iss_abc123/comments": {"status": 201, "body": _COMMENT},
         },
     )
     assert "/api/issues/iss_abc123/comments" in res["asked"], "the canonical id is what the write addresses"
-    assert res["replies"] == ["1"]
+    assert res["asked"].count(_LIST_URL) == 2, "the list is refreshed after the comment lands"
+    assert res["comments"] == ["c1"]
+
+
+# ---------------------------------------------------------------------------
+# Live refresh
+# ---------------------------------------------------------------------------
+
+_COMMENT = {"id": "c1", "body": "thanks", "author_kind": "reporter", "created_at": "2026-09-10T11:00:00Z"}
+_REPLY = {"id": "c2", "body": "on it", "author_kind": "support", "created_at": "2026-09-10T12:00:00Z"}
+_DETAIL_URL = "/api/issues/iss_abc123"
+_OPEN = "https://x.example.com/me/issues?report=iss_abc123"
+#: The drawer's first fetch, then every refresh after it: a reply has landed.
+_THEN_A_REPLY = [_DETAIL, {"status": 200, "body": {**_ROW, "comments": [_REPLY], "status": "awaiting_customer"}}]
+
+
+def test_a_reply_that_lands_while_the_drawer_is_open_appears_without_a_reload():
+    res = _run(
+        "boot();\nawait settle();\ntick(10000);\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
+    )
+    assert res["asked"].count(_DETAIL_URL) == 2
+    assert res["comments"] == ["c2"]
+
+
+def test_a_refresh_does_not_touch_what_the_reader_is_typing():
+    """`renderDetail` empties the reply box, which is right for another report
+    and wrong mid-sentence. The refresh must not go through it."""
+    res = _run(
+        'boot();\nawait settle();\nNODES["iss-comment-body"].value = "half a sen";\n'
+        "tick(10000);\nawait settle();\nemit();\n",
+        url=_OPEN,
+        responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
+    )
+    assert res["comments"] == ["c2"], "sanity: the refresh did land"
+    assert res["draft"] == "half a sen"
+
+
+def test_a_refresh_repaints_the_status_badge():
+    res = _run(
+        "boot();\nawait settle();\ntick(10000);\nawait settle();\n"
+        # The last badge: the harness's `textContent = ""` does not drop
+        # children the way a real element's does.
+        'emit({badge: byId("iss-detail-badges").children.at(-1).textContent});\n',
+        url=_OPEN,
+        responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
+    )
+    assert res["badge"] == "Waiting for you"
+
+
+def test_a_comment_the_refresh_showed_first_is_not_shown_twice():
+    """The refresh can read the comment after it commits and before its own
+    201 is handled. The card is keyed by id, so the 201 finds it there."""
+    res = _run(
+        'boot();\nawait settle();\nNODES["iss-comment-body"].value = "thanks";\n'
+        'tick(10000);\nawait settle();\nclick(NODES["iss-comment-submit"]);\nawait settle();\nemit();\n',
+        url=_OPEN,
+        responses={
+            _LIST_URL: _LIST_OK,
+            _DETAIL_URL: [_DETAIL, {"status": 200, "body": {**_ROW, "comments": [_COMMENT]}}],
+            "/api/issues/iss_abc123/comments": {"status": 201, "body": _COMMENT},
+        },
+    )
+    assert res["comments"] == ["c1"]
+
+
+def test_a_hidden_tab_is_not_polled_and_catches_up_when_it_is_seen():
+    res = _run(
+        "boot();\nawait settle();\ndocument.hidden = true;\ntick(10000);\ntick(30000);\nawait settle();\n"
+        "const whileHidden = ASKED.length;\n"
+        "document.hidden = false;\n(docListeners.visibilitychange || []).forEach((fn) => fn());\nawait settle();\n"
+        "emit({whileHidden});\n",
+        url=_OPEN,
+        responses={_LIST_URL: _LIST_OK, _DETAIL_URL: _THEN_A_REPLY},
+    )
+    assert res["whileHidden"] == 2, "only the page's own two loads"
+    assert res["asked"].count(_DETAIL_URL) == 2 and res["asked"].count(_LIST_URL) == 2
+    assert res["comments"] == ["c2"]
+
+
+def test_a_failed_list_refresh_keeps_the_rows_and_says_nothing():
+    res = _run(
+        "boot();\nawait settle();\ntick(30000);\nawait settle();\nemit();\n",
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: [_LIST_OK, {"throws": True}]},
+    )
+    assert res["asked"] == [_LIST_URL, _LIST_URL]
+    assert res["rows"] == ["iss_abc123"] and res["tableHidden"] is False
+    assert res["toasts"] == []
 
 
 def test_an_unparseable_location_costs_the_page_nothing():

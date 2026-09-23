@@ -981,19 +981,22 @@ def test_the_comment_body_is_not_chosen_by_who_wrote_it():
 
 
 @pytest.mark.parametrize(
-    ("author_kind", "label", "side"),
+    ("author_kind", "label", "side", "tinted"),
     [
-        ("reporter", "Reporter", "iss-comment--left"),
-        ("admin", "Admin", "iss-comment--right"),
-        ("support", "Support", "iss-comment--right"),
+        ("reporter", "Reporter", "iss-comment--left", False),
+        ("admin", "Admin", "iss-comment--right", False),
+        # The instance's own admin shares support's side, so the tint is what
+        # tells the desk from them.
+        ("support", "Support", "iss-comment--right", True),
         # An unrecognised kind is neutral, on the answering side. Reading it
         # as the reporter is the one mistake that must never happen by
         # accident: it renders somebody else's words as though the reporter
-        # wrote them, in the reporter's own thread.
-        ("something_new", "Other", "iss-comment--right"),
+        # wrote them, in the reporter's own thread. Untinted, because the
+        # tint claims the words are ours.
+        ("something_new", "Other", "iss-comment--right", False),
     ],
 )
-def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str, side: str):
+def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str, side: str, tinted: bool):
     """Three parties share a thread, not two. `admin` is an administrator of
     THIS instance, who on a customer-run instance is the customer's own staff;
     `support` answers on the support tracker. Badging both **Admin** named a
@@ -1009,9 +1012,22 @@ def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str
             "body": "any news?",
         }
     )
-    assert side in (card.get("attrs") or {}).get("class", "")
+    classes = (card.get("attrs") or {}).get("class", "").split()
+    assert side in classes
+    assert ("iss-comment--support" in classes) is tinted
     badges = [e for e in walk(card) if "badge" in (e.get("attrs") or {}).get("class", "")]
     assert [text_of(b) for b in badges] == [label]
+
+
+def test_the_support_tint_is_a_token_pair_that_exists_in_every_theme():
+    """The card is yellow by token, never by literal, so a theme flip cannot
+    leave it light-on-light. Both tokens must be defined wherever the other
+    accent pairs are."""
+    css = (ROOT / "app" / "web" / "static" / "css" / "issue_pages.css").read_text(encoding="utf-8")
+    rule = css[css.index(".iss-comment--support {") :]
+    rule = rule[: rule.index("}")]
+    assert "var(--ds-accent-warn-bg)" in rule and "var(--ds-accent-warn-line)" in rule
+    assert not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", rule), "a literal colour does not survive a theme flip"
 
 
 def test_the_report_body_renders_through_the_same_renderer():
