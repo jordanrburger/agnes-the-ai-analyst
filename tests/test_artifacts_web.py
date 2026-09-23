@@ -1122,7 +1122,9 @@ def test_no_agent_is_a_call_to_action(web_client, viewer_headers, fake_service):
     body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
     assert "You have no agents yet" not in body
     cta = body.split("data-aw-agent-cta", 1)[1].split("data-aw-copy-instruction", 1)[0]
-    assert "Create a watcher agent" in cta and 'href="/agents?new=1"' in cta and 'target="_blank"' in cta
+    # One click creates the agent with the instruction (JS POST), not a bare link to the builder.
+    assert "Create a watcher agent" in cta and "data-aw-create-agent" in cta and "/agents?new=1" not in cta
+    assert "data-aw-create-result" in body
     assert "Artifact watcher" in cta
     assert "tell me in two sentences what changed and whether it affects me" in cta
     assert body.count("data-aw-refresh-agents") == 2

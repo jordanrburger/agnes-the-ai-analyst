@@ -42,22 +42,21 @@
           {{ ds.drawer_select(id='aw-agent', label='Agent', klass='aw-grow', options=[{'value': '', 'label': 'Loading your agents…'}]) }}
           {{ ds.button('Refresh agents', variant='secondary', size='sm', attrs='data-aw-refresh-agents') }}
         </div>
-        {# No agent yet: a way to make one, not a dead select. The builder has
-           no query-string prefill for name or instruction, so it opens on a
-           fresh agent (`/agents?new=1`) and the instruction is offered here
-           to copy. #}
+        {# No agent yet: one click creates a ready "Artifact watcher" agent with
+           the instruction below (POST /api/v1/agents), selects it, and links
+           to the builder to review it — no retyping in the builder. #}
         <div class="aw-full aw-cta" data-aw-agent-cta hidden>
           <p class="aw-cta__title">Create a watcher agent</p>
-          <p class="aw-cta__text">An agent reads each change and tells you what it means. You have none yet — make
-            one in the agent builder (it opens in a new tab), name it <strong>Artifact watcher</strong>, give it this
-            instruction, then come back and refresh.</p>
+          <p class="aw-cta__text">An agent reads each change and tells you what it means. You have none yet —
+            one click creates <strong>Artifact watcher</strong> with this instruction and selects it here. You can
+            fine-tune it later in the agent builder.</p>
           <blockquote class="aw-cta__quote" data-aw-cta-text>{{ _aw_default_instruction }}</blockquote>
           <div class="aw-actions">
-            {{ ds.button('Create a watcher agent', variant='primary', size='sm', href='/agents?new=1',
-                         attrs='target="_blank" rel="noopener" data-aw-create-agent') }}
+            {{ ds.button('Create a watcher agent', variant='primary', size='sm', attrs='data-aw-create-agent') }}
             {{ ds.button('Copy instruction', variant='secondary', size='sm', attrs='data-aw-copy-instruction') }}
             {{ ds.button('Refresh agents', variant='secondary', size='sm', attrs='data-aw-refresh-agents') }}
           </div>
+          <p class="aw-note" data-aw-create-result hidden></p>
         </div>
         {{ ds.drawer_field(id='aw-instruction', label='What your agent does with each change', type='textarea',
                            value=_aw_default_instruction, klass='aw-full', attrs='rows="3" maxlength="4000"') }}

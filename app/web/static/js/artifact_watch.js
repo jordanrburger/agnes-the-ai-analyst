@@ -244,6 +244,42 @@
         try { await loadAgents(); } finally { b.disabled = false; }
       });
     });
+    var createBtn = q("[data-aw-create-agent]");
+    if (createBtn) createBtn.addEventListener("click", async function () {
+      var out = q("[data-aw-create-result]");
+      var instruction = (q("[data-aw-cta-text]").textContent || "").trim();
+      createBtn.disabled = true;
+      try {
+        var created = null;
+        // The slug follows the name; a second watcher gets a numbered name.
+        for (var i = 1; i <= 5 && !created; i++) {
+          var name = i === 1 ? "Artifact watcher" : "Artifact watcher " + i;
+          var res = await api("POST", "/api/v1/agents", {
+            name: name, role: "Watches the artifacts I follow and tells me what changed.",
+            instructions: instruction, tone: "concise", status: "ready"
+          });
+          if (res.ok) { created = await res.json(); break; }
+          var body = await errorBody(res);
+          var code = body && body.detail && body.detail.error;
+          if (res.status !== 409 || code !== "slug_taken") throw new Error(errorText(body, res, "Could not create the agent"));
+        }
+        if (!created) throw new Error("Could not find a free name for the agent.");
+        await loadAgents();
+        if (agentSel) agentSel.value = created.id;
+        if (out) {
+          out.textContent = "";
+          out.appendChild(document.createTextNode("Created " + (created.name || "Artifact watcher") + " and selected it. "));
+          var a = el("a", "", "Review it in the agent builder ↗");
+          a.href = "/agents?open=" + encodeURIComponent(created.id); a.target = "_blank"; a.rel = "noopener";
+          out.appendChild(a);
+          out.hidden = false;
+        }
+      } catch (e) {
+        showErr(out, e.message || String(e));
+      } finally {
+        createBtn.disabled = false;
+      }
+    });
     var copyBtn = q("[data-aw-copy-instruction]");
     if (copyBtn) copyBtn.addEventListener("click", function () { copyText(q("[data-aw-cta-text]").textContent.trim(), copyBtn); });
 
