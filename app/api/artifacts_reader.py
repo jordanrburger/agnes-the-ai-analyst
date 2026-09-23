@@ -802,6 +802,13 @@ Routes, all relative to {base}/p/<share_id>:
 Host-level routes: {base}/context (machine-readable manifest), {base}/ds
 (design-system gallery), {base}/health.
 
+The full know-how: {base}/skill is ONE Markdown skill (SKILL.md format)
+covering publishing, sharing, versions, live data and the feedback loop —
+load it into your own agent runtime. {base}/agent is a ready-made Claude Code
+subagent ("artifacts-assistant") that uses it. Both are generated from the
+built-in `artifact-publisher` plugin in the Agnes Library, so they match what
+a Claude Code user already has installed.
+
 You can also reach this artifact through the main Agnes origin's API
 (`/api/artifacts/...`, bearer-token authenticated), the `agnes artifact ...`
 CLI, or the `artifact_*` MCP tools (an agent with an MCP session already has
@@ -862,6 +869,32 @@ status is "final".
     return response
 
 
+@router.get("/skill", dependencies=[Depends(_require_host_scope)])
+def skill() -> Response:
+    """The artifacts know-how as ONE ``SKILL.md``, for any agent runtime.
+
+    Generated from the built-in ``artifact-publisher`` plugin's skills (see
+    :mod:`app.artifacts.know_how`), so it is the same guidance a Claude Code
+    user installs from the Library. Public like ``/llms.txt``: it describes
+    the feature, never an artifact.
+    """
+    from app.artifacts import know_how
+
+    response = Response(know_how.consolidated_skill(), media_type=know_how.MEDIA_TYPE)
+    apply_chrome_headers(response)
+    return response
+
+
+@router.get("/agent", dependencies=[Depends(_require_host_scope)])
+def agent() -> Response:
+    """The ``artifacts-assistant`` subagent definition (Claude Code format)."""
+    from app.artifacts import know_how
+
+    response = Response(know_how.agent_definition(), media_type=know_how.MEDIA_TYPE)
+    apply_chrome_headers(response)
+    return response
+
+
 @router.get("/context", dependencies=[Depends(_require_host_scope)])
 def context() -> Response:
     """The machine-readable manifest: routes, auth and the LIVE limits.
@@ -883,6 +916,10 @@ def context() -> Response:
         "host": _host(),
         "base_url": base,
         "llms_txt": "/llms.txt",
+        # The know-how (the built-in artifact-publisher plugin): one SKILL.md
+        # for any agent runtime, and the Claude Code subagent definition.
+        "skill": "/skill",
+        "agent": "/agent",
         "external_access": config.get("external_access"),
         "authentication": {
             "anonymous": "public artifacts only",

@@ -14287,6 +14287,10 @@ def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[
 #: Views of the `/artifacts` list, in tab order. `instance` is appended for
 #: admins only (the REST route refuses it to anyone else as well).
 _ARTIFACT_LIST_VIEWS = (("mine", "Mine"), ("shared", "Shared with me"), ("all", "All I can see"))
+#: A head-version keyword that marks an artifact as a walkthrough of the
+#: feature itself; the list page's "Try it" dialogs link the newest one the
+#: caller can see (see `publications_list_page`).
+_ARTIFACTS_GUIDE_KEYWORD = "artifacts-guide"
 _ARTIFACT_LIST_SORTS = (
     ("updated", "Recently updated"),
     ("created", "Newest"),
@@ -14485,6 +14489,33 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
 
     filters_active = bool(q or tag or keyword or status or live)
+
+    # "What can artifacts do?" (templates/_artifacts_landing.html): the full
+    # landing replaces an empty, unfiltered view; a list with rows gets the
+    # compact strip. An empty FILTERED view keeps its "no match" message —
+    # the person is searching, not wondering what artifacts are for.
+    landing_mode = "full" if not rows and not filters_active else ("strip" if rows else None)
+    # Its live-app and watch dialogs link a published walkthrough when the
+    # caller can see one: any artifact whose head version carries the
+    # `artifacts-guide` keyword (the newest wins). Decorative, so a failed
+    # lookup renders the page without it.
+    landing_guide = None
+    if landing_mode:
+        try:
+            guide_rows, _ = svc.repo.list_view(
+                uid,
+                group_ids=_group_ids(uid),
+                view="all",
+                is_admin=is_admin,
+                keyword=_ARTIFACTS_GUIDE_KEYWORD,
+                include_trashed=False,
+                limit=1,
+            )
+            if guide_rows:
+                landing_guide = {"id": guide_rows[0]["id"], "title": guide_rows[0].get("title") or "Walkthrough"}
+        except Exception:
+            logger.debug("artifacts landing: guide lookup failed", exc_info=True)
+
     design_systems = svc.design_systems.list()
     return templates.TemplateResponse(
         request,
@@ -14506,6 +14537,8 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
             "live": live,
             "my_tags": my_tags,
             "filters_active": filters_active,
+            "landing_mode": landing_mode,
+            "landing_guide": landing_guide,
             "total": total,
             "offset": offset,
             "limit": limit,

@@ -323,7 +323,13 @@ def _card(heading: str, text: str) -> str:
 HELP_DOCUMENTS: tuple[tuple[str, str], ...] = (
     ("/llms.txt", "What this artifacts host is and how to read a share link"),
     ("/context", "Machine-readable manifest of routes, auth and limits"),
+    ("/skill", "The artifacts skill: one SKILL.md for any agent runtime"),
+    ("/agent", "The artifacts-assistant subagent definition (Claude Code)"),
 )
+
+#: The ``help`` relations a served DOCUMENT carries in its head: the prose
+#: documents only (``/context`` is announced there as ``describedby``).
+DOCUMENT_HELP: tuple[tuple[str, str], ...] = tuple(row for row in HELP_DOCUMENTS if row[0] != "/context")
 
 
 def agent_head_links(base: str, share_id: str) -> str:
@@ -435,7 +441,9 @@ def ai_head_snippet(share_id: str, version: int | None = None) -> str:
         ai_hint_comment(share_id)
         + '<link rel="describedby" type="application/json" href="/context" title="Agent context">\n'
         + f'<link rel="alternate" type="text/markdown" href="/p/{s}/export/markdown">\n'
-        + '<link rel="help" href="/llms.txt">\n'
+        + "".join(
+            f'<link rel="help" href="{route}" title="{html.escape(title, quote=True)}">\n' for route, title in DOCUMENT_HELP
+        )
         + f'<meta name="agnes:artifact" content="{meta}">\n'
     )
 
@@ -1089,6 +1097,7 @@ def design_system_page(meta: dict, version_numbers: list[int], selected: int, sr
 
 
 __all__ = [
+    "DOCUMENT_HELP",
     "HELP_DOCUMENTS",
     "READER_MENU_LABEL",
     "agent_head_links",

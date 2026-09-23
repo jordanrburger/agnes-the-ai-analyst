@@ -11,6 +11,7 @@ Covers:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -92,6 +93,32 @@ def test_builtin_plugin_skills_are_discoverable():
     for slug, skills in expected.items():
         plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug
         assert list_inner_skills(plugin_dir) == skills
+
+
+def test_artifact_plugin_ships_the_artifacts_assistant_subagent():
+    """The artifact plugin carries a Claude Code subagent that knows the
+    whole feature. Claude Code discovers ``agents/*.md`` in a plugin by
+    convention (no manifest entry), and the marketplace listing enumerates it
+    through the same helper."""
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+    from src.marketplace_listing import _parse_frontmatter, list_inner_agents
+
+    plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / "artifact-publisher"
+    assert list_inner_agents(plugin_dir) == ["artifacts-assistant"]
+    for slug in ("agnes-analyst", "agnes-operator"):
+        assert list_inner_agents(_BUILTIN_CONTENT_DIR / "plugins" / slug) == []
+
+    text = (plugin_dir / "agents" / "artifacts-assistant.md").read_text(encoding="utf-8")
+    fm = _parse_frontmatter(text)
+    assert fm.get("description")
+    # It inherits the session's tools on purpose (the Agnes MCP server's
+    # artifact_* tools carry whatever name the user registered it under).
+    assert "tools" not in fm
+    for skill in ("artifact-publisher", "artifact-live-data", "artifact-collaboration"):
+        assert f"`{skill}`" in text
+    # The manifest does not need to (and must not wrongly) point elsewhere.
+    manifest = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text())
+    assert "agents" not in manifest
 
 
 def test_data_apps_handoff_skill_is_not_bundled_into_the_hosted_chat_template():

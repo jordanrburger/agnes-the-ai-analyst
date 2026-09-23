@@ -32,6 +32,7 @@ publication = _fx.publication
 publications_on = _fx.publications_on
 reader_state = _fx.reader_state
 reader_client = _fx.reader_client
+main_client = _fx.main_client
 
 SHARE = "sharE1"
 TITLE = "Quarterly report"
@@ -383,3 +384,72 @@ def test_the_exchange_is_audited_without_the_secret(reader_client, invited, monk
     assert _exchange(reader_client).status_code == 200
     assert [row["action"] for row in rows] == ["publication.guest_session"]
     assert "s3cret" not in repr(rows)
+
+
+# -- 5. the know-how: /skill and /agent -----------------------------------------
+#
+# The built-in `artifact-publisher` plugin is the one source of truth; the
+# reader host serves it to any agent runtime (mirrors the former Hub).
+
+
+def test_skill_is_generated_from_the_three_plugin_skills(reader_client):
+    from app.artifacts import know_how
+
+    response = reader_client.get("/skill")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    text = response.text
+    assert text.startswith("---\nname: agnes-artifacts\n")
+    for name in know_how.SKILL_ORDER:
+        body = (know_how.PLUGIN_DIR / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        # A distinctive body line of every skill is in the consolidated file,
+        # so it is generated from the plugin, never a hand-kept copy.
+        assert body.split("\n---\n", 1)[1].strip().splitlines()[2] in text
+        assert f"<!-- skill: {name} -->" in text
+    # One frontmatter only: the skills' own were stripped.
+    assert "\nname: artifact-" not in text
+
+
+def test_skill_demotes_headings_but_not_code_comments():
+    from app.artifacts.know_how import _demote_headings
+
+    body = "# Title\n\n## Part\n\n```bash\n# Trash (soft delete)\n```\n#nospace\n"
+    out = _demote_headings(body)
+    assert "## Title" in out and "### Part" in out
+    assert "\n# Trash (soft delete)\n" in out
+    assert "#nospace" in out and "##nospace" not in out
+
+
+def test_agent_serves_the_subagent_definition(reader_client):
+    from app.artifacts import know_how
+
+    response = reader_client.get("/agent")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert response.text == know_how.AGENT_FILE.read_text(encoding="utf-8")
+    assert response.text.startswith("---\nname: artifacts-assistant\n")
+
+
+@pytest.mark.parametrize("path", ["/skill", "/agent"])
+def test_know_how_is_public_and_not_on_the_main_origin(reader_client, main_client, path):
+    reader_client.cookies.clear()
+    assert reader_client.get(path).status_code == 200
+    assert main_client.get(f"/_pub{path}").status_code == 404
+
+
+def test_llms_txt_and_context_link_the_know_how(reader_client):
+    text = reader_client.get("/llms.txt").text
+    assert "/skill" in text and "/agent" in text
+    body = reader_client.get("/context").json()
+    assert body["skill"] == "/skill"
+    assert body["agent"] == "/agent"
+    hrefs = {row["href"] for row in body["help"]}
+    assert {"/llms.txt", "/skill", "/agent"} <= hrefs
+
+
+def test_documents_link_the_know_how_in_head_and_header(reader_client, doc):
+    head = _head_of(reader_client.get(f"/p/{SHARE}").text)
+    assert '<link rel="help" href="/skill" title=' in head
+    assert '<link rel="help" href="/agent" title=' in head
+    link = reader_client.get(f"/p/{SHARE}/export/markdown").headers["link"]
+    assert '</skill>; rel="help"' in link and '</agent>; rel="help"' in link

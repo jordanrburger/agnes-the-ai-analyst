@@ -844,6 +844,45 @@ their human and sends one consolidated feedback; the owner lists open
 feedback, publishes the version that incorporates it and marks each one
 addressed in that version).
 
+### `artifacts-assistant` subagent
+
+The same plugin ships a Claude Code subagent,
+`agents/artifacts-assistant.md`: a specialist that knows the whole feature
+(the life situations artifacts are for, which of the three skills to load,
+which surface to drive — MCP `artifact_*` tools, then the `agnes artifact`
+CLI, then REST — and the operating rules). Claude Code discovers a plugin's
+`agents/*.md` by convention, so the plugin manifest does not list it. It
+carries no `tools:` line on purpose: it inherits the session's tools, which
+is what gives it the Agnes MCP server's `artifact_*` tools under whatever
+name the user registered that server.
+
+Because the plugin is granted to `Everyone`, every Agnes user who installs
+the Library into Claude Code gets the three skills and the subagent without
+doing anything.
+
+### Know-how for any agent runtime: `/skill` and `/agent`
+
+The reader host serves the same know-how to agents that do not install
+Claude Code plugins, as the former Hub did:
+
+- `GET /skill` — ONE `SKILL.md` (`text/markdown`, frontmatter
+  `name: agnes-artifacts`), generated at request time from the plugin's
+  three skills in reading order (publisher, live data, collaboration), their
+  headings demoted one level under a contents list
+  (`app/artifacts/know_how.py`). Generated, never hand-copied: editing a
+  skill in the plugin changes `/skill` with it.
+- `GET /agent` — the `artifacts-assistant` subagent file, verbatim.
+
+Both are public like `/llms.txt` (they describe the feature, never an
+artifact), audit-exempt as static documents, linked from `/llms.txt`, from
+`/context` (`skill`, `agent` and the `help` list), from every served
+document's head (`<link rel="help" href="/skill" title=…>` and `/agent`)
+and from the `Link` header of every reader response.
+
+A seeded "Artifacts assistant" **agent profile** (the `/agents` feature) is
+not created: Agnes seeds only each owner's own `default` agent, and there is
+no mechanism for shipping a built-in starter profile to every user.
+
 ### CLI cheat sheet
 
 ```bash
@@ -951,7 +990,9 @@ assistant can work out what it is holding and how to get in.
   Markdown representations (`/source`, `/export/markdown`) carry no injected
   note — an export is re-uploaded as the next version and the note would ride
   along — only the `Link` header every reader response has:
-  `</context>; rel="describedby", </llms.txt>; rel="help"`.
+  `</context>; rel="describedby", </llms.txt>; rel="help"`, plus the
+  know-how documents `</skill>` and `</agent>` (`rel="help"`, titled). The
+  document head carries the same two as titled `rel="help"` links.
 - **A caller who cannot read the artifact yet** (instance-only without an
   identity, password-locked, or with an invalid guest invitation) is answered
   by content negotiation on the document routes, same status codes as before:

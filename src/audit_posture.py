@@ -1855,6 +1855,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/health": "exempt:health",
     "GET /_pub/llms.txt": "exempt:static",
     "GET /_pub/context": "exempt:static",
+    # The artifacts know-how (the built-in plugin's skills folded into one
+    # SKILL.md, and its subagent file): static feature docs, like /llms.txt.
+    "GET /_pub/skill": "exempt:static",
+    "GET /_pub/agent": "exempt:static",
     "GET /_pub/_static/{name}": "exempt:static",
     # The one reader-host GET that is NOT a read: redeeming the handoff code
     # mints a 12-hour viewer session, so it declares the auth action and the

@@ -509,11 +509,18 @@ def seed_guide(c, state, rows: list[tuple[str, str, str, str]], links: dict[str,
     for situation, page, reader, who in rows:
         table.append(f"| {situation} | [open]({page}) | [read]({reader}) | {who} |")
     markdown = "\n".join(table) + "\n\n" + guide
+    # The `artifacts-guide` keyword is what the /artifacts landing's "Try it"
+    # dialogs look for to link a walkthrough (app/web/router.py
+    # `_ARTIFACTS_GUIDE_KEYWORD`).
     return upsert_artifact(
         c,
         state,
         T_GUIDE,
-        {"markdown": markdown},
+        {
+            "markdown": markdown,
+            "summary": "A step-by-step walkthrough of Artifacts on this demo stack, one life situation at a time.",
+            "keywords": ["artifacts-guide", "demo", "walkthrough"],
+        },
         {"visibility": "instance", "instance_audience": "everyone", "comments_mode": "anyone"},
     )
 

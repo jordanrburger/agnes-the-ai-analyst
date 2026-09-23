@@ -76,7 +76,10 @@ ROBOTS = "noindex, nofollow"
 #: on whichever host answered. Mirrored by :func:`app.artifacts.pages.
 #: agent_head_links` in the document itself, because a text extractor keeps
 #: body text and drops response headers.
-DESCRIBED_BY_LINK = '</context>; rel="describedby", </llms.txt>; rel="help"'
+DESCRIBED_BY_LINK = (
+    '</context>; rel="describedby", </llms.txt>; rel="help", '
+    '</skill>; rel="help"; title="Artifacts skill", </agent>; rel="help"; title="Artifacts subagent"'
+)
 
 
 #: The two gate pages (sign-in, unlock): Agnes's own markup, one same-origin
