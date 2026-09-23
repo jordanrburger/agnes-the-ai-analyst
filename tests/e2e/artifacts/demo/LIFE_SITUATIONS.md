@@ -25,12 +25,12 @@ Open a terminal. Every command in this guide uses full paths, so it does not mat
 folder you are in. Copy each command whole.
 
 ```bash
-docker ps --format '{{.Names}} {{.Status}}' | grep publications
+docker ps --format '{{.Names}} {{.Status}}' | grep artifacts
 ```
 
 | # | Do | You should see | |
 |---|---|---|---|
-| 0.1 | Run the command above | Four lines. `publications-app-1` and `publications-postgres-1` say `(healthy)`. | ☐ |
+| 0.1 | Run the command above | Four lines. `artifacts-app-1` and `artifacts-postgres-1` say `(healthy)`. | ☐ |
 
 ### Seed the demo
 
@@ -40,7 +40,7 @@ their starting state. It does **not** change the sales numbers (use
 `simulate.py reset` for that, see A.10), and it never deletes an artifact.
 
 ```bash
-/Users/padak/github/agnes-the-ai-analyst/.venv/bin/python /Users/padak/github/agnes-the-ai-analyst/.claude/worktrees/agnes-doc-services-integration-6e2d56/tests/e2e/publications/demo/seed.py
+/Users/padak/github/agnes-the-ai-analyst/.venv/bin/python /Users/padak/github/agnes-the-ai-analyst/.claude/worktrees/agnes-doc-services-integration-6e2d56/tests/e2e/artifacts/demo/seed.py
 ```
 
 | # | Do | You should see | |
@@ -179,19 +179,19 @@ and stored.
 | A.6 | Click **Refresh** again at once | The button is grey, next to it "Next refresh possible at …": at most one refresh a minute. | ☐ |
 | A.7 | Reload the page (⌘R) | Same numbers, same time. Reloading reads the stored numbers; it does not run the queries again. | ☐ |
 | A.8 | Private window, view as Alice, open {{A_READER}} | Alice sees exactly your numbers. Her **Refresh** is grey (view-as is read-only). | ☐ |
-| A.9 | Another private window, view as Bob, open the same link | Bob gets "no such publication": it is not shared with Sales. | ☐ |
+| A.9 | Another private window, view as Bob, open the same link | Bob gets "no such artifact": it is not shared with Sales. | ☐ |
 | A.10 | Put the data back (command below), then **Refresh** after a minute | The numbers return to the seeded values. | ☐ |
 
 Command for A.4:
 
 ```bash
-/Users/padak/github/agnes-the-ai-analyst/.venv/bin/python /Users/padak/github/agnes-the-ai-analyst/.claude/worktrees/agnes-doc-services-integration-6e2d56/tests/e2e/publications/demo/simulate.py bump --region EU --pct 15
+/Users/padak/github/agnes-the-ai-analyst/.venv/bin/python /Users/padak/github/agnes-the-ai-analyst/.claude/worktrees/agnes-doc-services-integration-6e2d56/tests/e2e/artifacts/demo/simulate.py bump --region EU --pct 15
 ```
 
 Command for A.10:
 
 ```bash
-/Users/padak/github/agnes-the-ai-analyst/.venv/bin/python /Users/padak/github/agnes-the-ai-analyst/.claude/worktrees/agnes-doc-services-integration-6e2d56/tests/e2e/publications/demo/simulate.py reset
+/Users/padak/github/agnes-the-ai-analyst/.venv/bin/python /Users/padak/github/agnes-the-ai-analyst/.claude/worktrees/agnes-doc-services-integration-6e2d56/tests/e2e/artifacts/demo/simulate.py reset
 ```
 
 Optional: `simulate.py new-day` adds one day of sales (the daily line gets one more point after
@@ -217,7 +217,7 @@ policy on the sales table filters them.
 | B.3 | Another private window, view as Carol, same link | Only `carol@example.com`, region NA. Her totals differ from Bob's. | ☐ |
 | B.4 | Another private window, view as Alice, same link | Every rep and region (Finance may see all rows). | ☐ |
 | B.5 | You, as admin, open the same link | Every row (admins bypass row policies). | ☐ |
-| B.6 | **Taking access away.** Keep Bob's window open. As admin on {{B_PAGE}} in **People & access** click **Remove** on **Sales**, click **Save access**. In Bob's window click **Refresh**. | The refresh is refused with a request to reload the document. After a reload Bob gets "no such publication". | ☐ |
+| B.6 | **Taking access away.** Keep Bob's window open. As admin on {{B_PAGE}} in **People & access** click **Remove** on **Sales**, click **Save access**. In Bob's window click **Refresh**. | The refresh is refused with a request to reload the document. After a reload Bob gets "no such artifact". | ☐ |
 | B.7 | Restore the sharing: run the seed again (0.2) | | ☐ |
 
 Optional, for engineers: while Bob has the page open, run `simulate.py requery` (a new version
@@ -369,7 +369,7 @@ Run the seed (0.2) and close the private windows. If you changed the numbers, ru
   window (C.7).
 - **Refresh or Comment is grey or refused (`view_as_read_only`).** You are in view-as,
   which is read-only by design. Do it as yourself, in a normal window.
-- **"No such publication" for someone.** The artifact is not shared with any of their groups
+- **"No such artifact" for someone.** The artifact is not shared with any of their groups
   (and it is not public). That is the access check working, not a broken link.
 - **"No data yet" on the Sales rep view.** The first open for a reader runs the queries as that
   reader; the panels fill in by themselves after a moment.

@@ -11768,7 +11768,7 @@ if (_recoveredDraftAttachments.length) {
         .then((body) => {
           (body.data || []).forEach((d) => {
             // `design_system` is provenance and must pin a VERSION:
-            // `PublicationsService._require_design_system` only accepts
+            // `ArtifactsService._require_design_system` only accepts
             // `<ref>@<number>`, so a bare slug 422s. A system with no
             // version yet has nothing to render against, so it is not
             // offered at all.
@@ -11998,9 +11998,9 @@ if (_recoveredDraftAttachments.length) {
     actions.appendChild(dl);
     actions.appendChild(save);
 
-    // Publish — only for the extensions a Publication accepts (spec §9,
+    // Publish — only for the extensions an Artifact accepts (spec §9,
     // §19). A stable button (never replaced on success, unlike Save above):
-    // publishing again creates a NEW Publication rather than updating one,
+    // publishing again creates a NEW Artifact rather than updating one,
     // so there is no single "open it" state to collapse into.
     if (PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name))) {
       const ICON_PUBLISH =

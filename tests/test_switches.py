@@ -442,7 +442,7 @@ class TestBackwardCompatibility:
             )
 
 
-def test_publications_switch_is_locked_and_restart_effect():
+def test_artifacts_switch_is_locked_and_restart_effect():
     s = get_switch("artifacts")
     assert s.config_keys == ("artifacts", "enabled")
     assert s.env_var == "AGNES_ARTIFACTS_ENABLED"

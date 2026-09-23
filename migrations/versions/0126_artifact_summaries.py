@@ -1,6 +1,6 @@
 """artifacts wave 3 — a summary and keywords on every version, used for search.
 
-Three nullable columns on ``publication_versions``:
+Three nullable columns on ``artifact_versions``:
 
 - ``summary`` — one or two sentences describing the version (at most 2000
   characters, enforced by ``src/artifacts/summaries.py``, the single
@@ -37,7 +37,7 @@ down_revision: str | None = "0125_artifact_user_tags"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_TABLE = "publication_versions"
+_TABLE = "artifact_versions"
 _COLUMNS = (
     ("summary", sa.Text()),
     ("keywords", JSONB()),

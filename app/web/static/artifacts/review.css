@@ -1,7 +1,7 @@
 /* The review page's two-pane layout (spec §8.4).
  *
  * Linked (not inlined) because this is an Agnes-owned CHROME page on the
- * publications host, under the ordinary app CSP — unlike the reader menu,
+ * artifacts host, under the ordinary app CSP — unlike the reader menu,
  * which is injected into an author's document and must carry its own styles.
  *
  * Every colour here is `var(--token)` with no literal: the tokens come from

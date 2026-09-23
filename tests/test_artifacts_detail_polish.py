@@ -138,7 +138,7 @@ def test_a_reader_gets_no_row_menu(web_client, viewer_headers, fake_service, fak
 
 
 def test_script_filled_lists_page_through_the_shared_helper():
-    pubs = Path("app/web/static/js/publications.js").read_text(encoding="utf-8")
+    pubs = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
     watch = Path("app/web/static/js/artifact_watch.js").read_text(encoding="utf-8")
     shared = Path("app/web/static/js/detail_sections.js").read_text(encoding="utf-8")
     assert "window.AgnesDetailSections = {" in shared
@@ -162,7 +162,7 @@ def test_choice_cards_are_clickable_as_a_whole(web_client, owner_headers, fake_s
         assert fieldset.count("-card=") == 3, group  # data-mode-card / data-reach-card
         assert fieldset.count('type="radio"') == 3, group
     assert ".pd-mode { cursor: pointer; }" in text
-    js = Path("app/web/static/js/publications.js").read_text(encoding="utf-8")
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
     assert 'page.querySelectorAll(".pd-mode")' in js and "radio.click()" in js
 
 

@@ -1,6 +1,6 @@
 """The audience rule: sharing a ``shared``-mode artifact beyond its backing
 account's ``artifact_audience`` is refused, from BOTH directions (Task 4,
-spec §2.1/§2.3) — and every successful publication share bumps
+spec §2.1/§2.3) — and every successful artifact share bumps
 ``share_generation``.
 """
 
@@ -19,20 +19,20 @@ def _auth(token: str) -> dict:
 @pytest.fixture
 def fake_store(monkeypatch) -> FakeObjectStore:
     store = FakeObjectStore()
-    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     return store
 
 
 @pytest.fixture(autouse=True)
-def _publications_env(monkeypatch, fake_store):
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+def _artifacts_env(monkeypatch, fake_store):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
 
 
 def _skip_unless_pg(state_backend) -> None:
     if state_backend != "pg":
-        pytest.skip("Publications/service-account tables are Postgres-only (A3 ratchet)")
+        pytest.skip("Artifacts/service-account tables are Postgres-only (A3 ratchet)")
 
 
 # -- unit: audience_ok ------------------------------------------------------
@@ -109,7 +109,7 @@ def test_share_refused_beyond_audience_and_generation_bumps(state_backend, seede
 
     # Sharing to a group is fine while data is not `shared` at all.
     shared = c.put(
-        f"/api/sharing/publication/{pub['id']}",
+        f"/api/sharing/artifact/{pub['id']}",
         json={"group_ids": [group["id"]]},
         headers=tok,
     )
@@ -151,7 +151,7 @@ def test_share_refused_beyond_audience_and_generation_bumps(state_backend, seede
     other_group = user_groups_repo().create(name="ops-2")
     user_group_members_repo().add_member("analyst1", other_group["id"], source="test")
     r = c.put(
-        f"/api/sharing/publication/{pub['id']}",
+        f"/api/sharing/artifact/{pub['id']}",
         json={"group_ids": [group["id"], other_group["id"]]},
         headers=tok,
     )
@@ -166,7 +166,7 @@ def test_share_refused_beyond_audience_and_generation_bumps(state_backend, seede
         headers=admin,
     )
     r2 = c.put(
-        f"/api/sharing/publication/{pub['id']}",
+        f"/api/sharing/artifact/{pub['id']}",
         json={"group_ids": [group["id"], other_group["id"]]},
         headers=tok,
     )
@@ -186,7 +186,7 @@ def test_share_unaffected_when_data_mode_not_shared(state_backend, seeded_app_bo
 
     pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
     r = c.put(
-        f"/api/sharing/publication/{pub['id']}",
+        f"/api/sharing/artifact/{pub['id']}",
         json={"group_ids": [group["id"]]},
         headers=tok,
     )
@@ -282,14 +282,14 @@ def test_level_grant_outside_the_audience_is_refused(state_backend, seeded_app_b
 
     for level in ("contribute", "manage"):
         r = c.put(
-            f"/api/sharing/publication/{pub['id']}",
+            f"/api/sharing/artifact/{pub['id']}",
             json={"group_ids": [inside["id"]], "levels": {outside["id"]: level}},
             headers=tok,
         )
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["error"] == "audience_exceeded"
 
-    state = c.get(f"/api/sharing/publication/{pub['id']}", headers=tok).json()
+    state = c.get(f"/api/sharing/artifact/{pub['id']}", headers=tok).json()
     assert state["group_ids"] == []
     assert not state["levels"]
 
@@ -307,16 +307,16 @@ def test_refused_level_leaves_sharing_unchanged(state_backend, seeded_app_both, 
     user_group_members_repo().add_member("analyst1", mine["id"], source="test")
 
     pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
-    before = c.get(f"/api/sharing/publication/{pub['id']}", headers=tok).json()
+    before = c.get(f"/api/sharing/artifact/{pub['id']}", headers=tok).json()
 
     r = c.put(
-        f"/api/sharing/publication/{pub['id']}",
+        f"/api/sharing/artifact/{pub['id']}",
         json={"group_ids": [mine["id"]], "levels": {foreign["id"]: "manage"}},
         headers=tok,
     )
     assert r.status_code == 403, r.text
     assert r.json()["detail"] == "group_not_shareable"
 
-    after = c.get(f"/api/sharing/publication/{pub['id']}", headers=tok).json()
+    after = c.get(f"/api/sharing/artifact/{pub['id']}", headers=tok).json()
     assert after["group_ids"] == before["group_ids"] == []
     assert after["levels"] == before["levels"]

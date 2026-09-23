@@ -313,7 +313,7 @@
                          or _path.startswith('/marketplace'))
                          and not (rail_library_bands and (_on_data_packages or _on_memory or _on_marketplace)) %}
     {% set _on_agents = _path == '/agents' %}
-    {% set _on_publications = _path.startswith('/artifacts') %}
+    {% set _on_artifacts = _path.startswith('/artifacts') %}
 
     {# ── Global search — one box across tables, curated knowledge, and
        uploaded documents (GET /api/knowledge/search; wiring in
@@ -620,11 +620,11 @@
         </a>
         {# Artifacts — self-contained HTML/Markdown documents published at a
            stable link on a dedicated host (plan 2026-09-15). Off by default
-           (`publications.enabled`); the three `/artifacts*` page routes
+           (`artifacts.enabled`); the three `/artifacts*` page routes
            redirect to `/` on the same condition, so the row simply follows
            that switch the same way `can_agent_profiles` gates Agents below. #}
-        {% if can_publications %}
-        <a class="rail-i {% if _on_publications %}on{% endif %}" href="/artifacts" id="nav-publications">
+        {% if can_artifacts %}
+        <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Artifacts</span>
         </a>

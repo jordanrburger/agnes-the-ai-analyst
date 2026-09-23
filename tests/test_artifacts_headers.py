@@ -20,8 +20,8 @@ from app.artifacts.headers import CONTENT_CSP, FRAME_CSP
 from tests.artifacts import reader_fixtures as _fx
 
 HOST = _fx.HOST
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 reader_client = _fx.reader_client
 
@@ -115,7 +115,7 @@ def test_every_content_route_is_covered_by_the_header_test():
     """
     from app.api.artifacts_reader import router
 
-    marked = {route.path for route in router.routes if getattr(route, "publication_content", False)}
+    marked = {route.path for route in router.routes if getattr(route, "artifact_content", False)}
     expected = {"/_pub" + path.replace("{s}", "{share_id}").replace("/v/1", "/v/{number}") for path in CONTENT_ROUTES}
     assert marked == expected
 
@@ -166,7 +166,7 @@ def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_st
 
 
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
-    reader_state["publication"]["reader_menu"] = False
+    reader_state["artifact"]["reader_menu"] = False
     head = reader_client.get(f"/p/{SHARE}").content
     assert _without_ai_snippet(head) == reader_state["service"].html
 
@@ -176,7 +176,7 @@ def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_clie
     with the menu off and readership on, a minimal trusted notice is appended
     in its place -- from the reader host's own static assets, outside the
     author's bytes."""
-    reader_state["publication"].update(reader_menu=False, readership_enabled=True)
+    reader_state["artifact"].update(reader_menu=False, readership_enabled=True)
     head = _without_ai_snippet(reader_client.get(f"/p/{SHARE}").content)
     stored = reader_state["service"].html
     assert head.startswith(stored)
@@ -194,7 +194,7 @@ def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_clie
 
 
 def test_no_notice_when_the_menu_is_off_and_reads_are_not_recorded(reader_client, reader_state):
-    reader_state["publication"].update(reader_menu=False, readership_enabled=False)
+    reader_state["artifact"].update(reader_menu=False, readership_enabled=False)
     assert b"read-notice.js" not in reader_client.get(f"/p/{SHARE}").content
 
 
@@ -267,7 +267,7 @@ def test_embed_is_a_read_only_preview(reader_client, reader_state, monkeypatch):
     from app.artifacts import reader_auth
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "owner-1"})
-    reader_state["publication"].update(data_mode="viewer", share_generation=0)
+    reader_state["artifact"].update(data_mode="viewer", share_generation=0)
     # The same signed-in reader DOES get a data token on the version view...
     assert b"data-token" in reader_client.get(f"/p/{SHARE}/v/1").content
     body = reader_client.get(f"/p/{SHARE}/v/1/embed").content
@@ -308,7 +308,7 @@ def test_embed_enforces_proposal_visibility(reader_client, reader_state):
 
 
 def test_embed_signed_out_gets_a_framable_gate_that_tells_the_parent(reader_client, reader_state):
-    reader_state["publication"]["visibility"] = "instance"
+    reader_state["artifact"]["visibility"] = "instance"
     response = reader_client.get(f"/p/{SHARE}/v/1/embed", headers={"accept": "text/html"})
     assert response.status_code == 401
     csp = response.headers["content-security-policy"]
@@ -325,7 +325,7 @@ def test_embed_signed_out_gets_a_framable_gate_that_tells_the_parent(reader_clie
 
 
 def test_embed_signed_out_json_client_gets_the_ordinary_challenge(reader_client, reader_state):
-    reader_state["publication"]["visibility"] = "instance"
+    reader_state["artifact"]["visibility"] = "instance"
     response = reader_client.get(f"/p/{SHARE}/v/1/embed", headers={"accept": "application/json"})
     assert response.status_code == 401
     assert response.json()["error"] == "authentication_required"
@@ -358,7 +358,7 @@ def two_versions(reader_state, monkeypatch):
     reader_state["repo"].versions.append(make_version(2))
     docs = {1: _V1, 2: _V2}
 
-    def _read_html(publication_id, number=None):
+    def _read_html(artifact_id, number=None):
         yield docs[int(number)]
 
     monkeypatch.setattr(reader_state["service"], "read_html", _read_html, raising=False)
@@ -395,7 +395,7 @@ def test_embed_vs_marks_the_newer_side(reader_client, two_versions):
 def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatch):
     docs = {1: _V1, 2: b"<p>a &lt;/script&gt;&lt;!-- b</p>"}
     monkeypatch.setattr(
-        two_versions["service"], "read_html", lambda publication_id, number=None: iter([docs[int(number)]])
+        two_versions["service"], "read_html", lambda artifact_id, number=None: iter([docs[int(number)]])
     )
     body = reader_client.get(f"/p/{SHARE}/v/2/embed?vs=1").text
     raw = body.split('id="agnes-embed-diff">', 1)[1].split("</script>", 1)[0]

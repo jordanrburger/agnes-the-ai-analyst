@@ -61,7 +61,7 @@ def upgrade() -> None:
         if _READS_INDEX not in existing:
             op.execute(
                 f"CREATE UNIQUE INDEX {_READS_INDEX} ON artifact_reads "
-                "(publication_id, COALESCE(user_id, ''), COALESCE(guest_id, ''), anonymous, window_bucket)"
+                "(artifact_id, COALESCE(user_id, ''), COALESCE(guest_id, ''), anonymous, window_bucket)"
             )
 
 

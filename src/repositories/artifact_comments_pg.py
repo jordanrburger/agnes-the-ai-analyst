@@ -1,8 +1,8 @@
 """Artifact comments — POSTGRES-ONLY repository (A3 ratchet).
 
-PG-ONLY, same posture as :mod:`src.repositories.publications_pg`: no DuckDB
+PG-ONLY, same posture as :mod:`src.repositories.artifacts_pg`: no DuckDB
 sibling, registered ``PG``-only, typed ``501`` on a DuckDB-backed instance.
-Schema: migrations ``0122_publications`` and ``0130_artifact_comments_unified``.
+Schema: migrations ``0122_artifacts`` and ``0130_artifact_comments_unified``.
 
 Two kinds of thread share the table. A **passage** comment anchors to a W3C
 ``TextQuoteSelector`` (``exact``/``prefix``/``suffix``) captured against ONE
@@ -25,7 +25,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-#: The thread lifecycle (``src.models.publications.COMMENT_STATUSES``).
+#: The thread lifecycle (``src.models.artifacts.COMMENT_STATUSES``).
 STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
 KINDS: tuple[str, ...] = ("passage", "document")
 
@@ -41,15 +41,15 @@ def _thread(mapping: Any) -> dict[str, Any]:
 
 
 def _filters(
-    publication_id: str,
+    artifact_id: str,
     *,
     version_number: int | None = None,
     status: str | None = None,
     kind: str | None = None,
     author_user_id: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    where = ["publication_id = :pid"]
-    params: dict[str, Any] = {"pid": publication_id}
+    where = ["artifact_id = :pid"]
+    params: dict[str, Any] = {"pid": artifact_id}
     if version_number is not None:
         where.append("version_number = :n")
         params["n"] = version_number
@@ -67,7 +67,7 @@ def _filters(
     return " AND ".join(where), params
 
 
-class PublicationCommentsPgRepository:
+class ArtifactCommentsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
@@ -79,7 +79,7 @@ class PublicationCommentsPgRepository:
     def create_thread(
         self,
         *,
-        publication_id: str,
+        artifact_id: str,
         version_number: int,
         selector: dict[str, Any] | None,
         body: str,
@@ -93,15 +93,15 @@ class PublicationCommentsPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        INSERT INTO publication_comment_threads
-                          (id, publication_id, version_number, selector, title, body, author_user_id)
+                        INSERT INTO artifact_comment_threads
+                          (id, artifact_id, version_number, selector, title, body, author_user_id)
                         VALUES (:id, :pid, :n, CAST(:sel AS jsonb), :title, :body, :uid)
                         RETURNING *
                         """
                     ),
                     {
                         "id": thread_id,
-                        "pid": publication_id,
+                        "pid": artifact_id,
                         "n": version_number,
                         "sel": json.dumps(selector) if selector else None,
                         "title": title,
@@ -117,7 +117,7 @@ class PublicationCommentsPgRepository:
     def get_thread(self, thread_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
-                conn.execute(sa.text("SELECT * FROM publication_comment_threads WHERE id = :id"), {"id": thread_id})
+                conn.execute(sa.text("SELECT * FROM artifact_comment_threads WHERE id = :id"), {"id": thread_id})
                 .mappings()
                 .first()
             )
@@ -129,7 +129,7 @@ class PublicationCommentsPgRepository:
 
     def list_threads(
         self,
-        publication_id: str,
+        artifact_id: str,
         *,
         version_number: int | None = None,
         status: str | None = None,
@@ -145,7 +145,7 @@ class PublicationCommentsPgRepository:
         everyone" setting switched off).
         """
         where, params = _filters(
-            publication_id,
+            artifact_id,
             version_number=version_number,
             status=status,
             kind=kind,
@@ -154,7 +154,7 @@ class PublicationCommentsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(f"SELECT * FROM publication_comment_threads WHERE {where} ORDER BY created_at, id"),
+                    sa.text(f"SELECT * FROM artifact_comment_threads WHERE {where} ORDER BY created_at, id"),
                     params,
                 )
                 .mappings()
@@ -166,12 +166,12 @@ class PublicationCommentsPgRepository:
             thread["replies"] = replies.get(thread["id"], [])
         return threads
 
-    def counts(self, publication_id: str, *, author_user_id: str | None = None) -> dict[str, int]:
+    def counts(self, artifact_id: str, *, author_user_id: str | None = None) -> dict[str, int]:
         """``{"open": n, "addressed": n, "dismissed": n}`` — the list's filter."""
-        where, params = _filters(publication_id, author_user_id=author_user_id)
+        where, params = _filters(artifact_id, author_user_id=author_user_id)
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(f"SELECT status, COUNT(*) AS n FROM publication_comment_threads WHERE {where} GROUP BY status"),
+                sa.text(f"SELECT status, COUNT(*) AS n FROM artifact_comment_threads WHERE {where} GROUP BY status"),
                 params,
             ).all()
         out = dict.fromkeys(STATUSES, 0)
@@ -215,7 +215,7 @@ class PublicationCommentsPgRepository:
             changed = conn.execute(
                 sa.text(
                     f"""
-                    UPDATE publication_comment_threads
+                    UPDATE artifact_comment_threads
                        SET status = :status,
                            addressed_in_version = :n,
                            status_note = :note,
@@ -233,11 +233,11 @@ class PublicationCommentsPgRepository:
     def delete_thread(self, thread_id: str) -> bool:
         with self._engine.begin() as conn:
             deleted = conn.execute(
-                sa.text("DELETE FROM publication_comment_threads WHERE id = :id"), {"id": thread_id}
+                sa.text("DELETE FROM artifact_comment_threads WHERE id = :id"), {"id": thread_id}
             ).rowcount
         return bool(deleted)
 
-    def count_threads_referencing(self, publication_id: str, version_number: int, *, open_only: bool = True) -> int:
+    def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only: bool = True) -> int:
         """How many passage threads still quote this version — the retention
         guard.
 
@@ -246,13 +246,13 @@ class PublicationCommentsPgRepository:
         thread has stopped holding its version hostage. A document comment
         quotes nothing, so it never pins a version.
         """
-        where = "publication_id = :pid AND version_number = :n AND selector IS NOT NULL"
+        where = "artifact_id = :pid AND version_number = :n AND selector IS NOT NULL"
         if open_only:
             where += " AND status = 'open'"
         with self._engine.connect() as conn:
             count = conn.execute(
-                sa.text(f"SELECT COUNT(*) FROM publication_comment_threads WHERE {where}"),
-                {"pid": publication_id, "n": version_number},
+                sa.text(f"SELECT COUNT(*) FROM artifact_comment_threads WHERE {where}"),
+                {"pid": artifact_id, "n": version_number},
             ).scalar()
         return int(count or 0)
 
@@ -267,7 +267,7 @@ class PublicationCommentsPgRepository:
         reply_id = f"pcr_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
             exists = conn.execute(
-                sa.text("SELECT 1 FROM publication_comment_threads WHERE id = :id"), {"id": thread_id}
+                sa.text("SELECT 1 FROM artifact_comment_threads WHERE id = :id"), {"id": thread_id}
             ).scalar()
             if exists is None:
                 raise KeyError(thread_id)
@@ -275,7 +275,7 @@ class PublicationCommentsPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        INSERT INTO publication_comment_replies
+                        INSERT INTO artifact_comment_replies
                           (id, thread_id, body, author_user_id)
                         VALUES (:id, :tid, :body, :uid)
                         RETURNING *
@@ -302,9 +302,9 @@ class PublicationCommentsPgRepository:
                 sa.text(
                     """
                     SELECT CASE WHEN t.selector IS NULL THEN 0 ELSE COALESCE(octet_length(t.body), 0) END
-                           + COALESCE((SELECT SUM(octet_length(r.body)) FROM publication_comment_replies r
+                           + COALESCE((SELECT SUM(octet_length(r.body)) FROM artifact_comment_replies r
                                         WHERE r.thread_id = t.id), 0)
-                      FROM publication_comment_threads t
+                      FROM artifact_comment_threads t
                      WHERE t.id = :id
                     """
                 ),
@@ -318,9 +318,7 @@ class PublicationCommentsPgRepository:
             return {}
         rows = (
             conn.execute(
-                sa.text(
-                    "SELECT * FROM publication_comment_replies WHERE thread_id = ANY(:ids) ORDER BY created_at, id"
-                ),
+                sa.text("SELECT * FROM artifact_comment_replies WHERE thread_id = ANY(:ids) ORDER BY created_at, id"),
                 {"ids": thread_ids},
             )
             .mappings()

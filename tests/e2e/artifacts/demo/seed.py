@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Seed the Artifacts demo on the local Publications compose stack.
 
-    /path/to/.venv/bin/python tests/e2e/publications/demo/seed.py
+    /path/to/.venv/bin/python tests/e2e/artifacts/demo/seed.py
 
 Idempotent: re-running reuses every group, user, table, package, service
 account and artifact it already created (artifacts are matched by title) and
@@ -12,7 +12,7 @@ Env:
   DEMO_WEBHOOK_URL   public https URL of your webhook receiver (e.g. an
                      HTTPS tunnel to webhook_receiver.py). Without it the seed
                      demonstrates the SSRF guard refusing a local http URL.
-  AGNES_E2E_PUBLICATIONS_PORT  main-origin port (default 8010)
+  AGNES_E2E_ARTIFACTS_PORT  main-origin port (default 8010)
 """
 
 from __future__ import annotations
@@ -259,7 +259,7 @@ def share(c, art_id: str, levels: dict[str, str]) -> None:
     elevated = {g: lvl for g, lvl in levels.items() if lvl != "read"}
     dc.expect(
         c.put(
-            f"/api/sharing/publication/{art_id}",
+            f"/api/sharing/artifact/{art_id}",
             json={"group_ids": list(levels), "levels": elevated, "confirm_broad_share": True},
         ),
         200,
@@ -430,7 +430,7 @@ def seed_overshare(c, state, groups, sa) -> tuple[dict, list[str]]:
     refresh_shared(c, art["id"])
     lines = []
     r = c.put(
-        f"/api/sharing/publication/{art['id']}",
+        f"/api/sharing/artifact/{art['id']}",
         json={
             "group_ids": [groups["Finance"], groups["Sales"]],
             "levels": {},

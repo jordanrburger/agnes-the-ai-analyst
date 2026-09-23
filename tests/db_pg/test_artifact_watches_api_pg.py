@@ -14,12 +14,12 @@ from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_p
 
 
 @pytest.fixture(autouse=True)
-def _publications_env(monkeypatch):
+def _artifacts_env(monkeypatch):
     store = FakeObjectStore()
-    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
     import src.artifacts.watches as w
 
     monkeypatch.setattr(w, "validate_url", lambda url: None)
@@ -157,7 +157,7 @@ def test_duckdb_answers_the_typed_501(state_backend, seeded_app_both):
 
 
 def _stub_webhook_io(monkeypatch, sent: list) -> None:
-    from src.artifacts.service import PublicationsService
+    from src.artifacts.service import ArtifactsService
 
     def _validate(url):
         if "internal" in url:
@@ -168,8 +168,8 @@ def _stub_webhook_io(monkeypatch, sent: list) -> None:
         sent.append((url, key, body))
         return 204
 
-    monkeypatch.setattr(PublicationsService, "_webhook_url_validator", staticmethod(lambda: _validate))
-    monkeypatch.setattr(PublicationsService, "_webhook_sender", staticmethod(lambda: _send))
+    monkeypatch.setattr(ArtifactsService, "_webhook_url_validator", staticmethod(lambda: _validate))
+    monkeypatch.setattr(ArtifactsService, "_webhook_sender", staticmethod(lambda: _send))
 
 
 def test_webhook_test_url_before_saving(state_backend, seeded_app_both, monkeypatch, pg_engine):
@@ -204,8 +204,8 @@ def test_webhook_test_url_is_capped_per_hour(state_backend, seeded_app_both, mon
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, owner)
     _stub_webhook_io(monkeypatch, [])
-    real_limits = ic.publications_limits
-    monkeypatch.setattr(ic, "publications_limits", lambda: {**real_limits(), "max_webhook_tests_per_hour": 2})
+    real_limits = ic.artifacts_limits
+    monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real_limits(), "max_webhook_tests_per_hour": 2})
     path = f"/api/artifacts/{pub['id']}/webhooks/test-url"
 
     for _ in range(2):

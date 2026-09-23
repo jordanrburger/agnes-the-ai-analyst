@@ -5,13 +5,13 @@ no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
 the API). Schema: migration ``0125_artifact_user_tags``, model
-``src.models.publications.ArtifactUserTag``.
+``src.models.artifacts.ArtifactUserTag``.
 
 A tag is a private label: every method takes the ``user_id`` whose labels
 it reads or writes, and there is no method that reads across users. This
 module is the only writer, so it is also where a tag's shape is decided —
 see :func:`normalize_tag`. Access to the artifact itself is NOT checked
-here; the caller (the REST route's ``require_publication_level("read")``)
+here; the caller (the REST route's ``require_artifact_level("read")``)
 has already proven the user can read it before a write reaches this layer.
 """
 
@@ -72,21 +72,21 @@ class ArtifactUserTagsPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def tags_on(self, user_id: str, publication_id: str) -> list[str]:
+    def tags_on(self, user_id: str, artifact_id: str) -> list[str]:
         """This user's tags on one artifact, alphabetical."""
-        return self.tags_for(user_id, [publication_id]).get(publication_id, [])
+        return self.tags_for(user_id, [artifact_id]).get(artifact_id, [])
 
-    def tags_for(self, user_id: str, publication_ids: list[str]) -> dict[str, list[str]]:
+    def tags_for(self, user_id: str, artifact_ids: list[str]) -> dict[str, list[str]]:
         """This user's tags on many artifacts in one query."""
-        if not publication_ids:
+        if not artifact_ids:
             return {}
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT publication_id, tag FROM artifact_user_tags "
-                    "WHERE user_id = :uid AND publication_id = ANY(:ids) ORDER BY tag"
+                    "SELECT artifact_id, tag FROM artifact_user_tags "
+                    "WHERE user_id = :uid AND artifact_id = ANY(:ids) ORDER BY tag"
                 ),
-                {"uid": user_id, "ids": list(publication_ids)},
+                {"uid": user_id, "ids": list(artifact_ids)},
             ).all()
         out: dict[str, list[str]] = {}
         for pid, tag in rows:
@@ -113,7 +113,7 @@ class ArtifactUserTagsPgRepository:
     def update_tags(
         self,
         user_id: str,
-        publication_id: str,
+        artifact_id: str,
         *,
         replace: Iterable[Any] | None = None,
         add: Iterable[Any] = (),
@@ -137,16 +137,16 @@ class ArtifactUserTagsPgRepository:
             # lock on (user, artifact) is a key that always exists.
             conn.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-tags:' || :uid || ':' || :pid))"),
-                {"uid": user_id, "pid": publication_id},
+                {"uid": user_id, "pid": artifact_id},
             )
             current = [
                 r[0]
                 for r in conn.execute(
                     sa.text(
-                        "SELECT tag FROM artifact_user_tags WHERE user_id = :uid AND publication_id = :pid "
+                        "SELECT tag FROM artifact_user_tags WHERE user_id = :uid AND artifact_id = :pid "
                         "ORDER BY tag FOR UPDATE"
                     ),
-                    {"uid": user_id, "pid": publication_id},
+                    {"uid": user_id, "pid": artifact_id},
                 ).all()
             ]
             result = list(new_replace) if new_replace is not None else list(current)
@@ -161,17 +161,17 @@ class ArtifactUserTagsPgRepository:
             if gone:
                 conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_user_tags WHERE user_id = :uid AND publication_id = :pid "
+                        "DELETE FROM artifact_user_tags WHERE user_id = :uid AND artifact_id = :pid "
                         "AND tag = ANY(:tags)"
                     ),
-                    {"uid": user_id, "pid": publication_id, "tags": gone},
+                    {"uid": user_id, "pid": artifact_id, "tags": gone},
                 )
             for tag in fresh:
                 conn.execute(
                     sa.text(
-                        "INSERT INTO artifact_user_tags (user_id, publication_id, tag, created_at) "
+                        "INSERT INTO artifact_user_tags (user_id, artifact_id, tag, created_at) "
                         "VALUES (:uid, :pid, :tag, current_timestamp) ON CONFLICT DO NOTHING"
                     ),
-                    {"uid": user_id, "pid": publication_id, "tag": tag},
+                    {"uid": user_id, "pid": artifact_id, "tag": tag},
                 )
         return sorted(result)

@@ -250,11 +250,11 @@ Table definitions are stored in DuckDB `table_registry` table (not in config fil
 ### 8. Artifacts (`src/artifacts/`, `app/api/artifacts*.py`)
 
 Self-contained HTML/Markdown documents published at a stable link on a
-dedicated host (`publications.host`), with versions, proposals and review,
+dedicated host (`artifacts.host`), with versions, proposals and review,
 inline comments, guests, passwords and versioned design systems — off by
 default, PG-only. Metadata lives in Postgres; blobs in an S3-compatible
 bucket reached through the same `ObjectStore` protocol the distribution
-mirror uses, under a separate `publications.object_store` config. Two hosts,
+mirror uses, under a separate `artifacts.object_store` config. Two hosts,
 one process: `app/api/artifacts.py` answers the main-origin REST API, and
 `app/api/artifacts_reader.py` answers `/p/{share_id}` on the dedicated
 host under an enforced sandboxed CSP with no access to the main-origin

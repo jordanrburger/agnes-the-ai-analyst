@@ -1,6 +1,6 @@
-"""Publications metadata — repository contract, on Postgres.
+"""Artifacts metadata — repository contract, on Postgres.
 
-PG-side by necessity, not by preference: every ``publications*`` table is
+PG-side by necessity, not by preference: every ``artifacts*`` table is
 Postgres-only (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
 discipline"), so Postgres is the only backend on which any of this can run
 at all. Pattern follows ``tests/db_pg/test_issue_reports_pg.py``: a local
@@ -45,9 +45,9 @@ def repo(pg_engine):
                 {"id": gid, "name": name},
             )
 
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    return PublicationsPgRepository(pg_engine)
+    return ArtifactsPgRepository(pg_engine)
 
 
 def _mk(repo, **over):
@@ -75,7 +75,7 @@ def _reserve(repo, pub_id, *, source_type="html", source_key=None, state=None):
             note=None,
             base_version=None,
             source_type=source_type,
-            html_key=f"publications/{pub_id}/v{n}/index.html",
+            html_key=f"artifacts/{pub_id}/v{n}/index.html",
             source_key=source_key,
             design_system_ref=None,
         )
@@ -84,7 +84,7 @@ def _reserve(repo, pub_id, *, source_type="html", source_key=None, state=None):
     return n
 
 
-# -- publication row -----------------------------------------------------
+# -- artifact row -----------------------------------------------------
 
 
 def test_create_allocates_ids_and_first_number(repo):
@@ -144,7 +144,7 @@ def test_list_for_user_covers_owner_and_granted_groups(repo):
         conn.execute(
             sa.text(
                 "INSERT INTO resource_grants (id, group_id, resource_type, resource_id) "
-                "VALUES ('rg1', 'g1', 'publication', :rid)"
+                "VALUES ('rg1', 'g1', 'artifact', :rid)"
             ),
             {"rid": shared["id"]},
         )
@@ -181,7 +181,7 @@ def test_reserve_finalize_and_head(repo):
             note=None,
             base_version=None,
             source_type="html",
-            html_key=f"publications/{row['id']}/v{n}/index.html",
+            html_key=f"artifacts/{row['id']}/v{n}/index.html",
             source_key=None,
             design_system_ref=None,
         )
@@ -241,8 +241,8 @@ def test_expired_reserved_only_sees_stale_reservations(repo):
     with repo.engine.begin() as conn:
         conn.execute(
             sa.text(
-                "UPDATE publication_versions SET reserved_at = now() - interval '2 hours' "
-                "WHERE publication_id = :p AND number = :n"
+                "UPDATE artifact_versions SET reserved_at = now() - interval '2 hours' "
+                "WHERE artifact_id = :p AND number = :n"
             ),
             {"p": row["id"], "n": stale},
         )
@@ -252,13 +252,13 @@ def test_expired_reserved_only_sees_stale_reservations(repo):
     assert fresh not in numbers and live not in numbers
 
 
-def test_all_referenced_keys_spans_every_publication(repo):
+def test_all_referenced_keys_spans_every_artifact(repo):
     a = _mk(repo)
     b = _mk(repo)
     na = _reserve(repo, a["id"], source_type="markdown", source_key="a/source.md", state="live")
     _reserve(repo, b["id"])
     keys = repo.all_referenced_keys()
-    assert f"publications/{a['id']}/v{na}/index.html" in keys
+    assert f"artifacts/{a['id']}/v{na}/index.html" in keys
     assert "a/source.md" in keys
     assert None not in keys
 
@@ -297,7 +297,7 @@ def test_delete_in_and_the_outbox_commit_together(repo):
     owns its own transaction.
     """
     row = _mk(repo)
-    number = _reserve(repo, row["id"], source_key=f"publications/{row['id']}/v1/source.md", state="live")
+    number = _reserve(repo, row["id"], source_key=f"artifacts/{row['id']}/v1/source.md", state="live")
     version = repo.get_version(row["id"], number)
     with repo.engine.begin() as conn:
         keys = repo.delete_in(conn, row["id"])
@@ -411,9 +411,9 @@ def test_usage_reports_per_owner_and_instance_totals(repo):
 
     usage = repo.usage()
     by_owner = {o["owner_user_id"]: o for o in usage["owners"]}
-    assert by_owner["u1"]["publications"] == 1 and by_owner["u1"]["versions"] == 1
+    assert by_owner["u1"]["artifacts"] == 1 and by_owner["u1"]["versions"] == 1
     assert by_owner["u1"]["bytes"] == 105
-    assert usage["instance"] == {"publications": 2, "versions": 2, "bytes": 210}
+    assert usage["instance"] == {"artifacts": 2, "versions": 2, "bytes": 210}
 
 
 # -- wave 2: live-data settings, share generation, version queries --------
@@ -524,7 +524,7 @@ def test_set_version_queries_attaches_the_manifest_to_one_version(repo):
             conn,
             pub["id"],
             first,
-            queries_key=f"publications/{pub['id']}/v{first}/queries.json",
+            queries_key=f"artifacts/{pub['id']}/v{first}/queries.json",
             queries_hash="qh-1",
         )
 
@@ -537,7 +537,7 @@ def test_the_queries_blob_is_in_the_gc_keep_set_and_the_deletion_keys(repo):
     queries.json has to be referenced both ways."""
     pub = _mk(repo)
     n = _reserve(repo, pub["id"], state="live")
-    key = f"publications/{pub['id']}/v{n}/queries.json"
+    key = f"artifacts/{pub['id']}/v{n}/queries.json"
     with repo.engine.begin() as conn:
         repo.set_version_queries(conn, pub["id"], n, queries_key=key, queries_hash="qh-1")
 

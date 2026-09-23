@@ -16,14 +16,14 @@ Artifacts is Agnes's built-in hosting for self-contained HTML or Markdown
 documents. Any signed-in Agnes user (or a caller with a Personal Access Token
 — PAT) can publish a document and get back a stable link on the instance's
 dedicated reader host (`hub.<agnes-host>` by convention, whatever
-`publications.host` is configured to). Metadata lives in Agnes's own
+`artifacts.host` is configured to). Metadata lives in Agnes's own
 Postgres; the rendered content lives in Agnes's own object store — nothing
 leaves the instance. An artifact's `visibility` decides who can open the
 link at all: `"instance"` (any signed-in user on this Agnes instance) or
 `"public"` (anyone holding the link, no sign-in). An optional password adds a
 second layer of protection on top of either.
 
-**This feature must be enabled on the instance** (`publications.enabled`,
+**This feature must be enabled on the instance** (`artifacts.enabled`,
 off by default). If every call below answers `501 requires_postgres_backend`
 or a tool reports the feature is unavailable, tell the user Artifacts is
 not turned on here rather than retrying.
@@ -63,7 +63,7 @@ only when the tools are not loaded.
 | `artifact_comment_get` | `GET /api/artifacts/{id}/comments/{tid}` | Read one comment in full |
 | `artifact_comment` | `POST /api/artifacts/{id}/comments` | A document comment, or (with `quote`) a passage comment |
 | `artifact_comment_status` | `PATCH /api/artifacts/{id}/comments/{tid}` | Mark addressed in vN / dismiss / reopen (Editors; the author may withdraw) |
-| `artifact_share` | `PUT /api/sharing/publication/{id}` | Give a group a role: Reader / Commenter / Editor |
+| `artifact_share` | `PUT /api/sharing/artifact/{id}` | Give a group a role: Reader / Commenter / Editor |
 | `artifact_data` | `GET /api/artifacts/{id}/data` | Read the live-data manifest + snapshots |
 | `artifact_refresh` | `POST /api/artifacts/{id}/data/refresh` | Enqueue a `shared`-mode refresh |
 | `artifact_data_settings` | `GET`/`PUT /api/artifacts/{id}/data-settings` | Read or change live-data settings |
@@ -74,8 +74,8 @@ only when the tools are not loaded.
 | `admin_artifacts_gc` | `POST /api/admin/artifacts/gc` | Trigger GC now (admin only) |
 | `admin_artifacts_audience` | `GET`/`PUT /api/admin/service-accounts/{id}/artifact-audience` | Read, set or clear a service account's live-data audience (admin only) |
 | `artifact_settings` | `PATCH /api/artifacts/{id}` (+ `PUT .../visibility`) | Title, status draft/final, visibility, instance audience, the two comment toggles, reader menu, readership |
-| `artifact_share_get` | `GET /api/sharing/publication/{id}` | Who it is shared with, and in which role |
-| `artifact_unshare` | `PUT /api/sharing/publication/{id}` | Stop sharing with one group |
+| `artifact_share_get` | `GET /api/sharing/artifact/{id}` | Who it is shared with, and in which role |
+| `artifact_unshare` | `PUT /api/sharing/artifact/{id}` | Stop sharing with one group |
 | `artifact_password` | `PUT`/`DELETE /api/artifacts/{id}/password` | Set or clear the public-link password |
 | `artifact_rotate_link` | `POST /api/artifacts/{id}/rotate-link` | Burn the link, mint a new one |
 | `artifact_trash` / `artifact_restore` | `DELETE /api/artifacts/{id}` / `POST .../restore` | Move to trash / take back out |
@@ -279,7 +279,7 @@ Response (also what `artifact_create` returns):
 ```
 
 `url`/`raw_url`/`meta_url`/`versions_url`/`review_url` are empty (the whole
-block omitted) when the instance has no `publications.host` configured —
+block omitted) when the instance has no `artifacts.host` configured —
 Artifacts is enabled but nothing built a reader host yet. Code that
 stores "the artifact's URL" should always re-derive it from the latest
 response, not hand-assemble `/p/{id}` — `rotate-link` mints a new `share_id`
@@ -306,7 +306,7 @@ artifact_password("aBcD...", clear=True)
 ```
 
 Human visitors on the reader host get an unlock form; machine clients
-authenticate reads by sending `X-Publication-Password: secret`. You do not
+authenticate reads by sending `X-Artifact-Password: secret`. You do not
 need the password for your **own** artifacts — a read carrying your
 usual `Authorization` header passes the gate whenever you are an Editor.
 
@@ -321,7 +321,7 @@ change; `PATCH /api/artifacts/{id}` underneath):
 | `comments_visible` | `true` (default) \| `false` | "Comments are visible to everyone who can open it". Off: each person sees only their own comments; Editors see all. |
 | `instance_audience` | `"everyone"` \| `"shared"` | For an `"instance"`-visibility artifact: every signed-in user, or only shared groups. |
 | `status` | `"draft"` \| `"final"` | `"final"` freezes new versions **and** new comments for everyone, the owner included. Reopen with `{"status": "draft"}` (Editors). |
-| `reader_menu` | `true` \| `false` | Show the reader-host corner menu (comment/history/copy-link) on the artifact page. Default follows the instance's `publications.reader_menu_default`. |
+| `reader_menu` | `true` \| `false` | Show the reader-host corner menu (comment/history/copy-link) on the artifact page. Default follows the instance's `artifacts.reader_menu_default`. |
 
 ```python
 artifact_settings("aBcD...", comments_open=False, comments_visible=True, status="draft")
@@ -449,7 +449,7 @@ may withdraw their open comment (it becomes `dismissed`).
   Editors see all.
 - Opening or replying on an artifact whose `status` is `"final"` is a
   **409** — a final document is frozen for everyone, owner included.
-- Each person is capped at `publications.limits.max_comments_per_hour`
+- Each person is capped at `artifacts.limits.max_comments_per_hour`
   (default 100) new threads plus replies per artifact per UTC hour.
 
 ### Anchor model (passage comments)
@@ -507,7 +507,7 @@ delete a thread; deletion is irreversible and removes the replies too.
 There are no guest accounts. Someone outside Agnes reads an artifact through
 a **public link** (`visibility: "public"`), optionally with a password
 (`artifact_password`); they can read, not comment. Commenting needs a
-signed-in Agnes user. `publications.external_access: deny` switches public
+signed-in Agnes user. `artifacts.external_access: deny` switches public
 links off for the whole instance.
 
 ## Readership and change webhooks
@@ -538,7 +538,7 @@ precedence: the author's own Markdown byte for byte (published as
 `markdown`, or as `html` with `markdown_source`), or a conversion from the
 built HTML when the version carries no Markdown at all (lossy — a chart or
 inlined image degrades to a one-line placeholder). The
-`X-Publication-Markdown-Source` response header says which you got:
+`X-Artifact-Markdown-Source` response header says which you got:
 `original` or `converted`. This is the reason to publish `markdown`, or to
 send `markdown_source` with your `html`.
 
@@ -647,7 +647,7 @@ curl -s -X POST "$AGNES/api/design-systems/acme-corporate/versions" -H "Authoriz
 }
 ```
 
-Defaults (editable under `publications.limits.design_systems.*`): 20 design
+Defaults (editable under `artifacts.limits.design_systems.*`): 20 design
 systems per owner, 50 versions per system (20 per UTC day), 5000 tokens,
 100 components, 12-colour palette, `fonts.googleapis.com` the only allowed
 font host.
@@ -684,7 +684,7 @@ document's own scripts can never reach a visitor's session. Machine clients
 that want the exact bytes should always use `/raw`.
 
 If the artifact is password-protected, machine clients pass
-`X-Publication-Password: <password>` on these requests; browsers get an
+`X-Artifact-Password: <password>` on these requests; browsers get an
 HTML unlock form instead.
 
 ## Content authoring guidance for agents
@@ -697,7 +697,7 @@ HTML unlock form instead.
   arbitrary third-party scripts.
 - **Mermaid diagrams**: publish Markdown with ```mermaid``` fenced code
   blocks and let Agnes's own template render them.
-- **Size limit**: keep the total built HTML under `publications.limits.
+- **Size limit**: keep the total built HTML under `artifacts.limits.
   max_html_bytes` (default 30 MB).
 - **Responsive and dark-mode aware**: use relative units and avoid
   hard-coded light-only colors; Agnes's Markdown template already handles
@@ -722,7 +722,7 @@ raised exception (the tool surfaces the REST `detail` body verbatim, per
 | `quota_exceeded` | 429 | A per-day/per-hour counter is spent (versions, comments) |
 | `too_large` | 413 | Built HTML over `max_html_bytes`, or a diff side over `diff_max_bytes` |
 | `anchor_not_found` | 422 | The comment's quote does not occur in the version it anchors to |
-| `external_access_denied` | 403 | `publications.external_access: deny` — no public links on this instance |
+| `external_access_denied` | 403 | `artifacts.external_access: deny` — no public links on this instance |
 | `password_required` | 401 | Password-locked and you sent no unlock proof |
 | `password_wrong` | 403 | The supplied password does not match |
 | `design_system_invalid` | 422 | `design_system` is malformed, or names a system/version that is gone |

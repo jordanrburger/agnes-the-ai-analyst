@@ -5,13 +5,13 @@ exercise is which credential authorises what, which headers a response
 carries, and how the handoff redirect chain behaves — none of which needs a
 real Postgres or a real bucket. So the service is faked at the seam the router
 actually uses (``src.artifacts.service.service`` and
-``src.repositories.publications_repo``), and one PG-backed round trip in
-``tests/db_pg/test_publications_reader_pg.py`` proves the seam matches
+``src.repositories.artifacts_repo``), and one PG-backed round trip in
+``tests/db_pg/test_artifacts_reader_pg.py`` proves the seam matches
 reality.
 
 The fake is deliberately dumb: dicts in, dicts out, no validation. A test
 that needs real service behaviour (retention, quotas, anchor verification)
-belongs in ``tests/publications/test_service.py``, which runs against
+belongs in ``tests/artifacts/test_service.py``, which runs against
 Postgres.
 """
 
@@ -28,8 +28,8 @@ BASE_URL = f"https://{HOST}"
 MAIN_URL = "https://agnes.example.com"
 
 
-def make_publication(**over: Any) -> dict:
-    """A publications row, with every column the reader reads."""
+def make_artifact(**over: Any) -> dict:
+    """An artifacts row, with every column the reader reads."""
     row = {
         "id": "pub_1",
         "share_id": "sharE1",
@@ -59,15 +59,15 @@ def make_publication(**over: Any) -> dict:
 
 def make_version(number: int = 1, **over: Any) -> dict:
     row = {
-        "publication_id": "pub_1",
+        "artifact_id": "pub_1",
         "number": number,
         "state": "live",
         "title": "Quarterly report",
         "note": None,
         "base_version": None,
         "source_type": "markdown",
-        "html_key": f"publications/pub_1/v{number}/index.html",
-        "source_key": f"publications/pub_1/v{number}/source.md",
+        "html_key": f"artifacts/pub_1/v{number}/index.html",
+        "source_key": f"artifacts/pub_1/v{number}/source.md",
         "html_bytes": 42,
         "html_sha256": "0" * 64,
         "author_user_id": "owner-1",
@@ -78,31 +78,31 @@ def make_version(number: int = 1, **over: Any) -> dict:
 
 
 class FakeRepo:
-    """Just enough of ``PublicationsPgRepository`` for the reader routes."""
+    """Just enough of ``ArtifactsPgRepository`` for the reader routes."""
 
-    def __init__(self, publication: dict, versions: list[dict]) -> None:
-        self.publication = publication
+    def __init__(self, artifact: dict, versions: list[dict]) -> None:
+        self.artifact = artifact
         self.versions = versions
         self.counters: dict[tuple[str, str, str], int] = {}
         self.engine = _FakeEngine(self)
 
     # -- reads used by the reader ------------------------------------
-    def get(self, publication_id: str) -> dict | None:
-        return self.publication if publication_id == self.publication["id"] else None
+    def get(self, artifact_id: str) -> dict | None:
+        return self.artifact if artifact_id == self.artifact["id"] else None
 
     def get_by_share_id(self, share_id: str) -> dict | None:
-        return self.publication if share_id == self.publication["share_id"] else None
+        return self.artifact if share_id == self.artifact["share_id"] else None
 
-    def get_version(self, publication_id: str, number: int) -> dict | None:
+    def get_version(self, artifact_id: str, number: int) -> dict | None:
         for row in self.versions:
             if row["number"] == int(number):
                 return row
         return None
 
-    def list_versions(self, publication_id: str, *, states: tuple[str, ...] = ("live",)) -> list[dict]:
+    def list_versions(self, artifact_id: str, *, states: tuple[str, ...] = ("live",)) -> list[dict]:
         return [row for row in self.versions if row["state"] in states]
 
-    def level_for_groups(self, publication_id: str, group_ids: list[str]) -> str | None:
+    def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         return None
 
     def bump_counter(self, conn: Any, scope: str, key: str, bucket: str) -> int:
@@ -136,7 +136,7 @@ class FakeService:
         self.html = html
         self.closed: list[str] = []
         self.store = _FakeStore()
-        #: Groups the publication is shared with, for the live-data audience
+        #: Groups the artifact is shared with, for the live-data audience
         #: rule (wave 2). Empty by default: sharing is not what the reader
         #: fixtures are about, and an empty set satisfies every audience.
         self.share_groups: list[str] = []
@@ -146,7 +146,7 @@ class FakeService:
         self.threads: list[dict] = []
         self.comment_calls: list[tuple[str, dict]] = []
 
-    def read_html(self, publication_id: str, number: int | None = None) -> Iterator[bytes]:
+    def read_html(self, artifact_id: str, number: int | None = None) -> Iterator[bytes]:
         chunks = [self.html[i : i + 8] for i in range(0, len(self.html), 8)]
         closed = self.closed
 
@@ -154,27 +154,27 @@ class FakeService:
             try:
                 yield from chunks
             finally:
-                closed.append(f"{publication_id}/v{number}")
+                closed.append(f"{artifact_id}/v{number}")
 
         return _gen()
 
-    def read_source(self, publication_id: str, number: int | None = None):
+    def read_source(self, artifact_id: str, number: int | None = None):
         return "text/markdown; charset=utf-8", "# Hello"
 
-    def presign_download(self, publication_id: str, number: int | None = None, *, kind: str = "raw") -> str:
-        return f"https://signed.example/{publication_id}/v{number}"
+    def presign_download(self, artifact_id: str, number: int | None = None, *, kind: str = "raw") -> str:
+        return f"https://signed.example/{artifact_id}/v{number}"
 
-    def diff(self, publication_id: str, a: int, b: int, fmt: str = "unified"):
+    def diff(self, artifact_id: str, a: int, b: int, fmt: str = "unified"):
         return "text/plain; charset=utf-8", f"--- v{a}\n+++ v{b}\n"
 
-    def export_markdown(self, publication_id: str, number=None, *, client_key=None):
+    def export_markdown(self, artifact_id: str, number=None, *, client_key=None):
         return "quarterly-report.md", "text/markdown; charset=utf-8", "# Hello", "original"
 
-    def share_group_ids(self, publication_id: str) -> list[str]:
+    def share_group_ids(self, artifact_id: str) -> list[str]:
         return list(self.share_groups)
 
-    def reader_urls(self, publication: dict) -> dict:
-        return {"url": f"{BASE_URL}/p/{publication['share_id']}"}
+    def reader_urls(self, artifact: dict) -> dict:
+        return {"url": f"{BASE_URL}/p/{artifact['share_id']}"}
 
     # -- comments ---------------------------------------------------
     def list_comments(self, **kwargs) -> dict:
@@ -186,7 +186,7 @@ class FakeService:
             "data": list(self.threads),
             "scope": "all",
             "counts": {"open": len(self.threads), "addressed": 0, "dismissed": 0},
-            "may_comment": bool(actor.get("id")) and may_comment(level, self.repo.publication),
+            "may_comment": bool(actor.get("id")) and may_comment(level, self.repo.artifact),
             "may_moderate": level in ("manage", "owner", "admin"),
         }
 
@@ -223,39 +223,39 @@ class FakeComments:
     def __init__(self, threads: list[dict] | None = None) -> None:
         self.threads = threads or []
 
-    def list_threads(self, publication_id: str, *, version_number: int | None = None) -> list[dict]:
+    def list_threads(self, artifact_id: str, *, version_number: int | None = None) -> list[dict]:
         return list(self.threads)
 
 
 @pytest.fixture
-def publication() -> dict:
-    return make_publication()
+def artifact() -> dict:
+    return make_artifact()
 
 
 @pytest.fixture
-def reader_state(publication, monkeypatch):
+def reader_state(artifact, monkeypatch):
     """Point the reader's three seams at in-memory doubles.
 
-    Patched where they are LOOKED UP (``src.repositories.publications_repo``,
+    Patched where they are LOOKED UP (``src.repositories.artifacts_repo``,
     ``src.artifacts.service.service``) rather than through FastAPI
     dependency overrides: the router resolves both lazily inside the handlers
     and the auth resolver, which is what keeps a PG-only feature from being
     imported on a DuckDB instance — so a dependency override would miss half
     the call sites.
     """
-    repo = FakeRepo(publication, [make_version(1)])
+    repo = FakeRepo(artifact, [make_version(1)])
     svc = FakeService(repo)
     comments = FakeComments()
 
-    monkeypatch.setattr("src.repositories.publications_repo", lambda: repo)
-    monkeypatch.setattr("src.repositories.publication_comments_repo", lambda: comments)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.artifact_comments_repo", lambda: comments)
     monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
-    return {"repo": repo, "service": svc, "comments": comments, "publication": publication}
+    return {"repo": repo, "service": svc, "comments": comments, "artifact": artifact}
 
 
 @pytest.fixture
-def publications_on(monkeypatch):
-    """Enable publications on ``HOST`` and give the instance a public URL."""
+def artifacts_on(monkeypatch):
+    """Enable artifacts on ``HOST`` and give the instance a public URL."""
     config = {
         "enabled": True,
         "host": HOST,
@@ -264,20 +264,20 @@ def publications_on(monkeypatch):
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
     }
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: config)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: config)
     monkeypatch.setenv("PUBLIC_URL", MAIN_URL)
     return config
 
 
 @pytest.fixture
-def reader_client(shared_app, publications_on, reader_state, tmp_path, monkeypatch) -> TestClient:
+def reader_client(shared_app, artifacts_on, reader_state, tmp_path, monkeypatch) -> TestClient:
     """A client whose requests look like they arrived on the reader host."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     return TestClient(shared_app, base_url=BASE_URL)
 
 
 @pytest.fixture
-def main_client(shared_app, publications_on, reader_state, tmp_path, monkeypatch) -> TestClient:
+def main_client(shared_app, artifacts_on, reader_state, tmp_path, monkeypatch) -> TestClient:
     """A client on the MAIN origin, for the handoff half and the 404 proof."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     return TestClient(shared_app, base_url=MAIN_URL)

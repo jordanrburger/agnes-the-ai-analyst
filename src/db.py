@@ -9838,7 +9838,7 @@ _rolling_snapshot_refresh_lock = threading.Lock()
 # window, so the window is closed by construction instead: a publisher holds
 # this across (read the singleton global -> take the child cursor -> publish
 # it) and a close path holds it across (interrupt + drain -> close the
-# parent), so a close either SEES the publication or BARS it.
+# parent), so a close either SEES the artifact or BARS it.
 #
 # Execution stays OUTSIDE it, exactly as it stays outside `_system_db_lock`
 # (#2352): a multi-second WAL flush must not park anything, and
@@ -9895,7 +9895,7 @@ def _barring_child_statements(caller: str):
 
     Bars a publisher from taking a fresh child cursor off a singleton while
     this close is interrupting, draining and closing its parent — so no
-    publication can land right after the drain concluded the registry was
+    artifact can land right after the drain concluded the registry was
     empty. Bounded, then proceeds anyway: shutdown must never wedge behind a
     publisher, and a publisher only ever holds this across a ``.cursor()``
     call.
@@ -10236,7 +10236,7 @@ def _refresh_rolling_snapshot_locked(*, force: bool) -> bool:
         # Published INSIDE the admission handshake, together with taking the
         # cursor: a close path that landed between the two would find the
         # registry empty and close the parent out from under the export that
-        # is about to start. The publication itself has to outlive this block
+        # is about to start. The artifact itself has to outlive this block
         # — it spans this function's CHECKPOINT and EXPORT DATABASE and its
         # own `finally`, which is what makes the interrupt poll's "landed
         # between the two statements" no-op case survivable — so it uses the
@@ -10391,7 +10391,7 @@ def checkpoint_operational_db() -> bool:
     never opens one implicitly) or when DuckDB refused; refusal is expected
     under load and simply means the next tick retries. Mirrors
     ``checkpoint_system_db()`` — including its cursor-under-the-lock,
-    execute-outside-the-lock discipline, the interruptible-cursor publication
+    execute-outside-the-lock discipline, the interruptible-cursor artifact
     that discipline requires and the admission handshake that keeps a close
     path out of the gap before it (#2352), but not its slow-flush INFO
     log: everything in this file is short-TTL verification codes, so its WAL

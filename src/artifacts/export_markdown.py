@@ -1,9 +1,9 @@
-"""Single-version Markdown export of a publication.
+"""Single-version Markdown export of an artifact.
 
 Two renderings live here, both **pure functions of their inputs**:
 
 - :func:`head_source` -- the served version's Markdown, used by
-  ``GET /api/publications/{id}/export/markdown``: the author's own Markdown
+  ``GET /api/artifacts/{id}/export/markdown``: the author's own Markdown
   when the version has one (Markdown-authored, or HTML published with a
   ``markdown_source``), and otherwise a conversion of the built HTML.
 - :func:`markdown_of_html` -- that conversion, on its own.
@@ -13,7 +13,7 @@ keeping only the single-file Markdown export path (``SOURCE_*``,
 ``slugify``, ``_slug_core``, ``_tidy``, ``_build_converter``, ``_converter``,
 ``markdown_of_html``, ``head_source``). The Hub's Obsidian-vault export
 (``build_vault`` and friends, ``CommentThread``-shaped input) is
-Keboola-specific storage plumbing and out of scope for Publications (see the
+Keboola-specific storage plumbing and out of scope for Artifacts (see the
 plan's Task 4). ``head_source`` is rewritten from an ``Envelope``-shaped
 argument to plain keyword arguments (``title``, ``html``, ``markdown_source``)
 since this port carries no store-layer record.
@@ -40,7 +40,7 @@ __all__ = [
 #: Upper bound on a slug, in characters.
 _SLUG_MAX_CHARS = 60
 #: Slug used when neither the title nor the fallback yields anything usable.
-_DEFAULT_SLUG = "publication"
+_DEFAULT_SLUG = "artifact"
 
 _MARKDOWN_CONTENT_TYPE = "text/markdown; charset=utf-8"
 _HTML_CONTENT_TYPE = "text/html; charset=utf-8"
@@ -91,7 +91,7 @@ def _slug_core(text: str) -> str:
 def slugify(text: str, fallback: str = "") -> str:
     """File-name-safe slug: lowercase, ASCII, dash-separated, capped.
 
-    Falls back to ``fallback`` (usually the publication id) and then to
+    Falls back to ``fallback`` (usually the artifact id) and then to
     :data:`_DEFAULT_SLUG`, so the result is never empty.
     """
     return _slug_core(text) or _slug_core(fallback) or _DEFAULT_SLUG
@@ -156,8 +156,8 @@ def _build_converter() -> Any:
     """
     from markdownify import MarkdownConverter  # local import: see docstring
 
-    class _PublicationConverter(MarkdownConverter):  # type: ignore[misc]
-        """Markdownify tuned to the documents Publications actually serves."""
+    class _ArtifactConverter(MarkdownConverter):  # type: ignore[misc]
+        """Markdownify tuned to the documents Artifacts actually serves."""
 
         def convert_soup(self, soup: Any) -> str:
             # Scripts, styles and friends are dropped *before* conversion:
@@ -203,9 +203,9 @@ def _build_converter() -> Any:
         def _convert(el: Any, text: str, parent_tags: Any, _kind: str = kind) -> str:
             return _placeholder(_kind, _element_label(el))
 
-        setattr(_PublicationConverter, f"convert_{tag}", staticmethod(_convert))
+        setattr(_ArtifactConverter, f"convert_{tag}", staticmethod(_convert))
 
-    return _PublicationConverter(
+    return _ArtifactConverter(
         heading_style="atx",
         bullets="-",
         code_language_callback=_code_language,

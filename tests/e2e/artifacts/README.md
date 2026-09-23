@@ -1,17 +1,17 @@
-# Publications E2E harness
+# Artifacts E2E harness
 
-Browser + API end-to-end tests for the [Publications](../../../docs/publications.md)
+Browser + API end-to-end tests for the [Artifacts](../../../docs/artifacts.md)
 feature, driving a real, self-contained stack: Postgres app-state (this
 feature is PG-only), a [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 S3 gateway standing in for the production GCS/AWS bucket (MinIO is excluded
-for licence reasons — see `docs/publications.md` → *Enabling*), and the
-Agnes app itself with `publications.enabled=true` and
-`publications.host=hub.localhost`.
+for licence reasons — see `docs/artifacts.md` → *Enabling*), and the
+Agnes app itself with `artifacts.enabled=true` and
+`artifacts.host=hub.localhost`.
 
 ## Why a dedicated compose file
 
 Every other E2E suite under `tests/e2e/` reuses `docker-compose.e2e.yml`,
-which boots on the DuckDB app-state backend. Publications is Postgres-only
+which boots on the DuckDB app-state backend. Artifacts is Postgres-only
 (A3 ratchet) and needs a second, dedicated hostname reachable from the same
 process as the main origin — different enough infrastructure that sharing
 the chat stack would mean threading Postgres and a bucket through a compose
@@ -21,8 +21,8 @@ file built for neither, so this directory gets its own:
   init step), an `alembic upgrade head` migration step, the app, and a
   `caddy` TLS terminator.
 - `instance.yaml` — the handful of top-level fields `config/loader.py`
-  expects; every Publications-specific setting rides environment variables
-  instead (`AGNES_PUBLICATIONS_*` in the compose file), matching how a real
+  expects; every Artifacts-specific setting rides environment variables
+  instead (`AGNES_ARTIFACTS_*` in the compose file), matching how a real
   deployment configures the feature.
 - `seaweedfs-s3-config.json` — one fixed access/secret key pair for the S3
   gateway, so the app's HMAC-shaped credentials resolve exactly the way a
@@ -58,25 +58,25 @@ exact instruction if it fails, rather than hanging on an unreachable host.
 ## Running it
 
 ```bash
-export AGNES_E2E_PUBLICATIONS=1
+export AGNES_E2E_ARTIFACTS=1
 
 # 1. bring up the stack (builds the app image — first run is slow, later
 #    runs reuse the layer cache)
-docker compose -f tests/e2e/publications/docker-compose.yml up -d --build
+docker compose -f tests/e2e/artifacts/docker-compose.yml up -d --build
 
 # 2. run the suite
-.venv/bin/python -m pytest tests/e2e/publications -q
+.venv/bin/python -m pytest tests/e2e/artifacts -q
 
 # 3. tear down (also drops the Postgres + SeaweedFS volumes)
-docker compose -f tests/e2e/publications/docker-compose.yml down -v
+docker compose -f tests/e2e/artifacts/docker-compose.yml down -v
 ```
 
-The test module's `publications_e2e` fixture does steps 1 and 3 itself
+The test module's `artifacts_e2e` fixture does steps 1 and 3 itself
 (session-scoped) when you just run pytest directly with
-`AGNES_E2E_PUBLICATIONS=1` set — the manual `up`/`down` above is for
+`AGNES_E2E_ARTIFACTS=1` set — the manual `up`/`down` above is for
 debugging a stack interactively between runs.
 
-Needs, on top of `AGNES_E2E_PUBLICATIONS=1`:
+Needs, on top of `AGNES_E2E_ARTIFACTS=1`:
 
 - Docker with Compose v2 (`docker compose version` must succeed).
 - Playwright + a Chromium binary for the browser-driven tests:
@@ -85,7 +85,7 @@ Needs, on top of `AGNES_E2E_PUBLICATIONS=1`:
 - `httpx` (already a project dependency) for the API-only steps.
 - Port 443 free on the host, for the `caddy` service (see above).
 
-Override the published port with `AGNES_E2E_PUBLICATIONS_PORT` (default
+Override the published port with `AGNES_E2E_ARTIFACTS_PORT` (default
 `8010`) if it collides with something else already bound on your host.
 
 ## What the suite covers
@@ -93,11 +93,11 @@ Override the published port with `AGNES_E2E_PUBLICATIONS_PORT` (default
 Per spec §20/§21 (`docs/superpowers/specs/2026-09-15-publications-design.md`):
 
 1. **Publish Markdown via the API, open on the host** — `POST
-   /api/publications` with `markdown`, then load the reader URL in a real
+   /api/artifacts` with `markdown`, then load the reader URL in a real
    browser and assert the §8.1 response header set (`Content-Security-
    Policy: sandbox …`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control:
    private, no-store`).
-2. **Cross-publication isolation** — two publications on the same host;
+2. **Cross-artifact isolation** — two artifacts on the same host;
    `window.origin` reports the opaque `"null"` for both, and `localStorage`
    is denied outright (`SecurityError`) rather than merely partitioned per
    origin — proof the `sandbox` CSP directive (without `allow-same-origin`)
@@ -113,9 +113,9 @@ Per spec §20/§21 (`docs/superpowers/specs/2026-09-15-publications-design.md`):
    version. A companion test proves the retired proposal, invitation and
    guest routes answer 404/405 and that an anonymous public-link reader
    cannot comment.
-5. **Instance handoff round trip** — an `instance`-visibility publication
+5. **Instance handoff round trip** — an `instance`-visibility artifact
    loaded on the reader host with no prior session anywhere: the redirect
-   chain through `/publications/handoff` on the main origin and back to
+   chain through `/artifacts/handoff` on the main origin and back to
    `/_handoff` on the reader host lands on the clean URL with a host-only
    `pub_session` cookie minted and the one-time `pub_hs` nonce cookie
    cleared.
@@ -124,6 +124,6 @@ Per spec §20/§21 (`docs/superpowers/specs/2026-09-15-publications-design.md`):
 
 - Runs Chromium only, matching the rest of the `tests/e2e/` suites.
 - The stack always starts from an empty Postgres + bucket; tests create
-  their own publications rather than relying on shared fixtures, so they
+  their own artifacts rather than relying on shared fixtures, so they
   can run in any order and in parallel workers that each get their own
   compose project (set `COMPOSE_PROJECT_NAME` per worker if you do this).

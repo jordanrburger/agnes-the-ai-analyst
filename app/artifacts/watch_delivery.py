@@ -146,28 +146,28 @@ def _open_run(agent: dict, user: dict, channel: dict, prompt: str, job_id: str) 
 # ---------------------------------------------------------------------------
 
 
-def _subscriber_level(user: dict, publication: dict) -> str | None:
+def _subscriber_level(user: dict, artifact: dict) -> str | None:
     """The same read gate the detail page uses, evaluated for the user now."""
     from app.artifacts.access import effective_level
     from app.auth.access import is_user_admin
 
-    return effective_level({**user, "is_admin": is_user_admin(user["id"])}, publication)
+    return effective_level({**user, "is_admin": is_user_admin(user["id"])}, artifact)
 
 
-def _diff(svc: Any, publication_id: str, head: int | None) -> tuple[str | None, int | None]:
+def _diff(svc: Any, artifact_id: str, head: int | None) -> tuple[str | None, int | None]:
     """The unified diff from the previous live version to ``head`` — best
     effort; ``(None, None)`` when there is nothing to compare."""
     if svc is None or not head:
         return None, None
     try:
-        older = [v["number"] for v in svc.repo.list_versions(publication_id, states=("live",)) if v["number"] < head]
+        older = [v["number"] for v in svc.repo.list_versions(artifact_id, states=("live",)) if v["number"] < head]
         if not older:
             return None, None
         previous = max(older)
-        _ctype, body = svc.diff(publication_id, previous, head, "unified")
+        _ctype, body = svc.diff(artifact_id, previous, head, "unified")
         return body, previous
     except Exception:
-        logger.warning("artifact-watch: diff failed for %s v%s", publication_id, head, exc_info=True)
+        logger.warning("artifact-watch: diff failed for %s v%s", artifact_id, head, exc_info=True)
         return None, None
 
 
@@ -184,14 +184,14 @@ def _service() -> Any:
 def collect(changes: list[dict], user: dict) -> list[dict]:
     """Merge a window's changes per artifact and keep the ones ``user`` can
     still read; each held-back artifact is recorded on its watch."""
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
     repo = _repo()
     svc = _service()
     entries: list[dict] = []
     for change in w.merge_changes(changes):
-        pid = change["publication_id"]
-        pub = publications_repo().get(pid)
+        pid = change["artifact_id"]
+        pub = artifacts_repo().get(pid)
         reason = None
         if pub is None:
             reason = "the artifact no longer exists"

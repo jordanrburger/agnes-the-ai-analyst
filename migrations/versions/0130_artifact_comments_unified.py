@@ -2,7 +2,7 @@
 
 Product decision (2026-09-23): there is ONE way to contribute to an artifact
 someone else owns — a comment. Two kinds share one table,
-``publication_comment_threads``:
+``artifact_comment_threads``:
 
 - a **passage comment** anchors to a quote (``selector`` set), exactly as
   before;
@@ -30,7 +30,7 @@ Data moves, in order:
    proposed Markdown when the object store can be read at migration time
    (``source.md``, else the HTML in a fenced block), otherwise a note naming
    the version, its title and note. The version row is then DELETED and its
-   blobs queued on the ``publication_blob_deletions`` outbox, like any other
+   blobs queued on the ``artifact_blob_deletions`` outbox, like any other
    version delete — only Editors publish versions from now on.
 4. **Settings.** ``comments_mode`` becomes two toggles:
    ``comments_open`` ("anyone who can open it may comment" — ``anyone`` ->
@@ -38,7 +38,7 @@ Data moves, in order:
    every thread — true for all existing artifacts). ``accept_versions_mode``
    is dropped.
 5. **Guest invitations** are removed: external sharing is a public link with
-   an optional password. ``publication_invitations`` is dropped, and so are
+   an optional password. ``artifact_invitations`` is dropped, and so are
    the ``author_guest_id`` / ``guest_id`` columns. Guest reads are deleted;
    guest-authored comments and replies stay, authorless.
 6. **Events.** Stored webhook and watch event lists drop ``proposal`` and
@@ -71,7 +71,7 @@ depends_on: str | Sequence[str] | None = None
 
 log = logging.getLogger(__name__)
 
-_THREADS = "publication_comment_threads"
+_THREADS = "artifact_comment_threads"
 _FEEDBACK = "artifact_feedback"
 _STATUS_INDEX = "ix_pub_comment_threads_pub_status"
 _READS_INDEX = "ux_artifact_reads_window"
@@ -100,9 +100,9 @@ def _proposal_text(version: dict) -> str | None:
     unreachable, and on a test database there is no bucket at all.
     """
     try:
-        from src.artifacts.store import publications_object_store
+        from src.artifacts.store import artifacts_object_store
 
-        store = publications_object_store()
+        store = artifacts_object_store()
         if version.get("source_key"):
             data = store.get_bytes(version["source_key"])
             if data is not None:
@@ -131,8 +131,8 @@ def _migrate_threads(bind) -> None:
                 UPDATE {_THREADS} t
                    SET status = 'addressed',
                        addressed_in_version = (
-                         SELECT MAX(v.number) FROM publication_versions v
-                          WHERE v.publication_id = t.publication_id AND v.state = 'live'
+                         SELECT MAX(v.number) FROM artifact_versions v
+                          WHERE v.artifact_id = t.artifact_id AND v.state = 'live'
                             AND v.number > t.version_number
                             AND (t.resolved_at IS NULL OR v.finalized_at IS NULL OR v.finalized_at <= t.resolved_at))
                  WHERE t.resolved
@@ -154,7 +154,7 @@ def _migrate_threads(bind) -> None:
     op.create_check_constraint(
         "ck_pub_comment_threads_addressed", _THREADS, "(status = 'addressed') = (addressed_in_version IS NOT NULL)"
     )
-    op.create_index(_STATUS_INDEX, _THREADS, ["publication_id", "status", "created_at"], if_not_exists=True)
+    op.create_index(_STATUS_INDEX, _THREADS, ["artifact_id", "status", "created_at"], if_not_exists=True)
 
 
 def _migrate_feedback(bind) -> None:
@@ -164,9 +164,9 @@ def _migrate_feedback(bind) -> None:
         sa.text(
             f"""
             INSERT INTO {_THREADS}
-              (id, publication_id, version_number, selector, body, title, author_user_id, author_guest_id,
+              (id, artifact_id, version_number, selector, body, title, author_user_id, author_guest_id,
                status, addressed_in_version, status_note, status_at, created_at)
-            SELECT id, publication_id, version_number, NULL, body_markdown, title, author_user_id, author_guest_id,
+            SELECT id, artifact_id, version_number, NULL, body_markdown, title, author_user_id, author_guest_id,
                    status, addressed_in_version, status_note,
                    CASE WHEN status = 'open' THEN NULL ELSE updated_at END, created_at
               FROM {_FEEDBACK}
@@ -182,12 +182,12 @@ def _migrate_proposals(bind) -> None:
         bind.execute(
             sa.text(
                 """
-                SELECT v.publication_id, v.number, v.title, v.note, v.base_version, v.author_user_id,
+                SELECT v.artifact_id, v.number, v.title, v.note, v.base_version, v.author_user_id,
                        v.author_guest_id, v.html_key, v.source_key, v.queries_key, v.reserved_at,
                        p.head_version, p.owner_user_id
-                  FROM publication_versions v JOIN publications p ON p.id = v.publication_id
+                  FROM artifact_versions v JOIN artifacts p ON p.id = v.artifact_id
                  WHERE v.state = 'proposed'
-                 ORDER BY v.publication_id, v.number
+                 ORDER BY v.artifact_id, v.number
                 """
             )
         )
@@ -219,14 +219,14 @@ def _migrate_proposals(bind) -> None:
             sa.text(
                 f"""
                 INSERT INTO {_THREADS}
-                  (id, publication_id, version_number, selector, body, title, author_user_id, author_guest_id,
+                  (id, artifact_id, version_number, selector, body, title, author_user_id, author_guest_id,
                    status, created_at)
                 VALUES (:id, :pid, :n, NULL, :body, :title, :uid, :gid, 'open', :created)
                 """
             ),
             {
                 "id": f"pct_{uuid4().hex[:16]}",
-                "pid": version["publication_id"],
+                "pid": version["artifact_id"],
                 "n": int(on),
                 "body": body,
                 "title": header[:200],
@@ -241,32 +241,30 @@ def _migrate_proposals(bind) -> None:
         keys = [k for k in (version.get("html_key"), version.get("source_key"), version.get("queries_key")) if k]
         for key in keys:
             bind.execute(
-                sa.text(
-                    "INSERT INTO publication_blob_deletions (id, object_key, publication_id) VALUES (:id, :k, :pid)"
-                ),
-                {"id": f"pbd_{uuid4().hex[:16]}", "k": key, "pid": version["publication_id"]},
+                sa.text("INSERT INTO artifact_blob_deletions (id, object_key, artifact_id) VALUES (:id, :k, :pid)"),
+                {"id": f"pbd_{uuid4().hex[:16]}", "k": key, "pid": version["artifact_id"]},
             )
         bind.execute(
-            sa.text("DELETE FROM publication_versions WHERE publication_id = :pid AND number = :n"),
-            {"pid": version["publication_id"], "n": version["number"]},
+            sa.text("DELETE FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
+            {"pid": version["artifact_id"], "n": version["number"]},
         )
 
 
 def _migrate_settings(bind) -> None:
-    cols = _columns(bind, "publications")
+    cols = _columns(bind, "artifacts")
     if "comments_open" not in cols:
         op.add_column(
-            "publications", sa.Column("comments_open", sa.Boolean(), nullable=False, server_default=sa.text("true"))
+            "artifacts", sa.Column("comments_open", sa.Boolean(), nullable=False, server_default=sa.text("true"))
         )
         op.add_column(
-            "publications",
+            "artifacts",
             sa.Column("comments_visible", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         )
     if "comments_mode" in cols:
-        op.execute(sa.text("UPDATE publications SET comments_open = (comments_mode = 'anyone')"))
-        op.drop_column("publications", "comments_mode")
+        op.execute(sa.text("UPDATE artifacts SET comments_open = (comments_mode = 'anyone')"))
+        op.drop_column("artifacts", "comments_mode")
     if "accept_versions_mode" in cols:
-        op.drop_column("publications", "accept_versions_mode")
+        op.drop_column("artifacts", "accept_versions_mode")
 
 
 def _drop_guests(bind) -> None:
@@ -283,20 +281,20 @@ def _drop_guests(bind) -> None:
         op.execute(
             sa.text(
                 f"CREATE UNIQUE INDEX IF NOT EXISTS {_READS_INDEX} ON artifact_reads "
-                "(publication_id, COALESCE(user_id, ''), anonymous, window_bucket)"
+                "(artifact_id, COALESCE(user_id, ''), anonymous, window_bucket)"
             )
         )
-    for table in (_THREADS, "publication_comment_replies", "publication_versions"):
+    for table in (_THREADS, "artifact_comment_replies", "artifact_versions"):
         if table in tables and "author_guest_id" in _columns(bind, table):
             op.drop_column(table, "author_guest_id")
-    if "publication_invitations" in tables:
-        op.drop_index("ix_pub_invitations_pub", table_name="publication_invitations", if_exists=True)
-        op.drop_table("publication_invitations")
+    if "artifact_invitations" in tables:
+        op.drop_index("ix_pub_invitations_pub", table_name="artifact_invitations", if_exists=True)
+        op.drop_table("artifact_invitations")
 
 
 def _restore_guests(bind) -> None:
     tables = _tables(bind)
-    for table in (_THREADS, "publication_comment_replies", "publication_versions"):
+    for table in (_THREADS, "artifact_comment_replies", "artifact_versions"):
         if table in tables and "author_guest_id" not in _columns(bind, table):
             op.add_column(table, sa.Column("author_guest_id", sa.String(), nullable=True))
     if "artifact_reads" in tables and "guest_id" not in _columns(bind, "artifact_reads"):
@@ -305,16 +303,14 @@ def _restore_guests(bind) -> None:
         op.execute(
             sa.text(
                 f"CREATE UNIQUE INDEX IF NOT EXISTS {_READS_INDEX} ON artifact_reads "
-                "(publication_id, COALESCE(user_id, ''), COALESCE(guest_id, ''), anonymous, window_bucket)"
+                "(artifact_id, COALESCE(user_id, ''), COALESCE(guest_id, ''), anonymous, window_bucket)"
             )
         )
-    if "publication_invitations" not in tables:
+    if "artifact_invitations" not in tables:
         op.create_table(
-            "publication_invitations",
+            "artifact_invitations",
             sa.Column("id", sa.String(), primary_key=True),
-            sa.Column(
-                "publication_id", sa.String(), sa.ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
-            ),
+            sa.Column("artifact_id", sa.String(), sa.ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False),
             sa.Column("name", sa.Text(), nullable=False),
             sa.Column("secret_hash", sa.Text(), nullable=False),
             sa.Column("created_by", sa.String(), nullable=False),
@@ -326,7 +322,7 @@ def _restore_guests(bind) -> None:
             ),
             sa.Column("may_propose", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         )
-        op.create_index("ix_pub_invitations_pub", "publication_invitations", ["publication_id"])
+        op.create_index("ix_pub_invitations_pub", "artifact_invitations", ["artifact_id"])
 
 
 def _clean_events(events, *, watch: bool) -> list[str]:
@@ -362,7 +358,7 @@ def _migrate_events(bind) -> None:
 def upgrade() -> None:
     bind = op.get_bind()
     tables = _tables(bind)
-    if _THREADS not in tables or "publications" not in tables:
+    if _THREADS not in tables or "artifacts" not in tables:
         return
     _migrate_threads(bind)
     _migrate_feedback(bind)
@@ -378,33 +374,31 @@ def downgrade() -> None:
     queued for deletion) — they remain document comments' content there."""
     bind = op.get_bind()
     tables = _tables(bind)
-    if _THREADS not in tables or "publications" not in tables:
+    if _THREADS not in tables or "artifacts" not in tables:
         return
-    pub_cols = _columns(bind, "publications")
+    pub_cols = _columns(bind, "artifacts")
     if "accept_versions_mode" not in pub_cols:
         op.add_column(
-            "publications",
+            "artifacts",
             sa.Column("accept_versions_mode", sa.String(), nullable=False, server_default=sa.text("'off'")),
         )
     if "comments_mode" not in pub_cols:
         op.add_column(
-            "publications", sa.Column("comments_mode", sa.String(), nullable=False, server_default=sa.text("'anyone'"))
+            "artifacts", sa.Column("comments_mode", sa.String(), nullable=False, server_default=sa.text("'anyone'"))
         )
     if "comments_open" in pub_cols:
         op.execute(
-            sa.text("UPDATE publications SET comments_mode = CASE WHEN comments_open THEN 'anyone' ELSE 'shared' END")
+            sa.text("UPDATE artifacts SET comments_mode = CASE WHEN comments_open THEN 'anyone' ELSE 'shared' END")
         )
-        op.drop_column("publications", "comments_open")
-        op.drop_column("publications", "comments_visible")
+        op.drop_column("artifacts", "comments_open")
+        op.drop_column("artifacts", "comments_visible")
     _restore_guests(bind)
 
     if _FEEDBACK not in tables:
         op.create_table(
             _FEEDBACK,
             sa.Column("id", sa.String(), primary_key=True),
-            sa.Column(
-                "publication_id", sa.String(), sa.ForeignKey("publications.id", ondelete="CASCADE"), nullable=False
-            ),
+            sa.Column("artifact_id", sa.String(), sa.ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False),
             sa.Column("version_number", sa.Integer(), nullable=False),
             sa.Column("author_user_id", sa.String(), nullable=True),
             sa.Column("author_guest_id", sa.String(), nullable=True),
@@ -428,9 +422,7 @@ def downgrade() -> None:
                 "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_artifact_feedback_addressed"
             ),
         )
-        op.create_index(
-            "ix_artifact_feedback_pub_status_created", _FEEDBACK, ["publication_id", "status", "created_at"]
-        )
+        op.create_index("ix_artifact_feedback_pub_status_created", _FEEDBACK, ["artifact_id", "status", "created_at"])
 
     thread_cols = _columns(bind, _THREADS)
     if "status" in thread_cols:
@@ -438,9 +430,9 @@ def downgrade() -> None:
             sa.text(
                 f"""
                 INSERT INTO {_FEEDBACK}
-                  (id, publication_id, version_number, author_user_id, author_guest_id, author_label, title,
+                  (id, artifact_id, version_number, author_user_id, author_guest_id, author_label, title,
                    body_markdown, status, addressed_in_version, status_note, created_at, updated_at)
-                SELECT id, publication_id, version_number, author_user_id, author_guest_id, 'a reader', title,
+                SELECT id, artifact_id, version_number, author_user_id, author_guest_id, 'a reader', title,
                        body, status, addressed_in_version, status_note, created_at, COALESCE(status_at, created_at)
                   FROM {_THREADS}
                  WHERE selector IS NULL AND (author_user_id IS NOT NULL OR author_guest_id IS NOT NULL)

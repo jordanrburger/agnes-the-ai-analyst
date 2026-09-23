@@ -1,16 +1,16 @@
-"""Publications garbage collection (Task 8, spec §6 "Reconcile", §18).
+"""Artifacts garbage collection (Task 8, spec §6 "Reconcile", §18).
 
 Three independent passes, each a plain, injectable, synchronous function so
 they are unit-testable against a real Postgres-backed
-:class:`~src.repositories.publications_pg.PublicationsPgRepository` and a
-:class:`~tests.publications.fakes.FakeObjectStore` double without any worker
+:class:`~src.repositories.artifacts_pg.ArtifactsPgRepository` and a
+:class:`~tests.artifacts.fakes.FakeObjectStore` double without any worker
 plumbing:
 
-- :func:`drain_blob_deletions` — works off ``publication_blob_deletions``,
+- :func:`drain_blob_deletions` — works off ``artifact_blob_deletions``,
   the two-phase-delete outbox (spec §6): every row there is an object key a
   publish/promote/purge already committed to removing, enqueued in the SAME
   transaction as the metadata change (see
-  ``PublicationsPgRepository.enqueue_blob_deletions``'s docstring), so this
+  ``ArtifactsPgRepository.enqueue_blob_deletions``'s docstring), so this
   pass never has to *decide* whether a key is safe to delete — that decision
   was already made.
 - :func:`expire_reserved` — a version stuck in ``'reserved'`` past the
@@ -21,7 +21,7 @@ plumbing:
   IN the bucket and diff it against what the metadata database says should
   be there. A key nothing references any more is deleted; a key the
   database references but the bucket doesn't have is a real problem
-  (``publication.blob_missing``), not something this pass can fix.
+  (``artifact.blob_missing``), not something this pass can fix.
 
 None of the three call :mod:`app.worker.kinds` or FastAPI — that layer
 (Task 8's other half) just wraps each of these in a job handler, decides the
@@ -41,12 +41,12 @@ from src.object_store import ObjectStore
 logger = logging.getLogger(__name__)
 
 #: The two object-key namespaces GC ever touches (spec §"Object keys"):
-#: ``publications/{publication_id}/v{n}/...`` and
+#: ``artifacts/{artifact_id}/v{n}/...`` and
 #: ``design-systems/{ds_id}/v{n}/bundle.json``. Anything outside these
 #: prefixes is none of this module's business, even if it lives in the same
-#: bucket (``publications.object_store.prefix`` is dedicated, but a future
+#: bucket (``artifacts.object_store.prefix`` is dedicated, but a future
 #: shared bucket is not something this sweep should assume away).
-_SWEPT_PREFIXES = ("publications/", "design-systems/", "artifacts/")
+_SWEPT_PREFIXES = ("artifacts/", "design-systems/", "artifacts/")
 
 #: A wave-2 live-data snapshot object:
 #: ``artifacts/{id}/data/g{gen}.{start}.{nonce}/...`` where ``start`` is the
@@ -98,9 +98,9 @@ def data_key_sweepable(
 
 
 #: Single global lease name — reconcile is an instance-wide sweep, not
-#: per-publication, so there is exactly one lease to hold regardless of how
-#: many publications/design systems exist.
-_RECONCILE_LEASE_NAME = "publications-reconcile"
+#: per-artifact, so there is exactly one lease to hold regardless of how
+#: many artifacts/design systems exist.
+_RECONCILE_LEASE_NAME = "artifacts-reconcile"
 #: Comfortably above one sweep's expected wall-clock cost (bucket listing +
 #: a handful of metadata queries) without being so long that a crashed
 #: holder blocks the next scheduled tick for an unreasonable stretch.
@@ -114,12 +114,12 @@ _RECONCILE_OUTBOX_PAGE = 100_000
 
 
 def drain_blob_deletions(*, repo: Any, store: ObjectStore, limit: int = 100) -> dict:
-    """Delete every pending ``publication_blob_deletions`` row's object.
+    """Delete every pending ``artifact_blob_deletions`` row's object.
 
     Idempotent and safe to call repeatedly: a key already gone from the
     store is a no-op delete (``ObjectStore.delete_object`` mirrors S3's own
     DELETE-is-idempotent semantics), and a row already marked ``done_at`` is
-    never returned by :meth:`~.PublicationsPgRepository.pending_blob_
+    never returned by :meth:`~.ArtifactsPgRepository.pending_blob_
     deletions` again. A failed delete keeps the row (``done_at`` stays
     ``NULL``) and bumps ``attempts``/``last_error`` so it is retried on the
     next drain rather than lost.
@@ -132,7 +132,7 @@ def drain_blob_deletions(*, repo: Any, store: ObjectStore, limit: int = 100) -> 
         try:
             store.delete_object(row["object_key"])
         except Exception as exc:  # noqa: BLE001 - any backend failure keeps the row for retry
-            logger.warning("publications-blob-delete: failed to delete %s: %s", row["object_key"], exc)
+            logger.warning("artifacts-blob-delete: failed to delete %s: %s", row["object_key"], exc)
             repo.mark_blob_deletion(row["id"], done=False, error=str(exc))
             failed += 1
             continue
@@ -151,7 +151,7 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
     (or fully) written are deleted first, then the row — reversed from the
     publish order, which is what makes this idempotent: a second run over
     the same already-deleted row is a clean no-op (deleting an absent
-    object never raises; :meth:`~.PublicationsPgRepository.delete_version`
+    object never raises; :meth:`~.ArtifactsPgRepository.delete_version`
     raising ``KeyError`` for an already-gone row is swallowed here).
 
     Returns ``{"expired": n}``.
@@ -166,7 +166,7 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
                 store.delete_object(key)
         with repo.engine.begin() as conn:
             try:
-                repo.delete_version(conn, row["publication_id"], row["number"])
+                repo.delete_version(conn, row["artifact_id"], row["number"])
             except KeyError:
                 # Already cleaned up by a concurrent/previous run — the
                 # blob-delete above already covered the object side.
@@ -206,7 +206,7 @@ def _object_age_seconds(store: ObjectStore, key: str) -> float | None:
     exactly the "unknown" case :func:`reconcile` already treats
     conservatively (see its docstring).
 
-    Monkeypatched directly in ``tests/publications/test_gc.py`` to exercise
+    Monkeypatched directly in ``tests/artifacts/test_gc.py`` to exercise
     the "provably old" branch without a real bucket.
     """
     client = getattr(store, "_client", None)
@@ -237,7 +237,7 @@ def reconcile(
 ) -> dict:
     """Diff the bucket against the metadata database (spec §6, §18).
 
-    Every key under ``publications/`` or ``design-systems/`` that nothing
+    Every key under ``artifacts/`` or ``design-systems/`` that nothing
     references (not a live/reserved version, not a design-system
     bundle version, not already queued on the deletion outbox) is an
     orphan. When its real age is known (see :func:`_object_age_seconds`)
@@ -248,7 +248,7 @@ def reconcile(
     there is no grace period to fall back on, so "unreferenced" has to mean
     it, not "unreferenced so far". A key the database references but the
     bucket does not have is returned under ``"missing"`` and logged as
-    ``publication.blob_missing`` — that is a real integrity problem, not
+    ``artifact.blob_missing`` — that is a real integrity problem, not
     something a GC pass fixes.
 
     A live-data object above its artifact's committed generation is kept
@@ -256,7 +256,7 @@ def reconcile(
     started, then swept: see :func:`data_key_sweepable`. The caller sizes it
     to outlast the longest refresh a manifest can legally run.
 
-    Single-run guarded by the ``publications-reconcile`` coordination
+    Single-run guarded by the ``artifacts-reconcile`` coordination
     lease: a second call while one is in flight returns immediately with
     ``{"skipped": "lock_held", "unknown_deleted": 0, "missing": []}``
     instead of racing the same bucket listing.
@@ -276,10 +276,10 @@ def reconcile(
         if coordination().lease_acquire(_RECONCILE_LEASE_NAME, this_holder, ttl_s=_RECONCILE_LEASE_TTL_S):
             held_by_us = this_holder
         else:
-            logger.info("publications-reconcile: lease already held by another run — skipping")
+            logger.info("artifacts-reconcile: lease already held by another run — skipping")
             return {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
     except CoordinationUnavailable:
-        logger.warning("publications-reconcile: coordination backend unavailable; proceeding unserialized")
+        logger.warning("artifacts-reconcile: coordination backend unavailable; proceeding unserialized")
 
     try:
         if design_systems_repo is None:
@@ -336,7 +336,7 @@ def _reconcile_locked(
     for key in missing:
         log_safe(
             user_id=None,
-            action="publication.blob_missing",
+            action="artifact.blob_missing",
             resource=f"object:{key}",
             params={"key": key},
             result="error.missing",

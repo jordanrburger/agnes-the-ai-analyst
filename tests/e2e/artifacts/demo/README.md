@@ -1,6 +1,6 @@
 # Artifacts demo kit
 
-Seeds the local Publications compose stack (`tests/e2e/publications/`) with demo
+Seeds the local Publications compose stack (`tests/e2e/artifacts/`) with demo
 data, people, groups, a service account and one artifact per life situation, so
 every Artifacts wave-2 behaviour (live data, row policies, public links, comments,
 readership, webhooks, the audience rule) can be clicked through by hand.
@@ -21,11 +21,11 @@ Nothing here ships: `tests/` is excluded from the Docker image.
 
 ## Seed (one command)
 
-The stack must be up (`docker compose -f tests/e2e/publications/docker-compose.yml up -d`).
+The stack must be up (`docker compose -f tests/e2e/artifacts/docker-compose.yml up -d`).
 From the repository root, with the project venv:
 
 ```bash
-.venv/bin/python tests/e2e/publications/demo/seed.py
+.venv/bin/python tests/e2e/artifacts/demo/seed.py
 ```
 
 Idempotent: re-run it any time. It reuses what exists, restores sharing and
@@ -53,11 +53,11 @@ registry. Just re-run `seed.py`; it rewrites the files.
 ## Simulate data changes
 
 ```bash
-.venv/bin/python tests/e2e/publications/demo/simulate.py bump --region EU --pct 15
-.venv/bin/python tests/e2e/publications/demo/simulate.py new-day
-.venv/bin/python tests/e2e/publications/demo/simulate.py reset
-.venv/bin/python tests/e2e/publications/demo/simulate.py show
-.venv/bin/python tests/e2e/publications/demo/simulate.py requery   # stale-token test
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py bump --region EU --pct 15
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py new-day
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py reset
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py show
+.venv/bin/python tests/e2e/artifacts/demo/simulate.py requery   # stale-token test
 ```
 
 `bump`, `new-day` and `reset` rewrite the parquet files in the container and
@@ -120,10 +120,10 @@ receiver:
 ```bash
 # terminal 1: the tunnel, note its https URL
 # terminal 2: register the webhook (the seed prints the signing secret once)
-DEMO_WEBHOOK_URL=https://<your-tunnel-host>/hook .venv/bin/python tests/e2e/publications/demo/seed.py
+DEMO_WEBHOOK_URL=https://<your-tunnel-host>/hook .venv/bin/python tests/e2e/artifacts/demo/seed.py
 # terminal 3: the receiver, verifying signatures with that secret
 DEMO_WEBHOOK_SECRET='<secret from the seed output>' \
-  .venv/bin/python tests/e2e/publications/demo/webhook_receiver.py --port 8765
+  .venv/bin/python tests/e2e/artifacts/demo/webhook_receiver.py --port 8765
 ```
 
 Then read the "Access analytics + webhook" artifact, add a comment, or push a

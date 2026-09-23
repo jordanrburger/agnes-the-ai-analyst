@@ -37,7 +37,7 @@ EXPECTED: dict[ResourceType, ResourceFamily] = {
     ResourceType.KNOWLEDGE_DIGEST: ResourceFamily.KNOWLEDGE,
     ResourceType.DATA_APP: ResourceFamily.KNOWLEDGE,
     ResourceType.CORPUS_FILE: ResourceFamily.KNOWLEDGE,
-    ResourceType.PUBLICATION: ResourceFamily.KNOWLEDGE,
+    ResourceType.ARTIFACT: ResourceFamily.KNOWLEDGE,
     ResourceType.DESIGN_SYSTEM: ResourceFamily.KNOWLEDGE,
     ResourceType.MARKETPLACE_PLUGIN: ResourceFamily.CAPABILITY,
     ResourceType.STORE_ENTITY: ResourceFamily.CAPABILITY,

@@ -12,7 +12,7 @@
     wkRuntime -> wkCrawler "corpus-extraction"
     wkRuntime -> wkMirror "distribution-mirror, chained off every successful data-refresh"
     wkRuntime -> wkMaintenance "ducklake-maintenance, daily"
-    wkRuntime -> wkArtifactsGc "publications-blob-delete, publications-reserved-expire, publications-reconcile"
+    wkRuntime -> wkArtifactsGc "artifacts-blob-delete, artifacts-reserved-expire, artifacts-reconcile"
     wkRuntime -> wkArtifactsRefresh "artifacts-refresh, deduplicated per artifact"
     wkRuntime -> wkArtifactsWebhook "artifact-webhook-deliver, one job per active subscribed webhook"
 
@@ -36,7 +36,7 @@
     # --- artifacts live data + webhooks (wave 2) ---
     wkArtifactsRefresh -> analytics "Runs the artifact's queries.json under its backing service account" "SQL"
     wkArtifactsRefresh -> objectStore "Stores one JSON object per query (shared mode only)" "S3"
-    wkArtifactsRefresh -> appState "Fenced write to publication_data; reads table_registry for remote_allowed re-validation" "SQL"
+    wkArtifactsRefresh -> appState "Fenced write to artifact_data; reads table_registry for remote_allowed re-validation" "SQL"
     wkArtifactsWebhook -> appState "Reads the artifact_webhooks row (secret_hash only)" "SQL"
 
     # --- the document path ---

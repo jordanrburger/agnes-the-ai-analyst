@@ -12,14 +12,14 @@ document that did not parse).
 Ported from KBC Artifact Hub v0.20 (padak/kbc_ai_artifact) src/designs.py,
 the ``validate_bundle`` function, its constants and ``BundleError`` only --
 the Hub's Keboola-Storage-backed ``DesignSystemStore``/``DesignSystemMeta``/
-``DesignSystemVersion`` are out of scope for Task 4 (Publications' PG-only
+``DesignSystemVersion`` are out of scope for Task 4 (Artifacts' PG-only
 persistence for design systems is a later task). ``Settings`` is replaced by
 :class:`DesignLimits`, a pure dataclass with the fourteen
-``publications.limits.design_systems.*`` keys (see
-``app.instance_config.publications_limits()``), and one new rule is added
+``artifacts.limits.design_systems.*`` keys (see
+``app.instance_config.artifacts_limits()``), and one new rule is added
 that the Hub never needed: component ``html``/``css`` must not carry
 executable content (``<script>``, an ``on*=`` handler, a ``javascript:``
-URL, an embeddable frame, or a CSS ``expression()``) -- Publications'
+URL, an embeddable frame, or a CSS ``expression()``) -- Artifacts'
 starter/style-guide documents are served in a sandboxed iframe (Task 7), but
 this is checked defensively at submit time too, exactly like the existing
 ``</style`` breakout check.
@@ -131,7 +131,7 @@ class DesignLimits:
 
     @classmethod
     def from_config(cls, cfg: dict) -> DesignLimits:
-        """Build from ``publications_limits()["design_systems"]``."""
+        """Build from ``artifacts_limits()["design_systems"]``."""
         return cls(
             max_bundle_bytes=int(cfg["max_bundle_bytes"]),
             max_per_owner=int(cfg["max_per_owner"]),

@@ -33,7 +33,7 @@ def test_head_source_markdown_branch_is_byte_identical_to_the_original():
 
 
 def test_head_source_of_supplied_markdown_source_is_original_too():
-    """An HTML publication published with markdown_source exports that verbatim."""
+    """An HTML artifact published with markdown_source exports that verbatim."""
     filename, content_type, body, kind = head_source(title="Raw HTML doc", html=V3_HTML, markdown_source=V2_MD)
     assert filename == "raw-html-doc.md"
     assert content_type == "text/markdown; charset=utf-8"
@@ -61,7 +61,7 @@ def test_head_source_falls_back_to_html_when_conversion_fails(monkeypatch):
 
 def test_head_source_falls_back_to_a_fallback_for_empty_title():
     filename, _, _, _ = head_source(title="", html="", markdown_source=V2_MD)
-    assert filename == f"{slugify('', 'publication')}.md"
+    assert filename == f"{slugify('', 'artifact')}.md"
 
 
 # ------------------------------------------------------- markdown_of_html
@@ -181,8 +181,8 @@ def test_conversion_failure_is_swallowed_and_logged(monkeypatch, caplog):
         ("Příliš: žluťoučký kůň", "", "prilis-zlutoucky-kun"),
         ("  Hello,   World!  ", "", "hello-world"),
         ("", "AbC123xyz", "abc123xyz"),
-        ("", "", "publication"),
-        ("---", "", "publication"),
+        ("", "", "artifact"),
+        ("---", "", "artifact"),
         ("日本語だけ", "Fall_Back", "fall-back"),
         ("a" * 100, "", "a" * 60),
         ("Ünïcödé — dash", "", "unicode-dash"),

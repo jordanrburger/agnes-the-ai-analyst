@@ -188,7 +188,7 @@
 0134_issue_comment_attachments
 0135_issue_comment_support_kind
 0136_session_facets_llm_failure
-0122_publications
+0122_artifacts
 0123_artifacts_live_data
 0124_artifacts_snapshot_attempts
 0125_artifact_user_tags

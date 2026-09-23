@@ -336,19 +336,19 @@ def _data_apps_nav_enabled() -> bool:
         return False
 
 
-def _publications_nav_enabled() -> bool:
+def _artifacts_nav_enabled() -> bool:
     """Whether the "Artifacts" rail entry should render (plan Task 11).
 
     Same read-live-not-cached rule as `_data_apps_nav_enabled` above: an
-    admin flipping `publications.enabled` via /admin/server-config or the
+    admin flipping `artifacts.enabled` via /admin/server-config or the
     env var takes effect without a process restart, and the three
     `/artifacts*` page routes redirect to `/` on the same condition —
     this only decides whether the ENTRY POINT is drawn.
     """
     try:
-        from app.instance_config import publications_config
+        from app.instance_config import artifacts_config
 
-        return bool(publications_config().get("enabled"))
+        return bool(artifacts_config().get("enabled"))
     except Exception:
         return False
 
@@ -4500,11 +4500,11 @@ async def library_file_detail(
         can_manage=is_admin or col.get("created_by") == user["id"],
         source_managed_by=managing_name,
         # Publish button (plan Task 11, spec §13/§19) — only for the file
-        # types a Publication accepts, and only when the feature is on;
+        # types an Artifact accepts, and only when the feature is on;
         # the endpoint itself (`POST /api/collections/{id}/files/{fid}/
         # publish`) re-checks read access, this only decides whether the
         # button is worth drawing.
-        publications_enabled=_publications_nav_enabled(),
+        artifacts_enabled=_artifacts_nav_enabled(),
     )
     return templates.TemplateResponse(request, "library_file_detail.html", ctx)
 
@@ -5840,7 +5840,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # read-live-not-cached rule as can_data_apps above; the hard gate is
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
-        "can_publications": _publications_nav_enabled(),
+        "can_artifacts": _artifacts_nav_enabled(),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
@@ -11125,7 +11125,7 @@ async def admin_store_submissions_page(
         skip=skip,
     )
 
-    # TCRD-276: the queue could not tell a private draft from a publication
+    # TCRD-276: the queue could not tell a private draft from an artifact
     # candidate. `list_for_admin` has always carried the item's live
     # `visibility_status` (its LEFT JOIN selects it as
     # `entity_visibility_status`) and no column rendered it, so a row the
@@ -14062,12 +14062,12 @@ async def ask_landing(user: dict = Depends(get_current_user)):
 
 
 # ---------------------------------------------------------------------------
-# Publications: the main-origin half of the one-time session handoff (spec §8.2)
+# Artifacts: the main-origin half of the one-time session handoff (spec §8.2)
 # ---------------------------------------------------------------------------
 
 
 @router.get("/artifacts/handoff")
-def publications_handoff(
+def artifacts_handoff(
     request: Request,
     share: str = "",
     n: str = "",
@@ -14075,17 +14075,17 @@ def publications_handoff(
 ):
     """Step 2 of the reader-host handoff: mint a one-time code for ``share``.
 
-    The publications host cannot see the main origin's session — deliberately,
+    The artifacts host cannot see the main origin's session — deliberately,
     because it also runs author-controlled HTML (see
     ``app/artifacts/reader_auth.py``). So an ``instance``-visibility
-    publication bounces the reader here, where the session DOES exist:
+    artifact bounces the reader here, where the session DOES exist:
 
     1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;
     2. this route requires an ordinary session, re-checks that this user may
-       actually read that publication, and parks
+       actually read that artifact, and parks
        ``{user_id, share_id, nonce_hash, host}`` in the coordination backend
        under a key DERIVED from a fresh code, for 60 seconds;
-    3. it redirects to ``https://<publications host>/_handoff?c=<code>``,
+    3. it redirects to ``https://<artifacts host>/_handoff?c=<code>``,
        which redeems the code (delete-on-read), checks the nonce and the host,
        and mints the viewer cookie.
 
@@ -14095,8 +14095,8 @@ def publications_handoff(
     log or a ``Referer`` cannot be spent elsewhere; the access re-check here
     means the host never has to be told what a user may read.
 
-    A caller who may NOT read the publication gets ``404``, not ``403`` — the
-    same existence non-leak as the rest of the publications API. Neither the
+    A caller who may NOT read the artifact gets ``404``, not ``403`` — the
+    same existence non-leak as the rest of the artifacts API. Neither the
     code nor the nonce is ever logged, on any branch.
     """
     import json as _json
@@ -14104,30 +14104,30 @@ def publications_handoff(
 
     from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS, reader_level
     from app.coordination.factory import coordination
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
     from src.artifacts.secrets import handoff_key, new_handoff_code
 
-    config = publications_config()
+    config = artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
-        raise HTTPException(status_code=404, detail={"error": "publications_disabled"})
+        raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
     if not share or not n:
         raise HTTPException(status_code=400, detail={"error": "handoff_invalid"})
 
     if user is None:
         # Land back here after sign-in so the reader continues into the
-        # publication instead of the dashboard. `n` travels along: it is the
+        # artifact instead of the dashboard. `n` travels along: it is the
         # hash of a cookie the reader host already set, not a secret.
         nxt = quote(f"/artifacts/handoff?share={quote(share, safe='')}&n={quote(n, safe='')}", safe="")
         return RedirectResponse(url=f"/login?next={nxt}", status_code=302)
 
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    publication = publications_repo().get_by_share_id(share)
-    if publication is None or publication.get("status") == "trashed":
-        raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
-    if reader_level(user, publication) is None:
-        raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+    artifact = artifacts_repo().get_by_share_id(share)
+    if artifact is None or artifact.get("status") == "trashed":
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    if reader_level(user, artifact) is None:
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
     # The view-as ticket cookie is `SameSite=Strict`, so it never rides the
     # cross-site redirect from the reader host: an admin who is viewing as
@@ -14155,7 +14155,7 @@ def publications_handoff(
 
     ticket_payload = {
         "user_id": str(user["id"]),
-        "share_id": str(publication["share_id"]),
+        "share_id": str(artifact["share_id"]),
         "nonce_hash": n,
         "host": host,
     }
@@ -14180,20 +14180,20 @@ def publications_handoff(
 
 
 # ---------------------------------------------------------------------------
-# Publications: the web section (plan Task 11, spec §19)
+# Artifacts: the web section (plan Task 11, spec §19)
 # ---------------------------------------------------------------------------
 #
 # Registered here — AFTER every literal route above and BEFORE the
 # `/{full_path:path}` catch-all just below — so Starlette's registration-
 # order matching resolves them before the catch-all swallows the path (the
-# same reasoning `publications_handoff` above already documents for itself).
+# same reasoning `artifacts_handoff` above already documents for itself).
 # `/artifacts/design-systems` is registered BEFORE
-# `/publications/{publication_id}` for the same reason: a literal segment
+# `/artifacts/{artifact_id}` for the same reason: a literal segment
 # must win the match race against a variable one declared later, or
-# "design-systems" would be captured as a `publication_id`.
+# "design-systems" would be captured as a `artifact_id`.
 #
 # Every route below builds its context directly from the service/repos
-# (never an internal HTTP call to `/api/publications*`) and spreads
+# (never an internal HTTP call to `/api/artifacts*`) and spreads
 # `_chrome_ctx(request, user)` — the standard recipe every `base_page.html`
 # leaf uses. `_service()` and `_require_read` are imported from
 # `app.api.artifacts` and called as PLAIN FUNCTIONS (not through
@@ -14266,14 +14266,14 @@ def _any_remote_table_registered() -> bool:
         return False
 
 
-def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
-    """The groups one publication is shared with, each with its level.
+def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
+    """The groups one artifact is shared with, each with its level.
 
     Two independent tables meet here, exactly as `/api/sharing` composes them
     (`app/api/sharing.py`): the READ grant lives in `resource_grants` and is
     what `current_share_group_ids` reports (with the everyone sentinel
-    collapsed), while `publication_grants` carries the finer
-    Commenter/Editor level a publication owner may hand a group on top of
+    collapsed), while `artifact_grants` carries the finer
+    Commenter/Editor level an artifact owner may hand a group on top of
     it. A group with a read grant and no row in the second table is plain
     `read` — the level map is a refinement, never the membership.
 
@@ -14284,11 +14284,11 @@ def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import user_groups_repo
 
-    granted = current_share_group_ids("publication", publication_id) if granted_group_ids is None else granted_group_ids
+    granted = current_share_group_ids("artifact", artifact_id) if granted_group_ids is None else granted_group_ids
     if not granted:
         return []
     try:
-        levels = {g["group_id"]: g["level"] for g in repo.grants_for(publication_id)}
+        levels = {g["group_id"]: g["level"] for g in repo.grants_for(artifact_id)}
     except Exception:
         levels = {}
     try:
@@ -14315,7 +14315,7 @@ def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[
 _ARTIFACT_LIST_VIEWS = (("mine", "Mine"), ("shared", "Shared with me"), ("all", "All I can see"))
 #: A head-version keyword that marks an artifact as a walkthrough of the
 #: feature itself; the list page's "Try it" dialogs link the newest one the
-#: caller can see (see `publications_list_page`).
+#: caller can see (see `artifacts_list_page`).
 _ARTIFACTS_GUIDE_KEYWORD = "artifacts-guide"
 _ARTIFACT_LIST_SORTS = (
     ("updated", "Recently updated"),
@@ -14355,7 +14355,7 @@ def _relative_time(value: "datetime | None", now: "datetime") -> str:
 
 
 @router.get("/artifacts", response_class=HTMLResponse)
-async def publications_list_page(request: Request, user: dict = Depends(get_current_user)):
+async def artifacts_list_page(request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts` — the caller's artifacts list: views (Mine / Shared with
     me / All I can see, plus All on instance for admins), server-side search,
     status / live-data / personal-tag filters, sorting and paging, with open
@@ -14368,9 +14368,9 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     no per-row query for comments, opens or tags.
     """
     from app.artifacts.access import _group_ids, human_id
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
 
-    cfg = publications_config()
+    cfg = artifacts_config()
     if not cfg.get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
@@ -14415,12 +14415,12 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     keyword = None
     raw_keyword = (qp.get("keyword") or "").strip()
     if raw_keyword:
-        from src.artifacts.errors import PublicationError
+        from src.artifacts.errors import ArtifactError
         from src.artifacts.summaries import normalize_keywords
 
         try:
             keyword = (normalize_keywords([raw_keyword]) or [None])[0]
-        except PublicationError:
+        except ArtifactError:
             keyword = None
 
     grouped = view == "shared"
@@ -14454,7 +14454,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
 
     # ONE read of the grants table for the whole page — see
     # `share_group_ids_by_resource`; the per-row helper would repeat it.
-    granted_by_id = share_group_ids_by_resource("publication")
+    granted_by_id = share_group_ids_by_resource("artifact")
     try:
         from src.repositories import user_groups_repo
 
@@ -14464,7 +14464,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     group_names[EVERYONE_TARGET_ID] = EVERYONE_TARGET_LABEL
 
     now = datetime.now(UTC)
-    publications = []
+    artifacts = []
     for row in rows:
         decorated = svc._decorated(row)
         decorated.setdefault("open_comments", 0)
@@ -14482,7 +14482,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         # "shared with 2 groups" where the badge itself says "Specific groups".
         decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
         decorated["can_share"] = decorated["is_mine"] or is_admin
-        publications.append(decorated)
+        artifacts.append(decorated)
 
     # "Shared with me" is grouped — by the group it reached the caller
     # through (a row reachable through two groups is listed under both), or
@@ -14490,7 +14490,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     groups: list[dict] = []
     if grouped:
         buckets: dict[str, dict] = {}
-        for p in publications:
+        for p in artifacts:
             if group_by == "owner":
                 keys = [(p.get("owner_user_id") or "", p["owner_label"] or "Unknown owner")]
             else:
@@ -14549,10 +14549,10 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
     design_systems = svc.design_systems.list()
     return templates.TemplateResponse(
         request,
-        "publications.html",
+        "artifacts.html",
         {
             **_chrome_ctx(request, user),
-            "publications": publications,
+            "artifacts": artifacts,
             "groups": groups,
             "grouped": grouped,
             "group_by": group_by,
@@ -14586,12 +14586,12 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
 
 
 @router.get("/artifacts/design-systems", response_class=HTMLResponse)
-async def publications_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
+async def artifacts_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/design-systems` — the versioned token/component
     catalogue (spec §12), readable by every signed-in user."""
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
 
-    cfg = publications_config()
+    cfg = artifacts_config()
     if not cfg.get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
@@ -14616,7 +14616,7 @@ async def publications_design_systems_page(request: Request, user: dict = Depend
     missing_examples = sorted(e["slug"] for e in load_example_design_systems() if e["slug"] not in have)
     return templates.TemplateResponse(
         request,
-        "publications_design_systems.html",
+        "artifacts_design_systems.html",
         {
             **_chrome_ctx(request, user),
             "design_systems": rows,
@@ -14635,23 +14635,23 @@ def _summary_ai_available() -> bool:
     return bool(model_info()["configured"])
 
 
-@router.get("/artifacts/{publication_id}", response_class=HTMLResponse)
-async def publication_detail_page(publication_id: str, request: Request, user: dict = Depends(get_current_user)):
+@router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
+async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
     comments, trash/restore/purge, rendered by `level` (spec §7, §19)."""
     from app.artifacts.access import at_least, human_id
     from app.auth.access import is_user_admin
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
 
-    cfg = publications_config()
+    cfg = artifacts_config()
     if not cfg.get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
     from app.api.artifacts import _require_read, _service
 
     # A PLAIN call, not `Depends(...)` — see the module note above. 404s
-    # (never 403s) when the caller cannot see the publication at all, the
-    # same existence non-leak `require_publication_level` always enforces.
+    # (never 403s) when the caller cannot see the artifact at all, the
+    # same existence non-leak `require_artifact_level` always enforces.
     user, pub, level = _require_read(request, user)
     svc = _service()
 
@@ -14663,7 +14663,7 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
 
     # Open threads the caller may see (all of them, or only their own while
     # comments are not visible to everyone) — the header's "N open comments".
-    comments = svc.list_comments(actor={"id": human_id(user), "level": level}, publication_id=pub["id"])
+    comments = svc.list_comments(actor={"id": human_id(user), "level": level}, artifact_id=pub["id"])
 
     from app.services.library_sharing import visibility_for
     from src.repositories import users_repo
@@ -14690,7 +14690,7 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
     )
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
-    shared_with = _publication_shared_with(svc.repo, pub["id"])
+    shared_with = _artifact_shared_with(svc.repo, pub["id"])
     # People & access shows how many people each group holds — one count per
     # shared group, on this page only (list pages batch `shared_with` and
     # never pay for it). An unreadable count is simply not shown.
@@ -14720,7 +14720,7 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
 
     return templates.TemplateResponse(
         request,
-        "publication_detail.html",
+        "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
             "pub": svc._decorated(pub),
@@ -14730,7 +14730,7 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             "head_keywords": list(head_row.get("keywords") or []),
             "head_summary_source": head_row.get("summary_source"),
             # Editing a summary is for a manager or the head version's own
-            # author — the same rule `PublicationsService.set_version_summary`
+            # author — the same rule `ArtifactsService.set_version_summary`
             # enforces; the button is simply absent for anybody else.
             "can_edit_summary": bool(head_row)
             and (
@@ -14754,7 +14754,7 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             "share_visibility": (
                 "workspace"
                 if pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone"
-                else visibility_for("publication", pub["id"])
+                else visibility_for("artifact", pub["id"])
             ),
             "shared_with": shared_with,
             "reach": reach,

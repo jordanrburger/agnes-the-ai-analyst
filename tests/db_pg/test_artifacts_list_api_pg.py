@@ -17,14 +17,14 @@ from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_p
 
 
 @pytest.fixture(autouse=True)
-def _publications_env(monkeypatch):
+def _artifacts_env(monkeypatch):
     from tests.artifacts.fakes import FakeObjectStore
 
     store = FakeObjectStore()
-    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
 
 
 def _create(c, tok, title: str, **extra) -> dict:
@@ -91,7 +91,7 @@ def test_tags_roundtrip_filter_and_tag_cloud(state_backend, seeded_app_both):
 
     r = c.put(f"/api/artifacts/{a['id']}/tags", json={"tags": ["  Board ", "Q3"]}, headers=me)
     assert r.status_code == 200, r.text
-    assert r.json() == {"publication_id": a["id"], "tags": ["board", "q3"]}
+    assert r.json() == {"artifact_id": a["id"], "tags": ["board", "q3"]}
     r = c.put(f"/api/artifacts/{b['id']}/tags", json={"add": ["board"]}, headers=me)
     assert r.json()["tags"] == ["board"]
     r = c.put(f"/api/artifacts/{a['id']}/tags", json={"remove": ["q3"]}, headers=me)
@@ -111,7 +111,7 @@ def test_tag_write_needs_read_access_and_valid_tags(state_backend, seeded_app_bo
     everyone = _create(c, other, "Readable by all", instance_audience="everyone")
 
     denied = c.put(f"/api/artifacts/{theirs['id']}/tags", json={"add": ["x"]}, headers=me)
-    assert denied.status_code == 404 and denied.json()["detail"]["error"] == "publication_not_found"
+    assert denied.status_code == 404 and denied.json()["detail"]["error"] == "artifact_not_found"
     # Reading is enough to label something shared with you.
     assert c.put(f"/api/artifacts/{everyone['id']}/tags", json={"add": ["x"]}, headers=me).status_code == 200
     # ...and the owner never sees the reader's label.
@@ -134,9 +134,9 @@ def test_opens_are_aggregated_for_the_owner_only(state_backend, seeded_app_both)
     pub = _create(c, me, "Read me", instance_audience="everyone")
     assert c.patch(f"/api/artifacts/{pub['id']}", json={"readership_enabled": True}, headers=me).status_code == 200
     reads = artifact_reads_repo()
-    reads.record(publication_id=pub["id"], version_number=1, user_id="other1")
-    reads.record(publication_id=pub["id"], version_number=1, user_id="admin1")
-    reads.record(publication_id=pub["id"], version_number=1, anonymous=True)
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="other1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="admin1")
+    reads.record(artifact_id=pub["id"], version_number=1, anonymous=True)
 
     row = c.get("/api/artifacts", params={"view": "mine"}, headers=me).json()["data"][0]
     assert row["opens_total"] == 3 and row["opens_unique"] == 2

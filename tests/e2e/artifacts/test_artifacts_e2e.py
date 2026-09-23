@@ -1,13 +1,13 @@
-"""Browser + API E2E harness for Publications (spec §20/§21, plan Task 12).
+"""Browser + API E2E harness for Artifacts (spec §20/§21, plan Task 12).
 
 Runs against the self-contained stack in ``docker-compose.yml`` (Postgres +
-SeaweedFS + the Agnes app, `publications.host=hub.localhost`) — see
+SeaweedFS + the Agnes app, `artifacts.host=hub.localhost`) — see
 ``README.md`` for how to bring it up manually. Gated behind two opt-ins,
 mirroring the shape of the cloud-chat suite in ``tests/e2e/``:
 
-  * ``AGNES_E2E_PUBLICATIONS=1`` — required to build/boot the docker-compose
+  * ``AGNES_E2E_ARTIFACTS=1`` — required to build/boot the docker-compose
     stack. Without it every test here skips.
-  * ``AGNES_E2E_PUBLICATIONS_REUSE=1`` — run against a stack that is
+  * ``AGNES_E2E_ARTIFACTS_REUSE=1`` — run against a stack that is
     already up: no rebuild before, no ``down -v`` after.
   * Playwright + a Chromium binary must be installed::
 
@@ -61,7 +61,7 @@ except ImportError:  # pragma: no cover — covered by skip below
 
 
 _COMPOSE_FILE = Path(__file__).parent / "docker-compose.yml"
-_PORT = os.environ.get("AGNES_E2E_PUBLICATIONS_PORT", "8010")
+_PORT = os.environ.get("AGNES_E2E_ARTIFACTS_PORT", "8010")
 _MAIN_BASE = f"http://localhost:{_PORT}"
 _READER_BASE = f"http://hub.localhost:{_PORT}"
 _HEALTH_TIMEOUT_SECONDS = 180
@@ -103,10 +103,10 @@ def _wait_for_health(base_url: str, timeout: float) -> None:
 
 
 @pytest.fixture(scope="session")
-def publications_e2e() -> Iterator[tuple[str, str]]:
+def artifacts_e2e() -> Iterator[tuple[str, str]]:
     """Bring up docker-compose.yml, yield (main_base, reader_base), tear down."""
-    if not os.environ.get("AGNES_E2E_PUBLICATIONS"):
-        pytest.skip("Publications E2E disabled — set AGNES_E2E_PUBLICATIONS=1")
+    if not os.environ.get("AGNES_E2E_ARTIFACTS"):
+        pytest.skip("Artifacts E2E disabled — set AGNES_E2E_ARTIFACTS=1")
     if not _docker_available():
         pytest.skip("docker compose (v2) not available on PATH")
     if not _hub_localhost_resolves():
@@ -115,10 +115,10 @@ def publications_e2e() -> Iterator[tuple[str, str]]:
         )
 
     compose_args = ["docker", "compose", "-f", str(_COMPOSE_FILE)]
-    # AGNES_E2E_PUBLICATIONS_REUSE=1 runs against a stack someone already
+    # AGNES_E2E_ARTIFACTS_REUSE=1 runs against a stack someone already
     # brought up (no rebuild, no teardown) — for a developer iterating
     # against the same stack they are testing by hand.
-    reuse = bool(os.environ.get("AGNES_E2E_PUBLICATIONS_REUSE"))
+    reuse = bool(os.environ.get("AGNES_E2E_ARTIFACTS_REUSE"))
     if not reuse:
         subprocess.run([*compose_args, "up", "-d", "--build"], check=True)
     try:
@@ -130,16 +130,16 @@ def publications_e2e() -> Iterator[tuple[str, str]]:
 
 
 @pytest.fixture(scope="session")
-def api(publications_e2e: tuple[str, str]) -> Iterator[httpx.Client]:
+def api(artifacts_e2e: tuple[str, str]) -> Iterator[httpx.Client]:
     if not _HTTPX_AVAILABLE:
         pytest.skip("httpx not installed")
-    main_base, _ = publications_e2e
+    main_base, _ = artifacts_e2e
     with httpx.Client(base_url=main_base, timeout=30) as client:
         yield client
 
 
 @pytest.fixture(scope="session")
-def chrome(publications_e2e: tuple[str, str]):
+def chrome(artifacts_e2e: tuple[str, str]):
     if not _PLAYWRIGHT_AVAILABLE:
         pytest.skip("playwright not installed — pip install -e '.[dev]'")
     try:
@@ -169,7 +169,7 @@ def page(chrome):
     ctx.close()
 
 
-def _create_publication(api_client: httpx.Client, **kwargs) -> dict:
+def _create_artifact(api_client: httpx.Client, **kwargs) -> dict:
     resp = api_client.post("/api/artifacts", json=kwargs)
     assert resp.status_code == 201, resp.text
     return resp.json()
@@ -184,12 +184,12 @@ def _reader_url(reader_base: str, share_id: str, suffix: str = "") -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_publish_markdown_and_open_on_host(publications_e2e, api, page):
-    _, reader_base = publications_e2e
-    pub = _create_publication(
+def test_publish_markdown_and_open_on_host(artifacts_e2e, api, page):
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(
         api,
         title="E2E Markdown",
-        markdown="# Hello\n\nThis publication proves the reader host renders Markdown.",
+        markdown="# Hello\n\nThis artifact proves the reader host renders Markdown.",
         visibility="public",
     )
     url = _reader_url(reader_base, pub["share_id"])
@@ -208,17 +208,17 @@ def test_publish_markdown_and_open_on_host(publications_e2e, api, page):
 
 
 # ---------------------------------------------------------------------------
-# 2. Cross-publication isolation: A's script cannot read B's DOM/localStorage
+# 2. Cross-artifact isolation: A's script cannot read B's DOM/localStorage
 # ---------------------------------------------------------------------------
 
 
-def test_cross_publication_isolation(publications_e2e, api, page):
-    _, reader_base = publications_e2e
-    pub_a = _create_publication(
-        api, title="E2E Isolation A", html="<html><body>Publication A</body></html>", visibility="public"
+def test_cross_artifact_isolation(artifacts_e2e, api, page):
+    _, reader_base = artifacts_e2e
+    pub_a = _create_artifact(
+        api, title="E2E Isolation A", html="<html><body>Artifact A</body></html>", visibility="public"
     )
-    pub_b = _create_publication(
-        api, title="E2E Isolation B", html="<html><body>Publication B</body></html>", visibility="public"
+    pub_b = _create_artifact(
+        api, title="E2E Isolation B", html="<html><body>Artifact B</body></html>", visibility="public"
     )
 
     storage_probe = """
@@ -246,7 +246,7 @@ def test_cross_publication_isolation(publications_e2e, api, page):
     # a Host header with — and denies `localStorage` outright (a
     # `SecurityError`) rather than merely partitioning it per origin. That is
     # a STRONGER guarantee than "B cannot read A's data": there is no shared
-    # storage either publication can reach, so nothing to leak through it.
+    # storage either artifact can reach, so nothing to leak through it.
     assert origin_a == "null"
     assert origin_b == "null"
     assert storage_a.startswith("blocked:"), storage_a
@@ -258,11 +258,9 @@ def test_cross_publication_isolation(publications_e2e, api, page):
 # ---------------------------------------------------------------------------
 
 
-def test_service_worker_registration_fails(publications_e2e, api, page):
-    _, reader_base = publications_e2e
-    pub = _create_publication(
-        api, title="E2E SW", html="<html><body>no workers here</body></html>", visibility="public"
-    )
+def test_service_worker_registration_fails(artifacts_e2e, api, page):
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(api, title="E2E SW", html="<html><body>no workers here</body></html>", visibility="public")
     page.goto(_reader_url(reader_base, pub["share_id"]), wait_until="domcontentloaded")
 
     result = page.evaluate(
@@ -285,12 +283,12 @@ def test_service_worker_registration_fails(publications_e2e, api, page):
 # ---------------------------------------------------------------------------
 
 
-def test_comments_and_forged_selection_rejected(publications_e2e, api):
+def test_comments_and_forged_selection_rejected(artifacts_e2e, api):
     """A passage comment is verified server-side against the built document
     (a forged quote is 422); a document comment — what an assistant sends —
     needs no anchor; an Editor marks it addressed in the next version."""
     body_text = "The getting-started guide covers installation and first sync."
-    pub = _create_publication(
+    pub = _create_artifact(
         api,
         title="E2E Comments",
         markdown=f"# Docs\n\n{body_text}",
@@ -355,9 +353,9 @@ def _goto_through_sign_in_gate(page, target: str) -> None:
     )
 
 
-def test_instance_handoff_round_trip(publications_e2e, api, page):
-    _, reader_base = publications_e2e
-    pub = _create_publication(
+def test_instance_handoff_round_trip(artifacts_e2e, api, page):
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(
         api,
         title="E2E Handoff",
         markdown="# Private\n\nOnly signed-in instance members reach this page.",
@@ -367,7 +365,7 @@ def test_instance_handoff_round_trip(publications_e2e, api, page):
 
     # No prior visit to the main origin, no cookie set anywhere: the
     # reader host has no viewer session, so it redirects through
-    # /publications/handoff on the main origin (LOCAL_DEV_MODE
+    # /artifacts/handoff on the main origin (LOCAL_DEV_MODE
     # authenticates that request from configuration, same as any other
     # main-origin call) and back to /_handoff on the reader host, which
     # mints the viewer cookie and redirects to the clean URL. The final
@@ -428,19 +426,19 @@ def _make_shared_data_identity(api: httpx.Client, *, group_ids: list[str] | None
     return account_id
 
 
-def _set_data_settings(api: httpx.Client, publication_id: str, **fields) -> dict:
-    resp = api.put(f"/api/artifacts/{publication_id}/data-settings", json=fields)
+def _set_data_settings(api: httpx.Client, artifact_id: str, **fields) -> dict:
+    resp = api.put(f"/api/artifacts/{artifact_id}/data-settings", json=fields)
     assert resp.status_code == 200, resp.text
     return resp.json()
 
 
-def test_shared_refresh_stores_and_serves(publications_e2e, api, page):
+def test_shared_refresh_stores_and_serves(artifacts_e2e, api, page):
     """`shared` mode: a refresh writes ONE snapshot every reader sees, and a
     reload of the document answers from the store rather than re-running
     SQL (spec §2.1, §2.3)."""
-    _, reader_base = publications_e2e
+    _, reader_base = artifacts_e2e
     identity = _make_shared_data_identity(api)
-    pub = _create_publication(
+    pub = _create_artifact(
         api,
         title="E2E Shared Live Data",
         markdown="# Shared dashboard\n\nSee the panel.",
@@ -548,16 +546,16 @@ document.addEventListener("DOMContentLoaded", function () {
 """
 
 
-def test_live_data_loads_and_refreshes_from_the_sandboxed_document(publications_e2e, api, page):
+def test_live_data_loads_and_refreshes_from_the_sandboxed_document(artifacts_e2e, api, page):
     """The browser-level contract of live data: the document runs sandboxed
     (opaque origin, so its fetches carry `Origin: null` and pre-flight
     because of the bearer token), and its OWN `Agnes.data` / `Agnes.refresh`
     calls must reach the reader host and be readable — not die on CORS or an
     `origin_not_allowed`. Everything here happens in the page; the test only
     reads what the document wrote."""
-    _, reader_base = publications_e2e
+    _, reader_base = artifacts_e2e
     identity = _make_shared_data_identity(api)
-    pub = _create_publication(api, title="E2E Live In Browser", html=_LIVE_DOC_HTML, visibility="instance")
+    pub = _create_artifact(api, title="E2E Live In Browser", html=_LIVE_DOC_HTML, visibility="instance")
     _set_data_settings(
         api,
         pub["id"],
@@ -606,12 +604,12 @@ def test_live_data_loads_and_refreshes_from_the_sandboxed_document(publications_
     assert page.inner_text("#rows") == "rows:1"
 
 
-def test_viewer_refresh_not_stored_and_public_reader_refused(publications_e2e, api, page):
+def test_viewer_refresh_not_stored_and_public_reader_refused(artifacts_e2e, api, page):
     """`viewer` mode caches per-reader, never stores an object (spec §2.1);
     a caller with no resolved instance identity is refused `sign_in_required`
     on the data routes even though they can read the document itself."""
-    _, reader_base = publications_e2e
-    pub = _create_publication(
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(
         api,
         title="E2E Viewer Live Data",
         markdown="# Per-reader report\n\nSee the panel.",
@@ -649,12 +647,12 @@ def test_viewer_refresh_not_stored_and_public_reader_refused(publications_e2e, a
     assert api_manifest.json()["snapshots"] == {}
 
 
-def test_read_recorded_once_per_window(publications_e2e, api, page):
+def test_read_recorded_once_per_window(artifacts_e2e, api, page):
     """Readership (spec §3): opting in records at most one read per reader
     per artifact per 15-minute window; a second visit inside the window does
     not double the count."""
-    _, reader_base = publications_e2e
-    pub = _create_publication(
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(
         api,
         title="E2E Readership",
         markdown="# Readership\n\nDoes this get counted twice?",
@@ -673,13 +671,11 @@ def test_read_recorded_once_per_window(publications_e2e, api, page):
     assert summary["anonymous"] == 1, summary
 
 
-def test_a_reader_cannot_publish_and_the_proposal_routes_are_gone(publications_e2e, api):
+def test_a_reader_cannot_publish_and_the_proposal_routes_are_gone(artifacts_e2e, api):
     """Only Editors publish; the old proposal, invitation and guest routes
     answer 404/405 (external sharing is a public link)."""
-    _, reader_base = publications_e2e
-    pub = _create_publication(
-        api, title="E2E No Proposals", markdown="# Base\n\nOriginal content.", visibility="public"
-    )
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(api, title="E2E No Proposals", markdown="# Base\n\nOriginal content.", visibility="public")
     assert api.post(f"/api/artifacts/{pub['id']}/versions/1/promote", json={}).status_code in (404, 405)
     assert api.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "x"}).status_code in (404, 405)
     with httpx.Client(base_url=reader_base, timeout=30, verify=False) as reader:
@@ -693,13 +689,13 @@ def test_a_reader_cannot_publish_and_the_proposal_routes_are_gone(publications_e
         assert comment.status_code == 403, comment.text
 
 
-def test_audience_rule_refuses_oversharing(publications_e2e, api):
+def test_audience_rule_refuses_oversharing(artifacts_e2e, api):
     """Admin (Live data → the service-account audience rule): sharing a
     `shared`-mode artifact with a group outside its backing account's
     `artifact_audience` is refused `409 audience_exceeded` — checked both at
     `PUT .../data-settings` time (mode switch) and at the sharing API."""
     identity = _make_shared_data_identity(api, group_ids=[])  # explicit "may serve no group"
-    pub = _create_publication(
+    pub = _create_artifact(
         api,
         title="E2E Audience Rule",
         markdown="# Restricted dashboard\n\nSee the panel.",
@@ -712,7 +708,7 @@ def test_audience_rule_refuses_oversharing(publications_e2e, api):
     group_id = group_resp.json()["id"]
 
     share_resp = api.put(
-        f"/api/sharing/publication/{pub['id']}",
+        f"/api/sharing/artifact/{pub['id']}",
         json={"group_ids": [group_id], "levels": {group_id: "read"}},
     )
     assert share_resp.status_code == 409, share_resp.text
@@ -742,14 +738,14 @@ def _frame_text(page, frame_id: str, timeout_s: float = 20.0) -> str:
     return text
 
 
-def test_compare_side_by_side_renders_instance_only_without_reader_cookie(publications_e2e, api, page):
+def test_compare_side_by_side_renders_instance_only_without_reader_cookie(artifacts_e2e, api, page):
     """The modal on the MAIN origin (http://localhost) frames the reader host
     (https://hub.localhost) — two different sites, so the reader host's
     `pub_session` cookie would never ride into the frames. The modal mints
     one-time embed codes instead: both frames must show the document, not the
     embed gate's "sign in" notice, and no reader-host cookie may be set."""
-    main_base, _ = publications_e2e
-    pub = _create_publication(
+    main_base, _ = artifacts_e2e
+    pub = _create_artifact(
         api,
         title="E2E Compare Side By Side",
         markdown="# First draft\n\nAlpha paragraph for the older version.",

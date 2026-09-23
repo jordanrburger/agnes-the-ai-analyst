@@ -3,7 +3,7 @@
 Ported from KBC Artifact Hub v0.20 (padak/kbc_ai_artifact)
 tests/test_designs.py -- the ``validate_bundle`` subset only (the Hub's
 ``DesignSystemStore``/``DesignSystemMeta``/``DesignSystemVersion`` are
-Keboola Storage-backed persistence, out of scope for Task 4 -- Publications'
+Keboola Storage-backed persistence, out of scope for Task 4 -- Artifacts'
 design-system persistence is a PG-only repository built in a later task).
 ``settings=Settings(...)`` is replaced by ``limits=DesignLimits(...)`` and
 ``dataclasses.replace(settings, ds_max_X=...)`` by

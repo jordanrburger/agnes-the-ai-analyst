@@ -1,8 +1,8 @@
-"""publications — self-contained documents published at a stable link.
+"""artifacts — self-contained documents published at a stable link.
 
 Port of the KBC Artifact Hub into Agnes (issue #2502); spec
 ``docs/superpowers/specs/2026-09-15-publications-design.md`` §5. Ten new
-tables: the publication and its numbered versions, the above-read grant
+tables: the artifact and its numbered versions, the above-read grant
 levels, inline comment threads and their replies, guest invitations, the
 quota counters, the durable blob-deletion outbox, and design systems with
 their versions.
@@ -15,17 +15,17 @@ typed ``501 requires_postgres_backend`` instead.
 
 Two modelling notes worth keeping next to the DDL:
 
-- ``publications.head_version`` carries NO composite FK to
-  ``publication_versions``. Promote/delete recompute the head inside the
+- ``artifacts.head_version`` carries NO composite FK to
+  ``artifact_versions``. Promote/delete recompute the head inside the
   same transaction that moves the version, and a real FK would have to be
   DEFERRABLE to survive the intermediate state. The single writer is
-  ``PublicationsPgRepository.recompute_head``.
-- ``publication_counters`` puts the time bucket IN the primary key, so a
+  ``ArtifactsPgRepository.recompute_head``.
+- ``artifact_counters`` puts the time bucket IN the primary key, so a
   quota window rolls over by writing a different row rather than by
   resetting one — which is what keeps ``bump_counter`` a single atomic
   upsert with no read-modify-write.
 
-Revision ID: 0122_publications
+Revision ID: 0122_artifacts
 Revises: 0121_agent_runs
 Create Date: 2026-09-15
 """
@@ -38,7 +38,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0122_publications"
+revision: str = "0122_artifacts"
 down_revision: str | None = "0136_session_facets_llm_failure"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -47,11 +47,11 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     bind = op.get_bind()
     insp = sa.inspect(bind)
-    if "publications" in set(insp.get_table_names()):
+    if "artifacts" in set(insp.get_table_names()):
         return
 
     op.create_table(
-        "publications",
+        "artifacts",
         sa.Column("id", sa.String(), primary_key=True),
         sa.Column("share_id", sa.String(), nullable=False, unique=True),
         sa.Column("owner_user_id", sa.String(), sa.ForeignKey("users.id"), nullable=False),
@@ -78,15 +78,15 @@ def upgrade() -> None:
             "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
         ),
     )
-    op.create_index("ix_publications_owner", "publications", ["owner_user_id"])
-    op.create_index("ix_publications_status", "publications", ["status"])
+    op.create_index("ix_artifacts_owner", "artifacts", ["owner_user_id"])
+    op.create_index("ix_artifacts_status", "artifacts", ["status"])
 
     op.create_table(
-        "publication_versions",
+        "artifact_versions",
         sa.Column(
-            "publication_id",
+            "artifact_id",
             sa.String(),
-            sa.ForeignKey("publications.id", ondelete="CASCADE"),
+            sa.ForeignKey("artifacts.id", ondelete="CASCADE"),
             primary_key=True,
         ),
         sa.Column("number", sa.Integer(), primary_key=True),
@@ -109,14 +109,14 @@ def upgrade() -> None:
         ),
         sa.Column("finalized_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.create_index("ix_publication_versions_state", "publication_versions", ["publication_id", "state"])
+    op.create_index("ix_artifact_versions_state", "artifact_versions", ["artifact_id", "state"])
 
     op.create_table(
-        "publication_grants",
+        "artifact_grants",
         sa.Column(
-            "publication_id",
+            "artifact_id",
             sa.String(),
-            sa.ForeignKey("publications.id", ondelete="CASCADE"),
+            sa.ForeignKey("artifacts.id", ondelete="CASCADE"),
             primary_key=True,
         ),
         sa.Column(
@@ -133,12 +133,12 @@ def upgrade() -> None:
     )
 
     op.create_table(
-        "publication_comment_threads",
+        "artifact_comment_threads",
         sa.Column("id", sa.String(), primary_key=True),
         sa.Column(
-            "publication_id",
+            "artifact_id",
             sa.String(),
-            sa.ForeignKey("publications.id", ondelete="CASCADE"),
+            sa.ForeignKey("artifacts.id", ondelete="CASCADE"),
             nullable=False,
         ),
         sa.Column("version_number", sa.Integer(), nullable=False),
@@ -155,17 +155,17 @@ def upgrade() -> None:
     )
     op.create_index(
         "ix_pub_comment_threads_pub_version",
-        "publication_comment_threads",
-        ["publication_id", "version_number"],
+        "artifact_comment_threads",
+        ["artifact_id", "version_number"],
     )
 
     op.create_table(
-        "publication_comment_replies",
+        "artifact_comment_replies",
         sa.Column("id", sa.String(), primary_key=True),
         sa.Column(
             "thread_id",
             sa.String(),
-            sa.ForeignKey("publication_comment_threads.id", ondelete="CASCADE"),
+            sa.ForeignKey("artifact_comment_threads.id", ondelete="CASCADE"),
             nullable=False,
         ),
         sa.Column("body", sa.Text(), nullable=False),
@@ -175,15 +175,15 @@ def upgrade() -> None:
             "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
         ),
     )
-    op.create_index("ix_pub_comment_replies_thread", "publication_comment_replies", ["thread_id"])
+    op.create_index("ix_pub_comment_replies_thread", "artifact_comment_replies", ["thread_id"])
 
     op.create_table(
-        "publication_invitations",
+        "artifact_invitations",
         sa.Column("id", sa.String(), primary_key=True),
         sa.Column(
-            "publication_id",
+            "artifact_id",
             sa.String(),
-            sa.ForeignKey("publications.id", ondelete="CASCADE"),
+            sa.ForeignKey("artifacts.id", ondelete="CASCADE"),
             nullable=False,
         ),
         sa.Column("name", sa.Text(), nullable=False),
@@ -196,10 +196,10 @@ def upgrade() -> None:
             "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
         ),
     )
-    op.create_index("ix_pub_invitations_pub", "publication_invitations", ["publication_id"])
+    op.create_index("ix_pub_invitations_pub", "artifact_invitations", ["artifact_id"])
 
     op.create_table(
-        "publication_counters",
+        "artifact_counters",
         sa.Column("scope", sa.String(), primary_key=True),
         sa.Column("key", sa.String(), primary_key=True),
         sa.Column("bucket", sa.String(), primary_key=True),
@@ -207,10 +207,10 @@ def upgrade() -> None:
     )
 
     op.create_table(
-        "publication_blob_deletions",
+        "artifact_blob_deletions",
         sa.Column("id", sa.String(), primary_key=True),
         sa.Column("object_key", sa.Text(), nullable=False),
-        sa.Column("publication_id", sa.String(), nullable=True),
+        sa.Column("artifact_id", sa.String(), nullable=True),
         sa.Column(
             "requested_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
         ),
@@ -218,7 +218,7 @@ def upgrade() -> None:
         sa.Column("last_error", sa.Text(), nullable=True),
         sa.Column("done_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.create_index("ix_pub_blob_deletions_pending", "publication_blob_deletions", ["done_at"])
+    op.create_index("ix_pub_blob_deletions_pending", "artifact_blob_deletions", ["done_at"])
 
     op.create_table(
         "design_systems",
@@ -267,14 +267,14 @@ def downgrade() -> None:
     for table, indexes in (
         ("design_system_versions", ()),
         ("design_systems", ("ix_design_systems_owner",)),
-        ("publication_blob_deletions", ("ix_pub_blob_deletions_pending",)),
-        ("publication_counters", ()),
-        ("publication_invitations", ("ix_pub_invitations_pub",)),
-        ("publication_comment_replies", ("ix_pub_comment_replies_thread",)),
-        ("publication_comment_threads", ("ix_pub_comment_threads_pub_version",)),
-        ("publication_grants", ()),
-        ("publication_versions", ("ix_publication_versions_state",)),
-        ("publications", ("ix_publications_status", "ix_publications_owner")),
+        ("artifact_blob_deletions", ("ix_pub_blob_deletions_pending",)),
+        ("artifact_counters", ()),
+        ("artifact_invitations", ("ix_pub_invitations_pub",)),
+        ("artifact_comment_replies", ("ix_pub_comment_replies_thread",)),
+        ("artifact_comment_threads", ("ix_pub_comment_threads_pub_version",)),
+        ("artifact_grants", ()),
+        ("artifact_versions", ("ix_artifact_versions_state",)),
+        ("artifacts", ("ix_artifacts_status", "ix_artifacts_owner")),
     ):
         if table not in present:
             continue

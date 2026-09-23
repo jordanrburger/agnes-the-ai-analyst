@@ -1,7 +1,7 @@
 """Design systems — main-origin REST API (spec §12, §13).
 
 **Postgres-only** (A3 PG-first ratchet, same posture as
-``app/api/publications.py``): every route resolves ``design_systems_repo()``
+``app/api/artifacts.py``): every route resolves ``design_systems_repo()``
 through :func:`_repo` first, so a DuckDB-backed instance answers the typed
 ``501`` before touching anything else; the object store (needed once a
 bundle version is uploaded) is resolved lazily and its absence turns into a
@@ -12,7 +12,7 @@ INSIDE the handler for every mutation — the catalogue itself is readable by
 any signed-in user (spec §12: "catalogue readable by every signed-in user"),
 so 404 is reserved for a row that genuinely does not exist, and a
 non-owner's mutation attempt answers 403 (existence is not a secret here,
-unlike a publication).
+unlike an artifact).
 """
 
 from __future__ import annotations
@@ -73,18 +73,18 @@ def _repo() -> Any:
 
 
 def _store_or_503() -> Any:
-    from src.artifacts.store import PublicationsStoreUnavailable, publications_object_store
+    from src.artifacts.store import ArtifactsStoreUnavailable, artifacts_object_store
 
     try:
-        return publications_object_store()
-    except PublicationsStoreUnavailable as exc:
+        return artifacts_object_store()
+    except ArtifactsStoreUnavailable as exc:
         raise HTTPException(status_code=503, detail={"error": "storage_unavailable", "message": str(exc)}) from exc
 
 
 def _limits() -> DesignLimits:
-    from app.instance_config import publications_limits
+    from app.instance_config import artifacts_limits
 
-    return DesignLimits.from_config(publications_limits()["design_systems"])
+    return DesignLimits.from_config(artifacts_limits()["design_systems"])
 
 
 def _bundle_error(exc: BundleError) -> HTTPException:
@@ -140,19 +140,19 @@ class ForkRequest(BaseModel):
 
 
 def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
-    """Queue bundle keys on the SAME durable outbox publications use.
+    """Queue bundle keys on the SAME durable outbox artifacts use.
 
-    ``publication_blob_deletions.publication_id`` is nullable precisely for
+    ``artifact_blob_deletions.artifact_id`` is nullable precisely for
     this: a design-system bundle is a different owning table, but the same
     object store and the same worker drain it (spec §18), so there is no
     reason for a second outbox.
     """
     if not keys:
         return
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
     with repo.engine.begin() as conn:
-        publications_repo().enqueue_blob_deletions(conn, None, keys)
+        artifacts_repo().enqueue_blob_deletions(conn, None, keys)
 
 
 @router.get("")
@@ -336,7 +336,7 @@ async def delete_bundle_version(
 # Admin bootstrap — the starter design systems shipped with the source tree
 # ---------------------------------------------------------------------------
 # A separate router because the path lives under `/api/admin/...` (the prefix
-# an operator surface wears here, cf. `app/api/publications_admin.py`), not
+# an operator surface wears here, cf. `app/api/artifacts_admin.py`), not
 # under the catalogue's own `/api/design-systems`.
 admin_router = APIRouter(prefix="/api/admin/design-systems", tags=["design-systems"])
 
@@ -358,7 +358,7 @@ async def import_example_design_systems(
     design system somebody has since edited or pushed versions onto.
 
     Each created row also gets its bundle as version 1, which is what makes
-    it usable from the "New publication" dialog immediately (a design system
+    it usable from the "New artifact" dialog immediately (a design system
     with no version has nothing to render against).
     """
     examples = load_example_design_systems()

@@ -1,9 +1,9 @@
-"""Publications admin surface — usage + transfer-ownership ONLY (spec §16).
+"""Artifacts admin surface — usage + transfer-ownership ONLY (spec §16).
 
 Task 8 adds the garbage-collection trigger in its own file
-(``app/api/publications_gc.py``) — do not add it here.
+(``app/api/artifacts_gc.py``) — do not add it here.
 
-**Postgres-only** (A3 PG-first ratchet): ``publications_repo()`` resolves
+**Postgres-only** (A3 PG-first ratchet): ``artifacts_repo()`` resolves
 first in both routes, so a DuckDB-backed instance answers the typed ``501``
 before ``require_admin`` even finishes (admin membership itself is checked
 against tables that exist on both backends, so it never masks the 501).
@@ -24,9 +24,9 @@ router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
 
 
 def _repo() -> Any:
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    return publications_repo()
+    return artifacts_repo()
 
 
 class TransferOwnershipBody(BaseModel):
@@ -34,41 +34,41 @@ class TransferOwnershipBody(BaseModel):
 
 
 @router.get("/usage")
-async def publications_usage(user: Any = Depends(require_admin), repo: Any = Depends(_repo)) -> dict:
+async def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_repo)) -> dict:
     """Stored bytes and version counts per owner and for the instance (spec
     §16) — the visibility that replaced byte quotas. ``bucket`` is best-effort:
     an unconfigured object store reports ``bucket: null`` rather than failing
     the whole read (the numbers still come from Postgres, independent of the
     bucket connecting)."""
-    from src.artifacts.store import PublicationsStoreUnavailable, publications_object_store
+    from src.artifacts.store import ArtifactsStoreUnavailable, artifacts_object_store
 
     report = repo.usage()
     try:
-        report["bucket"] = getattr(publications_object_store(), "bucket", None)
-    except PublicationsStoreUnavailable:
+        report["bucket"] = getattr(artifacts_object_store(), "bucket", None)
+    except ArtifactsStoreUnavailable:
         report["bucket"] = None
     return report
 
 
-@router.post("/{publication_id}/transfer-ownership")
+@router.post("/{artifact_id}/transfer-ownership")
 async def transfer_ownership(
-    publication_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
 ) -> dict:
-    if repo.get(publication_id) is None:
-        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such publication"})
+    if repo.get(artifact_id) is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
     from src.repositories import users_repo
 
     if users_repo().get_by_id(body.new_owner_user_id) is None:
         raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
-    updated = repo.update_settings(publication_id, owner_user_id=body.new_owner_user_id)
+    updated = repo.update_settings(artifact_id, owner_user_id=body.new_owner_user_id)
     # `log()` has no dedicated "acting as admin" column, so the spec's
     # `actor_is_admin=true` lands in `params` instead — a kwarg `log()`
     # doesn't accept would silently vanish behind `log_safe`'s blanket
     # try/except rather than raise.
     log_safe(
         user_id=human_id(user),
-        action="publication.ownership.transfer",
-        resource=publication_id,
+        action="artifact.ownership.transfer",
+        resource=artifact_id,
         params={"new_owner_user_id": body.new_owner_user_id, "actor_is_admin": True},
     )
     return updated
@@ -84,10 +84,10 @@ async def transfer_ownership(
 # host and the bucket credentials to the same form (see `app/switches.py`'s
 # `Switch.editable` note). This one leaf gets its own pair of routes instead,
 # written through the very same overlay writer, lock and audit action
-# (`instance_config.update`) the section editor uses. No publications repo is
+# (`instance_config.update`) the section editor uses. No artifacts repo is
 # resolved here: the switch is instance config, readable on either backend.
 
-_SUMMARIES_ENV = ("AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED", "AGNES_PUBLICATIONS_SUMMARIES_LLM_ENABLED")
+_SUMMARIES_ENV = ("AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED", "AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED")
 
 
 class SummariesSettingsBody(BaseModel):
@@ -97,12 +97,12 @@ class SummariesSettingsBody(BaseModel):
 def _summaries_settings() -> dict:
     import os
 
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
     from src.artifacts.summaries import model_info
 
     locked_by = next((name for name in _SUMMARIES_ENV if os.environ.get(name) is not None), None)
     return {
-        "llm_enabled": bool(publications_config().get("summaries_llm_enabled")),
+        "llm_enabled": bool(artifacts_config().get("summaries_llm_enabled")),
         # A deploy-time env var wins over the overlay; the panel shows it
         # read-only rather than accept a save that would change nothing.
         "locked_by_env": locked_by,

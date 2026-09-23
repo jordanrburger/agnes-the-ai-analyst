@@ -1,12 +1,12 @@
 """Design systems + their versions — POSTGRES-ONLY repository (A3 ratchet).
 
-PG-ONLY, same posture as :mod:`src.repositories.publications_pg`: no DuckDB
+PG-ONLY, same posture as :mod:`src.repositories.artifacts_pg`: no DuckDB
 sibling, registered ``PG``-only, typed ``501`` on a DuckDB-backed instance.
-Schema: migration ``0122_publications``; spec
+Schema: migration ``0122_artifacts``; spec
 ``docs/superpowers/specs/2026-09-15-publications-design.md`` §12.
 
 A design system is a slug-addressed, versioned token/component bundle a
-publication renders against. ``get()`` takes either identifier because both
+artifact renders against. ``get()`` takes either identifier because both
 are in circulation: the id is what ``design_system_ref`` pins, the slug is
 what a human types.
 """
@@ -145,7 +145,7 @@ class DesignSystemsPgRepository:
 
     # -- versions ---------------------------------------------------------
     def allocate_version_number(self, conn: Connection, ds_id: str) -> int:
-        """Same allocator shape as publications: one guarded ``UPDATE …
+        """Same allocator shape as artifacts: one guarded ``UPDATE …
         RETURNING`` inside the caller's transaction, numbers never reused."""
         n = conn.execute(
             sa.text(
@@ -169,7 +169,7 @@ class DesignSystemsPgRepository:
     ) -> dict[str, Any]:
         """Insert a bundle version and move the head to it.
 
-        Unlike a publication (where a proposal may sit unpromoted), a design
+        Unlike an artifact (where a proposal may sit unpromoted), a design
         system version is only ever written once its bundle validated, so the
         newest version IS the head.
         """

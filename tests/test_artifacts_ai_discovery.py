@@ -27,8 +27,8 @@ from tests.artifacts import reader_fixtures as _fx
 
 HOST = _fx.HOST
 MAIN_URL = _fx.MAIN_URL
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 reader_client = _fx.reader_client
 main_client = _fx.main_client
@@ -96,7 +96,7 @@ def test_hint_comment_is_short_and_plain(reader_client, doc):
 
 
 def test_hints_are_independent_of_the_reader_menu_opt_out(reader_client, doc):
-    doc["publication"]["reader_menu"] = False
+    doc["artifact"]["reader_menu"] = False
     text = reader_client.get(f"/p/{SHARE}").text
     assert "reader-menu.js" not in text
     assert "<!-- For AI assistants:" in _head_of(text)
@@ -136,7 +136,7 @@ def test_markdown_representations_advertise_the_manifest(reader_client, doc):
 
 @pytest.fixture
 def instance_only(doc):
-    doc["publication"]["visibility"] = "instance"
+    doc["artifact"]["visibility"] = "instance"
     return doc
 
 
@@ -230,8 +230,8 @@ def test_unknown_share_is_still_a_plain_404(reader_client, instance_only):
 def test_instructions_do_not_depend_on_the_artifact(reader_client, instance_only):
     """Only the share id varies — the body carries nothing artifact-specific."""
     first = reader_client.get(f"/p/{SHARE}").text
-    instance_only["publication"]["title"] = "Something else entirely"
-    instance_only["publication"]["head_version"] = 7
+    instance_only["artifact"]["title"] = "Something else entirely"
+    instance_only["artifact"]["head_version"] = 7
     assert reader_client.get(f"/p/{SHARE}").text == first
 
 
@@ -240,7 +240,7 @@ def test_instructions_do_not_depend_on_the_artifact(reader_client, instance_only
 
 @pytest.fixture
 def locked(doc):
-    doc["publication"]["password_hash"] = hash_secret("hunter22")
+    doc["artifact"]["password_hash"] = hash_secret("hunter22")
     return doc
 
 
@@ -248,7 +248,7 @@ def test_locked_agent_gets_markdown_with_the_password_header(reader_client, lock
     response = reader_client.get(f"/p/{SHARE}")
     assert response.status_code == 401
     assert response.headers["content-type"].startswith("text/markdown")
-    assert "X-Publication-Password" in response.text
+    assert "X-Artifact-Password" in response.text
     _assert_no_leak(response.text)
 
 

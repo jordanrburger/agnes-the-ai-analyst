@@ -1,16 +1,16 @@
-"""Publications main-origin REST API — real Postgres, real repos, real gating.
+"""Artifacts main-origin REST API — real Postgres, real repos, real gating.
 
-PG-side by necessity: every ``publications*`` / ``design_system*`` table is
+PG-side by necessity: every ``artifacts*`` / ``design_system*`` table is
 Postgres-only (A3 PG-first ratchet), so this is the only backend any of this
 can run against end-to-end. Pattern follows ``tests/db_pg/test_issues_api_pg.py``:
 ``state_backend``/``seeded_app_both`` parametrize both backends and every
 test skips on ``duckdb`` — the DuckDB side's fail-clean (typed 501) contract
-is pinned in ``tests/test_publications_api.py``.
+is pinned in ``tests/test_artifacts_api.py``.
 
 The object store is a :class:`tests.artifacts.fakes.FakeObjectStore`
-patched in for ``src.artifacts.store.publications_object_store`` — the
+patched in for ``src.artifacts.store.artifacts_object_store`` — the
 blob layer is not what this file tests (that is
-``tests/publications/test_service.py``); ONE fake instance per test so
+``tests/artifacts/test_service.py``); ONE fake instance per test so
 blobs written by one request are still there for the next.
 """
 
@@ -28,20 +28,20 @@ def _auth(token: str) -> dict:
 @pytest.fixture
 def fake_store(monkeypatch) -> FakeObjectStore:
     store = FakeObjectStore()
-    monkeypatch.setattr("src.artifacts.store.publications_object_store", lambda: store)
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     return store
 
 
 @pytest.fixture(autouse=True)
-def _publications_env(monkeypatch, fake_store):
-    monkeypatch.setenv("AGNES_PUBLICATIONS_ENABLED", "1")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_HOST", "hub.agnes.example.com")
-    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "allow")
+def _artifacts_env(monkeypatch, fake_store):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
 
 
 def _skip_unless_pg(state_backend) -> None:
     if state_backend != "pg":
-        pytest.skip("Publications tables are Postgres-only (A3 ratchet)")
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
 
 
 def _other_user(state_backend):
@@ -70,7 +70,7 @@ def test_create_and_read_roundtrip(state_backend, seeded_app_both, fake_store):
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
 
 
-def test_non_visible_publication_is_404_not_403(state_backend, seeded_app_both):
+def test_non_visible_artifact_is_404_not_403(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     other_tok = _auth(_other_user(state_backend))
@@ -78,16 +78,16 @@ def test_non_visible_publication_is_404_not_403(state_backend, seeded_app_both):
     pub = c.post("/api/artifacts", json={"markdown": "# Private"}, headers=tok).json()
 
     r = c.get(f"/api/artifacts/{pub['id']}", headers=other_tok)
-    assert r.status_code == 404 and r.json()["detail"]["error"] == "publication_not_found"
+    assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_not_found"
 
     # An unknown id gets the same shape — no existence leak either way.
     unknown = c.get("/api/artifacts/does-not-exist", headers=tok)
-    assert unknown.status_code == 404 and unknown.json()["detail"]["error"] == "publication_not_found"
+    assert unknown.status_code == 404 and unknown.json()["detail"]["error"] == "artifact_not_found"
 
 
 def test_visibility_public_refused_when_external_access_denied(state_backend, seeded_app_both, monkeypatch):
     _skip_unless_pg(state_backend)
-    monkeypatch.setenv("AGNES_PUBLICATIONS_EXTERNAL_ACCESS", "deny")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
 
@@ -207,7 +207,7 @@ def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
     usage = c.get("/api/admin/artifacts/usage", headers=admin_tok)
     assert usage.status_code == 200
     body = usage.json()
-    assert body["instance"]["publications"] >= 1
+    assert body["instance"]["artifacts"] >= 1
     owner_ids = {o["owner_user_id"] for o in body["owners"]}
     assert "analyst1" in owner_ids
 

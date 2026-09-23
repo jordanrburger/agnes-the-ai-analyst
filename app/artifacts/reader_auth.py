@@ -1,4 +1,4 @@
-"""Who is asking, on the publications host — spec §8.2–§8.3.
+"""Who is asking, on the artifacts host — spec §8.2–§8.3.
 
 This module is the whole authorization surface of the reader host, and its
 most important property is a **negative** one:
@@ -13,7 +13,7 @@ HTML runs on a host that holds a live main-origin credential, which is exactly
 the arrangement the one-time handoff exists to avoid. So the reader host has
 its own cookie, minted only by ``/_handoff``, with its own ``typ`` claim
 (``src/artifacts/secrets.py``), and a valid ``access_token`` alone gets the
-same handoff redirect as no cookie at all. ``tests/test_publications_handoff.
+same handoff redirect as no cookie at all. ``tests/test_artifacts_handoff.
 py::test_main_session_cookie_alone_never_authorises_reader`` is the guard.
 
 Two credentials are accepted, in this precedence:
@@ -32,12 +32,12 @@ with an optional password, nothing else.
 Two gates then run, in this order, because they answer different questions:
 
 * **visibility** ("may anyone without an instance identity see this at all?")
-  — an ``instance`` publication with no actor is not refused, it
+  — an ``instance`` artifact with no actor is not refused, it
   is *redirected* into the handoff. A JSON/API caller gets ``401`` instead,
   since a redirect is not an answer a machine can act on.
 * **password** ("does this browser know the secret?") — independent of the
   above and bypassed by manage-and-above (Editors). The unlock proof is the ``pub_unlock_<share_id>`` cookie or the
-  ``X-Publication-Password`` header; the cookie carries the
+  ``X-Artifact-Password`` header; the cookie carries the
   ``password_epoch`` it was minted under, so a password change or a link
   rotation invalidates every cookie in the wild without revoking anything.
 
@@ -45,7 +45,7 @@ Two gates then run, in this order, because they answer different questions:
 metadata about a locked document (its title, its version count), which the
 spec makes readable while locked so a reader can tell WHY they are stuck.
 The visibility gate still applies — metadata about an instance-only
-publication is still instance-only.
+artifact is still instance-only.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ VIEWER_COOKIE = "pub_session"
 HANDOFF_NONCE_COOKIE = "pub_hs"
 
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several
-#: unlocked publications coexist in one browser, and part of the signed
+#: unlocked artifacts coexist in one browser, and part of the signed
 #: payload so the name is routing rather than authorization.
 UNLOCK_COOKIE_PREFIX = "pub_unlock_"
 
@@ -87,7 +87,7 @@ CSRF_COOKIE = "pub_csrf"
 CSRF_FIELD = "csrf_token"
 
 #: Machine equivalent of the password gate.
-PASSWORD_HEADER = "x-publication-password"
+PASSWORD_HEADER = "x-artifact-password"
 
 #: The nonce cookie's life: long enough to sign in on the main origin, short
 #: enough that an abandoned flow does not leave a usable handle around.
@@ -121,7 +121,7 @@ class ReaderContext:
     on a route that already did them.
     """
 
-    publication: dict
+    artifact: dict
     actor: dict | None = None
     level: str | None = None
     unlocked: bool = True
@@ -131,11 +131,11 @@ class ReaderContext:
 
     @property
     def share_id(self) -> str:
-        return str(self.publication["share_id"])
+        return str(self.artifact["share_id"])
 
     @property
-    def publication_id(self) -> str:
-        return str(self.publication["id"])
+    def artifact_id(self) -> str:
+        return str(self.artifact["id"])
 
     @property
     def service_actor(self) -> dict:
@@ -156,7 +156,7 @@ class ReaderChallenge(Exception):
 
 @dataclass
 class HandoffRequired(ReaderChallenge):
-    """An ``instance`` publication and no instance identity (spec §8.2).
+    """An ``instance`` artifact and no instance identity (spec §8.2).
 
     Carries the nonce it minted, because the redirect response has to set the
     cookie and the URL has to carry that nonce's hash — the two halves must
@@ -166,12 +166,12 @@ class HandoffRequired(ReaderChallenge):
     share_id: str
     nonce: str
     location: str
-    detail: str = "sign in on the main origin to read this publication"
+    detail: str = "sign in on the main origin to read this artifact"
 
 
 @dataclass
 class PasswordChallenge(ReaderChallenge):
-    """A password-locked publication and no unlock proof (spec §8.3)."""
+    """A password-locked artifact and no unlock proof (spec §8.3)."""
 
     share_id: str
     error: str | None = None
@@ -184,7 +184,7 @@ class OriginRefused(ReaderChallenge):
 
     ``Origin: null`` is what a sandboxed iframe, a ``data:`` document and a
     cross-origin redirect chain all send. None of those is a reader acting
-    deliberately on their own publication, and every one of them is reachable
+    deliberately on their own artifact, and every one of them is reachable
     from author-controlled content on this very host — so a write is never
     authorised under it, regardless of what credential came along.
     """
@@ -201,7 +201,7 @@ class HandoffUnavailable(ReaderChallenge):
     belong.
     """
 
-    detail: str = "publications_handoff_unconfigured"
+    detail: str = "artifacts_handoff_unconfigured"
     hint: str = "set server.public_url (or PUBLIC_URL) so the reader host can redirect to the main origin"
 
 
@@ -222,9 +222,9 @@ class _Credentials:
 
 def view_as_read_only_error() -> Exception:
     """The one refusal for a write from a view-as reader session."""
-    from src.artifacts.errors import PublicationError
+    from src.artifacts.errors import ArtifactError
 
-    return PublicationError(
+    return ArtifactError(
         "view_as_read_only",
         403,
         "this reader session was opened while viewing Agnes as another user, and is read-only",
@@ -232,7 +232,7 @@ def view_as_read_only_error() -> Exception:
     )
 
 
-def view_as_refresh_refused(publication: dict, claims: dict) -> bool:
+def view_as_refresh_refused(artifact: dict, claims: dict) -> bool:
     """Whether a view-as data token (claim ``vas``) is refused a refresh.
 
     ``shared`` mode: yes — a refresh rewrites the one snapshot every reader
@@ -241,33 +241,33 @@ def view_as_refresh_refused(publication: dict, claims: dict) -> bool:
     a ``409 refresh_required`` with it); it computes only the viewed-as
     person's own rows, which is exactly what view-as exists to show.
     """
-    return bool(claims.get("vas")) and (publication.get("data_mode") or "none") != "viewer"
+    return bool(claims.get("vas")) and (artifact.get("data_mode") or "none") != "viewer"
 
 
-def reader_level(user: Any, publication: dict) -> str | None:
+def reader_level(user: Any, artifact: dict) -> str | None:
     """The caller's level ON THE READER HOST.
 
     :func:`app.artifacts.access.effective_level`, plus: a ``public`` link is
     readable by everyone, a signed-in reader without a grant included —
     otherwise signing in would make a link an anonymous visitor can read
-    answer "no such publication". ``external_access: deny`` collapses
+    answer "no such artifact". ``external_access: deny`` collapses
     ``public`` down to ``instance``, so it opens nothing there.
     """
     from app.artifacts.access import effective_level
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
 
-    level = effective_level(user, publication)
+    level = effective_level(user, artifact)
     if level is not None:
         return level
-    if publication.get("visibility") == "public" and publications_config().get("external_access") != "deny":
+    if artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
         return "read"
     return None
 
 
-def _publications_host() -> str:
-    from app.instance_config import publications_config
+def _artifacts_host() -> str:
+    from app.instance_config import artifacts_config
 
-    return (publications_config().get("host") or "").strip().lower().rstrip(".")
+    return (artifacts_config().get("host") or "").strip().lower().rstrip(".")
 
 
 def _viewer_user(request: Request, host: str) -> Any:
@@ -307,18 +307,18 @@ def _pat_user(request: Request) -> Any:
     return user
 
 
-def _credentials(request: Request, publication: dict) -> _Credentials:
-    host = _publications_host()
+def _credentials(request: Request, artifact: dict) -> _Credentials:
+    host = _artifacts_host()
     user = _viewer_user(request, host)
     read_only = user is not None and _viewer_is_view_as(request, host)
     if user is None:
         user = _pat_user(request)
     if user is not None:
-        level = reader_level(user, publication)
+        level = reader_level(user, artifact)
         if level is None:
             # Signed in and still no access: the handoff cannot help, and
             # saying "exists but not for you" leaks the link's validity.
-            raise NotFound("no such publication")
+            raise NotFound("no such artifact")
         from app.artifacts.access import human_id
 
         return _Credentials(actor={"id": human_id(user), "level": level}, level=level, user=user, read_only=read_only)
@@ -326,16 +326,16 @@ def _credentials(request: Request, publication: dict) -> _Credentials:
     return _Credentials()
 
 
-def _password_satisfied(request: Request, publication: dict) -> bool:
+def _password_satisfied(request: Request, artifact: dict) -> bool:
     """Whether this request carries valid proof of the password."""
     from src.artifacts.secrets import verify_secret
 
-    epoch = int(publication.get("password_epoch") or 0)
-    cookie = request.cookies.get(unlock_cookie_name(publication["share_id"]))
-    if cookie and read_unlock_cookie(cookie, publication["share_id"], epoch):
+    epoch = int(artifact.get("password_epoch") or 0)
+    cookie = request.cookies.get(unlock_cookie_name(artifact["share_id"]))
+    if cookie and read_unlock_cookie(cookie, artifact["share_id"], epoch):
         return True
     supplied = request.headers.get(PASSWORD_HEADER) or ""
-    return bool(supplied) and verify_secret(publication.get("password_hash") or "", supplied)
+    return bool(supplied) and verify_secret(artifact.get("password_hash") or "", supplied)
 
 
 def _handoff_location(share_id: str, nonce: str) -> str:
@@ -348,52 +348,52 @@ def _handoff_location(share_id: str, nonce: str) -> str:
 
 
 def resolve_reader_context(request: Request, share_id: str, *, need: str = "read") -> ReaderContext:
-    """The caller's standing on one publication, or a challenge/404.
+    """The caller's standing on one artifact, or a challenge/404.
 
     ``need="meta"`` waives the password gate (metadata is readable while
     locked); everything else is identical.
     """
     from app.artifacts.access import at_least
-    from app.instance_config import publications_config
-    from src.repositories import publications_repo
+    from app.instance_config import artifacts_config
+    from src.repositories import artifacts_repo
 
     if request.method in _MUTATING and (request.headers.get("origin") or "").strip().lower() == "null":
         raise OriginRefused()
 
-    publication = publications_repo().get_by_share_id(share_id)
-    if publication is None or publication.get("status") == "trashed":
+    artifact = artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed":
         # Trashed reads as gone on the reader side: the link is what a reader
         # holds, and "in the bin" is the owner's business, not the link's.
-        raise NotFound("no such publication")
+        raise NotFound("no such artifact")
 
-    config = publications_config()
+    config = artifacts_config()
     external_denied = config.get("external_access") == "deny"
-    credentials = _credentials(request, publication)
+    credentials = _credentials(request, artifact)
     if credentials.read_only and request.method in _MUTATING:
         raise view_as_read_only_error()
 
     # Visibility gate. `public` with external access allowed is the only case
     # an anonymous caller passes; `deny` collapses public down to instance,
     # which is the whole point of the switch.
-    needs_identity = publication["visibility"] != "public" or external_denied
+    needs_identity = artifact["visibility"] != "public" or external_denied
     if needs_identity and credentials.actor is None:
         nonce = _secrets.token_urlsafe(32)
         raise HandoffRequired(
-            share_id=str(publication["share_id"]),
+            share_id=str(artifact["share_id"]),
             nonce=nonce,
-            location=_handoff_location(str(publication["share_id"]), nonce),
+            location=_handoff_location(str(artifact["share_id"]), nonce),
         )
 
     # Password gate. Editors (manage-and-above) bypass it (spec §8.3).
     unlocked = True
-    if password_active(publication) and need != "meta":
-        if at_least(credentials.level, "manage") or _password_satisfied(request, publication):
+    if password_active(artifact) and need != "meta":
+        if at_least(credentials.level, "manage") or _password_satisfied(request, artifact):
             unlocked = True
         else:
-            raise PasswordChallenge(share_id=str(publication["share_id"]))
+            raise PasswordChallenge(share_id=str(artifact["share_id"]))
 
     return ReaderContext(
-        publication=publication,
+        artifact=artifact,
         actor=credentials.actor,
         level=credentials.level,
         unlocked=unlocked,
@@ -420,7 +420,7 @@ class DataContext:
     ``$user_groups`` from exactly this dict.
     """
 
-    publication: dict
+    artifact: dict
     #: ``None`` only for an anonymous reader of a published public snapshot
     #: (:func:`verify_data_token_or_public_snapshot`) -- read routes only.
     user: dict
@@ -428,8 +428,8 @@ class DataContext:
     claims: dict
 
     @property
-    def publication_id(self) -> str:
-        return str(self.publication["id"])
+    def artifact_id(self) -> str:
+        return str(self.artifact["id"])
 
     @property
     def user_id(self) -> str:
@@ -437,7 +437,7 @@ class DataContext:
 
 
 def mint_data_token(
-    publication: dict,
+    artifact: dict,
     *,
     user_id: str | None,
     version_number: int | None = None,
@@ -468,10 +468,10 @@ def mint_data_token(
     from app.auth.jwt import create_access_token
 
     claims: dict[str, Any] = {
-        "art": str(publication["id"]),
+        "art": str(artifact["id"]),
         "ver": int(version_number) if version_number is not None else None,
         "qh": str(queries_hash or ""),
-        "gen": int(publication.get("share_generation") or 0),
+        "gen": int(artifact.get("share_generation") or 0),
     }
     if read_only:
         claims["vas"] = True
@@ -484,15 +484,15 @@ def mint_data_token(
     )
 
 
-def _head_queries_hash(publication: dict) -> str:
+def _head_queries_hash(artifact: dict) -> str:
     """The head version's ``queries_hash``, ``""`` when there is none — the
     value :func:`mint_data_token` is given for ``qh``."""
-    from src.repositories import publications_repo
+    from src.repositories import artifacts_repo
 
-    number = publication.get("head_version")
+    number = artifact.get("head_version")
     if number is None:
         return ""
-    version = publications_repo().get_version(str(publication["id"]), int(number))
+    version = artifacts_repo().get_version(str(artifact["id"]), int(number))
     return str((version or {}).get("queries_hash") or "")
 
 
@@ -516,12 +516,12 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
     :mod:`app.artifacts.data_cors`.
     """
     from app.artifacts.access import at_least
-    from src.artifacts.errors import PublicationError
-    from src.repositories import publications_repo, users_repo
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import artifacts_repo, users_repo
 
     header = request.headers.get("authorization") or ""
     if not header.lower().startswith("bearer "):
-        raise PublicationError(
+        raise ArtifactError(
             "sign_in_required",
             403,
             "live data is for signed-in readers",
@@ -529,23 +529,23 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
         )
     claims = read_data_token(header.split(" ", 1)[1].strip())
     if claims is None:
-        raise PublicationError("invalid_data_token", 403, "this data token is not valid (or has expired)")
+        raise ArtifactError("invalid_data_token", 403, "this data token is not valid (or has expired)")
 
-    publication = publications_repo().get_by_share_id(share_id)
-    if publication is None or publication.get("status") == "trashed":
-        raise NotFound("no such publication")
-    if str(claims.get("art") or "") != str(publication["id"]):
-        raise PublicationError("invalid_data_token", 403, "this data token is for another artifact")
-    if int(claims.get("gen", -1)) != int(publication.get("share_generation") or 0):
-        raise PublicationError(
+    artifact = artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        raise NotFound("no such artifact")
+    if str(claims.get("art") or "") != str(artifact["id"]):
+        raise ArtifactError("invalid_data_token", 403, "this data token is for another artifact")
+    if int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0):
+        raise ArtifactError(
             "invalid_data_token",
             403,
             "this data token predates a sharing change",
             hint="reload the document to get a fresh token",
         )
 
-    if str(claims.get("qh") or "") != _head_queries_hash(publication):
-        raise PublicationError(
+    if str(claims.get("qh") or "") != _head_queries_hash(artifact):
+        raise ArtifactError(
             "invalid_data_token",
             403,
             "this data token predates a change to the artifact's queries",
@@ -557,26 +557,26 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
     if user is not None and (not bool(user.get("active", True)) or user.get("deactivated_at")):
         user = None  # a deactivated account reads exactly like no account
     if user is None:
-        raise PublicationError(
+        raise ArtifactError(
             "sign_in_required",
             403,
             "live data is for signed-in readers",
             hint="open the artifact while signed in to this Agnes instance",
         )
 
-    level = reader_level(user, publication)
+    level = reader_level(user, artifact)
     if not at_least(level, "read"):
-        raise NotFound("no such publication")
-    if request.method in _MUTATING and view_as_refresh_refused(publication, claims):
+        raise NotFound("no such artifact")
+    if request.method in _MUTATING and view_as_refresh_refused(artifact, claims):
         raise view_as_read_only_error()
 
     from src.artifacts.audience import require_audience
 
-    require_audience(publication, status_code=403)
-    return DataContext(publication=publication, user=dict(user), level=str(level), claims=claims)
+    require_audience(artifact, status_code=403)
+    return DataContext(artifact=artifact, user=dict(user), level=str(level), claims=claims)
 
 
-def public_snapshot_allowed(publication: dict) -> bool:
+def public_snapshot_allowed(artifact: dict) -> bool:
     """Does this artifact publish its ``shared`` snapshot to anonymous readers?
 
     The author's explicit opt-in (``public_snapshot_allowed``, off by
@@ -587,15 +587,15 @@ def public_snapshot_allowed(publication: dict) -> bool:
     one reader. The backing account's audience rule is checked by the
     caller, exactly as for a token.
     """
-    from app.instance_config import publications_config
+    from app.instance_config import artifacts_config
 
     return (
-        bool(publication.get("public_snapshot_allowed"))
-        and (publication.get("data_mode") or "none") == "shared"
-        and publication.get("visibility") == "public"
-        and publication.get("status") != "trashed"
-        and not password_active(publication)
-        and publications_config().get("external_access") != "deny"
+        bool(artifact.get("public_snapshot_allowed"))
+        and (artifact.get("data_mode") or "none") == "shared"
+        and artifact.get("visibility") == "public"
+        and artifact.get("status") != "trashed"
+        and not password_active(artifact)
+        and artifacts_config().get("external_access") != "deny"
     )
 
 
@@ -608,16 +608,16 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
     run under anyone. A header that is present but bad is still refused, so
     a stale token never silently degrades into the public path.
     """
-    from src.artifacts.errors import PublicationError
-    from src.repositories import publications_repo
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import artifacts_repo
 
     if (request.headers.get("authorization") or "").strip():
         return verify_data_token(request, share_id)
-    publication = publications_repo().get_by_share_id(share_id)
-    if publication is None or publication.get("status") == "trashed":
-        raise NotFound("no such publication")
-    if not public_snapshot_allowed(publication):
-        raise PublicationError(
+    artifact = artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        raise NotFound("no such artifact")
+    if not public_snapshot_allowed(artifact):
+        raise ArtifactError(
             "sign_in_required",
             403,
             "live data is for signed-in readers",
@@ -625,8 +625,8 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
         )
     from src.artifacts.audience import require_audience
 
-    require_audience(publication, status_code=403)
-    return DataContext(publication=publication, user=None, level="public", claims={})  # type: ignore[arg-type]
+    require_audience(artifact, status_code=403)
+    return DataContext(artifact=artifact, user=None, level="public", claims={})  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

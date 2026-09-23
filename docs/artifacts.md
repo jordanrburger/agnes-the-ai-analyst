@@ -1,11 +1,11 @@
 # Artifacts
 
 Self-contained HTML or Markdown documents published at a stable link on a
-dedicated host (`publications.host`), with numbered versions, Reader /
+dedicated host (`artifacts.host`), with numbered versions, Reader /
 Commenter / Editor roles, passage and document comments, passwords, link rotation,
 draft/final, trash/restore/purge, Markdown export and versioned design
 systems. A port of the KBC Artifact Hub into Agnes identity and storage.
-Off by default (`artifacts.enabled`, alias `publications.enabled`).
+Off by default (`artifacts.enabled`).
 
 Design rationale, authorization matrix, wire contracts, and every invariant:
 [`superpowers/specs/2026-09-15-publications-design.md`](superpowers/specs/2026-09-15-publications-design.md).
@@ -25,17 +25,16 @@ a document comment (Markdown, up to 200 KB) — what an assistant sends. A
 of tokens, role aliases, guidance and components that agents apply when
 authoring an artifact.
 
-Metadata (`publications`, `publication_versions`, comments, grants,
+Metadata (`artifacts`, `artifact_versions`, comments, grants,
 counters, the blob-deletion outbox, design systems) lives in
 Postgres — this is a **PG-only feature** (A3 ratchet); it refuses to start
-on a DuckDB app-state backend. Table names predate the rename and are
-frozen. Blobs live in an S3-compatible bucket. The api role holds no
+on a DuckDB app-state backend. Blobs live in an S3-compatible bucket. The api role holds no
 artifact state on disk, so it scales horizontally.
 
 Two hosts, one process: the main origin serves the REST API, the
 `/artifacts*` web pages, and the "Publish" actions on chat/Library files;
 a second, host-routed router answers `/p/{share_id}` and friends on
-`publications.host` under its own, stricter security posture (see
+`artifacts.host` under its own, stricter security posture (see
 [Security model](#security-model)).
 
 ## Enabling
@@ -43,36 +42,36 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 ### 1. Terraform (infrastructure)
 
 `infra/modules/customer-instance` provisions, gated by
-`publications_enabled = true`:
+`artifacts_enabled = true`:
 
-- `google_storage_bucket.publications` — versioned, uniform bucket-level
+- `google_storage_bucket.artifacts` — versioned, uniform bucket-level
   access, 30-day soft-delete, a lifecycle rule purging noncurrent object
   versions after 30 days.
-- `google_storage_hmac_key.publications` — an S3-compatible (SigV4) key pair
+- `google_storage_hmac_key.artifacts` — an S3-compatible (SigV4) key pair
   on the VM's own service account, scoped to that bucket only
   (`roles/storage.objectAdmin` on the bucket, nothing project-wide).
 - Two Secret Manager secrets holding the key pair, auto-injected into every
-  VM's `/opt/agnes/.env` as `AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY` /
-  `AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY` through the module's existing
+  VM's `/opt/agnes/.env` as `AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY` /
+  `AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY` through the module's existing
   `runtime_secret_env` mechanism — no bespoke wiring, no manual `gcloud
   secrets` step.
 
 ```hcl
 module "customer" {
   # ...
-  publications_enabled = true
-  publications_host     = "hub.agnes.example.com"
+  artifacts_enabled = true
+  artifacts_host     = "hub.agnes.example.com"
 }
 ```
 
-`publications_host` is echoed back through the `publications_host` output —
-copy it into `config/instance.yaml`'s `publications.host` below. The module
+`artifacts_host` is echoed back through the `artifacts_host` output —
+copy it into `config/instance.yaml`'s `artifacts.host` below. The module
 does **not** manage DNS for any hostname (not even the primary `domain`);
 DNS is operator-managed the same way the main domain already is.
 
 ### 2. DNS and TLS
 
-Point `publications.host` (e.g. `hub.agnes.example.com`) at the instance —
+Point `artifacts.host` (e.g. `hub.agnes.example.com`) at the instance —
 either its own A/CNAME record, or a subdomain already covered by an existing
 wildcard, whichever the instance's DNS is already set up with. It must be a
 **dedicated hostname**, never the same host as the main app: the sandboxed
@@ -88,29 +87,27 @@ GCS works through its S3-interop endpoint:
 ```yaml
 artifacts:
   object_store:
-    bucket: my-agnes-publications        # from the `publications_bucket_name` Terraform output
-    prefix: agnes/publications
+    bucket: my-agnes-artifacts        # from the `artifacts_bucket_name` Terraform output
+    prefix: agnes/artifacts
     endpoint_url: https://storage.googleapis.com
     region: auto
-    access_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY
-    secret_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY
+    access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+    secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 ```
-
-(the `publications:` block above is a fully supported alias.)
 
 AWS S3 needs no `endpoint_url`. The `*_env` indirection means the yaml
 never holds a credential — only the NAME of the environment variable the
 process reads it from at runtime (the one Terraform's `runtime_secret_env`
 populated). Local development and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
-in a compose profile (`tests/e2e/publications/`) — MinIO is excluded for
+in a compose profile (`tests/e2e/artifacts/`) — MinIO is excluded for
 licence reasons.
 
 ### 4. Enable the switch
 
 ```yaml
 artifacts:
-  enabled: true                     # env AGNES_ARTIFACTS_ENABLED (alias AGNES_PUBLICATIONS_ENABLED), effect: restart
-  host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST (alias AGNES_PUBLICATIONS_HOST)
+  enabled: true                     # env AGNES_ARTIFACTS_ENABLED, effect: restart
+  host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST
   external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
   default_visibility: instance      # instance | public
 ```
@@ -119,12 +116,12 @@ artifacts:
 
 `enabled: true` with an empty `host`, no `object_store.bucket`, `boto3` not
 installed, or a DuckDB app-state backend refuses to boot with
-`publications_misconfigured`, naming the missing piece — there is no
+`artifacts_misconfigured`, naming the missing piece — there is no
 same-origin or local-disk fallback by design. See `app/startup_guards.py::
-validate_publications`.
+validate_artifacts`.
 
 Full `instance.yaml` reference (every field, every default):
-`config/instance.yaml.example` → the `artifacts:` block (alias `publications:`).
+`config/instance.yaml.example` → the `artifacts:` block.
 
 ## Visibility and sharing
 
@@ -200,10 +197,10 @@ note about adding a Final artifact to the Library as company knowledge. One
 toggles and reader menu through `PATCH /api/artifacts/{id}`, the link
 through `instance_audience` on that PATCH plus `PUT
 /api/artifacts/{id}/visibility`, and the groups through one idempotent `PUT
-/api/sharing/publication/{id}` carrying `group_ids` plus a `levels` map
+/api/sharing/artifact/{id}` carrying `group_ids` plus a `levels` map
 (`read`, `contribute` or `manage` — or `reader`, `commenter`, `editor` —
 case-insensitive; `read` just shares the group, anything else is `422
-invalid_level`). The server reconciles `publication_grants` to exactly that
+invalid_level`). The server reconciles `artifact_grants` to exactly that
 end state, so removing a group also clears any Commenter/Editor role it
 held. The group picker offers the groups the caller may share into; a group
 shared by an Admin that the caller cannot share into is shown locked and
@@ -264,7 +261,7 @@ off, while the (immutable) bundle keeps saying what it said.
   longer names answers `404 no_such_query`, and one written under a
   different query set is not served (nor counted for the cadence) until
   the new set has been refreshed. Superseded objects are swept by the
-  `publications-reconcile` job.
+  `artifacts-reconcile` job.
 - **`viewer`** — every query runs as the *reader themselves*, so table
   access policies bind to that person: a per-rep report. The result is
   never stored — only cached, per viewer, in the coordination backend, keyed
@@ -272,7 +269,7 @@ off, while the (immutable) bundle keeps saying what it said.
   because a bucket object is one bug away from becoming every reader's data.
 
 **Cadence and failure.** The artifact's `refresh_min_interval_s` (floored
-at `publications.limits.min_refresh_interval_s`, defaulting to
+at `artifacts.limits.min_refresh_interval_s`, defaulting to
 `default_refresh_interval_s` when unset) gates how often a refresh may run
 at all; an early request is answered, not refused — the previous snapshot
 plus `next_allowed_at`, since the caller is a document rendering a panel and
@@ -326,7 +323,7 @@ read-only (`can_refresh: false`; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
 
-**Limits** (`publications.limits.*` in `instance.yaml`; see
+**Limits** (`artifacts.limits.*` in `instance.yaml`; see
 [Limits and usage](#limits-and-usage) for where they are set):
 
 | Limit | Default |
@@ -446,7 +443,7 @@ Any caller can put **private tags** on any artifact they can read — their
 own folders for keeping many artifacts in order. Nobody else sees them, the
 owner included. A tag is trimmed, lower-cased, 1-40 characters, at most 20
 per artifact per user (`400 invalid_tag` otherwise); tagging an artifact
-you cannot read is the usual `404 publication_not_found`. Stored in
+you cannot read is the usual `404 artifact_not_found`. Stored in
 `artifact_user_tags` (Postgres-only, migration `0125_artifact_user_tags`),
 which cascades away with the artifact or the account.
 
@@ -471,7 +468,7 @@ inherits **nothing** from the previous one. The list and the detail page
 show the **head** version's summary and keywords (`head_summary`,
 `head_keywords`, `head_summary_source` on `GET /api/artifacts` rows and on
 `GET /api/artifacts/{id}`); search covers them too. Stored on
-`publication_versions` (`summary`, `keywords`, `summary_source` —
+`artifact_versions` (`summary`, `keywords`, `summary_source` —
 Postgres-only, migration `0126_artifact_summaries`).
 
 - Publish: `summary` / `keywords` on `POST /api/artifacts`,
@@ -602,7 +599,7 @@ published), *Comment* (someone commented — on a passage or on the whole
 document — or a comment's status changed), *Read* (someone opened it).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to
-`publications.limits.max_webhooks_per_publication` (default 5) per
+`artifacts.limits.max_webhooks_per_artifact` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
 non-empty subset of `read`/`version`/`comment`) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
@@ -660,7 +657,7 @@ exists — `POST /api/artifacts/{id}/webhooks/test-url {url}` (manage; `agnes
 artifact webhook test-url ID URL`, MCP `artifact_webhook_test_url`). Same SSRF
 validation and body as a real delivery, signed with a throwaway key, answered
 with `{status_code, ok, error, duration_ms}`; at most
-`publications.limits.max_webhook_tests_per_hour` (default 20) per caller,
+`artifacts.limits.max_webhook_tests_per_hour` (default 20) per caller,
 because the URL is arbitrary. Audited as `artifact.webhook.test_url` without
 the URL.
 
@@ -707,7 +704,7 @@ Two objects, both belonging to the watching user
 and `artifact_watches`, migration `0128_artifact_watches`):
 
 - A **channel** is where changes go, set up once and reused for every
-  artifact you watch (at most `publications.limits.max_watch_channels_per_user`,
+  artifact you watch (at most `artifacts.limits.max_watch_channels_per_user`,
   default 20):
   - **My agent** — one of your agents (your own, or one shared with you)
     runs with your standing `instruction` (≤4000 characters; the form
@@ -888,17 +885,17 @@ the artifact gets the same `404` as for an unknown share id). A bare token
 could be either (ids and share ids have the same shape), so it is tried as a
 share id and used as the id when that lookup finds nothing.
 
-**Audit.** `publication.comment.create` (thread id, kind, version, size —
-never the body, quote or title), `publication.comment.reply`,
-`publication.comment.status` (thread id, new status, version) and
-`publication.comment.delete`. Reading comments is `publication.read`; the
+**Audit.** `artifact.comment.create` (thread id, kind, version, size —
+never the body, quote or title), `artifact.comment.reply`,
+`artifact.comment.status` (thread id, new status, version) and
+`artifact.comment.delete`. Reading comments is `artifact.read`; the
 reader-host list is `exempt:noise`. Rows written before 0130 under
-`publication.comment.resolve` and `artifact.feedback.*` are kept and
+`artifact.comment.resolve` and `artifact.feedback.*` are kept and
 classified as their successors through `LEGACY_ALIASES`.
 
-**Storage and migration.** `publication_comment_threads` (`selector`
+**Storage and migration.** `artifact_comment_threads` (`selector`
 nullable, `title`, `status`, `addressed_in_version`, `status_note`,
-`status_by`, `status_at`) and `publication_comment_replies` — Alembic
+`status_by`, `status_at`) and `artifact_comment_replies` — Alembic
 `0130_artifact_comments_unified`, Postgres-only. That revision moved every
 earlier contribution into this one model: a resolved thread became
 `addressed` in the newest live version published after it and no later than
@@ -929,7 +926,7 @@ loop, and the reader host's `/context` (`comments` and `roles` sections) and
 - `PUT …/head` pins a specific live version, or returns to `latest`.
 - Diff (`GET …/diff/{a}..{b}`) compares Markdown source when both sides
   retained one, else HTML; `unified`, `json`, or `html` side-by-side output;
-  refused above `publications.limits.diff_max_bytes` (2 MiB per side).
+  refused above `artifacts.limits.diff_max_bytes` (2 MiB per side).
   On the detail page, *Compare with head* opens a modal: **Changes** renders
   the `json` diff as a colour-coded line diff with unchanged runs folded
   (plus the `queries.json` diff when either side has one), and **Side by
@@ -965,7 +962,7 @@ loop, and the reader host's `/context` (`comments` and `roles` sections) and
   says so when no text changed); a `vs` the viewer may not see is ignored.
   *Local stack:* the bundled e2e stack serves the reader host through Caddy
   with `tls internal` (a self-signed certificate — see
-  `tests/e2e/publications/Caddyfile`), so the frames stay blank until the
+  `tests/e2e/artifacts/Caddyfile`), so the frames stay blank until the
   browser trusts Caddy's local CA, or until you open `https://hub.localhost`
   once and accept the certificate.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
@@ -1003,14 +1000,14 @@ component's HTML/CSS is validated to carry **no executable content** —
 `expression(` are all rejected (`422 component_executable`) — since
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
-(`publications.design_systems.font_hosts`, default
-`fonts.googleapis.com`). Limits: `publications.design_systems.*` in
+(`artifacts.design_systems.font_hosts`, default
+`fonts.googleapis.com`). Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
 
 The `/artifacts/design-systems` page lists them as a card gallery, each
-card linking to its style guide on the reader host (`https://<publications
+card linking to its style guide on the reader host (`https://<artifacts
 host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
 endpoints an agent or an artifact's own page template consumes.
@@ -1073,14 +1070,11 @@ data](#live-data)). The `artifact_comment*` tools write, list, read and
 decide on [comments](#comments). Every tool that names one artifact accepts
 its id, its share id or the reader link.
 
-The former `publication_*` tool names and `admin_publications_gc` remain
-registered as deprecated aliases.
-
 Only an Editor's `artifact_update` succeeds; anyone else is refused with a
 hint to comment (`artifact_comment`). Every tool returns the
 JSON of the matching REST route, including the reader URLs
 (`url`/`raw_url`/`meta_url`/`versions_url`/`review_url`), so an agent never
-has to compose a `publications.host` URL by hand.
+has to compose a `artifacts.host` URL by hand.
 
 The tool docstrings carry the same operating rules as the
 `artifact-publisher` skill below: read `artifact_get` (or
@@ -1098,8 +1092,7 @@ Ported from the Hub's own skill, bundled in the built-in marketplace
 already uses (`src/marketplace.py::_BUILTIN_RBAC_SEEDS`, re-applied
 idempotently on every boot). Use it when the user wants to share a report,
 diagram or dashboard as a stable link, version it, invite comments, or apply
-a design system to it. The former `publication-publisher` slug remains
-registered as a deprecated alias.
+a design system to it.
 
 Two companion skills ship in the same plugin: **artifact-live-data**
 (authoring a `queries.json` bundle) and **artifact-collaboration** (the
@@ -1215,9 +1208,8 @@ agnes admin artifacts transfer <id> --to <user-id>
 agnes admin artifacts gc
 ```
 
-(`agnes publish …` and `agnes admin publications …` remain as deprecated
-aliases over the same subcommands.) Wherever a command takes `<id>`, the
-share id or the reader link works too.
+Wherever a command takes `<id>`, the share id or the reader link works
+too.
 
 Every subcommand is a thin 1:1 wrapper over the REST API (`cli/commands/
 artifact.py`, `cli/commands/design_system.py`, `cli/commands/
@@ -1271,7 +1263,7 @@ assistant can work out what it is holding and how to get in.
 
 ## Security model
 
-The publications host serves **author-controlled HTML** at a stable link —
+The artifacts host serves **author-controlled HTML** at a stable link —
 one host, many authors, sharing nothing but this response policy. Every
 reader response that carries author content (verbatim, `app/artifacts/
 headers.py::CONTENT_CSP`):
@@ -1371,7 +1363,7 @@ limits and sets `pub_unlock_<share_id>` (signed JWT, `epoch=
 password_epoch`, 12 hours, `Path=/p/<share_id>`) — the epoch is checked on
 every request, so a password change or link rotation invalidates every
 existing unlock cookie by construction, not by a revocation list.
-`X-Publication-Password` is the machine equivalent for CLI/agents. Owners,
+`X-Artifact-Password` is the machine equivalent for CLI/agents. Owners,
 Editors and Admins always skip the password — which is why an owner testing
 their own link sees no prompt; the detail page shows them a
 "Password-protected — you skip it as owner/manager; others must enter it" badge so this is not mistaken for the
@@ -1424,9 +1416,9 @@ viewed-as person's own rows.
 
 ## Limits and usage
 
-All limits live under `publications.limits.*` (and
-`publications.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section; `publications:` is its deprecated alias). They are NOT editable in
+All limits live under `artifacts.limits.*` (and
+`artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
+section). They are NOT editable in
 `/admin/server-config`: that section also holds the reader host and the
 object-store bucket, which must not be changed from a live panel. Edit
 `instance.yaml` and restart:
@@ -1440,9 +1432,9 @@ object-store bucket, which must not be changed from a live panel. Edit
 | concurrent blob streams per process | 32 |
 | exports per artifact per client per hour | 20 |
 | diff size per side | 2 MiB |
-| change webhooks per artifact (`max_webhooks_per_publication`) | 5 |
+| change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |
 
-Live-data limits (also `publications.limits.*`) are in
+Live-data limits (also `artifacts.limits.*`) are in
 [Live data](#live-data) above.
 
 There are **no byte quotas** — deliberately: storage growth is made visible
@@ -1457,25 +1449,24 @@ purge, transfer ownership.
 ## Operations
 
 Three worker job kinds (`app/worker/kinds.py`), all idempotent, each
-recording counts in its job row (job kind names predate the rename and are
-frozen):
+recording counts in its job row:
 
-- **`publications-blob-delete`** — drains `publication_blob_deletions`, the
+- **`artifacts-blob-delete`** — drains `artifact_blob_deletions`, the
   two-phase-delete outbox every purge and version delete writes to in the SAME
   transaction as the metadata change, so this job never has to decide
   whether a key is safe to remove — that decision was already made and
   committed.
-- **`publications-reserved-expire`** — a version stuck in `reserved`
-  (upload started, never finished) past `publications.upload_grace_seconds`
+- **`artifacts-reserved-expire`** — a version stuck in `reserved`
+  (upload started, never finished) past `artifacts.upload_grace_seconds`
   (default 900s) is cleaned up: the row and any partial blob it wrote.
-- **`publications-reconcile`** — the belt-and-braces sweep: lists every
+- **`artifacts-reconcile`** — the belt-and-braces sweep: lists every
   object actually in the bucket and diffs it against what the metadata
   database says should exist. An orphaned key is deleted; a key the
   database references but the bucket is missing surfaces as
-  `publication.blob_missing`, which this job cannot fix on its own.
+  `artifact.blob_missing`, which this job cannot fix on its own.
 
 The scheduler triggers all three together, daily at 05:45
-(`services/scheduler/__main__.py`, `publications-gc` → `POST /api/admin/
+(`services/scheduler/__main__.py`, `artifacts-gc` → `POST /api/admin/
 artifacts/gc`). Trigger the same sweep on demand with `agnes admin
 artifacts gc` or the `admin_artifacts_gc` MCP tool — both enqueue the
 identical three job kinds the scheduler does.

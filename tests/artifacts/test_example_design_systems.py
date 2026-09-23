@@ -1,7 +1,7 @@
 """The shipped sample design systems must stay valid and complete.
 
 ``docs/examples/design-systems/*.json`` ship as ready-to-register starter
-bundles for Publications' design systems; a file that no longer validates
+bundles for Artifacts' design systems; a file that no longer validates
 would only be discovered when an admin tries to register it. These tests run
 the same validator a registration route will run, plus the editorial floor
 the samples promise: ten known slugs, three or more components, a dark mode,
@@ -20,7 +20,7 @@ tests/test_example_design_systems.py, pointed at
 ``Settings``. The Hub's ``ds_max_name_chars``/``ds_max_note_chars``
 assertions (registration-metadata limits the Hub's route layer enforces) are
 dropped: :func:`validate_bundle` here only ever sees ``body["bundle"]``, and
-Publications' registration-metadata limits belong to the service layer built
+Artifacts' registration-metadata limits belong to the service layer built
 in a later task, not Task 4.
 """
 

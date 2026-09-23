@@ -1,10 +1,10 @@
-"""In-memory doubles for the Publications service tests.
+"""In-memory doubles for the Artifacts service tests.
 
 The service's whole storage discipline is "database row first, blob second,
 and never a live row pointing at a blob that is not there" (spec §6), so the
 interesting tests are the ones where the upload FAILS. A real bucket cannot
 be made to fail on demand; this fake can (``fail_put``), which is why the
-object store is injected into :class:`src.artifacts.service.PublicationsService`
+object store is injected into :class:`src.artifacts.service.ArtifactsService`
 rather than reached through its module factory.
 """
 

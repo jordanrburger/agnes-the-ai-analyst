@@ -5,7 +5,7 @@ no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
 the API). Schema: migration ``0123_artifacts_live_data``, model
-``src.models.publications.ArtifactDataSnapshot``. Spec:
+``src.models.artifacts.ArtifactDataSnapshot``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §2.
 
 This table is an INDEX over objects in the store, not their history: one row
@@ -33,7 +33,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 _COLS = (
-    "publication_id, query_name, generation, version_number, queries_hash, object_key, row_count, bytes, "
+    "artifact_id, query_name, generation, version_number, queries_hash, object_key, row_count, bytes, "
     "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at"
 )
 
@@ -57,30 +57,29 @@ class ArtifactDataPgRepository:
         """The SQLAlchemy engine, so a refresh can own its transaction."""
         return self._engine
 
-    def get(self, publication_id: str, query_name: str) -> dict[str, Any] | None:
+    def get(self, artifact_id: str, query_name: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLS} FROM artifact_data_snapshots "
-                        "WHERE publication_id = :pid AND query_name = :name"
+                        f"SELECT {_COLS} FROM artifact_data_snapshots WHERE artifact_id = :pid AND query_name = :name"
                     ),
-                    {"pid": publication_id, "name": query_name},
+                    {"pid": artifact_id, "name": query_name},
                 )
                 .mappings()
                 .first()
             )
         return _row(row)
 
-    def list(self, publication_id: str) -> list[dict[str, Any]]:
+    def list(self, artifact_id: str) -> list[dict[str, Any]]:
         """Every current snapshot for one artifact, in query-name order."""
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLS} FROM artifact_data_snapshots WHERE publication_id = :pid ORDER BY query_name"
+                        f"SELECT {_COLS} FROM artifact_data_snapshots WHERE artifact_id = :pid ORDER BY query_name"
                     ),
-                    {"pid": publication_id},
+                    {"pid": artifact_id},
                 )
                 .mappings()
                 .all()
@@ -91,7 +90,7 @@ class ArtifactDataPgRepository:
         self,
         conn: Connection,
         *,
-        publication_id: str,
+        artifact_id: str,
         query_name: str,
         generation: int,
         version_number: int,
@@ -125,14 +124,14 @@ class ArtifactDataPgRepository:
                 sa.text(
                     """
                     INSERT INTO artifact_data_snapshots
-                      (publication_id, query_name, generation, version_number, queries_hash, object_key,
+                      (artifact_id, query_name, generation, version_number, queries_hash, object_key,
                        row_count, bytes, columns, refreshed_at, refreshed_by, last_error, truncated,
                        last_attempt_at)
                     VALUES
                       (:pid, :name, :gen, :ver, :qh, :key, :rows, :bytes, CAST(:cols AS JSONB),
                        CASE WHEN CAST(:ok AS BOOLEAN) THEN current_timestamp END, :by, :err, :trunc,
                        current_timestamp)
-                    ON CONFLICT (publication_id, query_name) DO UPDATE SET
+                    ON CONFLICT (artifact_id, query_name) DO UPDATE SET
                        generation = EXCLUDED.generation,
                        version_number = EXCLUDED.version_number,
                        queries_hash = EXCLUDED.queries_hash,
@@ -151,7 +150,7 @@ class ArtifactDataPgRepository:
                     + _COLS
                 ),
                 {
-                    "pid": publication_id,
+                    "pid": artifact_id,
                     "name": query_name,
                     "gen": generation,
                     "ver": version_number,
@@ -171,7 +170,7 @@ class ArtifactDataPgRepository:
         )
         return _row(row)  # type: ignore[return-value]
 
-    def lock_commit(self, conn: Connection, publication_id: str) -> None:
+    def lock_commit(self, conn: Connection, artifact_id: str) -> None:
         """Serialize snapshot commits for one artifact until ``conn`` commits.
 
         The generation fence (read :meth:`latest_generation`, write only when
@@ -184,10 +183,10 @@ class ArtifactDataPgRepository:
         """
         conn.execute(
             sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-data:' || CAST(:pid AS TEXT)))"),
-            {"pid": publication_id},
+            {"pid": artifact_id},
         )
 
-    def latest_generation(self, publication_id: str, *, conn: Connection | None = None) -> int:
+    def latest_generation(self, artifact_id: str, *, conn: Connection | None = None) -> int:
         """The highest generation any of this artifact's snapshots carries.
 
         ``0`` when the artifact has never been refreshed, so a first refresh
@@ -198,16 +197,16 @@ class ArtifactDataPgRepository:
         about to write — the fencing check is only worth anything if the read
         and the write see the same snapshot of the table.
         """
-        sql = sa.text("SELECT MAX(generation) FROM artifact_data_snapshots WHERE publication_id = :pid")
+        sql = sa.text("SELECT MAX(generation) FROM artifact_data_snapshots WHERE artifact_id = :pid")
         if conn is not None:
-            return int(conn.execute(sql, {"pid": publication_id}).scalar() or 0)
+            return int(conn.execute(sql, {"pid": artifact_id}).scalar() or 0)
         with self._engine.connect() as own:
-            return int(own.execute(sql, {"pid": publication_id}).scalar() or 0)
+            return int(own.execute(sql, {"pid": artifact_id}).scalar() or 0)
 
-    def delete_for(self, publication_id: str) -> list[str]:
+    def delete_for(self, artifact_id: str) -> list[str]:
         """Drop every snapshot row for an artifact, returning its object keys.
 
-        The keys come back for the SAME reason ``publications_pg.delete``
+        The keys come back for the SAME reason ``artifacts_pg.delete``
         returns version keys: the caller enqueues them on the blob-deletion
         outbox inside the same transaction, so a crash can only orphan a blob
         (which the reconcile pass finds), never leave a live row pointing at
@@ -216,8 +215,8 @@ class ArtifactDataPgRepository:
         with self._engine.begin() as conn:
             rows = (
                 conn.execute(
-                    sa.text("DELETE FROM artifact_data_snapshots WHERE publication_id = :pid RETURNING object_key"),
-                    {"pid": publication_id},
+                    sa.text("DELETE FROM artifact_data_snapshots WHERE artifact_id = :pid RETURNING object_key"),
+                    {"pid": artifact_id},
                 )
                 .scalars()
                 .all()

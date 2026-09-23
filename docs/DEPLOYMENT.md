@@ -1892,7 +1892,7 @@ tools) is an optional, PG-only feature — off by default. It needs its own
 GCS bucket and its own dedicated hostname; the Terraform module provisions
 the bucket, an HMAC key pair, and the two Secret Manager secrets that reach
 the VM through the existing `runtime_secret_env` mechanism
-(`publications_enabled = true`, `publications_host = "hub.<your-domain>"` on
+(`artifacts_enabled = true`, `artifacts_host = "hub.<your-domain>"` on
 `module.customer`). Full enable checklist — DNS, TLS, the bucket's `endpoint_
 url`, the startup guard's failure modes — is [`artifacts.md`](artifacts.md).
 

@@ -2848,12 +2848,12 @@ def distribution_object_store_config() -> dict | None:
     }
 
 
-# --- Publications (spec docs/superpowers/specs/2026-09-15-publications- --
+# --- Artifacts (spec docs/superpowers/specs/2026-09-15-publications- --
 # --- design.md, §16-17) ---------------------------------------------------
 
-_DEFAULT_PUBLICATIONS_OBJECT_STORE_PREFIX = "agnes/publications"
+_DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX = "agnes/artifacts"
 
-_PUBLICATIONS_LIMIT_DEFAULTS: dict[str, int] = {
+_ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_html_bytes": 31457280,
     "max_versions_per_day": 200,
     "max_comments_per_hour": 100,
@@ -2873,7 +2873,7 @@ _PUBLICATIONS_LIMIT_DEFAULTS: dict[str, int] = {
     "min_refresh_interval_s": 60,
     "default_refresh_interval_s": 3600,
     # Readership + change webhooks (wave 2 Task 5, spec §3).
-    "max_webhooks_per_publication": 5,
+    "max_webhooks_per_artifact": 5,
     "max_reads_listed": 200,
     # Readers' watch channels (src/artifacts/watches.py): one user's reusable
     # delivery targets. Watches themselves are uncapped beyond one per
@@ -2884,7 +2884,7 @@ _PUBLICATIONS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_webhook_tests_per_hour": 20,
 }
 
-_PUBLICATIONS_DS_LIMIT_DEFAULTS: dict = {
+_ARTIFACTS_DS_LIMIT_DEFAULTS: dict = {
     "max_bundle_bytes": 2097152,
     "max_per_owner": 20,
     "max_versions": 50,
@@ -2921,11 +2921,11 @@ def _positive_int(value: Any, default: int) -> int:
     return number if number >= 1 else default
 
 
-def publications_config() -> dict:
+def artifacts_config() -> dict:
     """``artifacts:`` block — the Artifacts feature (spec 2026-09-15).
 
     ``enabled`` is the switch ``artifacts``; ``host`` is the dedicated
-    reader hostname (REQUIRED when enabled, see ``validate_publications``).
+    reader hostname (REQUIRED when enabled, see ``validate_artifacts``).
     """
     raw = dict(_artifacts_section(default={}) or {})
     _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
@@ -2968,7 +2968,7 @@ def publications_config() -> dict:
     return cfg
 
 
-def publications_object_store_config() -> dict | None:
+def artifacts_object_store_config() -> dict | None:
     """Resolved bucket config for artifact blobs, or ``None`` when no
     bucket is configured. Same shape and ``*_env`` indirection as
     ``distribution_object_store_config``; a separate namespace so the
@@ -2987,21 +2987,21 @@ def publications_object_store_config() -> dict | None:
     return {
         "bucket": bucket,
         "endpoint_url": (_v("endpoint_url") or "").strip() or None,
-        "prefix": (_v("prefix", _DEFAULT_PUBLICATIONS_OBJECT_STORE_PREFIX) or "").strip()
-        or _DEFAULT_PUBLICATIONS_OBJECT_STORE_PREFIX,
+        "prefix": (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip()
+        or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX,
         "region": (_v("region") or "").strip() or None,
         "access_key": os.environ.get(access_key_env) if access_key_env else None,
         "secret_key": os.environ.get(secret_key_env) if secret_key_env else None,
     }
 
 
-def publications_limits() -> dict:
+def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
-    out: dict = {k: int(raw.get(k, d)) for k, d in _PUBLICATIONS_LIMIT_DEFAULTS.items()}
+    out: dict = {k: int(raw.get(k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
     out["design_systems"] = {
         k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
-        for k, d in _PUBLICATIONS_DS_LIMIT_DEFAULTS.items()
+        for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
     }
     return out
 

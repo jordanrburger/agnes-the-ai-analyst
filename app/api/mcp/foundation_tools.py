@@ -6681,7 +6681,7 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def artifact_update(
-        publication_id: str,
+        artifact_id: str,
         base_version: int,
         html: str | None = None,
         markdown: str | None = None,
@@ -6709,7 +6709,7 @@ def register_foundation_tools(
         ``markdown_source`` (see ``artifact_create``).
 
         Args:
-            publication_id:  The artifact's id.
+            artifact_id:  The artifact's id.
             base_version:    The version number you built this change against.
             html:            The full HTML document. Mutually exclusive with ``markdown``.
             markdown:        The document body as Markdown. Mutually exclusive with ``html``.
@@ -6732,7 +6732,7 @@ def register_foundation_tools(
         "versions_url", "review_url", ...}``. Mirrors
         ``POST /api/artifacts/{id}/versions`` and ``agnes artifact update``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         payload = _artifact_content_payload(html, markdown, markdown_source)
         payload["base_version"] = base_version
         if title is not None:
@@ -6744,7 +6744,7 @@ def register_foundation_tools(
         _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{publication_id}/versions",
+                f"{base_url}/api/artifacts/{artifact_id}/versions",
                 json=payload,
                 headers=headers_fn(),
                 timeout=60,
@@ -6753,11 +6753,11 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def artifact_get(publication_id: str) -> dict:
+    async def artifact_get(artifact_id: str) -> dict:
         """Read one artifact's current metadata — the first call before contributing to it.
 
         Args:
-            publication_id: The artifact's id (from ``artifact_list``), its
+            artifact_id: The artifact's id (from ``artifact_list``), its
                              share id, or the reader link you were given
                              (``https://<reader host>/p/<share_id>``).
 
@@ -6769,12 +6769,12 @@ def register_foundation_tools(
         ``artifact_update``/``artifact_comment``, both of which 409 once
         it is ``"final"``. Mirrors
         ``GET /api/artifacts/{id}`` and ``agnes artifact show``. 404
-        ``publication_not_found`` when you cannot see it at all — the same
+        ``artifact_not_found`` when you cannot see it at all — the same
         existence non-leak as every other Agnes sharing surface.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{publication_id}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/artifacts/{artifact_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -6847,7 +6847,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Update My Artifact Tags")
     async def artifact_tag(
-        publication_id: str,
+        artifact_id: str,
         add: list[str] | None = None,
         remove: list[str] | None = None,
         tags: list[str] | None = None,
@@ -6859,24 +6859,24 @@ def register_foundation_tools(
         lower-cased, 1-40 characters, at most 20 per artifact.
 
         Args:
-            publication_id: The artifact's id (from ``artifact_list``), share id, or reader link.
+            artifact_id: The artifact's id (from ``artifact_list``), share id, or reader link.
             add:            Tags to add to your current set.
             remove:         Tags to remove from your current set.
             tags:           Replace your whole set with exactly these
                             (``add``/``remove`` then apply on top). Pass
                             ``[]`` to clear.
 
-        Returns ``{"publication_id", "tags": [...]}`` — your resulting set.
+        Returns ``{"artifact_id", "tags": [...]}`` — your resulting set.
         Filter by one with ``artifact_list(tag=...)``. Mirrors
         ``PUT /api/artifacts/{id}/tags`` and ``agnes artifact tag``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         payload: dict[str, Any] = {"add": add or [], "remove": remove or []}
         if tags is not None:
             payload["tags"] = tags
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/artifacts/{publication_id}/tags",
+                f"{base_url}/api/artifacts/{artifact_id}/tags",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -6886,7 +6886,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Update Artifact Version Summary")
     async def artifact_set_summary(
-        publication_id: str,
+        artifact_id: str,
         number: int | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
@@ -6899,7 +6899,7 @@ def register_foundation_tools(
         summary, or its summary no longer fits.
 
         Args:
-            publication_id: The artifact's id (from ``artifact_list``), share id, or reader link.
+            artifact_id: The artifact's id (from ``artifact_list``), share id, or reader link.
             number:         The version to edit; omit for the current head
                             (``head_version`` from ``artifact_get``).
             summary:        One or two plain sentences (max 2000 characters).
@@ -6912,7 +6912,7 @@ def register_foundation_tools(
         ``PATCH /api/artifacts/{id}/versions/{n}/summary`` and
         ``agnes artifact summary``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         payload: dict[str, Any] = {}
         if clear_summary:
             payload["summary"] = None
@@ -6922,13 +6922,13 @@ def register_foundation_tools(
             payload["keywords"] = keywords
         async with httpx.AsyncClient() as c:
             if number is None:
-                head = await c.get(f"{base_url}/api/artifacts/{publication_id}", headers=headers_fn(), timeout=30)
+                head = await c.get(f"{base_url}/api/artifacts/{artifact_id}", headers=headers_fn(), timeout=30)
                 _raise_for_status_with_detail(head)
                 number = head.json().get("head_version")
                 if number is None:
                     raise ValueError("this artifact has no live version yet — pass `number` explicitly")
             r = await c.patch(
-                f"{base_url}/api/artifacts/{publication_id}/versions/{number}/summary",
+                f"{base_url}/api/artifacts/{artifact_id}/versions/{number}/summary",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -6938,7 +6938,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Get Artifact Summary Suggestion")
     async def artifact_suggest_summary(
-        publication_id: str,
+        artifact_id: str,
         number: int | None = None,
         apply: bool = False,
     ) -> dict:
@@ -6956,21 +6956,21 @@ def register_foundation_tools(
         ``agnes artifact summary --suggest [--apply]``.
 
         Args:
-            publication_id: The artifact's id (from ``artifact_list``), share id, or reader link.
+            artifact_id: The artifact's id (from ``artifact_list``), share id, or reader link.
             number:         The version; omit for the current head.
             apply:          Save the suggestion as-is after generating it.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             if number is None:
-                head = await c.get(f"{base_url}/api/artifacts/{publication_id}", headers=headers_fn(), timeout=30)
+                head = await c.get(f"{base_url}/api/artifacts/{artifact_id}", headers=headers_fn(), timeout=30)
                 _raise_for_status_with_detail(head)
                 number = head.json().get("head_version")
                 if number is None:
                     raise ValueError("this artifact has no live version yet — pass `number` explicitly")
             # One model call server-side, bounded by its own budget (~60 s).
             r = await c.post(
-                f"{base_url}/api/artifacts/{publication_id}/versions/{number}/summary/suggest",
+                f"{base_url}/api/artifacts/{artifact_id}/versions/{number}/summary/suggest",
                 json={},
                 headers=headers_fn(),
                 timeout=120,
@@ -6980,7 +6980,7 @@ def register_foundation_tools(
             if not apply:
                 return suggestion
             r = await c.patch(
-                f"{base_url}/api/artifacts/{publication_id}/versions/{number}/summary",
+                f"{base_url}/api/artifacts/{artifact_id}/versions/{number}/summary",
                 json={
                     "summary": suggestion.get("summary"),
                     "keywords": suggestion.get("keywords") or [],
@@ -6994,7 +6994,7 @@ def register_foundation_tools(
 
     # "versions" is not in _TITLE_VERBS — "list" is.
     @tool(read_only=True, title="List Artifact Versions")
-    async def artifact_versions(publication_id: str, number: int | None = None) -> dict:
+    async def artifact_versions(artifact_id: str, number: int | None = None) -> dict:
         """List an artifact's versions — read before commenting or publishing.
 
         Each row carries ``number``, ``state`` (``"live"``), ``title``,
@@ -7002,7 +7002,7 @@ def register_foundation_tools(
         ``may_publish`` says whether you (an Editor) may add one.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             number:         Read just this one version's row instead of the
                              list (``GET .../versions/{number}``).
 
@@ -7010,17 +7010,17 @@ def register_foundation_tools(
         when ``number`` is given). Mirrors ``GET /api/artifacts/{id}/versions``
         and ``agnes artifact versions`` / ``agnes artifact show --version N``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         path = f"/versions/{number}" if number is not None else "/versions"
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{publication_id}{path}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/artifacts/{artifact_id}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
     # "diff" is not in _TITLE_VERBS — "get" is.
     @tool(read_only=True, title="Get Artifact Diff")
     async def artifact_diff(
-        publication_id: str, a: int, b: int, format: Literal["unified", "json", "html"] = "unified"
+        artifact_id: str, a: int, b: int, format: Literal["unified", "json", "html"] = "unified"
     ) -> dict:
         """Diff two versions of a artifact — the fastest way to summarize a change.
 
@@ -7029,7 +7029,7 @@ def register_foundation_tools(
         otherwise the built HTML.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             a:              The older version number.
             b:              The newer version number.
             format:         ``"unified"`` (default, plain-text diff — the
@@ -7038,15 +7038,15 @@ def register_foundation_tools(
                              counts), or ``"html"`` (a side-by-side page,
                              for a human).
 
-        Returns ``{"publication_id", "a", "b", "format", "diff"}`` — ``diff``
+        Returns ``{"artifact_id", "a", "b", "format", "diff"}`` — ``diff``
         is a dict for ``format="json"``, otherwise the raw diff text.
         Mirrors ``GET /api/artifacts/{id}/diff/{a}..{b}`` and
         ``agnes artifact diff``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/artifacts/{publication_id}/diff/{a}..{b}",
+                f"{base_url}/api/artifacts/{artifact_id}/diff/{a}..{b}",
                 params={"fmt": format},
                 headers=headers_fn(),
                 timeout=30,
@@ -7054,12 +7054,12 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             content_type = r.headers.get("content-type", "")
             diff_body: Any = r.json() if content_type.startswith("application/json") else r.text
-        return {"publication_id": publication_id, "a": a, "b": b, "format": format, "diff": diff_body}
+        return {"artifact_id": artifact_id, "a": a, "b": b, "format": format, "diff": diff_body}
 
     # "comments" is not in _TITLE_VERBS — "list" is.
     @tool(read_only=True, title="List Artifact Comments")
     async def artifact_comments(
-        publication_id: str,
+        artifact_id: str,
         status: Literal["open", "addressed", "dismissed"] | None = None,
         kind: Literal["passage", "document"] | None = None,
         version: int | None = None,
@@ -7074,7 +7074,7 @@ def register_foundation_tools(
         ``addressed_in_version`` set to that version.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             status:         ``"open"`` | ``"addressed"`` | ``"dismissed"``;
                              omit for every status.
             kind:           ``"passage"`` | ``"document"``; omit for both.
@@ -7088,7 +7088,7 @@ def register_foundation_tools(
         not an Editor. Mirrors ``GET /api/artifacts/{id}/comments`` and
         ``agnes artifact comments``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         params: dict[str, Any] = {}
         if status is not None:
             params["status"] = status
@@ -7098,7 +7098,7 @@ def register_foundation_tools(
             params["version"] = version
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/artifacts/{publication_id}/comments",
+                f"{base_url}/api/artifacts/{artifact_id}/comments",
                 params=params,
                 headers=headers_fn(),
                 timeout=30,
@@ -7107,24 +7107,24 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="Get Artifact Comment")
-    async def artifact_comment_get(publication_id: str, thread_id: str) -> dict:
+    async def artifact_comment_get(artifact_id: str, thread_id: str) -> dict:
         """Read one comment thread in full — its whole body, status and replies.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             thread_id:      The thread's ``id`` (from ``artifact_comments``).
 
         Returns the thread. 404 when it is someone else's hidden comment.
         Mirrors ``GET /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comments --thread <id>``.
         """
-        publication_id = await _artifact_id(publication_id)
-        return await _artifact_call("get", f"/api/artifacts/{publication_id}/comments/{thread_id}")
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/artifacts/{artifact_id}/comments/{thread_id}")
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")
     async def artifact_comment(
-        publication_id: str,
+        artifact_id: str,
         body: str,
         quote: str | None = None,
         version: int | None = None,
@@ -7148,7 +7148,7 @@ def register_foundation_tools(
         and ``version`` is required.
 
         Args:
-            publication_id: The artifact's id, its share id, or the reader
+            artifact_id: The artifact's id, its share id, or the reader
                              link you were given.
             body:           The comment as Markdown (a passage comment up to
                              10 000 characters, a document comment up to 200 KB).
@@ -7164,7 +7164,7 @@ def register_foundation_tools(
         "status": "open", ...}``. Mirrors ``POST /api/artifacts/{id}/comments``
         and ``agnes artifact comment``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         payload: dict[str, Any] = {"body": body}
         if quote is not None:
             payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
@@ -7174,7 +7174,7 @@ def register_foundation_tools(
             payload["title"] = title
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{publication_id}/comments",
+                f"{base_url}/api/artifacts/{artifact_id}/comments",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -7186,7 +7186,7 @@ def register_foundation_tools(
     # `data_app_share` above (test_every_tool_title_says_what_calling_it_does).
     @tool(read_only=False, idempotent=True, title="Update Artifact Sharing")
     async def artifact_share(
-        publication_id: str,
+        artifact_id: str,
         group_id: str,
         level: Literal["read", "contribute", "manage", "reader", "commenter", "editor"] = "read",
     ) -> dict:
@@ -7201,7 +7201,7 @@ def register_foundation_tools(
         moderates comments. The role names are accepted as aliases.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             group_id:       A group id or name (case-insensitive) — see the
                              groups a caller may share into via the web
                              Share dialog, or an id you already have.
@@ -7211,18 +7211,18 @@ def register_foundation_tools(
 
         Returns ``{"resource_type", "resource_id", "visibility",
         "group_ids", "pending_group_ids", "levels"}``. Mirrors
-        ``PUT /api/sharing/publication/{id}`` and ``agnes artifact share``.
+        ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
 
         stored = normalize_level(level)
         if stored is None:
             raise ValueError("level must be one of read/contribute/manage or reader/commenter/editor")
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         available = await _fetch_share_groups()
         resolved = _resolve_share_group_ids([group_id], available)[0]
         async with httpx.AsyncClient() as c:
-            sr = await c.get(f"{base_url}/api/sharing/publication/{publication_id}", headers=headers_fn(), timeout=30)
+            sr = await c.get(f"{base_url}/api/sharing/artifact/{artifact_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(sr)
             state = sr.json()
             group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved]))
@@ -7232,7 +7232,7 @@ def register_foundation_tools(
             else:
                 levels[resolved] = stored
             r = await c.put(
-                f"{base_url}/api/sharing/publication/{publication_id}",
+                f"{base_url}/api/sharing/artifact/{artifact_id}",
                 json={"group_ids": group_ids, "levels": levels},
                 headers=headers_fn(),
                 timeout=30,
@@ -7249,11 +7249,11 @@ def register_foundation_tools(
     # in _TITLE_VERBS, so the default noun-only title fails
     # test_every_tool_title_says_what_calling_it_does.
     @tool(read_only=True, title="Get Artifact Data")
-    async def artifact_data(publication_id: str) -> dict:
+    async def artifact_data(artifact_id: str) -> dict:
         """Read an artifact's live-data manifest and current snapshots.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
 
         Returns ``{"data_mode", "queries": [{"name", "description", ...}],
         "snapshots": {<name>: {"columns", "rows", "row_count",
@@ -7262,14 +7262,14 @@ def register_foundation_tools(
         signed-in reader's own refresh and has no single value here. Mirrors
         ``GET /api/artifacts/{id}/data`` and ``agnes artifact data``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{publication_id}/data", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/artifacts/{artifact_id}/data", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=False, idempotent=True)
-    async def artifact_refresh(publication_id: str) -> dict:
+    async def artifact_refresh(artifact_id: str) -> dict:
         """Enqueue a refresh of an artifact's ``shared``-mode live data — owner or manager only.
 
         Runs every registered query under the artifact's ``data_identity``
@@ -7279,23 +7279,21 @@ def register_foundation_tools(
         first to see the last successful refresh.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
 
         Returns ``{"job_id"}``. Mirrors
         ``POST /api/artifacts/{id}/data/refresh`` and
         ``agnes artifact data ID --refresh``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
-            r = await c.post(
-                f"{base_url}/api/artifacts/{publication_id}/data/refresh", headers=headers_fn(), timeout=30
-            )
+            r = await c.post(f"{base_url}/api/artifacts/{artifact_id}/data/refresh", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=False, idempotent=True, title="Update Artifact Data Settings")
     async def artifact_data_settings(
-        publication_id: str,
+        artifact_id: str,
         data_mode: Literal["none", "shared", "viewer"] | None = None,
         data_identity_user_id: str | None = None,
         refresh_min_interval_s: int | None = None,
@@ -7312,7 +7310,7 @@ def register_foundation_tools(
         snapshot.
 
         Args:
-            publication_id:          The artifact's id.
+            artifact_id:          The artifact's id.
             data_mode:                ``"none"`` | ``"shared"`` | ``"viewer"``. Omit to leave unchanged.
             data_identity_user_id:    Service account id backing ``"shared"`` mode.
             refresh_min_interval_s:   Minimum seconds between refreshes (author-set cadence).
@@ -7325,7 +7323,7 @@ def register_foundation_tools(
         ``GET``/``PUT /api/artifacts/{id}/data-settings`` and
         ``agnes artifact data-settings``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         fields: dict[str, Any] = {}
         if data_mode is not None:
             fields["data_mode"] = data_mode
@@ -7340,39 +7338,39 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             if fields:
                 r = await c.put(
-                    f"{base_url}/api/artifacts/{publication_id}/data-settings",
+                    f"{base_url}/api/artifacts/{artifact_id}/data-settings",
                     json=fields,
                     headers=headers_fn(),
                     timeout=30,
                 )
             else:
                 r = await c.get(
-                    f"{base_url}/api/artifacts/{publication_id}/data-settings", headers=headers_fn(), timeout=30
+                    f"{base_url}/api/artifacts/{artifact_id}/data-settings", headers=headers_fn(), timeout=30
                 )
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=True, title="Get Artifact Reads")
-    async def artifact_reads(publication_id: str) -> dict:
+    async def artifact_reads(artifact_id: str) -> dict:
         """Read an artifact's readership — who opened it and when — owner or manager only.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
 
         Returns ``{"summary": {"total", "unique_readers", ...}, "recent":
         [{"read_at", "version_number", "user_id"|null,
         "source"}, ...]}``. Mirrors ``GET /api/artifacts/{id}/reads`` and
         ``agnes artifact reads``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{publication_id}/reads", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/artifacts/{artifact_id}/reads", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=False)
     async def artifact_webhook_add(
-        publication_id: str,
+        artifact_id: str,
         url: str,
         events: list[Literal["read", "version", "comment"]] | None = None,
     ) -> dict:
@@ -7384,7 +7382,7 @@ def register_foundation_tools(
         ``x-agnes-signature`` header (``sha256=<hex>``).
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             url:            The receiver URL Agnes will POST deliveries to.
             events:         Which change kinds to subscribe to. Defaults to
                              all three: ``read``, ``version``, ``comment``
@@ -7394,11 +7392,11 @@ def register_foundation_tools(
         ``POST /api/artifacts/{id}/webhooks`` and
         ``agnes artifact webhook add``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         payload = {"url": url, "events": events or ["read", "version", "comment"]}
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{publication_id}/webhooks",
+                f"{base_url}/api/artifacts/{artifact_id}/webhooks",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -7411,7 +7409,7 @@ def register_foundation_tools(
             return public_webhook(r.json())
 
     @tool(read_only=False)
-    async def artifact_webhook_test(publication_id: str, webhook_id: str) -> dict:
+    async def artifact_webhook_test(artifact_id: str, webhook_id: str) -> dict:
         """Send one test delivery to an artifact's change webhook now — owner or manager only.
 
         The receiver gets a normal signed ``artifact.changed`` body with
@@ -7420,17 +7418,17 @@ def register_foundation_tools(
         never counts toward the webhook's failure/auto-disable counter.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             webhook_id:     The webhook's id (``artifact webhook list``).
 
         Returns ``{"status_code", "ok", "error", "duration_ms"}``. Mirrors
         ``POST /api/artifacts/{id}/webhooks/{webhook_id}/test`` and
         ``agnes artifact webhook test``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{publication_id}/webhooks/{webhook_id}/test",
+                f"{base_url}/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -7450,7 +7448,7 @@ def register_foundation_tools(
         return f"{base_url}{_WATCH_CHANNELS}/{quote(channel, safe='')}"
 
     @tool(read_only=False, title="Test Artifact Webhook URL")
-    async def artifact_webhook_test_url(publication_id: str, url: str) -> dict:
+    async def artifact_webhook_test_url(artifact_id: str, url: str) -> dict:
         """Send one signed test delivery to a URL BEFORE adding it as a webhook — owner or manager only.
 
         Same SSRF rules and body shape as a real delivery (``kinds:
@@ -7459,17 +7457,17 @@ def register_foundation_tools(
         hour.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             url:            The receiver to try.
 
         Returns ``{"status_code", "ok", "error", "duration_ms"}``. Mirrors
         ``POST /api/artifacts/{id}/webhooks/test-url`` and
         ``agnes artifact webhook test-url``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{publication_id}/webhooks/test-url",
+                f"{base_url}/api/artifacts/{artifact_id}/webhooks/test-url",
                 json={"url": url},
                 headers=headers_fn(),
                 timeout=30,
@@ -7620,7 +7618,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Add Artifact Watch")
     async def artifact_watch_add(
-        publication_id: str,
+        artifact_id: str,
         channel: str,
         events: list[Literal["version", "comment"]] | None = None,
     ) -> dict:
@@ -7630,7 +7628,7 @@ def register_foundation_tools(
         re-checks that you can still read the artifact.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             channel:        One of your watch channels, by name or id
                              (``artifact_watch_channel_list``).
             events:         Change kinds to deliver — ``version`` and/or
@@ -7640,53 +7638,53 @@ def register_foundation_tools(
 
         Mirrors ``POST /api/artifacts/{id}/watches`` and ``agnes artifact watch add``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         payload: dict[str, Any] = {"channel": channel}
         if events is not None:
             payload["events"] = events
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{publication_id}/watches", json=payload, headers=headers_fn(), timeout=30
+                f"{base_url}/api/artifacts/{artifact_id}/watches", json=payload, headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=True, title="List Artifact Watches")
-    async def artifact_watch_list(publication_id: str | None = None) -> dict:
+    async def artifact_watch_list(artifact_id: str | None = None) -> dict:
         """List what you watch — everything, or your watches on one artifact.
 
         Args:
-            publication_id: Optional artifact id, share id, or reader link.
+            artifact_id: Optional artifact id, share id, or reader link.
 
-        Returns ``{"data": [{"id", "publication_id", "artifact_title"?,
+        Returns ``{"data": [{"id", "artifact_id", "artifact_title"?,
         "channel_name", "events", "last_status", "last_error", ...}]}``.
         Mirrors ``GET /api/me/artifact-watches`` /
         ``GET /api/artifacts/{id}/watches`` and ``agnes artifact watch list``.
         """
         async with httpx.AsyncClient() as c:
-            if publication_id:
-                publication_id = await _artifact_id(publication_id)
-                r = await c.get(f"{base_url}/api/artifacts/{publication_id}/watches", headers=headers_fn(), timeout=30)
+            if artifact_id:
+                artifact_id = await _artifact_id(artifact_id)
+                r = await c.get(f"{base_url}/api/artifacts/{artifact_id}/watches", headers=headers_fn(), timeout=30)
             else:
                 r = await c.get(f"{base_url}/api/me/artifact-watches", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=False, destructive=True, title="Remove Artifact Watch")
-    async def artifact_watch_remove(publication_id: str, watch_id: str) -> dict:
+    async def artifact_watch_remove(artifact_id: str, watch_id: str) -> dict:
         """Stop one of your watches (ids from ``artifact_watch_list``).
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             watch_id:       The watch's id.
 
         Mirrors ``DELETE /api/artifacts/{id}/watches/{watch_id}`` and
         ``agnes artifact watch remove``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/artifacts/{publication_id}/watches/{watch_id}", headers=headers_fn(), timeout=30
+                f"{base_url}/api/artifacts/{artifact_id}/watches/{watch_id}", headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(r)
             return {"ok": True, "removed": watch_id}
@@ -7742,7 +7740,7 @@ def register_foundation_tools(
         piling up duplicate sweeps.
 
         Returns ``{"status": "queued", "jobs": {<kind>: <job_id>, ...}}``,
-        or ``{"status": "skipped", "reason": "publications_disabled"}`` when
+        or ``{"status": "skipped", "reason": "artifacts_disabled"}`` when
         the ``artifacts`` feature switch is off. Mirrors
         ``POST /api/admin/artifacts/gc`` and
         ``agnes admin artifacts gc``.
@@ -7818,7 +7816,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True, title="Update Artifact Settings")
     async def artifact_settings(
-        publication_id: str,
+        artifact_id: str,
         title: str | None = None,
         status: Literal["draft", "final"] | None = None,
         visibility: Literal["instance", "public"] | None = None,
@@ -7838,7 +7836,7 @@ def register_foundation_tools(
         ``"draft"``. Ask the user before making a document public or final.
 
         Args:
-            publication_id:       The artifact's id, share id, or reader link.
+            artifact_id:       The artifact's id, share id, or reader link.
             title:                A new title.
             status:               ``"draft"`` | ``"final"``.
             visibility:           ``"instance"`` (signed-in users, per sharing) |
@@ -7856,7 +7854,7 @@ def register_foundation_tools(
         Returns the updated artifact row. Mirrors ``PATCH /api/artifacts/{id}``
         (+ ``PUT .../visibility``) and ``agnes artifact settings``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         fields: dict[str, Any] = {
             k: v
             for k, v in {
@@ -7873,61 +7871,61 @@ def register_foundation_tools(
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(
-                "put", f"/api/artifacts/{publication_id}/visibility", json={"visibility": visibility}
+                "put", f"/api/artifacts/{artifact_id}/visibility", json={"visibility": visibility}
             )
         if fields:
-            result = await _artifact_call("patch", f"/api/artifacts/{publication_id}", json=fields)
+            result = await _artifact_call("patch", f"/api/artifacts/{artifact_id}", json=fields)
         if result is None:
-            result = await _artifact_call("get", f"/api/artifacts/{publication_id}")
+            result = await _artifact_call("get", f"/api/artifacts/{artifact_id}")
         return result
 
     @tool(read_only=True, title="Get Artifact Sharing")
-    async def artifact_share_get(publication_id: str) -> dict:
+    async def artifact_share_get(artifact_id: str) -> dict:
         """Show which groups an artifact is shared with, and at what level — owner or Admin only.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
 
         Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
         "levels": {<group id>: "contribute"|"manage"}, "pending_group_ids",
         "available_groups"}`` — ``contribute`` is the Commenter role, ``manage``
         the Editor role; a group absent from ``levels`` is a Reader.
-        Mirrors ``GET /api/sharing/publication/{id}`` and ``agnes artifact share``
+        Mirrors ``GET /api/sharing/artifact/{id}`` and ``agnes artifact share``
         (no flags).
         """
-        publication_id = await _artifact_id(publication_id)
-        state = await _artifact_call("get", f"/api/sharing/publication/{publication_id}")
+        artifact_id = await _artifact_id(artifact_id)
+        state = await _artifact_call("get", f"/api/sharing/artifact/{artifact_id}")
         available = await _fetch_share_groups()
         return {**_share_state_dict(state, available), "levels": dict(state.get("levels") or {})}
 
     @tool(read_only=False, idempotent=True, title="Remove Artifact Sharing")
-    async def artifact_unshare(publication_id: str, group_id: str) -> dict:
+    async def artifact_unshare(artifact_id: str, group_id: str) -> dict:
         """Stop sharing an artifact with one group — owner or Admin only.
 
         Removes the group and any Commenter/Editor role it held; every
         other grant stays. The counterpart of ``artifact_share``.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             group_id:       A group id or name (case-insensitive), or ``"everyone"``.
 
-        Returns the new sharing state. Mirrors ``PUT /api/sharing/publication/{id}``
+        Returns the new sharing state. Mirrors ``PUT /api/sharing/artifact/{id}``
         and ``agnes artifact share --remove``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         resolved = group_id
         if group_id != "everyone":
             available = await _fetch_share_groups()
             resolved = _resolve_share_group_ids([group_id], available)[0]
-        state = await _artifact_call("get", f"/api/sharing/publication/{publication_id}")
+        state = await _artifact_call("get", f"/api/sharing/artifact/{artifact_id}")
         group_ids = [g for g in (state.get("group_ids") or []) if g != resolved]
         levels = {g: lv for g, lv in (state.get("levels") or {}).items() if g != resolved}
         return await _artifact_call(
-            "put", f"/api/sharing/publication/{publication_id}", json={"group_ids": group_ids, "levels": levels}
+            "put", f"/api/sharing/artifact/{artifact_id}", json={"group_ids": group_ids, "levels": levels}
         )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Password")
-    async def artifact_password(publication_id: str, password: str | None = None, clear: bool = False) -> dict:
+    async def artifact_password(artifact_id: str, password: str | None = None, clear: bool = False) -> dict:
         """Set or clear the password on an artifact's public link — owner only.
 
         A password protects a PUBLIC link only (a signed-in-only artifact
@@ -7936,7 +7934,7 @@ def register_foundation_tools(
         you, and do not repeat it back in chat.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             password:       The new password. Mutually exclusive with ``clear``.
             clear:          Remove the password instead.
 
@@ -7946,55 +7944,55 @@ def register_foundation_tools(
         """
         if (password is None) == (not clear):
             raise ValueError("pass exactly one of `password` or `clear=True`")
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         if clear:
-            return await _artifact_call("delete", f"/api/artifacts/{publication_id}/password")
-        return await _artifact_call("put", f"/api/artifacts/{publication_id}/password", json={"password": password})
+            return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/password")
+        return await _artifact_call("put", f"/api/artifacts/{artifact_id}/password", json={"password": password})
 
     @tool(read_only=False, destructive=True, title="Update Artifact Link (Rotate)")
-    async def artifact_rotate_link(publication_id: str) -> dict:
+    async def artifact_rotate_link(artifact_id: str) -> dict:
         """Burn an artifact's share link and mint a new one — owner only.
 
         Everyone holding the old link loses it (it answers 404 from now on);
         hand out the returned ``url`` instead. Ask the user first.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
 
         Returns the artifact with its new ``share_id`` and ``url``. Mirrors
         ``POST /api/artifacts/{id}/rotate-link`` and ``agnes artifact rotate-link``.
         """
-        publication_id = await _artifact_id(publication_id)
-        return await _artifact_call("post", f"/api/artifacts/{publication_id}/rotate-link")
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("post", f"/api/artifacts/{artifact_id}/rotate-link")
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact (Move to Trash)")
-    async def artifact_trash(publication_id: str) -> dict:
+    async def artifact_trash(artifact_id: str) -> dict:
         """Move an artifact to the trash — owner or manager. Recoverable with ``artifact_restore``.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
 
         Returns ``{"ok": true}``. Mirrors ``DELETE /api/artifacts/{id}`` and
         ``agnes artifact trash``.
         """
-        publication_id = await _artifact_id(publication_id)
-        return await _artifact_call("delete", f"/api/artifacts/{publication_id}")
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}")
 
     @tool(read_only=False, idempotent=True, title="Remove Artifact from Trash (Restore)")
-    async def artifact_restore(publication_id: str) -> dict:
+    async def artifact_restore(artifact_id: str) -> dict:
         """Take an artifact back out of the trash — owner or manager.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
 
         Returns the restored artifact. Mirrors ``POST /api/artifacts/{id}/restore``
         and ``agnes artifact restore``.
         """
-        publication_id = await _artifact_id(publication_id)
-        return await _artifact_call("post", f"/api/artifacts/{publication_id}/restore")
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("post", f"/api/artifacts/{artifact_id}/restore")
 
     @tool(read_only=False, destructive=True, title="Delete Artifact Permanently (Purge)")
-    async def artifact_purge(publication_id: str, confirm: bool = False) -> dict:
+    async def artifact_purge(artifact_id: str, confirm: bool = False) -> dict:
         """Permanently delete an artifact and every version — owner only. IRREVERSIBLE.
 
         Only after the user explicitly asked for a permanent delete; the
@@ -8002,7 +8000,7 @@ def register_foundation_tools(
         ``confirm=True``.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             confirm:        Must be ``True`` — the user confirmed the permanent delete.
 
         Returns ``{"ok": true}``. Mirrors ``DELETE /api/artifacts/{id}/purge``
@@ -8010,48 +8008,48 @@ def register_foundation_tools(
         """
         if not confirm:
             raise ValueError("purging is irreversible — pass confirm=True once the user has confirmed")
-        publication_id = await _artifact_id(publication_id)
-        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/purge")
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/purge")
 
     @tool(read_only=False, destructive=True, title="Delete Artifact Version")
-    async def artifact_version_delete(publication_id: str, number: int) -> dict:
+    async def artifact_version_delete(artifact_id: str, number: int) -> dict:
         """Delete a version — Editors; never the head, the only version, or one an open passage comment quotes.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             number:         The version number (from ``artifact_versions``).
 
         Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/artifacts/{id}/versions/{number}`` and ``agnes artifact delete-version``.
         """
-        publication_id = await _artifact_id(publication_id)
-        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/versions/{number}")
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/versions/{number}")
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Head Version")
-    async def artifact_pin_head(publication_id: str, version: int | None = None) -> dict:
+    async def artifact_pin_head(artifact_id: str, version: int | None = None) -> dict:
         """Pin which live version the link serves, or go back to the latest — owner or manager.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             version:        The live version to pin. Omit to un-pin (serve
                              the latest live version again).
 
         Returns the artifact with its ``head_version``. Mirrors
         ``PUT /api/artifacts/{id}/head`` and ``agnes artifact head N|latest``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         body: dict[str, Any] = {"mode": "latest"} if version is None else {"mode": "pinned", "number": version}
-        return await _artifact_call("put", f"/api/artifacts/{publication_id}/head", json=body)
+        return await _artifact_call("put", f"/api/artifacts/{artifact_id}/head", json=body)
 
     @tool(read_only=False, title="Add Artifact Comment Reply")
-    async def artifact_comment_reply(publication_id: str, thread_id: str, body: str) -> dict:
+    async def artifact_comment_reply(artifact_id: str, thread_id: str, body: str) -> dict:
         """Reply to an existing comment thread (passage or document).
 
         Read the thread first (``artifact_comments``). Refused once the
         artifact is ``status == "final"``.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             thread_id:      The thread's ``id`` (from ``artifact_comments``).
             body:           The reply text (max 10000 characters).
 
@@ -8059,14 +8057,14 @@ def register_foundation_tools(
         ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
         ``agnes artifact comment --thread <id> --body``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call(
-            "post", f"/api/artifacts/{publication_id}/comments/{thread_id}/replies", json={"body": body}
+            "post", f"/api/artifacts/{artifact_id}/comments/{thread_id}/replies", json={"body": body}
         )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Comment Status")
     async def artifact_comment_status(
-        publication_id: str,
+        artifact_id: str,
         thread_id: str,
         status: Literal["addressed", "dismissed", "open"],
         addressed_in_version: int | None = None,
@@ -8081,7 +8079,7 @@ def register_foundation_tools(
         — a withdrawal.
 
         Args:
-            publication_id:       The artifact's id, share id, or reader link.
+            artifact_id:       The artifact's id, share id, or reader link.
             thread_id:            The thread's ``id`` (from ``artifact_comments``).
             status:               ``"addressed"`` | ``"dismissed"`` | ``"open"``.
             addressed_in_version: Required for ``"addressed"``: the version
@@ -8092,35 +8090,35 @@ def register_foundation_tools(
         ``PATCH /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comment-status``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         payload: dict[str, Any] = {"status": status}
         if addressed_in_version is not None:
             payload["addressed_in_version"] = addressed_in_version
         if note is not None:
             payload["note"] = note
-        return await _artifact_call("patch", f"/api/artifacts/{publication_id}/comments/{thread_id}", json=payload)
+        return await _artifact_call("patch", f"/api/artifacts/{artifact_id}/comments/{thread_id}", json=payload)
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Comment Thread")
-    async def artifact_comment_delete(publication_id: str, thread_id: str) -> dict:
+    async def artifact_comment_delete(artifact_id: str, thread_id: str) -> dict:
         """Delete a comment thread and its replies — its author or an Editor.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             thread_id:      The thread's ``id``.
 
         Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comment --thread <id> --delete``.
         """
-        publication_id = await _artifact_id(publication_id)
-        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/comments/{thread_id}")
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/comments/{thread_id}")
 
     @tool(read_only=True, title="List Artifact Webhooks")
-    async def artifact_webhook_list(publication_id: str) -> dict:
+    async def artifact_webhook_list(artifact_id: str) -> dict:
         """List an artifact's change webhooks — owner or manager. Never includes a signing secret.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
 
         Returns ``{"data": [{"id", "url", "events", "enabled",
         "failure_count", ...}]}``. Mirrors ``GET /api/artifacts/{id}/webhooks``
@@ -8128,24 +8126,24 @@ def register_foundation_tools(
         """
         from src.artifacts.service import public_webhook
 
-        publication_id = await _artifact_id(publication_id)
-        body = await _artifact_call("get", f"/api/artifacts/{publication_id}/webhooks")
+        artifact_id = await _artifact_id(artifact_id)
+        body = await _artifact_call("get", f"/api/artifacts/{artifact_id}/webhooks")
         return {**body, "data": [public_webhook(w) for w in body.get("data") or []]}
 
     @tool(read_only=False, destructive=True, idempotent=True)
-    async def artifact_webhook_remove(publication_id: str, webhook_id: str) -> dict:
+    async def artifact_webhook_remove(artifact_id: str, webhook_id: str) -> dict:
         """Remove one of an artifact's change webhooks — owner or manager.
 
         Args:
-            publication_id: The artifact's id, share id, or reader link.
+            artifact_id: The artifact's id, share id, or reader link.
             webhook_id:     The webhook's id (from ``artifact_webhook_list``).
 
         Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/artifacts/{id}/webhooks/{webhook_id}`` and
         ``agnes artifact webhook remove``.
         """
-        publication_id = await _artifact_id(publication_id)
-        return await _artifact_call("delete", f"/api/artifacts/{publication_id}/webhooks/{webhook_id}")
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/webhooks/{webhook_id}")
 
     @tool(read_only=True, title="List My Artifact Tags")
     async def artifact_tag_list() -> dict:
@@ -8261,21 +8259,21 @@ def register_foundation_tools(
         return await _artifact_call("get", "/api/admin/artifacts/usage")
 
     @tool(read_only=False, idempotent=True, title="Update Artifact Owner (Transfer)")
-    async def admin_artifacts_transfer(publication_id: str, new_owner_user_id: str) -> dict:
+    async def admin_artifacts_transfer(artifact_id: str, new_owner_user_id: str) -> dict:
         """Transfer an artifact to another user — admin only.
 
         Args:
-            publication_id:    The artifact's id, share id, or reader link.
+            artifact_id:    The artifact's id, share id, or reader link.
             new_owner_user_id: The new owner's user id.
 
         Returns the updated artifact. Mirrors
         ``POST /api/admin/artifacts/{id}/transfer-ownership`` and
         ``agnes admin artifacts transfer --to``.
         """
-        publication_id = await _artifact_id(publication_id)
+        artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call(
             "post",
-            f"/api/admin/artifacts/{publication_id}/transfer-ownership",
+            f"/api/admin/artifacts/{artifact_id}/transfer-ownership",
             json={"new_owner_user_id": new_owner_user_id},
         )
 

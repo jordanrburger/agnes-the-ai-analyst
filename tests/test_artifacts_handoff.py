@@ -27,22 +27,22 @@ from tests.artifacts import reader_fixtures as _fx
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 
 SHARE = "sharE1"
-#: The seeded non-admin user the fake publication is owned by, so
+#: The seeded non-admin user the fake artifact is owned by, so
 #: `effective_level` short-circuits to "owner" without any grant plumbing.
 OWNER = "analyst1"
 
 
 @pytest.fixture
-def instance_publication(publication):
-    publication["visibility"] = "instance"
-    publication["instance_audience"] = "shared"
-    publication["owner_user_id"] = OWNER
-    return publication
+def instance_artifact(artifact):
+    artifact["visibility"] = "instance"
+    artifact["instance_audience"] = "shared"
+    artifact["owner_user_id"] = OWNER
+    return artifact
 
 
 @pytest.fixture
@@ -56,7 +56,7 @@ def coordination_reset():
 
 
 @pytest.fixture
-def hosts(shared_app, seeded_app, publications_on, reader_state, instance_publication, coordination_reset):
+def hosts(shared_app, seeded_app, artifacts_on, reader_state, instance_artifact, coordination_reset):
     """A reader-host client, a main-origin client, and a signed-in one.
 
     ``seeded_app`` is requested for its side effects only: it seeds the four
@@ -86,7 +86,7 @@ def _sign_in_url(response) -> str:
     return html.unescape(match.group(1))
 
 
-def test_instance_publication_redirects_to_handoff_and_back(hosts):
+def test_instance_artifact_redirects_to_handoff_and_back(hosts):
     reader, main, signed_in = hosts["reader"], hosts["main"], hosts["signed_in"]
 
     # A browser gets the 401 sign-in gate, whose script continues into the
@@ -235,19 +235,19 @@ def test_revoked_access_mid_session_stops_the_next_request(hosts):
 
 
 def _revoke() -> None:
-    """Hand the fake publication to somebody else, in place."""
-    from src.repositories import publications_repo
+    """Hand the fake artifact to somebody else, in place."""
+    from src.repositories import artifacts_repo
 
-    publications_repo().publication["owner_user_id"] = "somebody-else"
+    artifacts_repo().artifact["owner_user_id"] = "somebody-else"
 
 
-def test_main_handoff_refuses_a_publication_the_user_cannot_read(hosts):
+def test_main_handoff_refuses_a_artifact_the_user_cannot_read(hosts):
     """404, not 403 — the existence non-leak of the rest of the API."""
     _revoke()
     signed_in = hosts["signed_in"]
     response = signed_in.get(f"/artifacts/handoff?share={SHARE}&n=abc", follow_redirects=False)
     assert response.status_code == 404
-    assert response.json()["detail"]["error"] == "publication_not_found"
+    assert response.json()["detail"]["error"] == "artifact_not_found"
 
 
 def test_main_handoff_sends_an_anonymous_caller_to_login(hosts):
@@ -258,10 +258,10 @@ def test_main_handoff_sends_an_anonymous_caller_to_login(hosts):
     assert "artifacts%2Fhandoff" in response.headers["location"]
 
 
-def test_main_handoff_is_404_when_publications_are_off(shared_app, seeded_app, monkeypatch, tmp_path):
+def test_main_handoff_is_404_when_artifacts_are_off(shared_app, seeded_app, monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr(
-        "app.instance_config.publications_config",
+        "app.instance_config.artifacts_config",
         lambda: {"enabled": False, "host": "", "external_access": "allow"},
     )
     client = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["analyst_token"]})
@@ -274,4 +274,4 @@ def test_handoff_is_unavailable_without_a_public_url(hosts, monkeypatch):
     monkeypatch.setattr("app.instance_config.get_public_url", lambda: "")
     response = hosts["reader"].get(f"/p/{SHARE}", headers=_browser())
     assert response.status_code == 503
-    assert response.json()["error"] == "publications_handoff_unconfigured"
+    assert response.json()["error"] == "artifacts_handoff_unconfigured"

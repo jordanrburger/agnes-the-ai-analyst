@@ -1,9 +1,9 @@
-"""Publication builder.
+"""Artifact builder.
 
 Turns publish inputs (raw HTML or Markdown) into one final, self-contained
 HTML document.
 
-Two entry points mirror the two publish input shapes Publications supports
+Two entry points mirror the two publish input shapes Artifacts supports
 (the Hub's third, ``build_from_git``, is Keboola-specific storage/clone
 plumbing and is out of scope here — see the plan's Task 4):
 
@@ -16,11 +16,11 @@ message is user-facing and is mapped to HTTP 422 by the API layer.
 
 Security note on rendered Markdown/HTML: the Markdown renderer intentionally
 keeps ``html: True`` so authors can embed rich raw HTML (and thus
-``<script>``) in "markdown" publications, and HTML publications are served
+``<script>``) in "markdown" artifacts, and HTML artifacts are served
 verbatim. This is *by design* for rich content; the security boundary that
-stops publication script from touching the hub origin is the sandboxed
+stops artifact script from touching the hub origin is the sandboxed
 iframe applied by the reader-host serving layer (Task 7), NOT sanitisation
-here. Do not rely on this module to neutralise publication markup.
+here. Do not rely on this module to neutralise artifact markup.
 
 Ported from KBC Artifact Hub v0.20 (padak/kbc_ai_artifact) src/builder.py:
 the Markdown/HTML paths only. The five CDN-hosted asset constants are
@@ -59,7 +59,7 @@ __all__ = [
 # Constants
 # --------------------------------------------------------------------------
 
-DEFAULT_TITLE = "Untitled publication"
+DEFAULT_TITLE = "Untitled artifact"
 
 #: Anchors are generated for h1..h3 only -- deeper headings rarely need links.
 ANCHOR_MAX_LEVEL = 3
@@ -71,8 +71,8 @@ DEFAULT_STATIC_BASE = "/_static"
 
 #: Placeholders substituted into PAGE_TEMPLATE (plain replace -- the template
 #: contains CSS/JS braces, so str.format() is not usable here).
-_TITLE_SLOT = "{{PUBLICATION_TITLE}}"
-_BODY_SLOT = "{{PUBLICATION_BODY}}"
+_TITLE_SLOT = "{{ARTIFACT_TITLE}}"
+_BODY_SLOT = "{{ARTIFACT_BODY}}"
 _STATIC_BASE_SLOT = "__STATIC_BASE__"
 
 # --------------------------------------------------------------------------
@@ -112,7 +112,7 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{PUBLICATION_TITLE}}</title>
+<title>{{ARTIFACT_TITLE}}</title>
 <link rel="stylesheet" href="__STATIC_BASE__/highlight.min.css">
 <style>
 :root {
@@ -266,7 +266,7 @@ figure { margin: 0 0 1.3rem; }
 </head>
 <body>
 <main>
-{{PUBLICATION_BODY}}
+{{ARTIFACT_BODY}}
 </main>
 <script src="__STATIC_BASE__/highlight.min.js"></script>
 <script>
@@ -432,7 +432,7 @@ def build_from_html(html: str, title: str | None = None) -> BuiltDocument:
     :data:`DEFAULT_TITLE`.
     """
     resolved = _clean(title) or _title_from_html(html) or DEFAULT_TITLE
-    logger.debug("Built html publication (title=%r, %d bytes)", resolved, len(html))
+    logger.debug("Built html artifact (title=%r, %d bytes)", resolved, len(html))
     return BuiltDocument(html=html, title=resolved, source_type="html")
 
 
@@ -448,5 +448,5 @@ def build_from_markdown(md: str, title: str | None = None, *, static_base: str =
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
     body = _render_markdown_body(md)
     page = _render_page(body, resolved, static_base=static_base)
-    logger.debug("Built markdown publication (title=%r, %d bytes)", resolved, len(page))
+    logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")

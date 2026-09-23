@@ -826,8 +826,8 @@
     function watchItem(w) {
       var li = el("li", "aw-item");
       var main = el("div", "aw-item__main");
-      var link = el("a", "aw-item__title", w.artifact_title || w.publication_id);
-      link.href = "/artifacts/" + encodeURIComponent(w.publication_id);
+      var link = el("a", "aw-item__title", w.artifact_title || w.artifact_id);
+      link.href = "/artifacts/" + encodeURIComponent(w.artifact_id);
       main.appendChild(link);
       main.appendChild(document.createTextNode(" → " + w.channel_name + (w.channel_is_default ? " (default)" : "") + " · " + eventList(w.events)));
       var st = statusLine(w);
@@ -835,7 +835,7 @@
       li.appendChild(main);
       var remove = button("Stop watching");
       remove.addEventListener("click", async function () {
-        var r = await api("DELETE", "/api/artifacts/" + encodeURIComponent(w.publication_id) + "/watches/" + encodeURIComponent(w.id));
+        var r = await api("DELETE", "/api/artifacts/" + encodeURIComponent(w.artifact_id) + "/watches/" + encodeURIComponent(w.id));
         if (!r.ok) { toast("error", await errorOf(r, "Could not stop watching")); return; }
         refresh();
       });

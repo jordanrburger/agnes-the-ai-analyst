@@ -223,10 +223,10 @@ locals {
   # module-wide map plus the instance's own, the latter winning.
   merged_runtime_secret_env = {
     for inst in local.all_instances :
-    # local.publications_secret_env are the module's own two HMAC entries —
+    # local.artifacts_secret_env are the module's own two HMAC entries —
     # module-wide like var.runtime_secret_env, and still overridable by a
     # per-VM map, which is why they sit in the middle of the merge.
-    inst.name => merge(var.runtime_secret_env, local.publications_secret_env, inst.runtime_secret_env)
+    inst.name => merge(var.runtime_secret_env, local.artifacts_secret_env, inst.runtime_secret_env)
   }
 
   # Per-VM additions to runtime_secret_env: the secret names that appear on
@@ -439,26 +439,26 @@ resource "google_service_account" "vm" {
   project      = var.gcp_project_id
 }
 
-# --- Publications (docs/publications.md; spec 2026-09-15) ---------------
+# --- Artifacts (docs/artifacts.md; spec 2026-09-15) ---------------
 #
-# Off by default (var.publications_enabled). A dedicated bucket — never the
-# distribution mirror's — because publication blobs are author content with
+# Off by default (var.artifacts_enabled). A dedicated bucket — never the
+# distribution mirror's — because artifact blobs are author content with
 # their own retention (versioned, 30-day soft delete, noncurrent versions
 # purged after 30 days) and their own access story (an HMAC key scoped to
 # THIS bucket only, not the VM SA's general storage.objectAdmin, which does
 # not exist).
 
-resource "google_storage_bucket" "publications" {
-  count                       = var.publications_enabled ? 1 : 0
-  name                        = "agnes-${var.customer_name}-publications"
+resource "google_storage_bucket" "artifacts" {
+  count                       = var.artifacts_enabled ? 1 : 0
+  name                        = "agnes-${var.customer_name}-artifacts"
   project                     = var.gcp_project_id
   location                    = var.region
   uniform_bucket_level_access = true
 
   lifecycle {
     precondition {
-      condition     = var.publications_host != ""
-      error_message = "publications_host must be set when publications_enabled = true — the reader host has no same-origin fallback."
+      condition     = var.artifacts_host != ""
+      error_message = "artifacts_host must be set when artifacts_enabled = true — the reader host has no same-origin fallback."
     }
   }
 
@@ -485,52 +485,52 @@ resource "google_storage_bucket" "publications" {
 }
 
 # HMAC key on the VM's own service account — this is what
-# publications.object_store.access_key_env / secret_key_env resolve to (S3
+# artifacts.object_store.access_key_env / secret_key_env resolve to (S3
 # SigV4 credentials for the GCS S3-interop endpoint). Scoped access below
-# (vm_publications_bucket) is what actually limits what the key can reach;
+# (vm_artifacts_bucket) is what actually limits what the key can reach;
 # the key itself carries no permissions of its own.
-resource "google_storage_hmac_key" "publications" {
-  count                 = var.publications_enabled ? 1 : 0
+resource "google_storage_hmac_key" "artifacts" {
+  count                 = var.artifacts_enabled ? 1 : 0
   project               = var.gcp_project_id
   service_account_email = google_service_account.vm.email
 }
 
-resource "google_secret_manager_secret" "publications_access_key" {
-  count     = var.publications_enabled ? 1 : 0
-  secret_id = "agnes-${var.customer_name}-publications-access-key"
+resource "google_secret_manager_secret" "artifacts_access_key" {
+  count     = var.artifacts_enabled ? 1 : 0
+  secret_id = "agnes-${var.customer_name}-artifacts-access-key"
   project   = var.gcp_project_id
   replication {
     auto {}
   }
 }
 
-resource "google_secret_manager_secret_version" "publications_access_key" {
-  count       = var.publications_enabled ? 1 : 0
-  secret      = google_secret_manager_secret.publications_access_key[0].id
-  secret_data = google_storage_hmac_key.publications[0].access_id
+resource "google_secret_manager_secret_version" "artifacts_access_key" {
+  count       = var.artifacts_enabled ? 1 : 0
+  secret      = google_secret_manager_secret.artifacts_access_key[0].id
+  secret_data = google_storage_hmac_key.artifacts[0].access_id
 }
 
-resource "google_secret_manager_secret" "publications_secret_key" {
-  count     = var.publications_enabled ? 1 : 0
-  secret_id = "agnes-${var.customer_name}-publications-secret-key"
+resource "google_secret_manager_secret" "artifacts_secret_key" {
+  count     = var.artifacts_enabled ? 1 : 0
+  secret_id = "agnes-${var.customer_name}-artifacts-secret-key"
   project   = var.gcp_project_id
   replication {
     auto {}
   }
 }
 
-resource "google_secret_manager_secret_version" "publications_secret_key" {
-  count       = var.publications_enabled ? 1 : 0
-  secret      = google_secret_manager_secret.publications_secret_key[0].id
-  secret_data = google_storage_hmac_key.publications[0].secret
+resource "google_secret_manager_secret_version" "artifacts_secret_key" {
+  count       = var.artifacts_enabled ? 1 : 0
+  secret      = google_secret_manager_secret.artifacts_secret_key[0].id
+  secret_data = google_storage_hmac_key.artifacts[0].secret
 }
 
-# roles/storage.objectAdmin scoped to the publications bucket ONLY — the VM
+# roles/storage.objectAdmin scoped to the artifacts bucket ONLY — the VM
 # service account otherwise has no bucket-level storage grant at all, so this
 # is strictly additive and cannot reach any other bucket in the project.
-resource "google_storage_bucket_iam_member" "vm_publications_bucket" {
-  count  = var.publications_enabled ? 1 : 0
-  bucket = google_storage_bucket.publications[0].name
+resource "google_storage_bucket_iam_member" "vm_artifacts_bucket" {
+  count  = var.artifacts_enabled ? 1 : 0
+  bucket = google_storage_bucket.artifacts[0].name
   role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.vm.email}"
 }
@@ -571,21 +571,21 @@ resource "google_secret_manager_secret_iam_member" "vm_runtime" {
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
 
-# The publications HMAC credentials ride the SAME runtime_secret_env
+# The artifacts HMAC credentials ride the SAME runtime_secret_env
 # mechanism as every other app-level secret (Anthropic, Slack, ...) rather
 # than a bespoke template variable — the module merges its own two entries
 # into the caller-supplied map, so the generic IAM grant below and the
 # generic startup-script env-injection loop pick them up unmodified.
 locals {
-  publications_secret_env = var.publications_enabled ? {
-    (google_secret_manager_secret.publications_access_key[0].secret_id) = "AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY"
-    (google_secret_manager_secret.publications_secret_key[0].secret_id) = "AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY"
+  artifacts_secret_env = var.artifacts_enabled ? {
+    (google_secret_manager_secret.artifacts_access_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY"
+    (google_secret_manager_secret.artifacts_secret_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY"
   } : {}
-  runtime_secret_env_effective = merge(var.runtime_secret_env, local.publications_secret_env)
+  runtime_secret_env_effective = merge(var.runtime_secret_env, local.artifacts_secret_env)
 }
 
 # Grant read access to secrets that get auto-injected as .env entries (Anthropic,
-# Anthropic, Slack, etc.) per var.runtime_secret_env (plus the publications
+# Anthropic, Slack, etc.) per var.runtime_secret_env (plus the artifacts
 # entries merged in above). The startup script iterates this map and writes
 # one `<env_var>=$(gcloud secrets ...)` line per entry to /opt/agnes/.env.
 resource "google_secret_manager_secret_iam_member" "vm_runtime_env" {

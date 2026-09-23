@@ -209,7 +209,7 @@ Design:
 ### Artifacts
 
 Self-contained HTML/Markdown documents published at a stable link on a
-dedicated host (`publications.host`), with versions, proposals, inline
+dedicated host (`artifacts.host`), with versions, proposals, inline
 comments, guests, passwords and versioned design systems — off by default,
 PG-only. See [`docs/artifacts.md`](docs/artifacts.md) and
 [`docs/superpowers/specs/2026-09-15-publications-design.md`](docs/superpowers/specs/2026-09-15-publications-design.md).

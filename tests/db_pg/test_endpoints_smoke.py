@@ -2720,9 +2720,7 @@ class TestIssueReportsSmoke:
         """
         s = seeded_app_both
         if s["backend"] != "pg":
-            _assert_issue_501(
-                s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s))
-            )
+            _assert_issue_501(s["client"].get("/api/issues/iss_x/attachments/26793", headers=_analyst_headers(s)))
             return
         row = self._file(s).json()
         got = s["client"].get(f"/api/issues/{row['id']}/attachments/26793", headers=_analyst_headers(s))
@@ -4309,7 +4307,7 @@ KNOWN_UNTESTED = {
     # access check on write and the DuckDB 501 are covered end to end by
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
-    "PUT /api/artifacts/{publication_id}/tags",
+    "PUT /api/artifacts/{artifact_id}/tags",
     # Link resolution — PG-only; needs a created artifact. Covered by
     # tests/db_pg/test_artifacts_api_pg.py.
     "GET /api/artifacts/by-share/{share_id}",
@@ -4317,9 +4315,9 @@ KNOWN_UNTESTED = {
     # toward the owner, admin-only ?all=true, typed errors, the audit rows and
     # the DuckDB 501 are covered end to end by
     # tests/db_pg/test_artifact_watches_api_pg.py.
-    "GET /api/artifacts/{publication_id}/watches",
-    "POST /api/artifacts/{publication_id}/watches",
-    "DELETE /api/artifacts/{publication_id}/watches/{watch_id}",
+    "GET /api/artifacts/{artifact_id}/watches",
+    "POST /api/artifacts/{artifact_id}/watches",
+    "DELETE /api/artifacts/{artifact_id}/watches/{watch_id}",
     "GET /api/me/artifact-watches",
     "GET /api/me/artifact-watch-channels",
     "POST /api/me/artifact-watch-channels",
@@ -4328,7 +4326,7 @@ KNOWN_UNTESTED = {
     "POST /api/me/artifact-watch-channels/{channel_id}/test",
     # Covered by tests/db_pg/test_artifact_watches_api_pg.py (manage gate,
     # SSRF refusal, the hourly cap, the audit row).
-    "POST /api/artifacts/{publication_id}/webhooks/test-url",
+    "POST /api/artifacts/{artifact_id}/webhooks/test-url",
     # Data-apps ingress proxy (Task 8) — `GET /apps/{slug}` (redirect to the
     # trailing-slash form) is the only piece of this surface that still
     # appears in the OpenAPI schema: the catch-all proxy/wake/holding-page
@@ -4654,9 +4652,9 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_conversation_export_pg.py (admin gate, policy gate,
     # cursor pagination across pages, format=json, audit row).
     "GET /api/admin/conversations/corpus",
-    # Artifacts (publications, spec 2026-09-15) — off by default
+    # Artifacts (spec 2026-09-15) — off by default
     # (`artifacts.enabled`) and Postgres-only: every route resolves a PG-only
-    # repo (publications / publication_comments / design_systems) and answers
+    # repo (artifacts / artifact_comments / design_systems) and answers
     # the typed 501 on the DuckDB half of this both-backends sweep, and every
     # real path needs a created artifact plus a configured object store, so
     # none is parameter-free. Covered in dedicated harnesses instead:
@@ -4681,55 +4679,55 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_artifacts_audience_rule.py,
     # tests/db_pg/test_admin_service_account_audience.py,
     # tests/test_artifacts_data_routes.py, tests/test_artifacts_webhooks.py,
-    # tests/test_artifacts_readership.py and the e2e suite tests/e2e/publications/.
-    "GET /api/artifacts/{publication_id}/data-settings",
-    "PUT /api/artifacts/{publication_id}/data-settings",
-    "GET /api/artifacts/{publication_id}/data",
-    "POST /api/artifacts/{publication_id}/data/refresh",
-    "GET /api/artifacts/{publication_id}/reads",
-    "GET /api/artifacts/{publication_id}/webhooks",
-    "POST /api/artifacts/{publication_id}/webhooks",
-    "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}",
-    "POST /api/artifacts/{publication_id}/webhooks/{webhook_id}/test",
+    # tests/test_artifacts_readership.py and the e2e suite tests/e2e/artifacts/.
+    "GET /api/artifacts/{artifact_id}/data-settings",
+    "PUT /api/artifacts/{artifact_id}/data-settings",
+    "GET /api/artifacts/{artifact_id}/data",
+    "POST /api/artifacts/{artifact_id}/data/refresh",
+    "GET /api/artifacts/{artifact_id}/reads",
+    "GET /api/artifacts/{artifact_id}/webhooks",
+    "POST /api/artifacts/{artifact_id}/webhooks",
+    "DELETE /api/artifacts/{artifact_id}/webhooks/{webhook_id}",
+    "POST /api/artifacts/{artifact_id}/webhooks/{webhook_id}/test",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience",
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience",
     "GET /api/artifacts",
     "POST /api/artifacts",
-    "GET /api/artifacts/{publication_id}",
-    "PATCH /api/artifacts/{publication_id}",
-    "DELETE /api/artifacts/{publication_id}",
-    "DELETE /api/artifacts/{publication_id}/purge",
-    "POST /api/artifacts/{publication_id}/restore",
-    "PUT /api/artifacts/{publication_id}/visibility",
-    "PUT /api/artifacts/{publication_id}/password",
-    "DELETE /api/artifacts/{publication_id}/password",
-    "POST /api/artifacts/{publication_id}/rotate-link",
-    "PUT /api/artifacts/{publication_id}/head",
-    "GET /api/artifacts/{publication_id}/versions",
-    "POST /api/artifacts/{publication_id}/versions",
-    "GET /api/artifacts/{publication_id}/versions/{number}",
-    "DELETE /api/artifacts/{publication_id}/versions/{number}",
+    "GET /api/artifacts/{artifact_id}",
+    "PATCH /api/artifacts/{artifact_id}",
+    "DELETE /api/artifacts/{artifact_id}",
+    "DELETE /api/artifacts/{artifact_id}/purge",
+    "POST /api/artifacts/{artifact_id}/restore",
+    "PUT /api/artifacts/{artifact_id}/visibility",
+    "PUT /api/artifacts/{artifact_id}/password",
+    "DELETE /api/artifacts/{artifact_id}/password",
+    "POST /api/artifacts/{artifact_id}/rotate-link",
+    "PUT /api/artifacts/{artifact_id}/head",
+    "GET /api/artifacts/{artifact_id}/versions",
+    "POST /api/artifacts/{artifact_id}/versions",
+    "GET /api/artifacts/{artifact_id}/versions/{number}",
+    "DELETE /api/artifacts/{artifact_id}/versions/{number}",
     # Wave 3 version summary edit: PG-only; access rules, errors and the
     # DuckDB 501 are covered by tests/db_pg/test_artifact_summaries_api_pg.py.
-    "PATCH /api/artifacts/{publication_id}/versions/{number}/summary",
+    "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary",
     # On-demand AI suggestion: needs a created artifact and a (faked) model;
     # permissions, 409/429, ledger labels and the DuckDB 501 are covered by
     # tests/db_pg/test_artifact_summaries_api_pg.py.
-    "POST /api/artifacts/{publication_id}/versions/{number}/summary/suggest",
-    "GET /api/artifacts/{publication_id}/diff/{spec}",
+    "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest",
+    "GET /api/artifacts/{artifact_id}/diff/{spec}",
     # Compare modal's one-time embed codes: needs a created artifact and a
     # configured reader host; covered by tests/test_artifacts_embed_codes.py
-    # and the e2e side-by-side test in tests/e2e/publications/.
-    "POST /api/artifacts/{publication_id}/embed-codes",
-    "GET /api/artifacts/{publication_id}/comments",
-    "POST /api/artifacts/{publication_id}/comments",
-    "DELETE /api/artifacts/{publication_id}/comments/{thread_id}",
-    "POST /api/artifacts/{publication_id}/comments/{thread_id}/replies",
-    "GET /api/artifacts/{publication_id}/comments/{thread_id}",
-    "PATCH /api/artifacts/{publication_id}/comments/{thread_id}",
+    # and the e2e side-by-side test in tests/e2e/artifacts/.
+    "POST /api/artifacts/{artifact_id}/embed-codes",
+    "GET /api/artifacts/{artifact_id}/comments",
+    "POST /api/artifacts/{artifact_id}/comments",
+    "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}",
+    "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies",
+    "GET /api/artifacts/{artifact_id}/comments/{thread_id}",
+    "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}",
     "GET /api/admin/artifacts/usage",
     "POST /api/admin/artifacts/gc",
-    "POST /api/admin/artifacts/{publication_id}/transfer-ownership",
+    "POST /api/admin/artifacts/{artifact_id}/transfer-ownership",
     # Automatic-summaries switch: instance config, backend-independent;
     # covered by tests/test_artifacts_summaries_admin.py.
     "GET /api/admin/artifacts/summaries",
@@ -4746,7 +4744,7 @@ KNOWN_UNTESTED = {
     "GET /artifacts",
     "GET /artifacts/design-systems",
     "GET /artifacts/handoff",
-    "GET /artifacts/{publication_id}",
+    "GET /artifacts/{artifact_id}",
     "POST /api/chat/sessions/{chat_id}/files/publish",
     "POST /api/collections/{collection_id}/files/{file_id}/publish",
 }
@@ -4923,9 +4921,7 @@ class TestAgentPromptBindingSmoke:
         from src.repositories import agents_repo
 
         agent_id = str(_uuid.uuid4())
-        agents_repo().create(
-            id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke"
-        )
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Bind Smoke", slug="bind-smoke")
         return agent_id
 
     @staticmethod
@@ -4942,9 +4938,7 @@ class TestAgentPromptBindingSmoke:
         assert r.json()["detail"]["code"] == "agent_not_found"
 
     def test_get_binding(self, seeded_app_both):
-        r = seeded_app_both["client"].get(
-            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get(self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4962,9 +4956,7 @@ class TestAgentPromptBindingSmoke:
         assert r.json()["detail"]["code"] == "agent_not_found"
 
     def test_delete_binding(self, seeded_app_both):
-        r = seeded_app_both["client"].delete(
-            self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].delete(self._url(self._seed_agent()), headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4979,9 +4971,7 @@ class TestAgentPromptBindingSmoke:
         """On DuckDB this must 501 rather than answer 200 with every agent in
         editor mode — a card full of Bind buttons for a feature that cannot
         work is worse than one that says why it is unavailable."""
-        r = seeded_app_both["client"].get(
-            "/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get("/api/admin/agents/prompt-bindings", headers=_admin_headers(seeded_app_both))
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"

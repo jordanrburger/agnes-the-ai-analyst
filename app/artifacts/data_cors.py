@@ -17,8 +17,8 @@ Why answering ``null`` here is safe, and only here:
 * ``Access-Control-Allow-Credentials`` is never sent, so a browser never
   attaches the reader host's cookies to these requests anyway (the helper
   sends ``credentials: "omit"`` too);
-* the grant is scoped to the reader host (``agnes_publications_host``, set
-  only by :class:`app.artifacts.host_middleware.PublicationsHostMiddleware`)
+* the grant is scoped to the reader host (``agnes_artifacts_host``, set
+  only by :class:`app.artifacts.host_middleware.ArtifactsHostMiddleware`)
   AND to the data path AND to the literal ``Origin: null``. The main origin,
   every other reader route (the cookie-authenticated comment, version and
   unlock writes keep refusing ``Origin: null``) and every real origin are
@@ -26,7 +26,7 @@ Why answering ``null`` here is safe, and only here:
 
 Registered in ``app/main.py`` just OUTSIDE ``CORSMiddleware`` (so a preflight
 is answered before it can be rejected, and the response headers are set
-after it ran) and INSIDE the publications-host rewrite (so the host tag is
+after it ran) and INSIDE the artifacts-host rewrite (so the host tag is
 already on the scope). Pure ASGI: it never buffers a body.
 """
 
@@ -65,9 +65,9 @@ def _header(scope, name: bytes) -> bytes | None:
 
 def is_sandboxed_data_request(scope) -> bool:
     """A request from a sandboxed document to the reader host's data routes."""
-    if scope.get("type") != "http" or not scope.get("agnes_publications_host"):
+    if scope.get("type") != "http" or not scope.get("agnes_artifacts_host"):
         return False
-    path = scope.get("agnes_publications_original_path") or ""
+    path = scope.get("agnes_artifacts_original_path") or ""
     if not _DATA_PATH.match(path):
         return False
     origin = _header(scope, b"origin")

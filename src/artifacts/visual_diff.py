@@ -11,7 +11,7 @@ with :mod:`difflib`. Charts, images and data rendered at runtime from queries
 are not compared -- the pill in the preview says so.
 
 The normalization here MUST stay identical to ``normalize`` in
-``app/web/static/publications/embed-diff.js``: the server computes the keys,
+``app/web/static/artifacts/embed-diff.js``: the server computes the keys,
 the browser matches them against the DOM text.
 """
 

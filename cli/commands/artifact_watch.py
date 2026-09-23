@@ -200,14 +200,14 @@ def channel_test(channel: str = _CHANNEL, as_json: bool = typer.Option(False, "-
 
 
 def webhook_test_url(
-    publication_id: str = _ARTIFACT,
+    artifact_id: str = _ARTIFACT,
     url: str = typer.Argument(..., help="The receiver to try — it need not be a saved webhook yet"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Send one signed test delivery to URL now, before adding it as a webhook."""
-    resp = api_post(f"/api/artifacts/{publication_id}/webhooks/test-url", json={"url": url})
+    resp = api_post(f"/api/artifacts/{artifact_id}/webhooks/test-url", json={"url": url})
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     result = resp.json()
     if as_json:
         typer.echo(json.dumps(result, indent=2, default=str))
@@ -228,7 +228,7 @@ watch_app = typer.Typer(help="Watch artifacts through one of your channels", no_
 
 
 def _watch_line(wt: dict) -> str:
-    title = wt.get("artifact_title") or wt.get("publication_id")
+    title = wt.get("artifact_title") or wt.get("artifact_id")
     last = f" — last: {wt.get('last_status')}" if wt.get("last_status") else ""
     err = f" ({wt.get('last_error')})" if wt.get("last_error") else ""
     return f"[{wt.get('id')}] {title} → {wt.get('channel_name')} on {','.join(wt.get('events') or [])}{last}{err}"
@@ -236,7 +236,7 @@ def _watch_line(wt: dict) -> str:
 
 @watch_app.command("add")
 def watch_add(
-    publication_id: str = _ARTIFACT,
+    artifact_id: str = _ARTIFACT,
     channel: str = typer.Option(..., "--channel", help="Your channel's name or id"),
     events: str | None = typer.Option(
         None, "--events", help="Comma-separated subset of version,comment (default: version)"
@@ -248,30 +248,30 @@ def watch_add(
     wanted = _events(events)
     if wanted is not None:
         body["events"] = wanted
-    resp = api_post(f"/api/artifacts/{publication_id}/watches", json=body)
+    resp = api_post(f"/api/artifacts/{artifact_id}/watches", json=body)
     if resp.status_code != 201:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     row = resp.json()
     typer.echo(json.dumps(row, indent=2, default=str) if as_json else f"watching — {_watch_line(row)}")
 
 
 @watch_app.command("list")
 def watch_list(
-    publication_id: str | None = typer.Argument(
+    artifact_id: str | None = typer.Argument(
         None, metavar="[ARTIFACT]", help="Only this artifact (id, share id or link)"
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Everything you watch, or your watches on one artifact."""
-    if publication_id is None:
+    if artifact_id is None:
         resp = api_get("/api/me/artifact-watches")
     else:
         # An optional argument cannot carry the resolver callback (it would
         # run on None), so resolve here the same way the callback does.
-        publication_id = _resolve(SimpleNamespace(resilient_parsing=False), publication_id)  # type: ignore[arg-type]
-        resp = api_get(f"/api/artifacts/{publication_id}/watches")
+        artifact_id = _resolve(SimpleNamespace(resilient_parsing=False), artifact_id)  # type: ignore[arg-type]
+        resp = api_get(f"/api/artifacts/{artifact_id}/watches")
     if resp.status_code != 200:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -284,11 +284,11 @@ def watch_list(
 
 
 @watch_app.command("remove")
-def watch_remove(publication_id: str = _ARTIFACT, watch_id: str = typer.Argument(...)):
+def watch_remove(artifact_id: str = _ARTIFACT, watch_id: str = typer.Argument(...)):
     """Stop one watch (its id is in `agnes artifact watch list`)."""
-    resp = api_delete(f"/api/artifacts/{publication_id}/watches/{watch_id}")
+    resp = api_delete(f"/api/artifacts/{artifact_id}/watches/{watch_id}")
     if resp.status_code != 204:
-        _fail(resp, ref=publication_id)
+        _fail(resp, ref=artifact_id)
     typer.echo(f"watch {watch_id} removed")
 
 

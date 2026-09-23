@@ -2,7 +2,7 @@
 {# Artifacts → Design systems (plan Task 11, spec §12, §19).
 
    The token/component catalogue: readable by every signed-in user
-   (`app.web.router.publications_design_systems_page`), owned/versioned by
+   (`app.web.router.artifacts_design_systems_page`), owned/versioned by
    whoever created each one. Bundle authoring (uploading a version's JSON)
    is CLI/MCP territory — this page covers the piece the spec actually asks
    the web UI for: the gallery, creating a new (empty) design system that a
@@ -83,7 +83,7 @@
 {% endblock %}
 
 {% block page %}
-<div class="publications-design-systems-page">
+<div class="artifacts-design-systems-page">
 
   {% if is_page_admin and missing_examples %}
   <div class="dsg-starter" id="ds-starter-callout">
@@ -159,5 +159,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ static_url('js/publications.js') }}" defer></script>
+<script src="{{ static_url('js/artifacts.js') }}" defer></script>
 {% endblock %}

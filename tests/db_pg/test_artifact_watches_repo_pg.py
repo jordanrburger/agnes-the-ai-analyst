@@ -23,9 +23,9 @@ def repos(pg_engine):
                 {"id": uid, "e": f"{uid}@example.com"},
             )
     from src.repositories.artifact_watches_pg import ArtifactWatchesPgRepository
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    return PublicationsPgRepository(pg_engine), ArtifactWatchesPgRepository(pg_engine)
+    return ArtifactsPgRepository(pg_engine), ArtifactWatchesPgRepository(pg_engine)
 
 
 def _url_channel(repo, user_id="u2", name="hook", **over):
@@ -136,17 +136,17 @@ def test_delivery_bookkeeping(repos):
 def test_pending_window_append_take_restore(repos):
     _, repo = repos
     ch = _url_channel(repo)
-    repo.append_pending(ch["id"], {"publication_id": "a", "kinds": ["version"]})
-    repo.append_pending(ch["id"], {"publication_id": "b", "kinds": ["comment"]})
+    repo.append_pending(ch["id"], {"artifact_id": "a", "kinds": ["version"]})
+    repo.append_pending(ch["id"], {"artifact_id": "b", "kinds": ["comment"]})
     assert repo.get_channel(ch["id"])["pending_count"] == 2
 
     taken = repo.take_pending(ch["id"])
-    assert [c["publication_id"] for c in taken] == ["a", "b"]
+    assert [c["artifact_id"] for c in taken] == ["a", "b"]
     assert repo.take_pending(ch["id"]) == []
 
-    repo.append_pending(ch["id"], {"publication_id": "c", "kinds": ["version"]})
+    repo.append_pending(ch["id"], {"artifact_id": "c", "kinds": ["version"]})
     repo.restore_pending(ch["id"], taken)
-    assert [c["publication_id"] for c in repo.take_pending(ch["id"])] == ["a", "b", "c"]
+    assert [c["artifact_id"] for c in repo.take_pending(ch["id"])] == ["a", "b", "c"]
     assert repo.take_pending("awc_missing") == []
 
 
@@ -178,11 +178,11 @@ def test_watch_create_list_and_one_per_artifact_and_channel(repos):
     listed = repo.list_watches_for_user("u2")
     assert [w["id"] for w in listed] == [w1["id"], w2["id"]]
     assert listed[0]["channel_name"] == "policy-bot" and listed[0]["target_kind"] == "agent"
-    assert [w["id"] for w in repo.list_watches_for_user("u2", publication_id=b["id"])] == [w2["id"]]
+    assert [w["id"] for w in repo.list_watches_for_user("u2", artifact_id=b["id"])] == [w2["id"]]
     assert repo.list_channels("u2")[0]["watch_count"] == 2
 
 
-def test_list_for_publication_active_only_follows_the_channel(repos):
+def test_list_for_artifact_active_only_follows_the_channel(repos):
     pubs, repo = repos
     pub = _mk(pubs)
     on = _url_channel(repo)
@@ -191,8 +191,8 @@ def test_list_for_publication_active_only_follows_the_channel(repos):
     repo.create_watch(pub["id"], "u3", channel_id=off["id"], events=["version"])
     repo.disable_channel(off["id"])
 
-    assert len(repo.list_watches_for_publication(pub["id"])) == 2
-    assert [w["id"] for w in repo.list_watches_for_publication(pub["id"], active_only=True)] == [w_on["id"]]
+    assert len(repo.list_watches_for_artifact(pub["id"])) == 2
+    assert [w["id"] for w in repo.list_watches_for_artifact(pub["id"], active_only=True)] == [w_on["id"]]
 
 
 def test_delete_watch_is_scoped_and_status_is_recorded(repos):
@@ -218,7 +218,7 @@ def test_cascades(repos, pg_engine):
     repo.create_watch(b["id"], "u3", channel_id=other["id"], events=["version"])
 
     with pg_engine.begin() as conn:
-        conn.execute(sa.text("DELETE FROM publications WHERE id = :id"), {"id": a["id"]})
+        conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": a["id"]})
     assert len(repo.list_watches_for_user("u2")) == 1
     repo.delete_channel(ch["id"], "u2")
     assert repo.list_watches_for_user("u2") == []

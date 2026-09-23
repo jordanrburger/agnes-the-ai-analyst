@@ -1,6 +1,6 @@
 """Reader host: public links for signed-in readers, and view-as sessions.
 
-Two gaps the demo kit found (``tests/e2e/publications/demo/LIFE_SITUATIONS.md``):
+Two gaps the demo kit found (``tests/e2e/artifacts/demo/LIFE_SITUATIONS.md``):
 
 * a signed-in reader without a grant got ``404`` on a ``public`` link an
   anonymous visitor could read — signing in made the link worse;
@@ -24,8 +24,8 @@ from tests.artifacts import reader_fixtures as _fx
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 
 SHARE = "sharE1"
@@ -42,7 +42,7 @@ def coordination_reset():
 
 
 @pytest.fixture
-def reader(shared_app, seeded_app, publications_on, reader_state, coordination_reset) -> TestClient:
+def reader(shared_app, seeded_app, artifacts_on, reader_state, coordination_reset) -> TestClient:
     return TestClient(shared_app, base_url=BASE_URL)
 
 
@@ -59,14 +59,14 @@ def _json() -> dict:
 
 
 def test_a_signed_in_reader_without_a_grant_reads_a_public_link(reader, reader_state):
-    pub = reader_state["publication"]
+    pub = reader_state["artifact"]
     pub.update(visibility="public", owner_user_id="somebody-else")
     assert reader.get(f"/p/{SHARE}").status_code == 200  # anonymous
     assert _signed_in(reader).get(f"/p/{SHARE}").status_code == 200
 
 
 def test_a_signed_in_reader_of_a_public_link_gets_a_data_token(reader, reader_state):
-    pub = reader_state["publication"]
+    pub = reader_state["artifact"]
     pub.update(visibility="public", owner_user_id="somebody-else", data_mode="viewer", share_generation=0)
     body = _signed_in(reader).get(f"/p/{SHARE}").text
     assert 'data-token="' in body
@@ -75,9 +75,9 @@ def test_a_signed_in_reader_of_a_public_link_gets_a_data_token(reader, reader_st
     assert read_data_token(token)["sub"] == ANALYST
 
 
-def test_external_access_deny_keeps_a_public_link_closed_to_ungranted_readers(reader, reader_state, publications_on):
-    reader_state["publication"].update(visibility="public", owner_user_id="somebody-else")
-    publications_on["external_access"] = "deny"
+def test_external_access_deny_keeps_a_public_link_closed_to_ungranted_readers(reader, reader_state, artifacts_on):
+    reader_state["artifact"].update(visibility="public", owner_user_id="somebody-else")
+    artifacts_on["external_access"] = "deny"
     response = _signed_in(reader).get(f"/p/{SHARE}", headers=_json())
     assert response.status_code == 404
 
@@ -86,7 +86,7 @@ def test_external_access_deny_keeps_a_public_link_closed_to_ungranted_readers(re
 
 
 def test_a_view_as_session_reads_but_cannot_write(reader, reader_state):
-    pub = reader_state["publication"]
+    pub = reader_state["artifact"]
     pub.update(visibility="instance", owner_user_id=ANALYST, comments_open=True)
     client = _signed_in(reader, view_as=True)
     assert client.get(f"/p/{SHARE}").status_code == 200
@@ -100,7 +100,7 @@ def test_a_view_as_session_reads_but_cannot_write(reader, reader_state):
 
 
 def test_a_view_as_session_mints_a_read_only_data_token(reader, reader_state):
-    pub = reader_state["publication"]
+    pub = reader_state["artifact"]
     pub.update(visibility="instance", owner_user_id=ANALYST, data_mode="viewer", share_generation=0)
     body = _signed_in(reader, view_as=True).get(f"/p/{SHARE}").text
     token = body.split('data-token="', 1)[1].split('"', 1)[0]
@@ -108,7 +108,7 @@ def test_a_view_as_session_mints_a_read_only_data_token(reader, reader_state):
 
 
 def test_an_ordinary_session_still_writes(reader, reader_state):
-    reader_state["publication"].update(visibility="instance", owner_user_id=ANALYST, comments_open=True)
+    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, comments_open=True)
     response = _signed_in(reader).post(f"/p/{SHARE}/comments", json={"body": "hi"}, headers=_json())
     assert response.status_code != 403, response.text
 
@@ -142,7 +142,7 @@ def _handoff(reader: TestClient, main: TestClient):
 def test_the_handoff_during_view_as_mints_a_read_only_session_that_ends_with_the_mode(
     shared_app, seeded_app, reader, reader_state
 ):
-    reader_state["publication"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    reader_state["artifact"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
     redeemed = _handoff(reader, _view_as_main_client(shared_app, seeded_app))
     assert redeemed.status_code == 302
     cookie = reader.cookies[VIEWER_COOKIE]
@@ -157,7 +157,7 @@ def test_the_handoff_during_view_as_mints_a_read_only_session_that_ends_with_the
 
 
 def test_the_handoff_without_view_as_mints_an_ordinary_session(shared_app, seeded_app, reader, reader_state):
-    reader_state["publication"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    reader_state["artifact"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
     main = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["analyst_token"]})
     _handoff(reader, main)
     assert read_viewer_session(reader.cookies[VIEWER_COOKIE], HOST) == (ANALYST, False)
@@ -171,7 +171,7 @@ def test_an_admin_arriving_cross_site_is_bounced_once_through_the_main_origin(
     silently get a session as themselves. An admin's cross-site arrival is
     bounced once through a same-origin page, which a browser follows WITH
     the Strict cookie."""
-    reader_state["publication"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    reader_state["artifact"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
     admin = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["admin_token"]})
     cross = {"Sec-Fetch-Site": "cross-site"}
     first = admin.get(f"/artifacts/handoff?share={SHARE}&n=abc", headers=cross, follow_redirects=False)
@@ -184,7 +184,7 @@ def test_an_admin_arriving_cross_site_is_bounced_once_through_the_main_origin(
 
 
 def test_a_non_admin_is_never_bounced(shared_app, seeded_app, reader, reader_state):
-    reader_state["publication"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    reader_state["artifact"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
     analyst = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["analyst_token"]})
     response = analyst.get(
         f"/artifacts/handoff?share={SHARE}&n=abc", headers={"Sec-Fetch-Site": "cross-site"}, follow_redirects=False
@@ -193,7 +193,7 @@ def test_a_non_admin_is_never_bounced(shared_app, seeded_app, reader, reader_sta
 
 
 def test_an_admin_in_view_as_is_not_bounced(shared_app, seeded_app, reader, reader_state):
-    reader_state["publication"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    reader_state["artifact"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
     response = _view_as_main_client(shared_app, seeded_app).get(
         f"/artifacts/handoff?share={SHARE}&n=abc", headers={"Sec-Fetch-Site": "cross-site"}, follow_redirects=False
     )
@@ -203,6 +203,6 @@ def test_an_admin_in_view_as_is_not_bounced(shared_app, seeded_app, reader, read
 def test_a_signed_in_reader_without_a_grant_may_hand_off_into_a_public_link(
     shared_app, seeded_app, reader, reader_state
 ):
-    reader_state["publication"].update(visibility="public", owner_user_id="somebody-else")
+    reader_state["artifact"].update(visibility="public", owner_user_id="somebody-else")
     viewer = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["viewer_token"]})
     assert viewer.get(f"/artifacts/handoff?share={SHARE}&n=abc", follow_redirects=False).status_code == 302

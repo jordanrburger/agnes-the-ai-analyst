@@ -5,7 +5,7 @@ no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
 the API). Schema: migration ``0123_artifacts_live_data``, model
-``src.models.publications.ArtifactWebhook``. Spec:
+``src.models.artifacts.ArtifactWebhook``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
 
 ``signing_key`` is the HMAC key deliveries are signed with. It is shown to
@@ -50,7 +50,7 @@ class ArtifactWebhooksPgRepository:
 
     def create(
         self,
-        publication_id: str,
+        artifact_id: str,
         *,
         url: str,
         signing_key: str,
@@ -71,11 +71,11 @@ class ArtifactWebhooksPgRepository:
             if cap is not None:
                 conn.execute(
                     sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact_webhooks:' || CAST(:pid AS TEXT)))"),
-                    {"pid": publication_id},
+                    {"pid": artifact_id},
                 )
                 count = conn.execute(
-                    sa.text("SELECT COUNT(*) FROM artifact_webhooks WHERE publication_id = :pid"),
-                    {"pid": publication_id},
+                    sa.text("SELECT COUNT(*) FROM artifact_webhooks WHERE artifact_id = :pid"),
+                    {"pid": artifact_id},
                 ).scalar_one()
                 if int(count) >= int(cap):
                     return None
@@ -84,14 +84,14 @@ class ArtifactWebhooksPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_webhooks
-                          (id, publication_id, url, signing_key, events, created_by)
+                          (id, artifact_id, url, signing_key, events, created_by)
                         VALUES (:id, :pid, :url, :hash, CAST(:events AS JSONB), :by)
                         RETURNING *
                         """
                     ),
                     {
                         "id": webhook_id,
-                        "pid": publication_id,
+                        "pid": artifact_id,
                         "url": url,
                         "hash": signing_key,
                         "events": json.dumps(list(events)),
@@ -114,26 +114,26 @@ class ArtifactWebhooksPgRepository:
             )
         return _row(row)
 
-    def list(self, publication_id: str) -> list[dict[str, Any]]:
+    def list(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM artifact_webhooks WHERE publication_id = :pid ORDER BY created_at, id"),
-                    {"pid": publication_id},
+                    sa.text("SELECT * FROM artifact_webhooks WHERE artifact_id = :pid ORDER BY created_at, id"),
+                    {"pid": artifact_id},
                 )
                 .mappings()
                 .all()
             )
         return [r for r in (_row(m) for m in rows) if r is not None]
 
-    def delete(self, publication_id: str, webhook_id: str) -> bool:
+    def delete(self, artifact_id: str, webhook_id: str) -> bool:
         """Scoped to its artifact on purpose: a webhook id is only ever
         meaningful for the artifact it was registered on, so a manager of one
         artifact cannot delete another's by guessing an id."""
         with self._engine.begin() as conn:
             deleted = conn.execute(
-                sa.text("DELETE FROM artifact_webhooks WHERE publication_id = :pid AND id = :id"),
-                {"pid": publication_id, "id": webhook_id},
+                sa.text("DELETE FROM artifact_webhooks WHERE artifact_id = :pid AND id = :id"),
+                {"pid": artifact_id, "id": webhook_id},
             ).rowcount
         return bool(deleted)
 

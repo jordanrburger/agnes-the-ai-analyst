@@ -87,7 +87,7 @@ def test_artifact_tools_registered():
         assert gone not in FOUNDATION_TOOL_NAMES, gone
 
 
-# ── publication_create ──────────────────────────────────────────────────────
+# ── artifact_create ──────────────────────────────────────────────────────
 
 
 class TestArtifactCreateTool:
@@ -135,7 +135,7 @@ class TestArtifactCreateTool:
         assert posted == {"markdown": "# X"}
 
 
-# ── publication_update / publication_propose ────────────────────────────────
+# ── artifact_update / artifact_propose ────────────────────────────────
 
 
 class TestArtifactUpdatePropose:
@@ -156,11 +156,11 @@ class TestArtifactUpdatePropose:
         assert posted == {"markdown": "# v2", "base_version": 1, "note": "fix typo"}
 
 
-# ── publication_get / publication_list / publication_versions ──────────────
+# ── artifact_get / artifact_list / artifact_versions ──────────────
 
 
 class TestArtifactReadTools:
-    def test_get_calls_the_publication_route(self):
+    def test_get_calls_the_artifact_route(self):
         mod = _import_mod()
         data = {"id": "pub1", "status": "draft", "head_version": 3}
 
@@ -211,7 +211,7 @@ class TestArtifactReadTools:
         assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/versions")
 
 
-# ── publication_diff ─────────────────────────────────────────────────────────
+# ── artifact_diff ─────────────────────────────────────────────────────────
 
 
 class TestArtifactDiffTool:
@@ -225,7 +225,7 @@ class TestArtifactDiffTool:
             MC.return_value.__aenter__.return_value.get = mock_get
             result = _run(mod.artifact_diff("pub1", 1, 2, format="json"))
 
-        assert result == {"publication_id": "pub1", "a": 1, "b": 2, "format": "json", "diff": payload}
+        assert result == {"artifact_id": "pub1", "a": 1, "b": 2, "format": "json", "diff": payload}
         called_url = mock_get.call_args[0][0]
         assert called_url.endswith("/api/artifacts/pub1/diff/1..2")
         assert mock_get.call_args[1]["params"] == {"fmt": "json"}
@@ -248,7 +248,7 @@ class TestArtifactDiffTool:
         assert result["format"] == "unified"
 
 
-# ── publication_comments / publication_comment ──────────────────────────────
+# ── artifact_comments / artifact_comment ──────────────────────────────
 
 
 class TestArtifactCommentsTools:
@@ -339,7 +339,7 @@ class TestArtifactCommentsTools:
         assert posted["selector"] == {"exact": "quote", "prefix": "", "suffix": ""}
 
 
-# ── publication_share ────────────────────────────────────────────────────────
+# ── artifact_share ────────────────────────────────────────────────────────
 
 
 class TestArtifactShareTool:
@@ -367,7 +367,7 @@ class TestArtifactShareTool:
 
         assert result == new_state
         put_url = client.put.call_args[0][0]
-        assert put_url.endswith("/api/sharing/publication/pub1")
+        assert put_url.endswith("/api/sharing/artifact/pub1")
         assert client.put.call_args[1]["json"] == {"group_ids": ["grp_1"], "levels": {"grp_1": "contribute"}}
 
     def test_read_level_clears_finer_level(self):
@@ -436,13 +436,13 @@ class TestDesignSystemTools:
         assert mock_get.call_args[0][0].endswith("/api/design-systems/corp")
 
 
-# ── admin_publications_gc ────────────────────────────────────────────────────
+# ── admin_artifacts_gc ────────────────────────────────────────────────────
 
 
 class TestAdminArtifactsGcTool:
     def test_posts_the_gc_route(self):
         mod = _import_mod()
-        data = {"status": "queued", "jobs": {"publications-blob-delete": "job_1"}}
+        data = {"status": "queued", "jobs": {"artifacts-blob-delete": "job_1"}}
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
             tv.get.return_value = "tok"
@@ -455,7 +455,7 @@ class TestAdminArtifactsGcTool:
 
     def test_reports_skipped_when_disabled(self):
         mod = _import_mod()
-        data = {"status": "skipped", "reason": "publications_disabled"}
+        data = {"status": "skipped", "reason": "artifacts_disabled"}
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
             tv.get.return_value = "tok"
@@ -734,7 +734,7 @@ class TestArtifactListTool:
 class TestArtifactTagTool:
     def test_add_and_remove(self):
         mod = _import_mod()
-        data = {"publication_id": "pub1", "tags": ["board"]}
+        data = {"artifact_id": "pub1", "tags": ["board"]}
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
             tv.get.return_value = "tok"
@@ -893,7 +893,7 @@ class TestArtifactLinkResolution:
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
-            client.get = AsyncMock(return_value=_mock_resp({"detail": {"error": "publication_not_found"}}, status=404))
+            client.get = AsyncMock(return_value=_mock_resp({"detail": {"error": "artifact_not_found"}}, status=404))
             client.post = AsyncMock()
             with pytest.raises(Exception):  # noqa: B017 — the HTTP error surfaces as-is
                 _run(mod.artifact_comment(LINK, "x"))
@@ -1164,7 +1164,7 @@ def test_share_get_resolves_group_names():
     state = {"visibility": "shared", "group_ids": ["g1"], "levels": {"g1": "manage"}}
     groups = [{"id": "g1", "name": "Finance", "is_everyone": False}]
     result, client = _call("artifact_share_get", REF, responses={"get": [state, groups]})
-    assert client.get.call_args_list[0][0][0].endswith("/api/sharing/publication/P1")
+    assert client.get.call_args_list[0][0][0].endswith("/api/sharing/artifact/P1")
     assert result["groups"] == [{"id": "g1", "name": "Finance"}]
     assert result["levels"] == {"g1": "manage"}
 
@@ -1173,7 +1173,7 @@ def test_unshare_drops_the_group_and_its_level():
     state = {"group_ids": ["g1", "g2"], "levels": {"g1": "manage", "g2": "contribute"}}
     groups = [{"id": "g1", "name": "Finance"}, {"id": "g2", "name": "Sales"}]
     _result, client = _call("artifact_unshare", REF, "finance", responses={"get": [groups, state]})
-    assert client.put.call_args[0][0].endswith("/api/sharing/publication/P1")
+    assert client.put.call_args[0][0].endswith("/api/sharing/artifact/P1")
     assert client.put.call_args[1]["json"] == {"group_ids": ["g2"], "levels": {"g2": "contribute"}}
 
 

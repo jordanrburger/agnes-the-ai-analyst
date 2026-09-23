@@ -798,60 +798,59 @@ POSTURE: dict[str, str] = {
     "POST /api/issues/{issue_id}/comments": "issue.comment",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
-    # artifacts_admin (spec 2026-09-15, plan Task 6; renamed from Publications
-    # 2026-09-22, action strings/table names are frozen) -------------------
-    "POST /api/artifacts": "publication.create",
-    "PATCH /api/artifacts/{publication_id}": "publication.settings.update",
-    "PUT /api/artifacts/{publication_id}/visibility": "publication.visibility.update",
-    "PUT /api/artifacts/{publication_id}/password": "publication.password.set",
-    "DELETE /api/artifacts/{publication_id}/password": "publication.password.clear",
-    "POST /api/artifacts/{publication_id}/rotate-link": "publication.link.rotate",
-    "DELETE /api/artifacts/{publication_id}": "publication.trash",
-    "POST /api/artifacts/{publication_id}/restore": "publication.restore",
-    "DELETE /api/artifacts/{publication_id}/purge": "publication.purge",
-    "POST /api/artifacts/{publication_id}/versions": "publication.version.submit",
-    "DELETE /api/artifacts/{publication_id}/versions/{number}": "publication.version.delete",
-    "PUT /api/artifacts/{publication_id}/head": "publication.head.pin",
+    # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
+    "POST /api/artifacts": "artifact.create",
+    "PATCH /api/artifacts/{artifact_id}": "artifact.settings.update",
+    "PUT /api/artifacts/{artifact_id}/visibility": "artifact.visibility.update",
+    "PUT /api/artifacts/{artifact_id}/password": "artifact.password.set",
+    "DELETE /api/artifacts/{artifact_id}/password": "artifact.password.clear",
+    "POST /api/artifacts/{artifact_id}/rotate-link": "artifact.link.rotate",
+    "DELETE /api/artifacts/{artifact_id}": "artifact.trash",
+    "POST /api/artifacts/{artifact_id}/restore": "artifact.restore",
+    "DELETE /api/artifacts/{artifact_id}/purge": "artifact.purge",
+    "POST /api/artifacts/{artifact_id}/versions": "artifact.version.submit",
+    "DELETE /api/artifacts/{artifact_id}/versions/{number}": "artifact.version.delete",
+    "PUT /api/artifacts/{artifact_id}/head": "artifact.head.pin",
     # Compare modal, side by side: mints single-use 120 s codes the reader
     # host redeems instead of its session cookie (a cross-site frame never
     # carries it). A credential issuance, so it is a real action -- the
     # fallback middleware writes the row; the codes themselves never reach
     # `params`. Redemption rides the embed route's own posture below.
-    "POST /api/artifacts/{publication_id}/embed-codes": "publication.embed_code.create",
+    "POST /api/artifacts/{artifact_id}/embed-codes": "artifact.embed_code.create",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
-    "PUT /api/artifacts/{publication_id}/data-settings": "publication.data_settings.update",
-    "POST /api/artifacts/{publication_id}/data/refresh": "publication.data.refresh",
+    "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
+    "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
     # Comments — passage and document alike (migration 0130). Each handler
     # writes its own row (thread id, kind, version, size — never the body).
-    "POST /api/artifacts/{publication_id}/comments": "publication.comment.create",
-    "POST /api/artifacts/{publication_id}/comments/{thread_id}/replies": "publication.comment.reply",
-    "PATCH /api/artifacts/{publication_id}/comments/{thread_id}": "publication.comment.status",
-    "DELETE /api/artifacts/{publication_id}/comments/{thread_id}": "publication.comment.delete",
-    "POST /api/admin/artifacts/{publication_id}/transfer-ownership": "publication.ownership.transfer",
+    "POST /api/artifacts/{artifact_id}/comments": "artifact.comment.create",
+    "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies": "artifact.comment.reply",
+    "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.status",
+    "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
+    "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
     # The automatic-summaries switch — one overlay leaf with its own route
     # because the `artifacts` section is not editable as a whole; the handler
     # writes the same row a server-config save does (with the diff).
     "PUT /api/admin/artifacts/summaries": "instance_config.update",
     # Wave 2 Task 5 (spec §3): readership + change webhooks.
-    "POST /api/artifacts/{publication_id}/webhooks": "artifact.webhook.create",
-    "DELETE /api/artifacts/{publication_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
-    "POST /api/artifacts/{publication_id}/webhooks/{webhook_id}/test": "artifact.webhook.test",
+    "POST /api/artifacts/{artifact_id}/webhooks": "artifact.webhook.create",
+    "DELETE /api/artifacts/{artifact_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
+    "POST /api/artifacts/{artifact_id}/webhooks/{webhook_id}/test": "artifact.webhook.test",
     # Personal tags: the caller's private labels on an artifact they can
     # read. Tag values are the caller's content and never enter params.
-    "PUT /api/artifacts/{publication_id}/tags": "artifact.tags.update",
+    "PUT /api/artifacts/{artifact_id}/tags": "artifact.tags.update",
     # Readers' watches: a user's own channels and the artifacts routed into
     # them (app.api.artifact_watches). Each handler writes its own row.
-    "POST /api/artifacts/{publication_id}/webhooks/test-url": "artifact.webhook.test_url",
+    "POST /api/artifacts/{artifact_id}/webhooks/test-url": "artifact.webhook.test_url",
     "POST /api/me/artifact-watch-channels": "artifact.watch_channel.create",
     "PATCH /api/me/artifact-watch-channels/{channel_id}": "artifact.watch_channel.update",
     "DELETE /api/me/artifact-watch-channels/{channel_id}": "artifact.watch_channel.delete",
     "POST /api/me/artifact-watch-channels/{channel_id}/test": "artifact.watch_channel.test",
-    "POST /api/artifacts/{publication_id}/watches": "artifact.watch.create",
-    "DELETE /api/artifacts/{publication_id}/watches/{watch_id}": "artifact.watch.delete",
+    "POST /api/artifacts/{artifact_id}/watches": "artifact.watch.create",
+    "DELETE /api/artifacts/{artifact_id}/watches/{watch_id}": "artifact.watch.delete",
     # Wave 3: a version's summary + keywords, edited after publishing. The
     # text is the author's content and never enters params.
-    "PATCH /api/artifacts/{publication_id}/versions/{number}/summary": "artifact.version.summary.update",
-    "POST /api/artifacts/{publication_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
+    "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
+    "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -867,12 +866,12 @@ POSTURE: dict[str, str] = {
     # same action here keeps the posture honest about what the route does.
     "POST /api/admin/design-systems/import-examples": "design_system.create",
     # The chat/Library "Publish" actions -- same effect as POST
-    # /api/artifacts above (a new publication, version 1), just sourced
+    # /api/artifacts above (a new artifact, version 1), just sourced
     # from an existing file instead of an inline body.
-    "POST /api/chat/sessions/{chat_id}/files/publish": "publication.create",
-    "POST /api/collections/{collection_id}/files/{file_id}/publish": "publication.create",
+    "POST /api/chat/sessions/{chat_id}/files/publish": "artifact.create",
+    "POST /api/collections/{collection_id}/files/{file_id}/publish": "artifact.create",
     # -- app.api.artifacts_gc -------------------------------------------
-    "POST /api/admin/artifacts/gc": "publication.gc",
+    "POST /api/admin/artifacts/gc": "artifact.gc",
     # -- app.api.artifacts_reader (host) --------------------------------
     # The artifacts reader host (spec 2026-09-15 §8). Paths carry the internal
     # `/_pub` prefix the host middleware rewrites onto; they are unreachable
@@ -882,24 +881,24 @@ POSTURE: dict[str, str] = {
     # which says what the fallback middleware cannot: which thread (and, for
     # a new one, its kind). Never both — the middleware only fires when the
     # handler wrote nothing.
-    "POST /_pub/p/{share_id}/comments": "publication.comment.create",
-    "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "publication.comment.reply",
-    "POST /_pub/p/{share_id}/comments/{thread_id}/status": "publication.comment.status",
-    "DELETE /_pub/p/{share_id}/comments/{thread_id}": "publication.comment.delete",
+    "POST /_pub/p/{share_id}/comments": "artifact.comment.create",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "artifact.comment.reply",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/status": "artifact.comment.status",
+    "DELETE /_pub/p/{share_id}/comments/{thread_id}": "artifact.comment.delete",
     # A successful unlock is a real, security-relevant effect (this browser
     # proved it knows the password), so it is cataloged rather than exempt.
     # FAILED attempts are deliberately not audited: the surface is anonymous
     # by design, so a row per wrong guess is attributable to nobody and is
     # exactly the flood spec §17 calls out -- the two rate limits (per IP,
-    # and the per-publication hourly counter) are what actually bound
+    # and the per-artifact hourly counter) are what actually bound
     # guessing, and they are counters, not log lines.
     # A refresh spends warehouse time under either the artifact's backing
     # service account or the reader's own identity, so it is a real effect
     # with an actor -- cataloged, never exempt. The handler writes the row
     # for the SHARED path (it can name the job the middleware cannot); the
     # viewer path runs inline and the fallback middleware covers it.
-    "POST /_pub/p/{share_id}/data/refresh": "publication.data.refresh",
-    "POST /_pub/p/{share_id}/unlock": "publication.unlock",
+    "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
     "POST /api/support/changes": "issue.external_changes_applied",
@@ -1765,33 +1764,32 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
-    # artifacts_admin (spec 2026-09-15, plan Task 6; renamed from Publications
-    # 2026-09-22, action strings/table names are frozen) -------------------
-    "GET /api/artifacts": "publication.read",
+    # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
+    "GET /api/artifacts": "artifact.read",
     "GET /api/artifacts/tags": "exempt:self",
-    "GET /api/artifacts/{publication_id}": "publication.read",
-    "GET /api/artifacts/{publication_id}/versions": "publication.read",
-    "GET /api/artifacts/{publication_id}/versions/{number}": "publication.read",
-    "GET /api/artifacts/{publication_id}/diff/{spec}": "publication.read",
-    "GET /api/artifacts/{publication_id}/comments": "publication.read",
-    "GET /api/artifacts/{publication_id}/comments/{thread_id}": "publication.read",
+    "GET /api/artifacts/{artifact_id}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/diff/{spec}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
-    "GET /api/artifacts/by-share/{share_id}": "publication.read",
+    "GET /api/artifacts/by-share/{share_id}": "artifact.read",
     # Readers' watches: the caller's own channels and watches. The admin-only
     # `?all=true` branch of the per-artifact list writes its own
     # `artifact.watch.list_all` row (another user's data).
     "GET /api/me/artifact-watch-channels": "exempt:self",
     "GET /api/me/artifact-watches": "exempt:self",
-    "GET /api/artifacts/{publication_id}/watches": "exempt:self",
-    # Wave 2 Task 5 (spec §3): a distinct action from "publication.read" —
+    "GET /api/artifacts/{artifact_id}/watches": "exempt:self",
+    # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
     # this is specifically the readership panel, not the document.
-    "GET /api/artifacts/{publication_id}/reads": "artifact.reads.read",
+    "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
     # `/webhooks` (list) is left exempt: listing config a manager already has
     # full write access to carries no additional read signal.
-    "GET /api/artifacts/{publication_id}/webhooks": "exempt:ui_support",
-    "GET /api/artifacts/{publication_id}/data-settings": "publication.read",
-    "GET /api/artifacts/{publication_id}/data": "publication.read",
-    "GET /api/admin/artifacts/usage": "publication.usage",
+    "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
+    "GET /api/artifacts/{artifact_id}/data-settings": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/data": "artifact.read",
+    "GET /api/admin/artifacts/usage": "artifact.usage",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
     # No cataloged read action exists for design systems (only their four
@@ -1823,7 +1821,7 @@ READ_POSTURE: dict[str, str] = {
     # not_exempt enforces it). An anonymous reader still produces no row --
     # there is no identity to attribute one to -- so the flood spec §17
     # worries about does not materialise from these two either.
-    "GET /_pub/p/{share_id}/export/markdown": "publication.read",
+    "GET /_pub/p/{share_id}/export/markdown": "artifact.read",
     "GET /_pub/p/{share_id}/meta": "exempt:noise",
     "GET /_pub/p/{share_id}/live": "exempt:noise",
     "GET /_pub/p/{share_id}/versions": "exempt:noise",
@@ -1834,8 +1832,8 @@ READ_POSTURE: dict[str, str] = {
     # action rather than the page view's `exempt:noise` -- the same rule that
     # makes the Markdown export cataloged above. The job-status poll is the
     # exception: it carries no data, only a state word.
-    "GET /_pub/p/{share_id}/data": "publication.read",
-    "GET /_pub/p/{share_id}/data/{name}": "publication.read",
+    "GET /_pub/p/{share_id}/data": "artifact.read",
+    "GET /_pub/p/{share_id}/data/{name}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
@@ -1859,21 +1857,21 @@ READ_POSTURE: dict[str, str] = {
     # mints a 12-hour viewer session, so it declares the auth action and the
     # handler writes that row itself (with the host, never the code or the
     # nonce).
-    "GET /_pub/_handoff": "publication.viewer_session",
-    # -- app.web.router (publications handoff, main origin) ----------------
+    "GET /_pub/_handoff": "artifact.viewer_session",
+    # -- app.web.router (artifacts handoff, main origin) ----------------
     # Step 2 of the handoff only MINTS a 60-second code. The row worth having
     # is written where the outcome is known -- at redemption on the host,
     # above -- because a code that is minted and never redeemed is not a
     # session, and auditing both ends would put two rows on every sign-in.
     "GET /artifacts/handoff": "exempt:noise",
-    # -- app.web.router publications pages (plan Task 11) -------------------
+    # -- app.web.router artifacts pages (plan Task 11) -------------------
     # List/gallery/detail pages assembled from the same PG-only repos the
     # REST API reads -- no content beyond what a caller's own `GET /api/
-    # publications*` call would already return, so `ui_support` (same
+    # artifacts*` call would already return, so `ui_support` (same
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
-    "GET /artifacts/{publication_id}": "exempt:ui_support",
+    "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
@@ -2112,17 +2110,17 @@ JOB_POSTURE: dict[str, str] = {
     # or a caught mid-walk failure), same shape as the pull endpoint's own
     # `conversations.export` row. Per the "Names a more specific action"
     # bullet above, the generic `job.run` row still fires too.
-    # Publications GC (spec 2026-09-15, plan Task 8, spec §6/§18) -- three
-    # independent, idempotent sweeps the admin `POST /api/admin/publications/
-    # gc` route enqueues (app/api/publications_gc.py) and the daily
-    # scheduler tuple hits the same way. `publications-reconcile` ALSO
-    # writes its own more-specific `publication.blob_missing` row per
+    # Artifacts GC (spec 2026-09-15, plan Task 8, spec §6/§18) -- three
+    # independent, idempotent sweeps the admin `POST /api/admin/artifacts/
+    # gc` route enqueues (app/api/artifacts_gc.py) and the daily
+    # scheduler tuple hits the same way. `artifacts-reconcile` ALSO
+    # writes its own more-specific `artifact.blob_missing` row per
     # orphaned key found (src/artifacts/gc.py); per the "Names a more
     # specific action" bullet above, the generic `job.run` row still fires
     # too for all three.
-    "publications-blob-delete": "job.run",
-    "publications-reserved-expire": "job.run",
-    "publications-reconcile": "job.run",
+    "artifacts-blob-delete": "job.run",
+    "artifacts-reserved-expire": "job.run",
+    "artifacts-reconcile": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -2332,30 +2330,30 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # underlying REST routes each tool self-calls (HTTP_POSTURE /
     # READ_POSTURE above, "-- app.api.artifacts / ... -- (spec 2026-09-15,
     # plan Task 6)" sections).
-    "artifact_create": "publication.create",
-    "artifact_update": "publication.version.submit",
-    "artifact_get": "publication.read",
-    "artifact_list": "publication.read",
-    "artifact_versions": "publication.read",
-    "artifact_diff": "publication.read",
-    "artifact_comments": "publication.read",
-    "artifact_comment_get": "publication.read",
-    "artifact_comment": "publication.comment.create",
-    "artifact_comment_status": "publication.comment.status",
-    # `PUT /api/sharing/publication/{id}` self-writes `publication.share.
+    "artifact_create": "artifact.create",
+    "artifact_update": "artifact.version.submit",
+    "artifact_get": "artifact.read",
+    "artifact_list": "artifact.read",
+    "artifact_versions": "artifact.read",
+    "artifact_diff": "artifact.read",
+    "artifact_comments": "artifact.read",
+    "artifact_comment_get": "artifact.read",
+    "artifact_comment": "artifact.comment.create",
+    "artifact_comment_status": "artifact.comment.status",
+    # `PUT /api/sharing/artifact/{id}` self-writes `artifact.share.
     # update` instead of the generic `sharing.state_update` every OTHER
     # resource type's PUT falls back to (see app/api/sharing.py's module
-    # docstring) -- this tool always calls it with resource_type="publication",
+    # docstring) -- this tool always calls it with resource_type="artifact",
     # so it reuses that specific action rather than the generic one
     # `data_app_share` above reuses.
-    "artifact_share": "publication.share.update",
+    "artifact_share": "artifact.share.update",
     "design_system_list": "exempt:ui_support",
     "design_system_get": "exempt:ui_support",
-    "admin_artifacts_gc": "publication.gc",
+    "admin_artifacts_gc": "artifact.gc",
     # wave 2: live data, readership, webhooks, audience
-    "artifact_data": "publication.read",
-    "artifact_data_settings": "publication.data_settings.update",
-    "artifact_refresh": "publication.data.refresh",
+    "artifact_data": "artifact.read",
+    "artifact_data_settings": "artifact.data_settings.update",
+    "artifact_refresh": "artifact.data.refresh",
     "artifact_reads": "artifact.reads.read",
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
@@ -2366,21 +2364,21 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # UI parity (wave 3, item 3) -- each tool self-calls the one REST route
     # the web UI's own control calls, so it declares that route's posture.
     # `artifact_settings` may also PUT `/visibility` first (its own
-    # `publication.visibility.update` row); `artifact_password(clear=True)`
-    # writes `publication.password.clear` -- the route itself emits the
+    # `artifact.visibility.update` row); `artifact_password(clear=True)`
+    # writes `artifact.password.clear` -- the route itself emits the
     # precise action in each case, these name the primary one.
-    "artifact_settings": "publication.settings.update",
+    "artifact_settings": "artifact.settings.update",
     "artifact_share_get": "exempt:ui_support",
-    "artifact_unshare": "publication.share.update",
-    "artifact_password": "publication.password.set",
-    "artifact_rotate_link": "publication.link.rotate",
-    "artifact_trash": "publication.trash",
-    "artifact_restore": "publication.restore",
-    "artifact_purge": "publication.purge",
-    "artifact_version_delete": "publication.version.delete",
-    "artifact_pin_head": "publication.head.pin",
-    "artifact_comment_reply": "publication.comment.reply",
-    "artifact_comment_delete": "publication.comment.delete",
+    "artifact_unshare": "artifact.share.update",
+    "artifact_password": "artifact.password.set",
+    "artifact_rotate_link": "artifact.link.rotate",
+    "artifact_trash": "artifact.trash",
+    "artifact_restore": "artifact.restore",
+    "artifact_purge": "artifact.purge",
+    "artifact_version_delete": "artifact.version.delete",
+    "artifact_pin_head": "artifact.head.pin",
+    "artifact_comment_reply": "artifact.comment.reply",
+    "artifact_comment_delete": "artifact.comment.delete",
     "artifact_webhook_list": "exempt:ui_support",
     "artifact_webhook_remove": "artifact.webhook.delete",
     "artifact_tag_list": "exempt:self",
@@ -2389,8 +2387,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "design_system_fork": "design_system.fork",
     "design_system_delete": "design_system.delete",
     "design_system_import_examples": "design_system.create",
-    "admin_artifacts_usage": "publication.usage",
-    "admin_artifacts_transfer": "publication.ownership.transfer",
+    "admin_artifacts_usage": "artifact.usage",
+    "admin_artifacts_transfer": "artifact.ownership.transfer",
     # Readers' watches: the caller's own channels and watches.
     "artifact_webhook_test_url": "artifact.webhook.test_url",
     "artifact_watch_channel_add": "artifact.watch_channel.create",

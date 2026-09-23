@@ -1,6 +1,6 @@
 """Shared helpers for the Artifacts demo kit (seed.py, simulate.py).
 
-Talks HTTP to the local Publications compose stack (LOCAL_DEV_MODE=1, so
+Talks HTTP to the local Artifacts compose stack (LOCAL_DEV_MODE=1, so
 every main-origin request is the seeded admin `dev@localhost` — no token
 needed) and uses `docker compose exec` for the two things the API does not
 offer: writing the demo parquet + extract.duckdb into the app container's
@@ -24,7 +24,7 @@ import httpx
 
 HERE = Path(__file__).resolve().parent
 COMPOSE_FILE = HERE.parent / "docker-compose.yml"
-PORT = os.environ.get("AGNES_E2E_PUBLICATIONS_PORT", "8010")
+PORT = os.environ.get("AGNES_E2E_ARTIFACTS_PORT", "8010")
 MAIN = os.environ.get("DEMO_MAIN_URL", f"http://localhost:{PORT}")
 READER = os.environ.get("DEMO_READER_URL", f"http://hub.localhost:{PORT}")
 

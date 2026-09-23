@@ -22,8 +22,8 @@ from tests.artifacts import reader_fixtures as _fx
 
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
-publication = _fx.publication
-publications_on = _fx.publications_on
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
 reader_state = _fx.reader_state
 reader_client = _fx.reader_client
 
@@ -32,10 +32,10 @@ SECRET = "correct horse battery staple"
 
 
 @pytest.fixture
-def locked(publication):
-    publication["password_hash"] = hash_secret(SECRET)
-    publication["password_epoch"] = 3
-    return publication
+def locked(artifact):
+    artifact["password_hash"] = hash_secret(SECRET)
+    artifact["password_epoch"] = 3
+    return artifact
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ def _browser() -> dict:
 # -- the gate ---------------------------------------------------------------
 
 
-def test_locked_publication_shows_the_form_to_a_browser(locked_client):
+def test_locked_artifact_shows_the_form_to_a_browser(locked_client):
     response = locked_client.get(f"/p/{SHARE}", headers=_browser())
     assert response.status_code == 401
     assert "Password required" in response.text
@@ -61,20 +61,20 @@ def test_locked_publication_shows_the_form_to_a_browser(locked_client):
     assert CSRF_COOKIE in locked_client.cookies
 
 
-def test_locked_publication_answers_401_json_to_a_machine(locked_client):
+def test_locked_artifact_answers_401_json_to_a_machine(locked_client):
     response = locked_client.get(f"/p/{SHARE}", headers={"Accept": "application/json"})
     assert response.status_code == 401
     assert response.json()["error"] == "password_required"
     # The hint names the header the resolver actually reads, so a machine can
     # act on the refusal rather than guess.
-    assert PASSWORD_HEADER == "x-publication-password"
-    assert "X-Publication-Password" in response.json()["hint"]
+    assert PASSWORD_HEADER == "x-artifact-password"
+    assert "X-Artifact-Password" in response.json()["hint"]
 
 
 def test_password_header_is_the_machine_equivalent(locked_client):
-    response = locked_client.get(f"/p/{SHARE}", headers={"X-Publication-Password": SECRET})
+    response = locked_client.get(f"/p/{SHARE}", headers={"X-Artifact-Password": SECRET})
     assert response.status_code == 200
-    assert locked_client.get(f"/p/{SHARE}", headers={"X-Publication-Password": "wrong"}).status_code == 401
+    assert locked_client.get(f"/p/{SHARE}", headers={"X-Artifact-Password": "wrong"}).status_code == 401
 
 
 def test_meta_is_readable_while_locked(locked_client):
@@ -94,7 +94,7 @@ def test_meta_is_readable_while_locked(locked_client):
 
 def _unlock(client: TestClient, password: str = SECRET, **kwargs):
     # Either issuer of the `pub_csrf` cookie will do: the unlock form on a
-    # locked publication, or the review page on any of them.
+    # locked artifact, or the review page on any of them.
     client.get(f"/p/{SHARE}", headers=_browser())
     if CSRF_COOKIE not in client.cookies:
         client.get(f"/p/{SHARE}/review", headers=_browser())
@@ -136,7 +136,7 @@ def test_a_password_change_invalidates_every_cookie_already_issued(locked_client
     assert locked_client.get(f"/p/{SHARE}").status_code == 401
 
 
-def test_an_unlock_cookie_for_another_publication_does_not_transfer(locked_client, locked):
+def test_an_unlock_cookie_for_another_artifact_does_not_transfer(locked_client, locked):
     """The cookie's PATH is routing; the share id inside the token is the
     authorization (spec §8.3)."""
     locked_client.cookies.set(unlock_cookie_name(SHARE), mint_unlock_cookie("someOther", 3))
@@ -144,7 +144,7 @@ def test_an_unlock_cookie_for_another_publication_does_not_transfer(locked_clien
 
 
 def test_a_manager_bypasses_the_password(
-    shared_app, seeded_app, publications_on, reader_state, locked, tmp_path, monkeypatch
+    shared_app, seeded_app, artifacts_on, reader_state, locked, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     locked["owner_user_id"] = "analyst1"
@@ -157,29 +157,29 @@ def test_a_manager_bypasses_the_password(
         pytest.skip("PAT bearer auth needs a real PAT row; covered by the PG round trip")
 
 
-def test_unlock_of_an_unprotected_publication_just_redirects(reader_client):
+def test_unlock_of_an_unprotected_artifact_just_redirects(reader_client):
     response = _unlock(reader_client, password="anything")
     assert response.status_code == 303
     assert response.headers["location"] == f"/p/{SHARE}"
 
 
-def test_unlock_charges_the_per_publication_hourly_counter(locked_client, reader_state):
+def test_unlock_charges_the_per_artifact_hourly_counter(locked_client, reader_state):
     _unlock(locked_client, password="nope")
     counters = reader_state["repo"].counters
     assert any(scope == "unlock" and key == "pub_1" for scope, key, _bucket in counters)
 
 
-def test_the_per_publication_counter_refuses_past_its_ceiling(locked_client, reader_state, monkeypatch):
+def test_the_per_artifact_counter_refuses_past_its_ceiling(locked_client, reader_state, monkeypatch):
     """Rotating source addresses walk past the per-IP slowapi limit; this
     counter is what they do not walk past."""
-    monkeypatch.setattr("app.api.artifacts_reader._UNLOCK_PER_PUBLICATION_PER_HOUR", 1)
+    monkeypatch.setattr("app.api.artifacts_reader._UNLOCK_PER_ARTIFACT_PER_HOUR", 1)
     assert _unlock(locked_client, password="nope").status_code == 401
     spent = _unlock(locked_client, password=SECRET)
     assert spent.status_code == 429
     assert spent.json()["error"] == "quota_exceeded"
 
 
-def test_unlock_is_rate_limited_per_ip(shared_app, publications_on, reader_state, locked, tmp_path, monkeypatch):
+def test_unlock_is_rate_limited_per_ip(shared_app, artifacts_on, reader_state, locked, tmp_path, monkeypatch):
     """The slowapi decorator is live on this route (30/hour per client IP).
 
     Enabled explicitly: the suite disables the limiter globally so unrelated
@@ -213,29 +213,29 @@ def test_unlock_is_rate_limited_per_ip(shared_app, publications_on, reader_state
 
 
 @pytest.fixture
-def instance_only(reader_state, publication):
-    publication["visibility"] = "instance"
-    return publication
+def instance_only(reader_state, artifact):
+    artifact["visibility"] = "instance"
+    return artifact
 
 
 def test_a_guest_header_grants_nothing(reader_client, instance_only):
     as_json = {"Accept": "application/json"}
     anonymous = reader_client.get(f"/p/{SHARE}", headers=as_json)
-    with_header = reader_client.get(f"/p/{SHARE}", headers={**as_json, "X-Publication-Guest": "pin_1.s3cret"})
+    with_header = reader_client.get(f"/p/{SHARE}", headers={**as_json, "X-Artifact-Guest": "pin_1.s3cret"})
     assert anonymous.status_code == with_header.status_code == 401
     assert with_header.json()["error"] == "authentication_required"
 
 
-def test_the_guest_routes_are_gone(reader_client, publication):
-    publication["visibility"] = "public"
+def test_the_guest_routes_are_gone(reader_client, artifact):
+    artifact["visibility"] = "public"
     assert reader_client.get(f"/p/{SHARE}/guest").status_code in (404, 405)
     assert reader_client.post(f"/p/{SHARE}/guest/session").status_code in (404, 405)
 
 
-def test_an_anonymous_public_reader_may_not_comment(reader_client, publication, reader_state):
+def test_an_anonymous_public_reader_may_not_comment(reader_client, artifact, reader_state):
     """A public link opens the document to anyone, but a comment needs an
     Agnes identity — there is no one to attribute it to otherwise."""
-    publication["visibility"] = "public"
+    artifact["visibility"] = "public"
     response = reader_client.post(
         f"/p/{SHARE}/comments", json={"version": 1, "exact": "Hello world", "body": "is this right?"}
     )
@@ -247,18 +247,18 @@ def test_external_access_deny_shuts_public_links(shared_app, reader_state, monke
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PUBLIC_URL", _fx.MAIN_URL)
     monkeypatch.setattr(
-        "app.instance_config.publications_config",
+        "app.instance_config.artifacts_config",
         lambda: {"enabled": True, "host": HOST, "external_access": "deny"},
     )
     client = TestClient(shared_app, base_url=BASE_URL)
-    reader_state["publication"]["visibility"] = "public"
+    reader_state["artifact"]["visibility"] = "public"
     assert client.get(f"/p/{SHARE}").status_code == 401
 
 
 # -- Origin: null -----------------------------------------------------------
 
 
-def test_origin_null_never_authorises_a_mutation(reader_client, publication):
+def test_origin_null_never_authorises_a_mutation(reader_client, artifact):
     """``Origin: null`` is what a sandboxed iframe and a ``data:`` document
     send — both reachable from author-controlled content on this very host —
     so a write is refused under it whatever credential came along
@@ -272,7 +272,7 @@ def test_origin_null_never_authorises_a_mutation(reader_client, publication):
     assert response.json()["error"] == "origin_not_allowed"
 
 
-def test_origin_null_still_allows_a_read(reader_client, publication):
+def test_origin_null_still_allows_a_read(reader_client, artifact):
     """Reads are not refused: a sandboxed frame legitimately loads the review
     document, and refusing GETs would break the review page itself."""
     assert reader_client.get(f"/p/{SHARE}", headers={"Origin": "null"}).status_code == 200
@@ -291,7 +291,7 @@ def test_unlock_refuses_origin_null_even_with_a_valid_csrf_token(locked_client):
 
 
 @pytest.fixture
-def signed_in_reader(shared_app, seeded_app, publications_on, reader_state):
+def signed_in_reader(shared_app, seeded_app, artifacts_on, reader_state):
     from app.artifacts.reader_auth import VIEWER_COOKIE
     from app.coordination.factory import reset_coordination_for_tests
     from src.artifacts.secrets import mint_viewer_cookie

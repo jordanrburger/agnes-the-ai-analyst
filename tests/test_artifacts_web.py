@@ -1,17 +1,17 @@
 """Artifacts web section — `/artifacts`, `/artifacts/design-systems`,
 `/artifacts/{id}` (plan Task 11, spec §19).
 
-Same DuckDB-side-service-faked idiom as `tests/test_publications_api.py`
-(whose docstring explains why: `publications_repo()` and friends are
+Same DuckDB-side-service-faked idiom as `tests/test_artifacts_api.py`
+(whose docstring explains why: `artifacts_repo()` and friends are
 Postgres-only, A3 ratchet, so exercising the WEB routes' rendering/gating
-logic against `seeded_app` needs `PublicationsService` and
-`require_publication_level`'s gate faked via `app.dependency_overrides` /
+logic against `seeded_app` needs `ArtifactsService` and
+`require_artifact_level`'s gate faked via `app.dependency_overrides` /
 `monkeypatch` — the real, unfaked end-to-end path is the PG contract
 tests). The page routes call `app.api.artifacts._service` /
 `_require_read` as PLAIN FUNCTIONS (not `Depends(...)`, see
 `app/web/router.py`'s module note above the three routes), so THIS file's
 fixture monkeypatches the module attributes directly rather than only
-`app.dependency_overrides` — the mechanism `test_publications_api.py` uses
+`app.dependency_overrides` — the mechanism `test_artifacts_api.py` uses
 for its `Depends(...)`-bound routes.
 """
 
@@ -22,7 +22,7 @@ import pytest
 from app.api import artifacts
 from app.artifacts.access import human_id
 from tests.artifacts.fakes import FakeObjectStore
-from tests.test_artifacts_api import FakeCommentsRepo, FakePublicationsRepo, _fake_require_level
+from tests.test_artifacts_api import FakeCommentsRepo, FakeArtifactsRepo, _fake_require_level
 
 
 class FakeDesignSystemsRepo:
@@ -33,8 +33,8 @@ class FakeDesignSystemsRepo:
 
 
 @pytest.fixture
-def fake_repo() -> FakePublicationsRepo:
-    return FakePublicationsRepo()
+def fake_repo() -> FakeArtifactsRepo:
+    return FakeArtifactsRepo()
 
 
 @pytest.fixture
@@ -56,14 +56,14 @@ def fake_config() -> dict:
 
 @pytest.fixture
 def fake_service(fake_repo, fake_comments_repo, fake_config):
-    from app.instance_config import publications_limits
-    from src.artifacts.service import PublicationsService
+    from app.instance_config import artifacts_limits
+    from src.artifacts.service import ArtifactsService
 
-    return PublicationsService(
+    return ArtifactsService(
         repo=fake_repo,
         comments_repo=fake_comments_repo,
         store=FakeObjectStore(),
-        limits=publications_limits(),
+        limits=artifacts_limits(),
         config=fake_config,
         design_systems_repo=FakeDesignSystemsRepo(),
     )
@@ -71,12 +71,12 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
 
 @pytest.fixture
 def web_client(seeded_app, fake_service, fake_repo, fake_config, monkeypatch):
-    """`seeded_app`'s TestClient, with the Publications service/gate faked
+    """`seeded_app`'s TestClient, with the Artifacts service/gate faked
     for both the REST-API `Depends(...)` path and the web pages' plain
     function calls."""
     app = seeded_app["client"].app
 
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: fake_config)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     monkeypatch.setattr(artifacts, "_service", lambda: fake_service)
     monkeypatch.setattr(artifacts, "_require_read", _fake_require_level(fake_repo, "read"))
 
@@ -106,21 +106,21 @@ def viewer_headers(seeded_app) -> dict:
 # ---------------------------------------------------------------------------
 # /artifacts
 # ---------------------------------------------------------------------------
-def test_publications_page_renders_and_uses_publication_noun(web_client, owner_headers):
+def test_artifacts_page_renders_and_uses_artifact_noun(web_client, owner_headers):
     r = web_client.get("/artifacts", headers=owner_headers)
     assert r.status_code == 200 and "Artifacts" in r.text
-    assert "publication artifact" not in r.text.lower()
+    assert "artifact artifact" not in r.text.lower()
 
 
-def test_publications_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
+def test_artifacts_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
     fake_config["enabled"] = False
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: fake_config)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     r = web_client.get("/artifacts", headers=owner_headers, follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/"
 
 
-def test_publications_page_lists_owned_publication(web_client, owner_headers, fake_service):
+def test_artifacts_page_lists_owned_artifact(web_client, owner_headers, fake_service):
     pub = fake_service.create(
         actor={"id": "analyst1"},
         title="My doc",
@@ -148,7 +148,7 @@ def test_design_systems_page_renders_when_enabled(web_client, owner_headers):
 
 def test_design_systems_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
     fake_config["enabled"] = False
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: fake_config)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     r = web_client.get("/artifacts/design-systems", headers=owner_headers, follow_redirects=False)
     assert r.status_code == 302
 
@@ -156,14 +156,14 @@ def test_design_systems_page_redirects_when_disabled(web_client, owner_headers, 
 # ---------------------------------------------------------------------------
 # /artifacts/{id}
 # ---------------------------------------------------------------------------
-def test_publication_detail_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
+def test_artifact_detail_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
     fake_config["enabled"] = False
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: fake_config)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     r = web_client.get("/artifacts/does-not-matter", headers=owner_headers, follow_redirects=False)
     assert r.status_code == 302
 
 
-def test_publication_detail_page_owner_sees_manage_controls(web_client, owner_headers, fake_service):
+def test_artifact_detail_page_owner_sees_manage_controls(web_client, owner_headers, fake_service):
     pub = fake_service.create(
         actor={"id": "analyst1"},
         title="Owner doc",
@@ -184,7 +184,7 @@ def test_publication_detail_page_owner_sees_manage_controls(web_client, owner_he
     assert "Transfer ownership" not in r.text
 
 
-def test_publication_detail_page_viewer_is_read_only(web_client, viewer_headers, fake_service):
+def test_artifact_detail_page_viewer_is_read_only(web_client, viewer_headers, fake_service):
     pub = fake_service.create(
         actor={"id": "analyst1"},
         title="Shared doc",
@@ -204,7 +204,7 @@ def test_publication_detail_page_viewer_is_read_only(web_client, viewer_headers,
     assert 'id="pd-save-settings"' not in r.text
 
 
-def test_publication_detail_page_404_not_403_for_no_access(web_client, viewer_headers, fake_service):
+def test_artifact_detail_page_404_not_403_for_no_access(web_client, viewer_headers, fake_service):
     """Existence non-leak (spec §7) — same rule as the REST API."""
     pub = fake_service.create(
         actor={"id": "analyst1"},
@@ -220,7 +220,7 @@ def test_publication_detail_page_404_not_403_for_no_access(web_client, viewer_he
     assert r.status_code == 404
 
 
-def test_publication_detail_page_shows_versions_table(web_client, owner_headers, fake_service):
+def test_artifact_detail_page_shows_versions_table(web_client, owner_headers, fake_service):
     pub = fake_service.create(
         actor={"id": "analyst1"},
         title="Versioned doc",
@@ -298,11 +298,11 @@ def test_list_rows_carry_the_shared_sharing_badge(web_client, owner_headers, fak
     _make_pub(fake_service, "Listed doc")
     text = web_client.get("/artifacts", headers=owner_headers).text
     assert "detail-vis" in text, "the row is missing the shared sharing badge"
-    assert 'data-share-type="publication"' in text
+    assert 'data-share-type="artifact"' in text
     assert "js/components/share_dialog.js" in text
 
 
-def test_new_publication_dialog_uses_design_system_components(web_client, owner_headers):
+def test_new_artifact_dialog_uses_design_system_components(web_client, owner_headers):
     """The three things the PO named: a raw file input, an unstyled mode
     toggle, and native selects."""
     text = web_client.get("/artifacts", headers=owner_headers).text
@@ -332,13 +332,13 @@ def test_design_systems_import_button_is_admin_only(web_client, owner_headers):
 # ---------------------------------------------------------------------------
 # Rail entry
 # ---------------------------------------------------------------------------
-def test_rail_publications_entry_visible_when_enabled(web_client, owner_headers):
+def test_rail_artifacts_entry_visible_when_enabled(web_client, owner_headers):
     r = web_client.get("/artifacts", headers=owner_headers)
     assert r.status_code == 200
-    assert 'id="nav-publications"' in r.text
+    assert 'id="nav-artifacts"' in r.text
 
 
-def test_rail_publications_entry_hidden_when_disabled(seeded_app, monkeypatch):
+def test_rail_artifacts_entry_hidden_when_disabled(seeded_app, monkeypatch):
     fake_config = {
         "enabled": False,
         "host": "",
@@ -347,16 +347,16 @@ def test_rail_publications_entry_hidden_when_disabled(seeded_app, monkeypatch):
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
     }
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: fake_config)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     r = seeded_app["client"].get("/library", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"})
     assert r.status_code == 200
-    assert 'id="nav-publications"' not in r.text
+    assert 'id="nav-artifacts"' not in r.text
 
 
 def test_human_id_used_for_fixture_sanity(seeded_app):
     """A cheap guard that the fixture's actor id lines up with the seeded
     analyst user — a drift here would make every fake_service.create(...)
-    call above silently own its Publication as the wrong user."""
+    call above silently own its Artifact as the wrong user."""
     assert human_id({"id": "analyst1"}) == "analyst1"
 
 
@@ -433,7 +433,7 @@ def test_versions_open_a_comparison_modal_not_a_raw_diff_tab(web_client, owner_h
     pub = _make_pub(fake_service, "Compared doc")
     fake_service.submit_version(
         actor={"id": "analyst1", "level": "owner"},
-        publication_id=pub["id"],
+        artifact_id=pub["id"],
         content={"markdown": "# Two"},
         note=None,
         base_version=1,
@@ -467,7 +467,7 @@ def test_side_by_side_frames_the_reader_embed_sandboxed(web_client, owner_header
         assert 'referrerpolicy="no-referrer"' in tag
         assert 'loading="lazy"' in tag
     assert 'id="pd-compare-gate"' in text and "sign in on the reader host" in text
-    js = Path("app/web/static/js/publications.js").read_text()
+    js = Path("app/web/static/js/artifacts.js").read_text()
     assert '"/embed"' in js
     assert "agnes-artifact-embed-gate" in js
     # Only a message from one of the two frames may raise the hint.
@@ -667,7 +667,7 @@ def test_comments_panel_for_an_editor(web_client, owner_headers, fake_service):
     """Every reader gets the Comments panel; an Editor's copy knows it may
     decide (``data-can-manage``) and which versions exist to address in.
     Bodies are rendered by issue_markdown.js (createElement only), loaded
-    before publications.js."""
+    before artifacts.js."""
     pub = _make_pub(fake_service, "Positioning")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments"' in text and 'data-can-manage="true"' in text
@@ -677,7 +677,7 @@ def test_comments_panel_for_an_editor(web_client, owner_headers, fake_service):
         assert f">{status}<" in text
     assert 'id="pd-comments-send"' in text and 'id="pd-comments-body"' in text
     assert "Write a document comment" in text
-    assert text.index("js/issue_markdown.js") < text.index("js/publications.js")
+    assert text.index("js/issue_markdown.js") < text.index("js/artifacts.js")
     assert 'id="pd-feedback' not in text and "Send feedback" not in text
 
 
@@ -703,7 +703,7 @@ def test_comments_panel_js_never_uses_innerhtml():
     textContent, the Markdown body via AgnesIssueMarkdown (createElement)."""
     from pathlib import Path
 
-    js = Path("app/web/static/js/publications.js").read_text(encoding="utf-8")
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
     panel = js[js.index("(function commentsPanel()") :]
     assert "innerHTML" not in panel
     assert "AgnesIssueMarkdown" in panel
@@ -753,7 +753,7 @@ def test_owner_of_a_password_protected_public_artifact_sees_the_skip_badge(
 ):
     pub = _make_pub(fake_service, "Locked doc")
     fake_repo._pubs[pub["id"]]["visibility"] = "public"
-    fake_service.set_password(actor={"id": "analyst1"}, publication_id=pub["id"], password="hunter22")
+    fake_service.set_password(actor={"id": "analyst1"}, artifact_id=pub["id"], password="hunter22")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-reach-password-badge"' in text
     assert "you skip it as owner/manager; others must enter it" in text
@@ -957,7 +957,7 @@ def test_empty_view_shows_the_full_landing_instead_of_the_table(web_client, owne
         assert f"Using the Agnes {skill} skill" in text
     assert 'data-try-docs="/marketplace/curated/agnes-builtin/artifact-publisher/skill/artifact-collaboration"' in text
     # No empty table, no search bar over nothing; the one dialog and its script.
-    assert 'id="publications-table"' not in text
+    assert 'id="artifacts-table"' not in text
     assert 'role="search"' not in text
     assert 'id="art-try-modal"' in text
     assert "js/artifacts_landing.js" in text
@@ -971,7 +971,7 @@ def test_a_view_with_artifacts_shows_the_collapsible_strip(web_client, owner_hea
     assert 'data-art-landing="strip"' in text
     assert 'data-art-landing="full"' not in text
     assert "What can artifacts do?" in text
-    assert 'id="publications-table"' in text and "Listed doc" in text
+    assert 'id="artifacts-table"' in text and "Listed doc" in text
     for title in _SITUATIONS:
         assert title in text
     # Collapsed state is remembered per browser, guarded against no storage.
@@ -1024,7 +1024,7 @@ def test_landing_css_uses_design_tokens_and_narrow_layout():
     import re
     from pathlib import Path
 
-    page = Path("app/web/templates/publications.html").read_text(encoding="utf-8")
+    page = Path("app/web/templates/artifacts.html").read_text(encoding="utf-8")
     css = page.split("What can artifacts do? (_artifacts_landing.html)", 1)[1].split("</style>", 1)[0]
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css), "raw hex in the landing CSS; use --ds-* tokens"
     # Single column once the list is phone-narrow (390 px screens).
@@ -1194,7 +1194,7 @@ def _with_groups(monkeypatch, rows=None):
     from app.web import router as web_router
 
     monkeypatch.setattr(
-        web_router, "_publication_shared_with", lambda repo, pid, granted_group_ids=None: [dict(r) for r in rows or []]
+        web_router, "_artifact_shared_with", lambda repo, pid, granted_group_ids=None: [dict(r) for r in rows or []]
     )
 
 
@@ -1202,7 +1202,7 @@ def _as_level(monkeypatch, fake_repo, level):
     """Every signed-in caller of the detail page gets `level`."""
 
     def _dep(request, user):
-        return user, fake_repo.get(request.path_params["publication_id"]), level
+        return user, fake_repo.get(request.path_params["artifact_id"]), level
 
     monkeypatch.setattr(artifacts, "_require_read", _dep)
 
@@ -1303,12 +1303,12 @@ def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_h
 def test_access_panel_js_never_uses_innerhtml():
     from pathlib import Path
 
-    js = Path("app/web/static/js/publications.js").read_text(encoding="utf-8")
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
     panel = js[js.index("(function accessPanel()") :]
     panel = panel[: panel.index("\n    })();") + 10]
     assert "innerHTML" not in panel
     # The sharing API is the one write path for groups and levels.
-    assert "/api/sharing/publication/" in panel and "/api/sharing/groups" in panel
+    assert "/api/sharing/artifact/" in panel and "/api/sharing/groups" in panel
     # Refusals are explained in plain words, not as error codes.
     assert "audience_exceeded" in panel and "group_not_shareable" in panel
 

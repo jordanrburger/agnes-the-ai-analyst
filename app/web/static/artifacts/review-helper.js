@@ -14,13 +14,13 @@
  * else before this runs. So the parent schema-validates every message, never
  * renders a byte of it as HTML, and — the part that actually matters — the
  * SERVER re-verifies that `selector.exact` occurs in the referenced version's
- * text before a thread is created (`PublicationsService.create_comment`). A
+ * text before a thread is created (`ArtifactsService.create_comment`). A
  * malicious author script can at worst propose a wrong quote from its own
  * document; it cannot post a comment, read the reader session, or reach the
  * parent.
  *
  * `data-origin` is why the target origin is not `"*"`: the parent's origin is
- * the publications host, the router knows it, and naming it means a nested
+ * the artifacts host, the router knows it, and naming it means a nested
  * embedding cannot receive selections meant for the review page. When the
  * attribute is absent the script stays silent rather than broadcasting.
  *

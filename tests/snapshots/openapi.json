@@ -770,6 +770,184 @@
         "title": "ArtifactAudienceResponse",
         "type": "object"
       },
+      "ArtifactCreate": {
+        "properties": {
+          "comments_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments Open"
+          },
+          "comments_visible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments Visible"
+          },
+          "design_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System"
+          },
+          "html": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html"
+          },
+          "instance_audience": {
+            "anyOf": [
+              {
+                "enum": [
+                  "everyone",
+                  "shared"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Audience"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "queries": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries"
+          },
+          "reader_menu": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "instance",
+                  "public"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "title": "ArtifactCreate",
+        "type": "object"
+      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -10422,184 +10600,6 @@
         "title": "PromptPutRequest",
         "type": "object"
       },
-      "PublicationCreate": {
-        "properties": {
-          "comments_open": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Comments Open"
-          },
-          "comments_visible": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Comments Visible"
-          },
-          "design_system": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Design System"
-          },
-          "html": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Html"
-          },
-          "instance_audience": {
-            "anyOf": [
-              {
-                "enum": [
-                  "everyone",
-                  "shared"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Instance Audience"
-          },
-          "keywords": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 200,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Keywords"
-          },
-          "markdown": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Markdown"
-          },
-          "markdown_source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Markdown Source"
-          },
-          "password": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password"
-          },
-          "queries": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Queries"
-          },
-          "reader_menu": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reader Menu"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "maxLength": 4000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "visibility": {
-            "anyOf": [
-              {
-                "enum": [
-                  "instance",
-                  "public"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Visibility"
-          }
-        },
-        "title": "PublicationCreate",
-        "type": "object"
-      },
       "PublishFileBody": {
         "properties": {
           "design_system": {
@@ -12307,7 +12307,7 @@
                 "type": "null"
               }
             ],
-            "description": "Publications only: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
+            "description": "Artifacts only: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
             "title": "Levels"
           }
         },
@@ -22075,8 +22075,8 @@
     },
     "/api/admin/artifacts/gc": {
       "post": {
-        "description": "Enqueue the three publications GC job kinds.\n\nSelf-gates on ``publications.enabled``: when the feature switch is off\nthis is a no-op 200 rather than queuing jobs nothing will ever look at\n(or, on an instance with no publications bucket configured at all, jobs\nthat would just fail every retry \u2014 see ``src.artifacts.store\n.publications_object_store``'s ``PublicationsStoreUnavailable``). The\ndaily scheduler tuple hits this same route, so the self-gate also keeps\na disabled instance's scheduler quiet without a separate check there.\n\nReturns ``{\"status\": \"queued\", \"jobs\": {<kind>: <job_id>, ...}}`` on a\nfresh enqueue (idempotency-keyed per kind+day, so a burst of manual\ntriggers on the same day coalesces rather than piling up duplicate\nsweeps), or ``{\"status\": \"skipped\", \"reason\": \"publications_disabled\"}``\nwhen the switch is off.",
-        "operationId": "trigger_publications_gc_api_admin_artifacts_gc_post",
+        "description": "Enqueue the three artifacts GC job kinds.\n\nSelf-gates on ``artifacts.enabled``: when the feature switch is off\nthis is a no-op 200 rather than queuing jobs nothing will ever look at\n(or, on an instance with no artifacts bucket configured at all, jobs\nthat would just fail every retry \u2014 see ``src.artifacts.store\n.artifacts_object_store``'s ``ArtifactsStoreUnavailable``). The\ndaily scheduler tuple hits this same route, so the self-gate also keeps\na disabled instance's scheduler quiet without a separate check there.\n\nReturns ``{\"status\": \"queued\", \"jobs\": {<kind>: <job_id>, ...}}`` on a\nfresh enqueue (idempotency-keyed per kind+day, so a burst of manual\ntriggers on the same day coalesces rather than piling up duplicate\nsweeps), or ``{\"status\": \"skipped\", \"reason\": \"artifacts_disabled\"}``\nwhen the switch is off.",
+        "operationId": "trigger_artifacts_gc_api_admin_artifacts_gc_post",
         "parameters": [
           {
             "in": "header",
@@ -22101,7 +22101,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Trigger Publications Gc Api Admin Artifacts Gc Post",
+                  "title": "Response Trigger Artifacts Gc Api Admin Artifacts Gc Post",
                   "type": "object"
                 }
               }
@@ -22125,7 +22125,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Trigger Publications Gc",
+        "summary": "Trigger Artifacts Gc",
         "tags": [
           "admin",
           "artifacts"
@@ -22259,7 +22259,7 @@
     "/api/admin/artifacts/usage": {
       "get": {
         "description": "Stored bytes and version counts per owner and for the instance (spec\n\u00a716) \u2014 the visibility that replaced byte quotas. ``bucket`` is best-effort:\nan unconfigured object store reports ``bucket: null`` rather than failing\nthe whole read (the numbers still come from Postgres, independent of the\nbucket connecting).",
-        "operationId": "publications_usage_api_admin_artifacts_usage_get",
+        "operationId": "artifacts_usage_api_admin_artifacts_usage_get",
         "parameters": [
           {
             "in": "header",
@@ -22284,7 +22284,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Publications Usage Api Admin Artifacts Usage Get",
+                  "title": "Response Artifacts Usage Api Admin Artifacts Usage Get",
                   "type": "object"
                 }
               }
@@ -22308,22 +22308,22 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Publications Usage",
+        "summary": "Artifacts Usage",
         "tags": [
           "artifacts"
         ]
       }
     },
-    "/api/admin/artifacts/{publication_id}/transfer-ownership": {
+    "/api/admin/artifacts/{artifact_id}/transfer-ownership": {
       "post": {
-        "operationId": "transfer_ownership_api_admin_artifacts__publication_id__transfer_ownership_post",
+        "operationId": "transfer_ownership_api_admin_artifacts__artifact_id__transfer_ownership_post",
         "parameters": [
           {
             "in": "path",
-            "name": "publication_id",
+            "name": "artifact_id",
             "required": true,
             "schema": {
-              "title": "Publication Id",
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -22360,7 +22360,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Transfer Ownership Api Admin Artifacts  Publication Id  Transfer Ownership Post",
+                  "title": "Response Transfer Ownership Api Admin Artifacts  Artifact Id  Transfer Ownership Post",
                   "type": "object"
                 }
               }
@@ -24632,7 +24632,7 @@
     },
     "/api/admin/design-systems/import-examples": {
       "post": {
-        "description": "Create the starter design systems an instance ships with (spec \u00a712).\n\nIdempotent by slug: a slug that already exists is reported under\n``skipped`` and is never touched \u2014 re-running this after adding an\neleventh example imports only the new one, and it can never overwrite a\ndesign system somebody has since edited or pushed versions onto.\n\nEach created row also gets its bundle as version 1, which is what makes\nit usable from the \"New publication\" dialog immediately (a design system\nwith no version has nothing to render against).",
+        "description": "Create the starter design systems an instance ships with (spec \u00a712).\n\nIdempotent by slug: a slug that already exists is reported under\n``skipped`` and is never touched \u2014 re-running this after adding an\neleventh example imports only the new one, and it can never overwrite a\ndesign system somebody has since edited or pushed versions onto.\n\nEach created row also gets its bundle as version 1, which is what makes\nit usable from the \"New artifact\" dialog immediately (a design system\nwith no version has nothing to render against).",
         "operationId": "import_example_design_systems_api_admin_design_systems_import_examples_post",
         "parameters": [
           {
@@ -46510,7 +46510,7 @@
     "/api/artifacts": {
       "get": {
         "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags and the head version's summary and keywords; ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
-        "operationId": "list_publications_api_artifacts_get",
+        "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
             "in": "query",
@@ -46688,7 +46688,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response List Publications Api Artifacts Get",
+                  "title": "Response List Artifacts Api Artifacts Get",
                   "type": "object"
                 }
               }
@@ -46712,13 +46712,13 @@
             "description": "Validation Error"
           }
         },
-        "summary": "List Publications",
+        "summary": "List Artifacts",
         "tags": [
           "artifacts"
         ]
       },
       "post": {
-        "operationId": "create_publication_api_artifacts_post",
+        "operationId": "create_artifact_api_artifacts_post",
         "parameters": [
           {
             "in": "header",
@@ -46741,7 +46741,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PublicationCreate"
+                "$ref": "#/components/schemas/ArtifactCreate"
               }
             }
           },
@@ -46753,7 +46753,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Create Publication Api Artifacts Post",
+                  "title": "Response Create Artifact Api Artifacts Post",
                   "type": "object"
                 }
               }
@@ -46777,7 +46777,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Create Publication",
+        "summary": "Create Artifact",
         "tags": [
           "artifacts"
         ]
@@ -46908,9 +46908,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}": {
+    "/api/artifacts/{artifact_id}": {
       "delete": {
-        "operationId": "trash_publication_api_artifacts__publication_id__delete",
+        "operationId": "trash_artifact_api_artifacts__artifact_id__delete",
         "parameters": [
           {
             "in": "header",
@@ -46950,13 +46950,13 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Trash Publication",
+        "summary": "Trash Artifact",
         "tags": [
           "artifacts"
         ]
       },
       "get": {
-        "operationId": "get_publication_api_artifacts__publication_id__get",
+        "operationId": "get_artifact_api_artifacts__artifact_id__get",
         "parameters": [
           {
             "in": "header",
@@ -46981,7 +46981,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Get Publication Api Artifacts  Publication Id  Get",
+                  "title": "Response Get Artifact Api Artifacts  Artifact Id  Get",
                   "type": "object"
                 }
               }
@@ -47005,13 +47005,13 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Get Publication",
+        "summary": "Get Artifact",
         "tags": [
           "artifacts"
         ]
       },
       "patch": {
-        "operationId": "update_publication_settings_api_artifacts__publication_id__patch",
+        "operationId": "update_artifact_settings_api_artifacts__artifact_id__patch",
         "parameters": [
           {
             "in": "header",
@@ -47046,7 +47046,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Update Publication Settings Api Artifacts  Publication Id  Patch",
+                  "title": "Response Update Artifact Settings Api Artifacts  Artifact Id  Patch",
                   "type": "object"
                 }
               }
@@ -47070,16 +47070,16 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Update Publication Settings",
+        "summary": "Update Artifact Settings",
         "tags": [
           "artifacts"
         ]
       }
     },
-    "/api/artifacts/{publication_id}/comments": {
+    "/api/artifacts/{artifact_id}/comments": {
       "get": {
         "description": "The threads the caller may see (all of them, or only their own while\ncomments are not visible to everyone \u2014 ``scope``), per-status\n``counts``, and ``may_comment``.",
-        "operationId": "list_comments_api_artifacts__publication_id__comments_get",
+        "operationId": "list_comments_api_artifacts__artifact_id__comments_get",
         "parameters": [
           {
             "in": "query",
@@ -47161,7 +47161,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response List Comments Api Artifacts  Publication Id  Comments Get",
+                  "title": "Response List Comments Api Artifacts  Artifact Id  Comments Get",
                   "type": "object"
                 }
               }
@@ -47191,7 +47191,7 @@
         ]
       },
       "post": {
-        "operationId": "create_comment_api_artifacts__publication_id__comments_post",
+        "operationId": "create_comment_api_artifacts__artifact_id__comments_post",
         "parameters": [
           {
             "in": "header",
@@ -47226,7 +47226,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Create Comment Api Artifacts  Publication Id  Comments Post",
+                  "title": "Response Create Comment Api Artifacts  Artifact Id  Comments Post",
                   "type": "object"
                 }
               }
@@ -47256,9 +47256,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/comments/{thread_id}": {
+    "/api/artifacts/{artifact_id}/comments/{thread_id}": {
       "delete": {
-        "operationId": "delete_thread_api_artifacts__publication_id__comments__thread_id__delete",
+        "operationId": "delete_thread_api_artifacts__artifact_id__comments__thread_id__delete",
         "parameters": [
           {
             "in": "path",
@@ -47313,7 +47313,7 @@
         ]
       },
       "get": {
-        "operationId": "get_comment_api_artifacts__publication_id__comments__thread_id__get",
+        "operationId": "get_comment_api_artifacts__artifact_id__comments__thread_id__get",
         "parameters": [
           {
             "in": "path",
@@ -47347,7 +47347,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Get Comment Api Artifacts  Publication Id  Comments  Thread Id  Get",
+                  "title": "Response Get Comment Api Artifacts  Artifact Id  Comments  Thread Id  Get",
                   "type": "object"
                 }
               }
@@ -47378,7 +47378,7 @@
       },
       "patch": {
         "description": "Editors: ``addressed`` (with ``addressed_in_version``), ``dismissed``\n(optional ``note``) or back to ``open``. The author: only ``dismissed``\non their own OPEN comment \u2014 a withdrawal.",
-        "operationId": "set_comment_status_api_artifacts__publication_id__comments__thread_id__patch",
+        "operationId": "set_comment_status_api_artifacts__artifact_id__comments__thread_id__patch",
         "parameters": [
           {
             "in": "path",
@@ -47422,7 +47422,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Set Comment Status Api Artifacts  Publication Id  Comments  Thread Id  Patch",
+                  "title": "Response Set Comment Status Api Artifacts  Artifact Id  Comments  Thread Id  Patch",
                   "type": "object"
                 }
               }
@@ -47452,9 +47452,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/comments/{thread_id}/replies": {
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
       "post": {
-        "operationId": "reply_to_thread_api_artifacts__publication_id__comments__thread_id__replies_post",
+        "operationId": "reply_to_thread_api_artifacts__artifact_id__comments__thread_id__replies_post",
         "parameters": [
           {
             "in": "path",
@@ -47498,7 +47498,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Reply To Thread Api Artifacts  Publication Id  Comments  Thread Id  Replies Post",
+                  "title": "Response Reply To Thread Api Artifacts  Artifact Id  Comments  Thread Id  Replies Post",
                   "type": "object"
                 }
               }
@@ -47528,10 +47528,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/data": {
+    "/api/artifacts/{artifact_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_publication_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
-        "operationId": "get_data_api_artifacts__publication_id__data_get",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
+        "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {
             "in": "header",
@@ -47556,7 +47556,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Get Data Api Artifacts  Publication Id  Data Get",
+                  "title": "Response Get Data Api Artifacts  Artifact Id  Data Get",
                   "type": "object"
                 }
               }
@@ -47586,9 +47586,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/data-settings": {
+    "/api/artifacts/{artifact_id}/data-settings": {
       "get": {
-        "operationId": "get_data_settings_api_artifacts__publication_id__data_settings_get",
+        "operationId": "get_data_settings_api_artifacts__artifact_id__data_settings_get",
         "parameters": [
           {
             "in": "header",
@@ -47613,7 +47613,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Get Data Settings Api Artifacts  Publication Id  Data Settings Get",
+                  "title": "Response Get Data Settings Api Artifacts  Artifact Id  Data Settings Get",
                   "type": "object"
                 }
               }
@@ -47643,7 +47643,7 @@
         ]
       },
       "put": {
-        "operationId": "set_data_settings_api_artifacts__publication_id__data_settings_put",
+        "operationId": "set_data_settings_api_artifacts__artifact_id__data_settings_put",
         "parameters": [
           {
             "in": "header",
@@ -47678,7 +47678,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Set Data Settings Api Artifacts  Publication Id  Data Settings Put",
+                  "title": "Response Set Data Settings Api Artifacts  Artifact Id  Data Settings Put",
                   "type": "object"
                 }
               }
@@ -47708,10 +47708,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/data/refresh": {
+    "/api/artifacts/{artifact_id}/data/refresh": {
       "post": {
         "description": "Enqueue a ``shared`` refresh under the backing account.\n\nSame gate as the reader host's refresh: the audience rule (``409\naudience_exceeded``), a ``shared`` data mode (``409 data_disabled`` /\n``data_mode_mismatch``) and the author-set cadence \u2014 inside it the answer\nis ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has\nno last-result panel to render instead.",
-        "operationId": "refresh_data_api_artifacts__publication_id__data_refresh_post",
+        "operationId": "refresh_data_api_artifacts__artifact_id__data_refresh_post",
         "parameters": [
           {
             "in": "header",
@@ -47736,7 +47736,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Refresh Data Api Artifacts  Publication Id  Data Refresh Post",
+                  "title": "Response Refresh Data Api Artifacts  Artifact Id  Data Refresh Post",
                   "type": "object"
                 }
               }
@@ -47766,9 +47766,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/diff/{spec}": {
+    "/api/artifacts/{artifact_id}/diff/{spec}": {
       "get": {
-        "operationId": "diff_versions_api_artifacts__publication_id__diff__spec__get",
+        "operationId": "diff_versions_api_artifacts__artifact_id__diff__spec__get",
         "parameters": [
           {
             "in": "path",
@@ -47843,10 +47843,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/embed-codes": {
+    "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
         "description": "One-time codes that let the compare modal frame ``/v/{n}/embed``.\n\nThe modal lives on this origin and frames the READER host. A browser does\nnot send the reader host's ``pub_session`` cookie into a frame whose\ntop-level page is another site, so without this an instance-only artifact\ncould only ever show the embed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller and the reader host,\n  and read-only (the embed has no menu, no data token, no write route);\n* stored hashed (``embed_code_key``) and never logged.\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.",
-        "operationId": "mint_embed_codes_api_artifacts__publication_id__embed_codes_post",
+        "operationId": "mint_embed_codes_api_artifacts__artifact_id__embed_codes_post",
         "parameters": [
           {
             "in": "header",
@@ -47907,9 +47907,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/head": {
+    "/api/artifacts/{artifact_id}/head": {
       "put": {
-        "operationId": "set_head_api_artifacts__publication_id__head_put",
+        "operationId": "set_head_api_artifacts__artifact_id__head_put",
         "parameters": [
           {
             "in": "header",
@@ -47944,7 +47944,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Set Head Api Artifacts  Publication Id  Head Put",
+                  "title": "Response Set Head Api Artifacts  Artifact Id  Head Put",
                   "type": "object"
                 }
               }
@@ -47974,9 +47974,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/password": {
+    "/api/artifacts/{artifact_id}/password": {
       "delete": {
-        "operationId": "clear_password_api_artifacts__publication_id__password_delete",
+        "operationId": "clear_password_api_artifacts__artifact_id__password_delete",
         "parameters": [
           {
             "in": "header",
@@ -48022,7 +48022,7 @@
         ]
       },
       "put": {
-        "operationId": "set_password_api_artifacts__publication_id__password_put",
+        "operationId": "set_password_api_artifacts__artifact_id__password_put",
         "parameters": [
           {
             "in": "header",
@@ -48057,7 +48057,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Set Password Api Artifacts  Publication Id  Password Put",
+                  "title": "Response Set Password Api Artifacts  Artifact Id  Password Put",
                   "type": "object"
                 }
               }
@@ -48087,9 +48087,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/purge": {
+    "/api/artifacts/{artifact_id}/purge": {
       "delete": {
-        "operationId": "purge_publication_api_artifacts__publication_id__purge_delete",
+        "operationId": "purge_artifact_api_artifacts__artifact_id__purge_delete",
         "parameters": [
           {
             "in": "header",
@@ -48129,16 +48129,16 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Purge Publication",
+        "summary": "Purge Artifact",
         "tags": [
           "artifacts"
         ]
       }
     },
-    "/api/artifacts/{publication_id}/reads": {
+    "/api/artifacts/{artifact_id}/reads": {
       "get": {
-        "description": "Manage-only: recent reads plus the summary counts (spec \u00a73).\n\nNot audited beyond the route's own read posture \u2014 this exposes nothing\nan owner/manager couldn't already infer from the publication itself.",
-        "operationId": "get_reads_api_artifacts__publication_id__reads_get",
+        "description": "Manage-only: recent reads plus the summary counts (spec \u00a73).\n\nNot audited beyond the route's own read posture \u2014 this exposes nothing\nan owner/manager couldn't already infer from the artifact itself.",
+        "operationId": "get_reads_api_artifacts__artifact_id__reads_get",
         "parameters": [
           {
             "in": "header",
@@ -48163,7 +48163,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Get Reads Api Artifacts  Publication Id  Reads Get",
+                  "title": "Response Get Reads Api Artifacts  Artifact Id  Reads Get",
                   "type": "object"
                 }
               }
@@ -48193,9 +48193,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/restore": {
+    "/api/artifacts/{artifact_id}/restore": {
       "post": {
-        "operationId": "restore_publication_api_artifacts__publication_id__restore_post",
+        "operationId": "restore_artifact_api_artifacts__artifact_id__restore_post",
         "parameters": [
           {
             "in": "header",
@@ -48220,7 +48220,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Restore Publication Api Artifacts  Publication Id  Restore Post",
+                  "title": "Response Restore Artifact Api Artifacts  Artifact Id  Restore Post",
                   "type": "object"
                 }
               }
@@ -48244,15 +48244,15 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Restore Publication",
+        "summary": "Restore Artifact",
         "tags": [
           "artifacts"
         ]
       }
     },
-    "/api/artifacts/{publication_id}/rotate-link": {
+    "/api/artifacts/{artifact_id}/rotate-link": {
       "post": {
-        "operationId": "rotate_link_api_artifacts__publication_id__rotate_link_post",
+        "operationId": "rotate_link_api_artifacts__artifact_id__rotate_link_post",
         "parameters": [
           {
             "in": "header",
@@ -48277,7 +48277,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Rotate Link Api Artifacts  Publication Id  Rotate Link Post",
+                  "title": "Response Rotate Link Api Artifacts  Artifact Id  Rotate Link Post",
                   "type": "object"
                 }
               }
@@ -48307,10 +48307,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/tags": {
+    "/api/artifacts/{artifact_id}/tags": {
       "put": {
-        "description": "Set the caller's private tags on one artifact they can read.\n\n``_require_read`` is the access check: an artifact the caller cannot\nread is the usual ``404 publication_not_found``, so a tag can never be\nused to probe for one. Tag values are the caller's own content and never\nenter the audit row \u2014 the route's declared action is all that is logged.",
-        "operationId": "set_my_tags_api_artifacts__publication_id__tags_put",
+        "description": "Set the caller's private tags on one artifact they can read.\n\n``_require_read`` is the access check: an artifact the caller cannot\nread is the usual ``404 artifact_not_found``, so a tag can never be\nused to probe for one. Tag values are the caller's own content and never\nenter the audit row \u2014 the route's declared action is all that is logged.",
+        "operationId": "set_my_tags_api_artifacts__artifact_id__tags_put",
         "parameters": [
           {
             "in": "header",
@@ -48345,7 +48345,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Set My Tags Api Artifacts  Publication Id  Tags Put",
+                  "title": "Response Set My Tags Api Artifacts  Artifact Id  Tags Put",
                   "type": "object"
                 }
               }
@@ -48375,9 +48375,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/versions": {
+    "/api/artifacts/{artifact_id}/versions": {
       "get": {
-        "operationId": "list_versions_api_artifacts__publication_id__versions_get",
+        "operationId": "list_versions_api_artifacts__artifact_id__versions_get",
         "parameters": [
           {
             "in": "header",
@@ -48402,7 +48402,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response List Versions Api Artifacts  Publication Id  Versions Get",
+                  "title": "Response List Versions Api Artifacts  Artifact Id  Versions Get",
                   "type": "object"
                 }
               }
@@ -48433,7 +48433,7 @@
       },
       "post": {
         "description": "Publish a new live version \u2014 Editors only; the service refuses\nanyone else with a hint to send a document comment instead.",
-        "operationId": "submit_version_api_artifacts__publication_id__versions_post",
+        "operationId": "submit_version_api_artifacts__artifact_id__versions_post",
         "parameters": [
           {
             "in": "header",
@@ -48468,7 +48468,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Submit Version Api Artifacts  Publication Id  Versions Post",
+                  "title": "Response Submit Version Api Artifacts  Artifact Id  Versions Post",
                   "type": "object"
                 }
               }
@@ -48498,9 +48498,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/versions/{number}": {
+    "/api/artifacts/{artifact_id}/versions/{number}": {
       "delete": {
-        "operationId": "delete_version_api_artifacts__publication_id__versions__number__delete",
+        "operationId": "delete_version_api_artifacts__artifact_id__versions__number__delete",
         "parameters": [
           {
             "in": "path",
@@ -48555,7 +48555,7 @@
         ]
       },
       "get": {
-        "operationId": "get_version_api_artifacts__publication_id__versions__number__get",
+        "operationId": "get_version_api_artifacts__artifact_id__versions__number__get",
         "parameters": [
           {
             "in": "path",
@@ -48589,7 +48589,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Get Version Api Artifacts  Publication Id  Versions  Number  Get",
+                  "title": "Response Get Version Api Artifacts  Artifact Id  Versions  Number  Get",
                   "type": "object"
                 }
               }
@@ -48619,10 +48619,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/versions/{number}/summary": {
+    "/api/artifacts/{artifact_id}/versions/{number}/summary": {
       "patch": {
         "description": "Edit one version's summary and/or keywords \u2014 its author or a manager.\n\nOnly the fields present in the body change. The text is the author's\ncontent and never enters the audit row: the route's declared action\n(``artifact.version.summary.update``) is all that is logged.",
-        "operationId": "set_version_summary_api_artifacts__publication_id__versions__number__summary_patch",
+        "operationId": "set_version_summary_api_artifacts__artifact_id__versions__number__summary_patch",
         "parameters": [
           {
             "in": "path",
@@ -48666,7 +48666,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Set Version Summary Api Artifacts  Publication Id  Versions  Number  Summary Patch",
+                  "title": "Response Set Version Summary Api Artifacts  Artifact Id  Versions  Number  Summary Patch",
                   "type": "object"
                 }
               }
@@ -48696,10 +48696,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/versions/{number}/summary/suggest": {
+    "/api/artifacts/{artifact_id}/versions/{number}/summary/suggest": {
       "post": {
         "description": "Ask the server-side model for a summary + keywords \u2014 returned, NOT saved.\n\nSame permission as editing the summary (the version's author or a\nmanager), and independent of ``artifacts.summaries.llm_enabled`` (that\nswitch governs what Agnes does unasked). The answer carries a\n``suggestion_token``; saving the text unchanged through ``PATCH\n.../summary`` with that token stores it as ``summary_source='llm'``.\n\n``409 llm_not_configured`` when the instance has no server-side model,\n``502 llm_failed`` when the provider errors or runs past the budget\n(``artifacts.summaries.suggest_timeout_seconds``), ``429 rate_limited``\npast ``artifacts.summaries.suggest_per_minute``. A plain ``def``: the\nmodel call blocks, so FastAPI runs it in the thread pool.",
-        "operationId": "suggest_version_summary_api_artifacts__publication_id__versions__number__summary_suggest_post",
+        "operationId": "suggest_version_summary_api_artifacts__artifact_id__versions__number__summary_suggest_post",
         "parameters": [
           {
             "in": "path",
@@ -48733,7 +48733,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Suggest Version Summary Api Artifacts  Publication Id  Versions  Number  Summary Suggest Post",
+                  "title": "Response Suggest Version Summary Api Artifacts  Artifact Id  Versions  Number  Summary Suggest Post",
                   "type": "object"
                 }
               }
@@ -48763,9 +48763,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/visibility": {
+    "/api/artifacts/{artifact_id}/visibility": {
       "put": {
-        "operationId": "set_visibility_api_artifacts__publication_id__visibility_put",
+        "operationId": "set_visibility_api_artifacts__artifact_id__visibility_put",
         "parameters": [
           {
             "in": "header",
@@ -48800,7 +48800,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Set Visibility Api Artifacts  Publication Id  Visibility Put",
+                  "title": "Response Set Visibility Api Artifacts  Artifact Id  Visibility Put",
                   "type": "object"
                 }
               }
@@ -48830,10 +48830,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/watches": {
+    "/api/artifacts/{artifact_id}/watches": {
       "get": {
         "description": "Your watches on this artifact. ``?all=true``: every user's \u2014 admin only,\nfor support; an owner or manager never sees who watches their artifact.",
-        "operationId": "list_watches_api_artifacts__publication_id__watches_get",
+        "operationId": "list_watches_api_artifacts__artifact_id__watches_get",
         "parameters": [
           {
             "in": "query",
@@ -48868,7 +48868,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response List Watches Api Artifacts  Publication Id  Watches Get",
+                  "title": "Response List Watches Api Artifacts  Artifact Id  Watches Get",
                   "type": "object"
                 }
               }
@@ -48899,7 +48899,7 @@
       },
       "post": {
         "description": "Watch this artifact through one of your channels (your default one\nwhen ``channel`` is omitted).",
-        "operationId": "create_watch_api_artifacts__publication_id__watches_post",
+        "operationId": "create_watch_api_artifacts__artifact_id__watches_post",
         "parameters": [
           {
             "in": "header",
@@ -48934,7 +48934,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Create Watch Api Artifacts  Publication Id  Watches Post",
+                  "title": "Response Create Watch Api Artifacts  Artifact Id  Watches Post",
                   "type": "object"
                 }
               }
@@ -48964,9 +48964,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/watches/{watch_id}": {
+    "/api/artifacts/{artifact_id}/watches/{watch_id}": {
       "delete": {
-        "operationId": "delete_watch_api_artifacts__publication_id__watches__watch_id__delete",
+        "operationId": "delete_watch_api_artifacts__artifact_id__watches__watch_id__delete",
         "parameters": [
           {
             "in": "path",
@@ -49021,9 +49021,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/webhooks": {
+    "/api/artifacts/{artifact_id}/webhooks": {
       "get": {
-        "operationId": "list_webhooks_api_artifacts__publication_id__webhooks_get",
+        "operationId": "list_webhooks_api_artifacts__artifact_id__webhooks_get",
         "parameters": [
           {
             "in": "header",
@@ -49048,7 +49048,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response List Webhooks Api Artifacts  Publication Id  Webhooks Get",
+                  "title": "Response List Webhooks Api Artifacts  Artifact Id  Webhooks Get",
                   "type": "object"
                 }
               }
@@ -49078,7 +49078,7 @@
         ]
       },
       "post": {
-        "operationId": "create_webhook_api_artifacts__publication_id__webhooks_post",
+        "operationId": "create_webhook_api_artifacts__artifact_id__webhooks_post",
         "parameters": [
           {
             "in": "header",
@@ -49113,7 +49113,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Create Webhook Api Artifacts  Publication Id  Webhooks Post",
+                  "title": "Response Create Webhook Api Artifacts  Artifact Id  Webhooks Post",
                   "type": "object"
                 }
               }
@@ -49143,10 +49143,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/webhooks/test-url": {
+    "/api/artifacts/{artifact_id}/webhooks/test-url": {
       "post": {
         "description": "Send one signed ``kinds: [\"test\"]`` delivery to a URL before saving it\nas a webhook (manage). ``200`` with ``{status_code, ok, error,\nduration_ms}`` whatever the receiver answered; ``400`` for a URL the SSRF\nrules refuse; ``429`` past ``max_webhook_tests_per_hour``.",
-        "operationId": "send_webhook_test_url_api_artifacts__publication_id__webhooks_test_url_post",
+        "operationId": "send_webhook_test_url_api_artifacts__artifact_id__webhooks_test_url_post",
         "parameters": [
           {
             "in": "header",
@@ -49181,7 +49181,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Send Webhook Test Url Api Artifacts  Publication Id  Webhooks Test Url Post",
+                  "title": "Response Send Webhook Test Url Api Artifacts  Artifact Id  Webhooks Test Url Post",
                   "type": "object"
                 }
               }
@@ -49211,9 +49211,9 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/webhooks/{webhook_id}": {
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}": {
       "delete": {
-        "operationId": "delete_webhook_api_artifacts__publication_id__webhooks__webhook_id__delete",
+        "operationId": "delete_webhook_api_artifacts__artifact_id__webhooks__webhook_id__delete",
         "parameters": [
           {
             "in": "path",
@@ -49268,10 +49268,10 @@
         ]
       }
     },
-    "/api/artifacts/{publication_id}/webhooks/{webhook_id}/test": {
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test": {
       "post": {
         "description": "Send one ``kinds: [\"test\"]`` delivery now; answer how the receiver took it.\n\n``200`` whether or not the receiver accepted it \u2014 ``{status_code, ok,\nerror, duration_ms}`` is the result being asked for, and a refused or\nunreachable receiver is part of that answer rather than an API error.\nRuns in the threadpool: the delivery is a blocking HTTP call bounded by\nthe delivery timeout.",
-        "operationId": "send_webhook_test_api_artifacts__publication_id__webhooks__webhook_id__test_post",
+        "operationId": "send_webhook_test_api_artifacts__artifact_id__webhooks__webhook_id__test_post",
         "parameters": [
           {
             "in": "path",
@@ -49305,7 +49305,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Send Webhook Test Api Artifacts  Publication Id  Webhooks  Webhook Id  Test Post",
+                  "title": "Response Send Webhook Test Api Artifacts  Artifact Id  Webhooks  Webhook Id  Test Post",
                   "type": "object"
                 }
               }
@@ -50969,7 +50969,7 @@
     },
     "/api/chat/sessions/{chat_id}/files/publish": {
       "post": {
-        "description": "Publish a session-workspace ``.html``/``.md`` file as a Publication \u2014\nthe chat Files panel's \"Publish\" action (spec \u00a713, \u00a719).\n\nReuses the SAME byte-reading branches as\n:func:`save_session_file_as_artefact` above: this is the second consumer\nof a session file's raw bytes, not a new path into the engine or the\nlocal filesystem.",
+        "description": "Publish a session-workspace ``.html``/``.md`` file as an Artifact \u2014\nthe chat Files panel's \"Publish\" action (spec \u00a713, \u00a719).\n\nReuses the SAME byte-reading branches as\n:func:`save_session_file_as_artefact` above: this is the second consumer\nof a session file's raw bytes, not a new path into the engine or the\nlocal filesystem.",
         "operationId": "publish_session_file_api_chat_sessions__chat_id__files_publish_post",
         "parameters": [
           {
@@ -53195,7 +53195,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/publish": {
       "post": {
-        "description": "Publish a Library file as a Publication -- the file detail page's\n\"Publish\" action (spec section 13, 19) for ``.html``/``.md`` files.\n\nReuses the SAME read gate and blob resolution as ``preview_file`` /\n``raw_file`` above: this is a third consumer of a collection file's\nbytes, not a new access path.",
+        "description": "Publish a Library file as an Artifact -- the file detail page's\n\"Publish\" action (spec section 13, 19) for ``.html``/``.md`` files.\n\nReuses the SAME read gate and blob resolution as ``preview_file`` /\n``raw_file`` above: this is a third consumer of a collection file's\nbytes, not a new access path.",
         "operationId": "publish_collection_file_api_collections__collection_id__files__file_id__publish_post",
         "parameters": [
           {
@@ -75048,7 +75048,7 @@
     "/artifacts": {
       "get": {
         "description": "`/artifacts` \u2014 the caller's artifacts list: views (Mine / Shared with\nme / All I can see, plus All on instance for admins), server-side search,\nstatus / live-data / personal-tag filters, sorting and paging, with open\ncounts, age and the caller's private tags on every row.\n\nEvery filter is a query-string parameter read here by hand (not as typed\nFastAPI parameters): a stale bookmark with an unknown value must fall back\nto the default and still render, never answer a 422 page. The page asks\nthe repository for ONE decorated page of rows (`list_view`), so there is\nno per-row query for comments, opens or tags.",
-        "operationId": "publications_list_page_artifacts_get",
+        "operationId": "artifacts_list_page_artifacts_get",
         "parameters": [
           {
             "in": "header",
@@ -75089,7 +75089,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Publications List Page",
+        "summary": "Artifacts List Page",
         "tags": [
           "web"
         ]
@@ -75098,7 +75098,7 @@
     "/artifacts/design-systems": {
       "get": {
         "description": "`/artifacts/design-systems` \u2014 the versioned token/component\ncatalogue (spec \u00a712), readable by every signed-in user.",
-        "operationId": "publications_design_systems_page_artifacts_design_systems_get",
+        "operationId": "artifacts_design_systems_page_artifacts_design_systems_get",
         "parameters": [
           {
             "in": "header",
@@ -75139,7 +75139,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Publications Design Systems Page",
+        "summary": "Artifacts Design Systems Page",
         "tags": [
           "web"
         ]
@@ -75147,8 +75147,8 @@
     },
     "/artifacts/handoff": {
       "get": {
-        "description": "Step 2 of the reader-host handoff: mint a one-time code for ``share``.\n\nThe publications host cannot see the main origin's session \u2014 deliberately,\nbecause it also runs author-controlled HTML (see\n``app/artifacts/reader_auth.py``). So an ``instance``-visibility\npublication bounces the reader here, where the session DOES exist:\n\n1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;\n2. this route requires an ordinary session, re-checks that this user may\n   actually read that publication, and parks\n   ``{user_id, share_id, nonce_hash, host}`` in the coordination backend\n   under a key DERIVED from a fresh code, for 60 seconds;\n3. it redirects to ``https://<publications host>/_handoff?c=<code>``,\n   which redeems the code (delete-on-read), checks the nonce and the host,\n   and mints the viewer cookie.\n\nWhat each piece buys: the 60-second TTL and delete-on-read make a leaked\ncode worthless almost immediately and unusable twice; the nonce binds\nredemption to the browser that started the flow, so a code lifted from a\nlog or a ``Referer`` cannot be spent elsewhere; the access re-check here\nmeans the host never has to be told what a user may read.\n\nA caller who may NOT read the publication gets ``404``, not ``403`` \u2014 the\nsame existence non-leak as the rest of the publications API. Neither the\ncode nor the nonce is ever logged, on any branch.",
-        "operationId": "publications_handoff_artifacts_handoff_get",
+        "description": "Step 2 of the reader-host handoff: mint a one-time code for ``share``.\n\nThe artifacts host cannot see the main origin's session \u2014 deliberately,\nbecause it also runs author-controlled HTML (see\n``app/artifacts/reader_auth.py``). So an ``instance``-visibility\nartifact bounces the reader here, where the session DOES exist:\n\n1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;\n2. this route requires an ordinary session, re-checks that this user may\n   actually read that artifact, and parks\n   ``{user_id, share_id, nonce_hash, host}`` in the coordination backend\n   under a key DERIVED from a fresh code, for 60 seconds;\n3. it redirects to ``https://<artifacts host>/_handoff?c=<code>``,\n   which redeems the code (delete-on-read), checks the nonce and the host,\n   and mints the viewer cookie.\n\nWhat each piece buys: the 60-second TTL and delete-on-read make a leaked\ncode worthless almost immediately and unusable twice; the nonce binds\nredemption to the browser that started the flow, so a code lifted from a\nlog or a ``Referer`` cannot be spent elsewhere; the access re-check here\nmeans the host never has to be told what a user may read.\n\nA caller who may NOT read the artifact gets ``404``, not ``403`` \u2014 the\nsame existence non-leak as the rest of the artifacts API. Neither the\ncode nor the nonce is ever logged, on any branch.",
+        "operationId": "artifacts_handoff_artifacts_handoff_get",
         "parameters": [
           {
             "in": "query",
@@ -75207,23 +75207,23 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Publications Handoff",
+        "summary": "Artifacts Handoff",
         "tags": [
           "web"
         ]
       }
     },
-    "/artifacts/{publication_id}": {
+    "/artifacts/{artifact_id}": {
       "get": {
         "description": "`/artifacts/{id}` \u2014 link block, versions, people & access,\ncomments, trash/restore/purge, rendered by `level` (spec \u00a77, \u00a719).",
-        "operationId": "publication_detail_page_artifacts__publication_id__get",
+        "operationId": "artifact_detail_page_artifacts__artifact_id__get",
         "parameters": [
           {
             "in": "path",
-            "name": "publication_id",
+            "name": "artifact_id",
             "required": true,
             "schema": {
-              "title": "Publication Id",
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -75266,7 +75266,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Publication Detail Page",
+        "summary": "Artifact Detail Page",
         "tags": [
           "web"
         ]

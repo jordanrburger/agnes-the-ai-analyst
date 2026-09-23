@@ -1,6 +1,6 @@
-"""Version diffing for publications.
+"""Version diffing for artifacts.
 
-Two versions of a publication are compared over their most meaningful shared
+Two versions of an artifact are compared over their most meaningful shared
 representation: the original Markdown when both versions carry it, otherwise
 the built HTML. Three renderings are produced, all with the standard library
 only (``difflib``) -- no new dependencies, no external assets:

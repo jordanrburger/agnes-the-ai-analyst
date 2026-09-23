@@ -24,10 +24,10 @@ def repos(pg_engine):
             )
         )
 
-    from src.repositories.publication_comments_pg import PublicationCommentsPgRepository
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    pubs = PublicationsPgRepository(pg_engine)
+    pubs = ArtifactsPgRepository(pg_engine)
     pub = pubs.create(
         owner_user_id="u1",
         title="Q3",
@@ -35,7 +35,7 @@ def repos(pg_engine):
         instance_audience="shared",
         reader_menu=True,
     )
-    return PublicationCommentsPgRepository(pg_engine), pub
+    return ArtifactCommentsPgRepository(pg_engine), pub
 
 
 def _selector(exact: str = "the number") -> dict:
@@ -45,7 +45,7 @@ def _selector(exact: str = "the number") -> dict:
 def test_create_thread_keeps_the_selector_and_anchor_version(repos):
     comments, pub = repos
     thread = comments.create_thread(
-        publication_id=pub["id"], version_number=3, selector=_selector(), body="is this net?", author_user_id="u1"
+        artifact_id=pub["id"], version_number=3, selector=_selector(), body="is this net?", author_user_id="u1"
     )
     assert thread["id"].startswith("pct_")
     assert thread["selector"] == _selector() and thread["version_number"] == 3
@@ -56,7 +56,7 @@ def test_create_thread_keeps_the_selector_and_anchor_version(repos):
 def test_a_document_comment_has_no_selector_and_a_title(repos):
     comments, pub = repos
     thread = comments.create_thread(
-        publication_id=pub["id"], version_number=1, selector=None, body="# Notes", title="Round 1", author_user_id="u1"
+        artifact_id=pub["id"], version_number=1, selector=None, body="# Notes", title="Round 1", author_user_id="u1"
     )
     stored = comments.get_thread(thread["id"])
     assert stored["kind"] == "document" and stored["selector"] is None and stored["title"] == "Round 1"
@@ -65,10 +65,10 @@ def test_a_document_comment_has_no_selector_and_a_title(repos):
 def test_list_threads_embeds_replies_and_filters(repos):
     comments, pub = repos
     t1 = comments.create_thread(
-        publication_id=pub["id"], version_number=1, selector=_selector("a"), body="first", author_user_id="u1"
+        artifact_id=pub["id"], version_number=1, selector=_selector("a"), body="first", author_user_id="u1"
     )
     t2 = comments.create_thread(
-        publication_id=pub["id"], version_number=2, selector=None, body="second", author_user_id="u2"
+        artifact_id=pub["id"], version_number=2, selector=None, body="second", author_user_id="u2"
     )
     r1 = comments.add_reply(t1["id"], body="one", author_user_id="u1")
     r2 = comments.add_reply(t1["id"], body="two", author_user_id="u2")
@@ -94,7 +94,7 @@ def test_add_reply_to_a_missing_thread_raises(repos):
 
 def test_set_status_addressed_dismissed_and_reopen(repos):
     comments, pub = repos
-    t = comments.create_thread(publication_id=pub["id"], version_number=1, selector=None, body="b", author_user_id="u1")
+    t = comments.create_thread(artifact_id=pub["id"], version_number=1, selector=None, body="b", author_user_id="u1")
     addressed = comments.set_status(t["id"], status="addressed", addressed_in_version=2, by="u1")
     assert addressed["status"] == "addressed" and addressed["addressed_in_version"] == 2
     assert addressed["status_by"] == "u1" and addressed["status_at"] is not None
@@ -113,17 +113,17 @@ def test_set_status_addressed_dismissed_and_reopen(repos):
 
 def test_the_table_refuses_an_addressed_thread_without_its_version(repos, pg_engine):
     comments, pub = repos
-    t = comments.create_thread(publication_id=pub["id"], version_number=1, selector=None, body="b", author_user_id="u1")
+    t = comments.create_thread(artifact_id=pub["id"], version_number=1, selector=None, body="b", author_user_id="u1")
     with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
         conn.execute(
-            sa.text("UPDATE publication_comment_threads SET status = 'addressed' WHERE id = :id"), {"id": t["id"]}
+            sa.text("UPDATE artifact_comment_threads SET status = 'addressed' WHERE id = :id"), {"id": t["id"]}
         )
 
 
 def test_delete_thread_takes_its_replies_with_it(repos):
     comments, pub = repos
     t = comments.create_thread(
-        publication_id=pub["id"], version_number=1, selector=_selector(), body="b", author_user_id="u1"
+        artifact_id=pub["id"], version_number=1, selector=_selector(), body="b", author_user_id="u1"
     )
     comments.add_reply(t["id"], body="r", author_user_id="u1")
     assert comments.delete_thread(t["id"]) is True
@@ -136,12 +136,12 @@ def test_count_threads_referencing_is_what_blocks_retention(repos):
     a decided thread, or a document comment, does not hold it hostage."""
     comments, pub = repos
     open_t = comments.create_thread(
-        publication_id=pub["id"], version_number=4, selector=_selector("a"), body="b", author_user_id="u1"
+        artifact_id=pub["id"], version_number=4, selector=_selector("a"), body="b", author_user_id="u1"
     )
     done_t = comments.create_thread(
-        publication_id=pub["id"], version_number=4, selector=_selector("b"), body="b", author_user_id="u1"
+        artifact_id=pub["id"], version_number=4, selector=_selector("b"), body="b", author_user_id="u1"
     )
-    comments.create_thread(publication_id=pub["id"], version_number=4, selector=None, body="doc", author_user_id="u1")
+    comments.create_thread(artifact_id=pub["id"], version_number=4, selector=None, body="doc", author_user_id="u1")
     comments.set_status(done_t["id"], status="dismissed", by="u1")
     assert comments.count_threads_referencing(pub["id"], 4) == 1
     assert comments.count_threads_referencing(pub["id"], 4, open_only=False) == 2
@@ -152,7 +152,7 @@ def test_count_threads_referencing_is_what_blocks_retention(repos):
 def test_thread_bytes_counts_a_passage_body_and_every_reply(repos):
     comments, pub = repos
     t = comments.create_thread(
-        publication_id=pub["id"], version_number=1, selector=_selector(), body="abcd", author_user_id="u1"
+        artifact_id=pub["id"], version_number=1, selector=_selector(), body="abcd", author_user_id="u1"
     )
     assert comments.thread_bytes(t["id"]) == 4
     comments.add_reply(t["id"], body="xyz", author_user_id="u1")
@@ -160,6 +160,6 @@ def test_thread_bytes_counts_a_passage_body_and_every_reply(repos):
     assert comments.thread_bytes("pct_nope") == 0
     # A document comment's own (large) body has its own bound.
     doc = comments.create_thread(
-        publication_id=pub["id"], version_number=1, selector=None, body="x" * 1000, author_user_id="u1"
+        artifact_id=pub["id"], version_number=1, selector=None, body="x" * 1000, author_user_id="u1"
     )
     assert comments.thread_bytes(doc["id"]) == 0

@@ -1,10 +1,10 @@
 /* =====================================================================
- * publications.js — the Artifacts web section (plan Task 11).
+ * artifacts.js — the Artifacts web section (plan Task 11).
  *
  * Three pages share this one file (guarded by element presence, the same
  * convention chat.js/library.js use for their multi-purpose scripts):
  *
- *   - /publications                — "New publication" modal
+ *   - /artifacts                — "New artifact" modal
  *   - /artifacts/design-systems — "New design system" modal
  *   - /artifacts/{id}              — every detail-page action: the compare
  *                                    modal, data panel, access analytics,
@@ -13,14 +13,14 @@
  *
  * Every write is a `fetch` against the REST API (`credentials:
  * "same-origin"` — Origin-gated, no CSRF token needed) built in
- * `app/api/publications.py` / `app/api/publication_comments.py` /
- * `app/api/design_systems.py` / `app/api/publications_admin.py`. The page
+ * `app/api/artifacts.py` / `app/api/artifact_comments.py` /
+ * `app/api/design_systems.py` / `app/api/artifacts_admin.py`. The page
  * itself is a plain server render (`app/web/router.py`), so every action
  * here finishes with a full reload rather than a client-side patch — the
  * server-rendered table/section is always the truth after that reload.
  *
  * Confirmations use `window.confirmModal` (modal.js) — never `confirm()`.
- * The "New publication"/"New design system" dialogs are static markup using
+ * The "New artifact"/"New design system" dialogs are static markup using
  * the same `.modal-backdrop`/`.modal-card`/`.modal-actions` building blocks
  * modal.js's own dialogs render (style-custom.css), with `.modal-overlay` so
  * the app-global Escape handler (_app_scripts.html) closes them for free.
@@ -32,7 +32,7 @@
 
   /** The message worth showing a human from an Artifacts API error body
    *  (`{"detail": {"error": "...", "message": "...", "hint": "..."}}` —
-   *  see `src.artifacts.errors.PublicationError.as_dict`). */
+   *  see `src.artifacts.errors.ArtifactError.as_dict`). */
   async function errorMessage(res, fallback) {
     try {
       const body = await res.json();
@@ -107,8 +107,8 @@
     });
   }
 
-  // ── /publications — "New publication" ──────────────────────────────────
-  (function newPublicationDialog() {
+  // ── /artifacts — "New artifact" ──────────────────────────────────
+  (function newArtifactDialog() {
     const modal = $("pub-new-modal");
     if (!modal) return;
 
@@ -375,7 +375,7 @@
 
   // ── /artifacts/{id} — the detail page ──────────────────────────────────
   (function detailPage() {
-    const page = document.querySelector(".publication-detail-page");
+    const page = document.querySelector(".artifact-detail-page");
     if (!page) return;
     const pubId = page.dataset.pubId;
     const base = "/api/artifacts/" + encodeURIComponent(pubId);
@@ -808,7 +808,7 @@
     // link, the two comment toggles and the reader menu, saved with one
     // button through the EXISTING APIs, each only when its part changed:
     //   rules  → PATCH /api/artifacts/{id} (comments_open, comments_visible, reader_menu)
-    //   groups → PUT /api/sharing/publication/{id} (group_ids + levels)
+    //   groups → PUT /api/sharing/artifact/{id} (group_ids + levels)
     //   link   → PATCH instance_audience, then PUT …/visibility when it moves
     //            between public and signed-in
     // The server validates all of it; this only explains a refusal in plain
@@ -1025,7 +1025,7 @@
             saved.push("the comment and reader settings");
           }
           if (editGroups && groupsDirty) {
-            const res = await putJSON("/api/sharing/publication/" + encodeURIComponent(pubId), sharePayload());
+            const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), sharePayload());
             if (!res.ok) { fail("the groups", await refusal(res, "Request failed")); return; }
             saved.push("the groups");
           }

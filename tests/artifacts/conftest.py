@@ -1,6 +1,6 @@
-"""Postgres fixtures for the Publications service tests.
+"""Postgres fixtures for the Artifacts service tests.
 
-Every ``publications*`` table is Postgres-only (A3 PG-first ratchet), so the
+Every ``artifacts*`` table is Postgres-only (A3 PG-first ratchet), so the
 service tests need the ``pg_engine`` fixture that lives in
 ``tests/db_pg/conftest.py``. A non-top-level ``pytest_plugins`` is an error
 in modern pytest, so the fixtures are re-exported by import instead — the

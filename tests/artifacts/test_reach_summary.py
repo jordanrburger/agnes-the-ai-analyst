@@ -186,13 +186,13 @@ def test_reach_summary_for_names_the_uncovered_groups_through_the_audience_rule(
             return [{"id": "g_fin", "name": "Finance"}, {"id": "g_sales", "name": "Sales"}]
 
     class _Svc:
-        def share_group_ids(self, publication_id):
+        def share_group_ids(self, artifact_id):
             return ["g_fin", "g_sales"]
 
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
     monkeypatch.setattr("src.repositories.user_groups_repo", lambda: _Groups())
     monkeypatch.setattr(audience, "everyone_group_id", lambda: "g_everyone")
-    monkeypatch.setattr("app.instance_config.publications_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
     monkeypatch.setattr("app.instance_config.get_instance_name", lambda: INSTANCE)
 
     pub = {

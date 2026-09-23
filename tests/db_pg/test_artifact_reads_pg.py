@@ -28,9 +28,9 @@ def repos(pg_engine):
         )
 
     from src.repositories.artifact_reads_pg import ArtifactReadsPgRepository
-    from src.repositories.publications_pg import PublicationsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    return PublicationsPgRepository(pg_engine), ArtifactReadsPgRepository(pg_engine)
+    return ArtifactsPgRepository(pg_engine), ArtifactReadsPgRepository(pg_engine)
 
 
 def _age(engine, pub_id, *, seconds: int) -> None:
@@ -40,7 +40,7 @@ def _age(engine, pub_id, *, seconds: int) -> None:
         conn.execute(
             sa.text(
                 "UPDATE artifact_reads SET read_at = read_at - make_interval(secs => :s), "
-                "window_bucket = window_bucket - make_interval(secs => :s) WHERE publication_id = :pid"
+                "window_bucket = window_bucket - make_interval(secs => :s) WHERE artifact_id = :pid"
             ),
             {"s": seconds, "pid": pub_id},
         )
@@ -49,26 +49,26 @@ def _age(engine, pub_id, *, seconds: int) -> None:
 def test_first_read_is_recorded(repos):
     pubs, reads = repos
     pub = _mk(pubs)
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1") is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u1") is True
     assert len(reads.list(pub["id"])) == 1
 
 
 def test_second_read_inside_the_window_is_not_recorded(repos):
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
 
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1") is False
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u1") is False
     assert len(reads.list(pub["id"])) == 1
 
 
 def test_a_read_outside_the_window_is_recorded_again(repos, pg_engine):
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
     _age(pg_engine, pub["id"], seconds=901)
 
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1") is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u1") is True
     assert len(reads.list(pub["id"])) == 2
 
 
@@ -76,40 +76,40 @@ def test_the_window_is_the_default_fifteen_minutes(repos, pg_engine):
     """Exactly the spec's number, checked from both sides of the boundary."""
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
 
     _age(pg_engine, pub["id"], seconds=880)
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1") is False
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u1") is False
 
     _age(pg_engine, pub["id"], seconds=40)  # now 920s old
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1") is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u1") is True
 
 
 def test_window_is_caller_tunable(repos, pg_engine):
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1", window_s=60)
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1", window_s=60)
     _age(pg_engine, pub["id"], seconds=90)
 
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1", window_s=60) is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u1", window_s=60) is True
 
 
 def test_the_window_is_per_reader_not_per_artifact(repos):
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
 
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u2") is True
-    assert reads.record(publication_id=pub["id"], version_number=1, anonymous=True) is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u2") is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, anonymous=True) is True
     assert len(reads.list(pub["id"])) == 3
 
 
 def test_the_window_is_per_artifact_not_global(repos):
     pubs, reads = repos
     a, b = _mk(pubs), _mk(pubs, title="Other")
-    reads.record(publication_id=a["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=a["id"], version_number=1, user_id="u1")
 
-    assert reads.record(publication_id=b["id"], version_number=1, user_id="u1") is True
+    assert reads.record(artifact_id=b["id"], version_number=1, user_id="u1") is True
 
 
 def test_anonymous_reads_collapse_onto_one_row_per_window(repos, pg_engine):
@@ -118,11 +118,11 @@ def test_anonymous_reads_collapse_onto_one_row_per_window(repos, pg_engine):
     pubs, reads = repos
     pub = _mk(pubs)
 
-    assert reads.record(publication_id=pub["id"], version_number=1, anonymous=True) is True
-    assert reads.record(publication_id=pub["id"], version_number=1, anonymous=True) is False
+    assert reads.record(artifact_id=pub["id"], version_number=1, anonymous=True) is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, anonymous=True) is False
 
     _age(pg_engine, pub["id"], seconds=901)
-    assert reads.record(publication_id=pub["id"], version_number=1, anonymous=True) is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, anonymous=True) is True
 
     rows = reads.list(pub["id"])
     assert len(rows) == 2
@@ -134,16 +134,16 @@ def test_a_new_version_inside_the_window_does_not_re_record(repos):
     a promote during the window must not hand the same reader a second row."""
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
 
-    assert reads.record(publication_id=pub["id"], version_number=2, user_id="u1") is False
+    assert reads.record(artifact_id=pub["id"], version_number=2, user_id="u1") is False
 
 
 def test_source_defaults_to_page_and_is_stored(repos):
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u2", source="review")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u2", source="review")
 
     by_user = {r["user_id"]: r["source"] for r in reads.list(pub["id"])}
     assert by_user == {"u1": "page", "u2": "review"}
@@ -153,7 +153,7 @@ def test_list_is_newest_first_and_honours_limit(repos, pg_engine):
     pubs, reads = repos
     pub = _mk(pubs)
     for user in ("u1", "u2", "u3"):
-        reads.record(publication_id=pub["id"], version_number=1, user_id=user)
+        reads.record(artifact_id=pub["id"], version_number=1, user_id=user)
         _age(pg_engine, pub["id"], seconds=10)
 
     rows = reads.list(pub["id"], limit=2)
@@ -164,11 +164,11 @@ def test_list_is_newest_first_and_honours_limit(repos, pg_engine):
 def test_summary_counts_distinct_readers_not_rows(repos, pg_engine):
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
     _age(pg_engine, pub["id"], seconds=901)
-    reads.record(publication_id=pub["id"], version_number=2, user_id="u1")
-    reads.record(publication_id=pub["id"], version_number=2, user_id="u2")
-    reads.record(publication_id=pub["id"], version_number=2, anonymous=True)
+    reads.record(artifact_id=pub["id"], version_number=2, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=2, user_id="u2")
+    reads.record(artifact_id=pub["id"], version_number=2, anonymous=True)
 
     summary = reads.summary(pub["id"])
     assert summary["readers"] == 2
@@ -199,10 +199,10 @@ def test_readers_groups_opens_per_reader_newest_first(repos, pg_engine):
     opened it, when last, and which version they last saw."""
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
-    reads.record(publication_id=pub["id"], version_number=1, anonymous=True)
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, anonymous=True)
     _age(pg_engine, pub["id"], seconds=901)
-    reads.record(publication_id=pub["id"], version_number=2, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=2, user_id="u1")
 
     rows = reads.readers(pub["id"])
     assert [(r["user_id"], r["anonymous"], r["opens"], r["version_number"]) for r in rows] == [
@@ -215,7 +215,7 @@ def test_readers_groups_opens_per_reader_newest_first(repos, pg_engine):
 def test_deleting_the_artifact_cascades_its_reads(repos):
     pubs, reads = repos
     pub = _mk(pubs)
-    reads.record(publication_id=pub["id"], version_number=1, user_id="u1")
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="u1")
 
     pubs.delete(pub["id"])
     assert reads.list(pub["id"]) == []
@@ -228,13 +228,13 @@ def test_the_window_slot_index_refuses_a_duplicate_the_sliding_check_misses(repo
     the unique index is then the only guard, and it answers ``False``."""
     pubs, reads = repos
     pub = _mk(pubs)
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1", window_s=3600) is True
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u1", window_s=3600) is True
     with pg_engine.begin() as conn:
         conn.execute(
-            sa.text("UPDATE artifact_reads SET read_at = read_at - interval '2 hours' WHERE publication_id = :pid"),
+            sa.text("UPDATE artifact_reads SET read_at = read_at - interval '2 hours' WHERE artifact_id = :pid"),
             {"pid": pub["id"]},
         )
-    assert reads.record(publication_id=pub["id"], version_number=1, user_id="u1", window_s=3600) is False
+    assert reads.record(artifact_id=pub["id"], version_number=1, user_id="u1", window_s=3600) is False
     assert len(reads.list(pub["id"])) == 1
 
 
@@ -248,7 +248,7 @@ def test_concurrent_reads_in_one_window_count_once(repos):
 
     def one() -> None:
         barrier.wait()
-        results.append(reads.record(publication_id=pub["id"], version_number=1, user_id="u1"))
+        results.append(reads.record(artifact_id=pub["id"], version_number=1, user_id="u1"))
 
     threads = [threading.Thread(target=one) for _ in range(8)]
     for t in threads:
@@ -280,14 +280,14 @@ def test_reads_straddling_a_window_slot_boundary_count_once(repos, pg_engine):
         )
         held.execute(
             sa.text(
-                "INSERT INTO artifact_reads (id, publication_id, version_number, user_id, anonymous, "
+                "INSERT INTO artifact_reads (id, artifact_id, version_number, user_id, anonymous, "
                 "source, read_at, window_bucket) VALUES ('ard_held', :pid, 1, 'u1', false, 'page', "
                 "now(), to_timestamp(floor(extract(epoch FROM now()) / 900) * 900) - interval '900 seconds')"
             ),
             {"pid": pub["id"]},
         )
         worker = threading.Thread(
-            target=lambda: results.append(reads.record(publication_id=pub["id"], version_number=1, user_id="u1"))
+            target=lambda: results.append(reads.record(artifact_id=pub["id"], version_number=1, user_id="u1"))
         )
         worker.start()
         time.sleep(0.5)
