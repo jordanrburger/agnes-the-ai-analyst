@@ -169,8 +169,10 @@ def map_row(raw: dict[str, Any], mapping: dict[str, str] | None = None) -> Linke
     # The order below is an invariant, not a taste: the slug is derived from the id
     # and grants are keyed by slug, so a row that resolved an id under the old
     # aliases must resolve the SAME one now. `configuration_id` and `data_app_id`
-    # come last because they only reach rows the old aliases could not read at all
-    # — which were skipped, so nothing was ever linked or granted for them.
+    # come last because they only reach rows the OLD aliases could not read. In the
+    # zero-configuration path those were skipped, so nothing was linked or granted
+    # for them; an instance that mapped `data_app_id` by hand keeps that mapping,
+    # and it still wins.
     # (`tests/test_linked_projection.py::test_new_id_guesses_never_outrank_the_old_ones`)
     external_url = _safe_url(chosen("url", "external_url", "url", "app_url", "deployment_url"))
     name = chosen("name", "name", "app_name", "title")

@@ -9,7 +9,7 @@
   lister carries none, instead of leaving every row nameless behind a `kbc-<id>-<hash>` slug. That name is lossy
   (lowercase, punctuation gone). A read whose rows were all skipped now says how many were
   listed, that none could be read, and which columns were on offer, in the panel and (as a count) in the standalone page's
-  preview — also on a re-read, where the rows an earlier read catalogued stay listed and are said to be from that read. An explicit `projection_map` still wins whenever it names a column. **Moving the app id to another column
+  preview — also on a re-read, where the rows an earlier read cataloged stay listed and are said to be from that read. An explicit `projection_map` still wins whenever it names a column. **Moving the app id to another column
   re-keys the apps** — so an instance that mapped `data_app_id` and then clears the mapping gets `configuration_id`
   rows: the old rows are hidden with their grants and the new ones need granting again. The panel now says so.
 - **The column mapping is reachable again in the Publish apps panel.** #1373 let an admin choose which columns carry an
@@ -24,5 +24,5 @@
   the save and its re-read were in flight granted slugs the re-read was about to hide and still reported success. The
   panel now reports when it is reading or saving, both hosts hold Publish and Done while it is, and `publish()` itself
   refuses. A read or a save that outlives a change of server or lister is discarded instead of installing its columns
-  and mapping under the new one. An upstream that answers with an empty list while earlier apps are still catalogued is
+  and mapping under the new one. An upstream that answers with an empty list while earlier apps are still cataloged is
   now said to be empty, rather than showing those apps as a current "1 of 1".

@@ -248,7 +248,8 @@
             ? 'Data apps are switched off on this instance, so its apps cannot be cataloged.'
             : ((e && e.message) || 'Could not read the app list.');
         })
-        .then(function () { if (gen !== st.gen) return; st.fetching = false; repaint(); });
+        // Dead or alive: the request has settled, and that is what the flag tracks.
+        .then(function () { st.fetching = false; repaint(); });
     }
 
     function alive(gen) { if (gen !== st.gen) throw STALE; }
@@ -282,10 +283,14 @@
       repaint();
       sendJson(TOOLS_API + '/' + encodeURIComponent(toolId) + '/projection-map',
                { projection_map: mapDraftOrNull() }, 'PUT')
-        .then(function () { if (gen !== st.gen) return; st.savingMap = false; fetchApps(); })
-        .catch(function (e) {
-          if (gen !== st.gen) return;
+        .then(function () {
           st.savingMap = false;
+          if (gen !== st.gen) { repaint(); return; }   // dead: its result is not wanted
+          fetchApps();
+        })
+        .catch(function (e) {
+          st.savingMap = false;
+          if (gen !== st.gen) { repaint(); return; }
           st.err = 'Could not save the column mapping: ' + ((e && e.message) || 'unknown error');
           repaint();
         });
@@ -329,10 +334,10 @@
             'and name. Name them here when the guess is wrong; the list above is read again with your choice.</p>' +
         '</div>' + selects +
         /* Grants are keyed by the app's slug and the slug is derived from its id, so
-           moving the id to another column is not a relabel: it hides every catalogued
+           moving the id to another column is not a relabel: it hides every cataloged
            row with its grants and creates new rows with none. */
         '<div class="ag-note">Moving the app id to another column re-keys the apps. So does choosing auto, when ' +
-          'Agnes would guess a different column than the one stored: the rows already catalogued are hidden ' +
+          'Agnes would guess a different column than the one stored: the rows already cataloged are hidden ' +
           'together with their grants, and the new ones need granting again.</div>' +
         '<button type="button" class="ag-addrow" data-la-map-save' + (st.savingMap || st.fetching ? ' disabled' : '') + '>' +
           (st.savingMap ? 'Saving…' : 'Save the mapping and read again') + '</button>';
@@ -467,14 +472,14 @@
               ', but none could be read.</p>' +
             '<p class="ag-slot-body">' + n + ' row' + (n > 1 ? 's' : '') + ' could not be read — the columns ' +
               'did not match what Agnes expects of an app (an id and a URL).' + cols +
-              (withEarlier ? ' What is listed below was catalogued by an earlier read and left as it was.' : '') +
+              (withEarlier ? ' What is listed below was cataloged by an earlier read and left as it was.' : '') +
             '</p>' +
           '</div>';
       }
       function emptiedVerdict() {
         return '<div class="ag-slot">' +
             '<p class="ag-slot-head">The server listed no apps.</p>' +
-            '<p class="ag-slot-body">It answered, and the list was empty. What is listed below was catalogued ' +
+            '<p class="ag-slot-body">It answered, and the list was empty. What is listed below was cataloged ' +
               'by an earlier read and left as it was.</p>' +
           '</div>';
       }
@@ -531,14 +536,19 @@
        what the change MEANS, which is the rule both hosts are held to. */
     /* The source or the lister changed: everything read so far belongs to the old
        one, and so does any read or save still on its way. Bumping `gen` kills those
-       chains, and clearing the two flags lets the new context be read at once
-       instead of waiting for a dead promise to finish. */
+       chains — their RESULTS are discarded.
+
+       `fetching` and `savingMap` are deliberately NOT cleared. They describe
+       requests, not the context, and a dead read is still a request that is running
+       on the server. The extractor writes one fixed temp file per source and then
+       unlinks and renames it, so a second read of the same source started on top of
+       the first destroys the extract both were refreshing. The flags stay up until
+       the dead chain settles, which is what keeps the read a single-flight. */
     function resetContext() {
       st.gen++;
       st.apps = []; st.chosen = {}; st.fetched = false; st.err = null;
       st.skipped = 0; st.linked = 0; st.projected = false; st.columns = [];
       st.map = {}; st.mapDraft = {};
-      st.fetching = false; st.savingMap = false;
     }
 
     function handleInput(t) {

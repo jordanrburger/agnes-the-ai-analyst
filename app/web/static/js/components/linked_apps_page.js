@@ -278,7 +278,7 @@
   function keptWords(n) {
     if (!n) return '';
     return ' ' + (n > 1 ? n + ' apps' : 'One app') + ' from an earlier read ' + (n > 1 ? 'stay' : 'stays') +
-      ' catalogued, and publishing still shares the ones left on in step 2.';
+      ' cataloged, and publishing still shares the ones left on in step 2.';
   }
 
   function previewBody() {

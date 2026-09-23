@@ -216,10 +216,11 @@ _HOLD_HARNESS = """
     let key = null, body = {};
     if (url.indexOf('/materialize') >= 0) { key = 'materialize'; body = %(materialize)s; }
     else if (url.endsWith('/projection-map')) { key = 'put-map'; }
-    else if (url.indexOf('/api/data-apps') >= 0) { body = %(apps)s; }
+    else if (method === 'PUT' && url.indexOf('/api/admin/mcp-tools/') >= 0) { key = 'put-mode'; }
+    else if (url.indexOf('/api/data-apps') >= 0) { key = 'list'; body = %(apps)s; }
     if (key && global.hold[key]) {
-      return new Promise((resolve) => {
-        const release = () => resolve(ok(body));
+      return new Promise((resolve, reject) => {
+        const release = (fail) => (fail ? reject(new Error('boom')) : resolve(ok(body)));
         held[key] = release;
         (heldAll[key] = heldAll[key] || []).push(release);
       });
@@ -393,23 +394,103 @@ def test_choosing_another_lister_mid_read_discards_the_old_read():
     assert got["state"]["fetched"] is False, "the old lister's answer was installed under the new one"
 
 
-def test_a_dead_read_cannot_end_the_live_ones_busy_state():
-    """Server A's read is still on its way when the admin picks server B and reads it.
-    A's answer arriving in the middle must not clear ``fetching`` for B's read, or
-    Publish and Save would come back to life while B's rows are still being written."""
+@pytest.mark.parametrize(
+    "change",
+    [
+        "panel.setSource('src1', 'src1__get_data_apps', []);",  # the same server picked again
+        "panel.handleInput({ hasAttribute: (a) => a === 'data-la-lister', value: 'src1__other_tool' });",
+    ],
+    ids=["repick", "lister"],
+)
+def test_a_second_read_never_starts_while_an_old_one_is_still_running(change):
+    """A dead read is still a running REQUEST. The extractor writes one fixed temp
+    file per source and then unlinks and renames it, so two reads of one source at
+    once destroy the extract they were both refreshing (both raised
+    ``FileNotFoundError`` and ``extract.duckdb`` was gone). The panel's only
+    single-flight was ``fetching`` staying up until the request settled; clearing
+    it when the context changed opened exactly that window. The flags stay up
+    until the dead chain settles, and its RESULT is what is discarded."""
+    got = _run_held(
+        f"""
+    global.hold['materialize'] = true;
+    panel.handle(READ); await settle();                 // the first read is on its way to the server
+    const started = count((c) => c.url.endsWith('/materialize'));
+    {change}
+    panel.handle(READ); await settle();                 // must be refused
+    const during = count((c) => c.url.endsWith('/materialize'));
+    const busyDuring = panel.state().busy;
+    global.hold['materialize'] = false;
+    heldAll['materialize'][0](); await settle();        // the old read finishes and is discarded
+    const freed = !panel.state().busy;
+    panel.handle(READ); await settle();                 // now the new context can be read
+    globalThis.extra = {{ started, during, busyDuring, freed, after: count((c) => c.url.endsWith('/materialize')),
+                          state: panel.state() }};
+"""
+    )
+    assert got["during"] == got["started"], "a second read started while the first was still running"
+    assert got["busyDuring"] is True
+    assert got["freed"] is True, "the panel stayed busy after the old read settled"
+    assert got["after"] == got["started"] + 1
+    assert got["state"]["fetched"] is True
+
+
+def test_the_listing_stage_of_a_dead_read_is_discarded():
+    """The guard between the read and the catalogue GET: a switch that lands while
+    the GET is on its way must not install the old server's apps under the new one."""
+    got = _run_held(
+        """
+    global.hold['list'] = true;
+    panel.handle(READ); await settle();                 // the read is done, the catalogue GET is pending
+    panel.setSource('src2', 'src2__get_data_apps', []);
+    heldAll['list'][0](); await settle();
+    globalThis.extra = { state: panel.state(), htmlAfter: panel.html() };
+""",
+        apps=_ONE_APP,
+    )
+    assert got["state"]["fetched"] is False and got["state"]["total"] == 0
+    assert "Sales" not in got["htmlAfter"], "the old server's apps are on screen under the new one"
+
+
+def test_a_dead_read_does_not_go_on_to_read_after_the_context_changed():
+    """The guard between the tool-mode PUT and the materialize POST."""
+    got = _run_held(
+        """
+    global.hold['put-mode'] = true;
+    panel.handle(READ); await settle();                 // the tool-mode PUT is pending
+    const before = count((c) => c.url.endsWith('/materialize'));
+    panel.setSource('src2', 'src2__get_data_apps', []);
+    heldAll['put-mode'][0](); await settle();
+    globalThis.extra = { before, after: count((c) => c.url.endsWith('/materialize')) };
+"""
+    )
+    assert got["after"] == got["before"], "a dead read still dialled the server"
+
+
+def test_a_dead_reads_failure_is_not_shown_under_the_live_context():
     got = _run_held(
         """
     global.hold['materialize'] = true;
-    panel.handle(READ); await settle();                 // A's read: pending
+    panel.handle(READ); await settle();
     panel.setSource('src2', 'src2__get_data_apps', []);
-    panel.handle(READ); await settle();                 // B's read: pending
-    heldAll['materialize'][0](); await settle();        // A's dead answer lands first
-    const busyWhileBReads = panel.state().busy;
-    global.hold['materialize'] = false;
-    heldAll['materialize'][1](); await settle();
-    globalThis.extra = { busyWhileBReads, state: panel.state() };
-""",
+    heldAll['materialize'][0](true); await settle();     // the old read FAILS after the switch
+    globalThis.extra = { state: panel.state(), htmlAfter: panel.html() };
+"""
     )
-    assert got["busyWhileBReads"] is True, "a dead read ended the live read's busy state"
+    assert got["state"]["err"] is None
+    assert "boom" not in got["htmlAfter"]
     assert got["state"]["busy"] is False
-    assert got["state"]["fetched"] is True, "B's own answer was discarded"
+
+
+def test_a_dead_saves_failure_is_not_shown_under_the_live_context():
+    got = _run_held(
+        """
+    global.hold['put-map'] = true;
+    panel.handle(SAVE); await settle();
+    panel.setSource('src2', 'src2__get_data_apps', []);
+    heldAll['put-map'][0](true); await settle();         // the old save FAILS after the switch
+    globalThis.extra = { state: panel.state(), htmlAfter: panel.html() };
+"""
+    )
+    assert got["state"]["err"] is None
+    assert "boom" not in got["htmlAfter"]
+    assert got["state"]["busy"] is False

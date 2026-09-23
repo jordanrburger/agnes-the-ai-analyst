@@ -482,8 +482,10 @@ def test_new_id_guesses_never_outrank_the_old_ones():
     """A row that resolved an id before ``configuration_id`` / ``data_app_id`` became
     guesses must resolve the SAME id after: the slug is derived from the id and
     grants are keyed by slug, so a different id re-keys the app and orphans them.
-    The two new guesses only reach rows the old aliases could not read at all, and
-    those were skipped, so nothing was ever linked or granted for them."""
+    The two new guesses only reach rows the OLD aliases could not read. In the
+    zero-configuration path those were skipped, so nothing was linked or granted for
+    them; an instance that mapped ``data_app_id`` by hand keeps that mapping, and it
+    still wins."""
     from src.data_apps import keboola_adapter
 
     old_in_order = ["external_app_id", "id", "app_id", "config_id"]

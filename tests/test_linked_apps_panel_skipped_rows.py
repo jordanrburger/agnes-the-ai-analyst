@@ -44,7 +44,7 @@ _ALL_SKIPPED = {
 
 
 #: The lister answered with an empty table. The projection ran, saw no rows, and its
-#: safety valve left every catalogued row alone.
+#: safety valve left every cataloged row alone.
 _EMPTIED = {
     "tables": [{"table": "get_data_apps", "rows": 0, "size_bytes": 0}],
     "errors": [],
@@ -58,7 +58,7 @@ _EMPTIED = {
     },
 }
 
-#: A row an EARLIER read catalogued. The projection's safety valve keeps existing
+#: A row an EARLIER read cataloged. The projection's safety valve keeps existing
 #: linked rows when a run yields nothing linkable, so the listing the panel GETs
 #: after a fully skipped re-read is not empty — and says nothing about THIS read.
 _CATALOGUED = [{"id": "app_1", "slug": "kbc-1-abc", "name": "Sales", "external_url": "https://example.com/a"}]
@@ -176,17 +176,17 @@ def test_the_standalone_pages_preview_does_not_call_a_fully_skipped_read_empty()
     assert body.index("if (progress.emptied) {") < body.index("thePanel().chosen()")
 
 
-def test_a_fully_skipped_reread_is_not_hidden_behind_what_an_earlier_read_catalogued():
+def test_a_fully_skipped_reread_is_not_hidden_behind_what_an_earlier_read_cataloged():
     """The projection keeps existing linked rows when a run links nothing, so the
     listing GET after such a re-read is NOT empty. ``st.apps.length`` describes the
     catalogue, not this read, and a panel that keys the verdict on it shows an
-    earlier read's rows as the current result: a source that catalogued Sales, then
+    earlier read's rows as the current result: a source that cataloged Sales, then
     changed its schema so its one row skips, read as "1 of 1"."""
     got = _read_then_render(_ALL_SKIPPED, _CATALOGUED)
     html = got["html"]
     assert "The server listed 1 app, but none could be read" in html
     assert "earlier read" in html, "the rows left over are not said to be from an earlier read"
-    assert "Sales" in html, "the catalogued rows an admin may still publish vanished"
+    assert "Sales" in html, "the cataloged rows an admin may still publish vanished"
     assert "none readable" in got["summary"]
     assert got["state"]["skipped"] == 1
     assert got["state"]["linked"] == 0
@@ -217,13 +217,13 @@ def test_the_snapshot_sentence_is_not_shown_under_an_earlier_reads_rows():
 
 def test_an_emptied_upstream_over_a_catalogue_is_not_presented_as_current():
     """The same root as a fully skipped re-read, reached another way: the lister
-    now answers with nothing, the projection's safety valve keeps every catalogued
+    now answers with nothing, the projection's safety valve keeps every cataloged
     row, and a panel keyed on the catalogue shows them as "1 of 1" as though the
     server still listed them."""
     got = _read_then_render(_EMPTIED, _CATALOGUED)
     assert "The server listed no apps" in got["html"]
     assert "earlier read" in got["html"]
-    assert "Sales" in got["html"], "the catalogued rows an admin may still publish vanished"
+    assert "Sales" in got["html"], "the cataloged rows an admin may still publish vanished"
     assert "This is what the server listed when you read it" not in got["html"]
     assert got["summary"].startswith("none listed")
     assert got["state"]["emptied"] is True
@@ -239,3 +239,26 @@ def test_a_read_the_projection_never_saw_is_not_called_emptied():
     assert "The server listed no apps" not in got["html"]
     assert got["state"]["emptied"] is False
     assert got["summary"] == "1 of 1"
+
+
+def test_an_ordinary_clean_read_is_not_called_emptied():
+    """``emptied()`` must key on the read having linked NOTHING. Without that, every
+    ordinary read over a non-empty catalogue reads "none listed, 1 kept" and "The
+    server listed no apps"."""
+    for created, updated in ((1, 0), (0, 1)):
+        clean = {
+            "tables": [{"table": "get_data_apps", "rows": 1, "size_bytes": 1}],
+            "errors": [],
+            "linked_projection": {
+                "created": created,
+                "updated": updated,
+                "hidden": 0,
+                "skipped": 0,
+                "columns": ["id"],
+                "projection_map": None,
+            },
+        }
+        got = _read_then_render(clean, _CATALOGUED)
+        assert got["state"]["emptied"] is False, (created, updated)
+        assert got["summary"] == "1 of 1"
+        assert "The server listed no apps" not in got["html"]
