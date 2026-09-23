@@ -99,9 +99,13 @@ def close_agent_run_for_job(
     un-finalize a job whose outcome is already durably persisted.
 
     ``result`` is the handler's own return value (``{answer, session_id,
-    usage, timed_out}``) rather than something re-read from the job row: at
-    the worker's success site it is in hand, and the local ``job`` dict
-    predates ``complete()`` merging it into ``payload_json``.
+    usage, timed_out}``, plus ``parsed`` when ``response_format`` was
+    requested and validated) rather than something re-read from the job
+    row: at the worker's success site it is in hand, and the local ``job``
+    dict predates ``complete()`` merging it into ``payload_json``.
+    ``result["parsed"]``, when present, is what lands in
+    ``agent_runs.outcome_json`` — the durable state a LATER scheduled run
+    of the same agent can read back.
     """
     if job.get("kind") != "agent_response":
         return
@@ -153,12 +157,30 @@ def close_agent_run_for_job(
                 "the turn may have continued server-side — open the session to check"
             )
 
+        # V1b Task 7 / C13 follow-up: `_run_agent_response`
+        # (app/worker/kinds.py) already validated the final answer against
+        # `payload_json["response_format"]` and, on success, folded the
+        # parsed object into its OWN result as `result["parsed"]` — this
+        # reads that back rather than calling `validate()` a second time,
+        # since the background handler is the only place the final answer
+        # is known and it already did the work. A schema-validation FAILURE
+        # never reaches this function with a `"parsed"` key at all (the
+        # handler raised instead of returning one — see the
+        # `parse_schema_validation_error` branch above, which recovers
+        # `session_id`/`usage`/`answer` but never a validated `parsed`
+        # shape), so `result.get("parsed")` is already `None` there; gating
+        # on `run_status == "succeeded"` (checked AFTER the wait_exhausted
+        # reclassification above) makes that explicit rather than relying
+        # on it as an accident of control flow.
+        outcome = result.get("parsed") if run_status == "succeeded" else None
+
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
         repo.close_by_job_id(
             job["id"],
             run_status,
             summary=summarize_answer(result.get("answer")),
             session_id=session_id,
+            outcome=outcome,
             error_code=error_code,
             error_message=error_message,
             tokens_input=usage.get("input"),

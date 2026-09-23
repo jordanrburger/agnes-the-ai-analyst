@@ -11,6 +11,16 @@ is_valid_schedule``) + the prompt sent to the agent on each fire.
 just read — the UPDATE only lands if that value is unchanged, so a second,
 concurrent sweep tick can't double-fire the same row (optimistic
 concurrency, no row lock needed).
+
+NOTE (A3 PG-first ratchet): ``response_format`` is a Postgres-only column
+(``migrations/versions/0148_sched_response_format.py`` — this
+DuckDB ladder is frozen at v124 and does not gain it). ``create()``/
+``update()`` still accept the parameter, because a shared API handler
+(``app/api/agent_schedules.py``) calls both repos identically, but this
+backend silently drops it rather than raising, and every read honestly
+reports ``response_format: None`` rather than claim something was stored
+that wasn't. See ``src/repositories/agent_schedules_pg.py`` for the PG-only
+pair and ``CLAUDE.md`` -> "Dual-backend discipline".
 """
 
 from __future__ import annotations
@@ -31,13 +41,18 @@ class AgentSchedulesRepository:
         if not row:
             return None
         columns = [desc[0] for desc in self.conn.description]
-        return dict(zip(columns, row))
+        d = dict(zip(columns, row))
+        d["response_format"] = None  # see module docstring's A3 note
+        return d
 
     def _rows_to_dicts(self, rows) -> List[Dict[str, Any]]:
         if not rows:
             return []
         columns = [desc[0] for desc in self.conn.description]
-        return [dict(zip(columns, r)) for r in rows]
+        out = [dict(zip(columns, r)) for r in rows]
+        for d in out:
+            d["response_format"] = None  # see module docstring's A3 note
+        return out
 
     def create(
         self,
@@ -47,12 +62,18 @@ class AgentSchedulesRepository:
         schedule: str,
         prompt: str,
         enabled: bool = True,
+        response_format: Optional[Dict[str, Any]] = None,
     ) -> None:
         # last_run_at is stamped at creation so the cadence anchors here: a
         # brand-new row is NOT immediately due (is_table_due treats "never
         # run" as always-due, and an unattended agent run spends tokens — the
         # catch-up-on-create surprise a data sync tolerates is wrong for
         # agents; Devin Review on #1404). First fire = next cadence tick.
+        #
+        # `response_format` is accepted-but-dropped here — see the module
+        # docstring's A3 note. `del` documents that it is deliberately
+        # unused rather than leaving a silent no-op parameter.
+        del response_format
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO agent_schedules
@@ -96,6 +117,12 @@ class AgentSchedulesRepository:
         return self._rows_to_dicts(rows)
 
     def update(self, id: str, **fields: Any) -> None:
+        # `response_format` is a real, whitelisted field on the PG sibling
+        # but has no column here (see the module docstring's A3 note) — pop
+        # it BEFORE the whitelist check so a PATCH that sets it alongside a
+        # real column (e.g. `prompt`) is a safe partial no-op instead of
+        # raising and dropping the whole update.
+        fields.pop("response_format", None)
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")

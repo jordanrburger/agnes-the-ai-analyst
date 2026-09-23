@@ -98,6 +98,12 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])
+    # Both repo backends already return this key on every read (PG with the
+    # persisted value, DuckDB honestly `None` — see AgentSchedulesRepository,
+    # a frozen pre-A3 pair with no column for it). `setdefault` here makes
+    # that contract visible at the API layer too, rather than depending
+    # entirely on repo internals a future repo change could silently drop.
+    out.setdefault("response_format", None)
     return out
 
 
@@ -134,6 +140,12 @@ class CreateScheduleRequest(BaseModel):
     schedule: str
     prompt: str
     enabled: bool = True
+    #: Same shape and contract as `AgentResponseRequest.response_format`
+    #: (`app/api/agent_runtime.py`) — `{"type": "json_schema", "schema":
+    #: {...}}`. Carried on every dispatched job so a scheduled run's
+    #: validated answer can be persisted to `agent_runs.outcome_json` and
+    #: read back by a LATER run of the same schedule.
+    response_format: Optional[Dict[str, Any]] = None
 
 
 class UpdateScheduleRequest(BaseModel):
@@ -141,6 +153,7 @@ class UpdateScheduleRequest(BaseModel):
     schedule: Optional[str] = None
     prompt: Optional[str] = None
     enabled: Optional[bool] = None
+    response_format: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -192,6 +205,7 @@ async def create_schedule(
             schedule=schedule,
             prompt=prompt,
             enabled=payload.enabled,
+            response_format=payload.response_format,
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
@@ -383,7 +397,14 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
                 "agent_id": agent["id"],
                 "prompt": row["prompt"],
                 "metadata": {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]},
-                "response_format": None,
+                # The schedule's OWN response_format — was hardcoded to
+                # None, which meant a scheduled run could never request
+                # structured output, so nothing durable ever survived
+                # between two runs of the same schedule. See
+                # app/chat/agent_run_close.py::close_agent_run_for_job for
+                # the read-back half: the validated answer this produces
+                # lands in agent_runs.outcome_json.
+                "response_format": row.get("response_format"),
             },
             idempotency_key=idempotency_key,
         )

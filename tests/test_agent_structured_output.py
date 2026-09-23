@@ -189,6 +189,67 @@ def test_responses_matching_schema_returns_200_with_parsed(env, monkeypatch):
     assert "JSON" in calls[0]["prompt"]
 
 
+class _FakeAgentRunsRepo:
+    """Stands in for `agent_runs_repo()` — `agent_runs` is Postgres-only
+    (A3 ratchet) and `env` below is DuckDB-backed, so the real factory would
+    raise `RequiresPostgresBackend`. `open_run` just needs to not raise;
+    `close_run`'s kwargs (incl. `outcome`) are what these tests assert on."""
+
+    def __init__(self):
+        self.closed: list[dict] = []
+
+    def open_run(self, **kw):
+        return None
+
+    def close_run(self, run_id, status, **kw):
+        self.closed.append({"id": run_id, "status": status, **kw})
+        return True
+
+
+def test_responses_matching_schema_persists_the_outcome(env, monkeypatch):
+    """The point of `response_format` on a schedule (Part A,
+    tests/test_agent_schedules_api.py) is a durable outcome a LATER
+    scheduled run can read back — this is the direct/synchronous half of
+    that: the validated `parsed` object must reach `agent_runs.outcome_json`
+    via `close_run(outcome=...)`."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer='{"name": "Ada", "age": 30}')
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["status"] == "succeeded"
+    assert fake_repo.closed[0]["outcome"] == {"name": "Ada", "age": 30}
+
+
+def test_responses_without_response_format_persists_no_outcome(env, monkeypatch):
+    """No schema requested -> no outcome, ever — a bare text answer must
+    never be manufactured into a structured outcome."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer="plain text answer")
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["outcome"] is None
+
+
 def test_responses_violating_schema_returns_422_structured(env, monkeypatch):
     _patch_run_one_shot(monkeypatch, chat_id="chat-bad", answer='{"name": "Ada"}')
     r = env["client"].post(
@@ -203,6 +264,27 @@ def test_responses_violating_schema_returns_422_structured(env, monkeypatch):
     assert body["session_id"] == "chat-bad"
     assert body["raw_answer"] == '{"name": "Ada"}'
     assert body["usage"] == {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0, "total": 0}
+
+
+def test_responses_violating_schema_persists_no_outcome(env, monkeypatch):
+    """A validation failure must never persist the raw/invalid answer as if
+    it were a validated outcome — the run closes `failed`, `outcome=None`."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, chat_id="chat-bad", answer='{"name": "Ada"}')
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 422
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["status"] == "failed"
+    assert fake_repo.closed[0]["outcome"] is None
 
 
 def test_responses_malformed_json_returns_422_structured(env, monkeypatch):

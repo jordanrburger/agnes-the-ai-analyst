@@ -231,6 +231,43 @@ def test_create_schedule_enforces_cap(owner_client):
     assert resp.json()["detail"]["code"] == "schedule_limit"
 
 
+_RESPONSE_FORMAT = {"type": "json_schema", "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}
+
+
+def test_create_schedule_without_response_format_defaults_to_none(owner_client):
+    resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+    assert resp.status_code == 201
+    assert resp.json()["response_format"] is None
+
+
+def test_create_schedule_accepts_response_format(owner_client):
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules",
+        json={**_VALID_PAYLOAD, "response_format": _RESPONSE_FORMAT},
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert "response_format" in body
+    # `agent_schedules` is a frozen pre-A3 DuckDB<->PG pair (this test's
+    # `shared_app` is DuckDB-backed) — there is no column to persist
+    # `response_format` into on this backend, so it is honestly reported
+    # back as None rather than claiming something was stored that wasn't.
+    # The PG round-trip half of this contract lives in
+    # tests/db_pg/test_agent_schedules_contract.py.
+    assert body["response_format"] is None
+
+
+def test_patch_schedule_accepts_response_format(owner_client):
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
+        json={"response_format": _RESPONSE_FORMAT},
+    )
+    assert resp.status_code == 200
+    # Same honest-no-op contract as create() on this (DuckDB) backend.
+    assert resp.json()["response_format"] is None
+
+
 # ---------------------------------------------------------------------------
 # GET — list
 # ---------------------------------------------------------------------------
@@ -251,6 +288,12 @@ def test_list_schedules(owner_client):
 def test_list_schedules_cross_owner_returns_404(other_client):
     resp = other_client.get("/api/v1/agents/briefing-bot/schedules")
     assert resp.status_code == 404
+
+
+def test_list_schedules_includes_response_format_key(owner_client):
+    owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+    resp = owner_client.get("/api/v1/agents/briefing-bot/schedules")
+    assert "response_format" in resp.json()["data"][0]
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +448,33 @@ def test_run_due_dispatches_a_due_schedule(env, admin_client, owner_client):
     assert payload["agent_id"] == env["agent_id"]
     assert payload["prompt"] == "invoke the briefing skill"
     assert job["idempotency_key"].startswith(f"agent-schedule:{created['id']}:")
+    # No response_format on this schedule — the enqueued job carries None,
+    # not a stale/wrong value.
+    assert payload["response_format"] is None
+
+
+def test_run_due_passes_through_the_schedules_own_response_format(env, owner_client):
+    """Pins the Part A fix: dispatch must forward the SCHEDULE ROW's own
+    `response_format`, not hardcode `None` (the bug — see
+    app/api/agent_schedules.py's `_dispatch_if_due`). `response_format` is
+    overridden directly on the row dict rather than round-tripped through
+    the (DuckDB, frozen pre-A3) repo, which cannot persist it — see
+    tests/db_pg/test_agent_schedules_contract.py for the PG persistence
+    half; this test isolates the dispatch code path from that concern."""
+    from app.api.agent_schedules import _dispatch_if_due
+    from src.repositories import agent_schedules_repo, jobs_repo
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    row = dict(agent_schedules_repo().get(created["id"]))
+    row["response_format"] = _RESPONSE_FORMAT
+    now = datetime.now(timezone.utc)
+
+    assert _dispatch_if_due(row, now) is True
+
+    updated = agent_schedules_repo().get(created["id"])
+    job = jobs_repo().get(updated["last_job_id"])
+    assert job["payload_json"]["response_format"] == _RESPONSE_FORMAT
 
 
 def test_run_due_skips_disabled_schedule(admin_client, owner_client):

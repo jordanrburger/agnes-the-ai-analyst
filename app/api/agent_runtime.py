@@ -484,12 +484,19 @@ def _close_sync_run(
     usage: dict[str, int],
     status_code: int,
     result_body: dict[str, Any],
+    outcome: dict[str, Any] | None = None,
 ) -> None:
     """Close the run for a synchronous turn that completed in-request.
 
     Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
     cache-aware price table in the codebase — never a second multiplication
     here.
+
+    ``outcome`` is the schema-validated ``parsed`` object from
+    ``response_format`` handling (never the raw/invalid shape — the caller
+    only passes it when validation actually succeeded) and lands in
+    ``agent_runs.outcome_json``, the durable state a LATER scheduled run of
+    the same agent can read back.
     """
     ok = status_code == 200
     cost = measured_cost_usd(agent["id"], run_result.get("chat_id"))
@@ -500,6 +507,7 @@ def _close_sync_run(
         "succeeded" if ok else "failed",
         summary=summarize_answer(run_result.get("answer")) if ok else None,
         session_id=run_result.get("chat_id"),
+        outcome=outcome,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
         error_message=None if ok else (str(result_body.get("message") or "")[:2000] or None),
         tokens_input=usage.get("input"),
@@ -735,7 +743,23 @@ async def _create_agent_response_impl(
                 # session id (the C13 note above), and leaving it `queued`
                 # forever would show a phantom in-flight run on every surface.
                 if run_id:
-                    _close_sync_run(run_id, agent, run_result, usage, status_code, result_body)
+                    # `ok` alone is not enough here: `validate()` returns
+                    # `(True, None, None)` as a no-op pass-through when no
+                    # `response_format` was requested at all, so `parsed` is
+                    # always `None` in that case anyway — the explicit
+                    # `response_format is not None` guard documents that
+                    # this is never persisted as a *coincidentally* empty
+                    # outcome. A validation FAILURE (`ok` is False) must
+                    # never persist the raw/invalid shape either.
+                    _close_sync_run(
+                        run_id,
+                        agent,
+                        run_result,
+                        usage,
+                        status_code,
+                        result_body,
+                        outcome=parsed if response_format is not None and ok else None,
+                    )
 
     response.status_code = status_code
 
