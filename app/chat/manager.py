@@ -3906,6 +3906,12 @@ class ChatManager:
             "LANG": "C.UTF-8",
             "PYTHONUNBUFFERED": "1",
         }
+        # Test/dev switch (the e2e stack's AGNES_E2E_FAKE_AGENT): the runner
+        # reads it from its OWN environment, which is exactly this dict, so a
+        # server started with it set must forward it or the sandbox runs the
+        # real agent loop regardless.
+        if os.environ.get("AGNES_RUNNER_FAKE_AGENT") == "1":
+            env["AGNES_RUNNER_FAKE_AGENT"] = "1"
         # The in-sandbox runner is staged as a single file (present in the
         # sandbox image / staged at spawn time), so we invoke it directly as
         # a script. The legacy ``python -m app.chat.runner`` form relied on
