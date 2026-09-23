@@ -1004,7 +1004,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
 #: unconditionally, so nothing advertises a name we no longer want taught.
 #: Callable-but-unlisted reuses the mechanism the feature gate already relies
 #: on ("hidden only, never unregistered"), rather than inventing a second one.
-#: Remove together with the 0146 compatibility-view drop.
+#: Remove together with the 0147 compatibility-view drop.
 RETIRED_TOOL_ALIASES: dict[str, str] = {
     "fact_search": "graph_search",
     "fact_type_map": "graph_type_map",

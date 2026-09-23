@@ -239,3 +239,59 @@ def test_a_turn_the_owner_stops_is_not_reported_as_silent():
     stop = _block(PAGE, "if (t.getAttribute('data-ag-stop') === 'create'", 400)
     assert "turnAnswered = true;" in stop
     assert stop.index("turnAnswered = true;") < stop.index("builderEngine.cancel();")
+
+
+def test_a_restore_never_replaces_a_conversation_already_under_way():
+    """The composer stays live while the restore's two fetches run, and
+    `adopt` closes whatever socket it finds. An owner quick enough to send
+    first would have had their turn moved into a hidden session and its
+    answer lost (Devin Review, #2736)."""
+    block = _block(PAGE, "function restorable(agentId) {", 400)
+    assert "currentId === agentId" in block
+    assert "!convBusy" in block and "!be.session" in block and "!conv.length" in block
+    restore = _block(PAGE, "function restoreConversation(agentId) {", 2000)
+    # Checked on BOTH hops — the second fetch is where the race actually lands.
+    assert restore.count("restorable(agentId)") == 2
+
+
+def test_a_restore_reads_every_page_not_the_first():
+    """The bare listing is a bounded read of the OLDEST rows, so a long
+    conversation would come back missing the turns the owner remembers."""
+    block = _block(PAGE, "function fetchAllMessages(sid, acc, cursor, pages) {", 1200)
+    assert "messages?limit=" in block and "cursor=" in block
+    assert "body.next_cursor" in block, "it must follow the envelope's cursor"
+    # The pages are oldest-first, so a cap on what to FETCH keeps the wrong
+    # end (Devin Review: stopping at 2000 preserved 1-2000 of 2100). The walk
+    # runs on and the window slides.
+    assert "acc.slice(acc.length - RESTORE_WINDOW)" in block, "the window keeps the NEWEST"
+    assert "(pages || 0) < RESTORE_MAX_PAGES" in block, "the page count is what bounds the walk"
+    assert "acc.length < 2000" not in block, "never bound the walk by what is kept"
+    assert "fetchAllMessages(sid, [], null)" in PAGE
+
+
+def test_a_restored_reply_shows_the_prose_not_the_protocol():
+    """`engine-reply` strips these fences server-side on the live path, but
+    the STORED message is raw model output — restoring it verbatim showed the
+    payload the live pane had hidden."""
+    fences = re.search(r"var PROTOCOL_FENCES = \[([^\]]+)\]", PAGE)
+    assert fences, "the page must name the fences it strips"
+    in_page = {f.strip().strip("'\"") for f in fences.group(1).split(",")}
+    server = (ROOT / "app" / "api" / "agent_builder.py").read_text(encoding="utf-8")
+    in_server = set(re.findall(r'strip_fenced\(prose, "([a-z_]+)"\)', server))
+    in_server |= set(re.findall(r'extract_fenced_json\([^,]+, "([a-z_]+)"\)', server))
+    assert in_server, "the server's own list must be discoverable, or this guard is vacuous"
+    assert in_server <= in_page, f"the page misses fences the server strips: {in_server - in_page}"
+
+
+def test_a_resumed_conversation_is_told_what_the_panel_holds():
+    """A restored session was told the draft when it was created and has
+    heard nothing since; with no baseline the note said nothing at all and
+    the model could propose over newer values (Devin Review, #2736)."""
+    block = _block(PAGE, "function handEditNote(a) {", 1400)
+    assert "if (!lastSentCfg && !convResumed) return '';" in block
+    assert "var seen = lastSentCfg || {};" in block, "everything is news to a resumed session"
+    assert "var lead = lastSentCfg ? HAND_EDIT_NOTE : RESUMED_NOTE;" in block, (
+        "and the lead-in must not claim the owner typed it"
+    )
+    assert "convResumed = true;" in _block(PAGE, "function restoreConversation(agentId) {", 2000)
+    assert "convResumed = false;" in _block(PAGE, "function resetBuilderPanes() {", 600)

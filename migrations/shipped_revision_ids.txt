@@ -196,4 +196,5 @@
 0142_upload_send_attempted
 0143_issue_removed_ids
 0144_session_saved_views
-0145_graph_vocabulary_rename
+0145_chat_sessions_profile
+0146_graph_vocabulary_rename
