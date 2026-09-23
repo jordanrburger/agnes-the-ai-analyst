@@ -146,3 +146,6 @@
 .aw-guide__warn { margin: 0; font-size: 12.5px; color: var(--ds-accent-danger-ink); }
 .aw-guide__code { margin: 8px 0; padding: 10px 12px; overflow-x: auto; font-family: var(--ds-font-mono); font-size: 12.5px; line-height: 1.5; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
 .aw-guide__code[hidden] { display: none; }
+/* The global inline-<code> style (padding, background, border) must not
+   apply inside a block: it indented the first line and boxed every line. */
+.aw-guide__code code { display: block; padding: 0; margin: 0; background: none; border: 0; border-radius: 0; font: inherit; color: inherit; white-space: pre; }
