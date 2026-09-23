@@ -852,6 +852,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_get",
     "artifact_list",
     "artifact_tag",
+    "artifact_set_summary",
     "artifact_versions",
     "artifact_diff",
     "artifact_comments",
@@ -1163,6 +1164,15 @@ def _artifact_content_payload(html: str | None, markdown: str | None, markdown_s
     if markdown is not None:
         payload["markdown"] = markdown
     return payload
+
+
+def _artifact_summary_payload(payload: dict, summary: str | None, keywords: list[str] | None) -> None:
+    """Add a version's ``summary``/``keywords`` to a publish body — only the
+    ones given, so an omitted field stays "not sent" rather than ``null``."""
+    if summary is not None:
+        payload["summary"] = summary
+    if keywords is not None:
+        payload["keywords"] = keywords
 
 
 def register_foundation_tools(
@@ -6543,6 +6553,8 @@ def register_foundation_tools(
         visibility: Literal["instance", "public"] | None = None,
         design_system: str | None = None,
         queries: list[dict] | None = None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
     ) -> dict:
         """Publish a new self-contained HTML/Markdown document to a stable reader-host link.
 
@@ -6582,6 +6594,13 @@ def register_foundation_tools(
                               and refresh results — see the
                               ``artifact-live-data`` skill for how to write
                               this and render freshness in the document.
+            summary:         One or two plain sentences saying what this
+                              version is and who it is for (max 2000
+                              characters). ALWAYS send it: it is what the
+                              artifacts list shows under the title and what
+                              search matches.
+            keywords:        A few lower-case search terms (at most 20, each
+                              at most 40 characters).
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
@@ -6599,6 +6618,7 @@ def register_foundation_tools(
             payload["design_system"] = design_system
         if queries is not None:
             payload["queries"] = queries
+        _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}/api/artifacts", json=payload, headers=headers_fn(), timeout=60)
             _raise_for_status_with_detail(r)
@@ -6614,6 +6634,8 @@ def register_foundation_tools(
         title: str | None = None,
         note: str | None = None,
         queries: list[dict] | None = None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
     ) -> dict:
         """Submit a new version of a artifact you own or manage.
 
@@ -6643,6 +6665,14 @@ def register_foundation_tools(
             queries:         Optional live-data bundle replacing this
                               version's ``queries.json`` — omit to carry no
                               queries in this version (see ``artifact_create``).
+            summary:         One or two plain sentences saying what this
+                              version is and who it is for (max 2000
+                              characters). ALWAYS send it: it is what the
+                              artifacts list shows under the title and what
+                              search matches. A new version
+                              inherits no summary from the previous one.
+            keywords:        A few lower-case search terms (at most 20, each
+                              at most 40 characters).
 
         Returns ``{"number", "state", "url", "raw_url", "meta_url",
         "versions_url", "review_url", ...}`` — ``state`` is ``"live"`` or
@@ -6657,6 +6687,7 @@ def register_foundation_tools(
             payload["note"] = note
         if queries is not None:
             payload["queries"] = queries
+        _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{publication_id}/versions",
@@ -6680,6 +6711,8 @@ def register_foundation_tools(
         title: str | None = None,
         note: str | None = None,
         queries: list[dict] | None = None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
     ) -> dict:
         """Propose a new version of a artifact you can read but do not manage.
 
@@ -6708,6 +6741,13 @@ def register_foundation_tools(
                               the reviewer's first clue about what your proposal does.
             queries:         Optional live-data bundle replacing this
                               version's ``queries.json`` (see ``artifact_create``).
+            summary:         One or two plain sentences saying what this
+                              version is and who it is for (max 2000
+                              characters). ALWAYS send it: it is what the
+                              artifacts list shows under the title and what
+                              search matches.
+            keywords:        A few lower-case search terms (at most 20, each
+                              at most 40 characters).
 
         Returns ``{"number", "state", "url", ...}`` — ``state`` is almost
         always ``"proposed"`` for this caller. Mirrors
@@ -6721,6 +6761,7 @@ def register_foundation_tools(
             payload["note"] = note
         if queries is not None:
             payload["queries"] = queries
+        _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{publication_id}/versions",
@@ -6776,7 +6817,7 @@ def register_foundation_tools(
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "accept_versions_mode", "comments_mode",
         "reader_menu", "url", "raw_url", "meta_url", "versions_url",
-        "review_url", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
+        "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_propose``/``artifact_comment``,
         all of which 409 once it is ``"final"``. Mirrors
@@ -6797,6 +6838,7 @@ def register_foundation_tools(
         q: str | None = None,
         tag: str | None = None,
         offset: int = 0,
+        keyword: str | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
 
@@ -6808,15 +6850,19 @@ def register_foundation_tools(
                     reachable through one of your groups, a contribute/manage
                     level or instance-wide visibility), ``"all"`` (both,
                     default), ``"instance"`` (every artifact — admins only).
-            q:      Search title, owner name/email and your own tags
+            q:      Search title, owner name/email, your own tags and the
+                    current version's summary and keywords
                     (case-insensitive substring).
             tag:    Only artifacts carrying this one of your private tags
                     (see ``artifact_tag``).
             offset: Skip this many rows — page with ``limit``/``offset``
                     against the returned ``total``.
+            keyword: Only artifacts whose current version carries this
+                    keyword.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "owner_name", "via_group_ids", "my_tags",
+        "head_summary", "head_keywords",
         "opens_total", "opens_unique", "open_comments", "open_proposals",
         ...}, ...], "total", "limit", "offset", "view"}``. ``opens_*`` is
         ``null`` unless readership is on and you may see it (owner, manage,
@@ -6833,6 +6879,8 @@ def register_foundation_tools(
             params["q"] = q
         if tag:
             params["tag"] = tag
+        if keyword:
+            params["keyword"] = keyword
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -6869,6 +6917,57 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.put(
                 f"{base_url}/api/artifacts/{publication_id}/tags",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update Artifact Version Summary")
+    async def artifact_set_summary(
+        publication_id: str,
+        number: int | None = None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
+        clear_summary: bool = False,
+    ) -> dict:
+        """Set or change one version's summary and keywords after publishing.
+
+        For the version's own author or a manager of the artifact. Only the
+        fields you pass change. Use it when a version went out without a
+        summary, or its summary no longer fits.
+
+        Args:
+            publication_id: The artifact's id (from ``artifact_list``).
+            number:         The version to edit; omit for the current head
+                            (``head_version`` from ``artifact_get``).
+            summary:        One or two plain sentences (max 2000 characters).
+            keywords:       Replaces the version's keywords (at most 20, each
+                            at most 40 characters; lower-cased). ``[]`` clears.
+            clear_summary:  Remove the summary instead of setting one.
+
+        Returns the updated version row, including ``summary``, ``keywords``
+        and ``summary_source`` (``"author"``). Mirrors
+        ``PATCH /api/artifacts/{id}/versions/{n}/summary`` and
+        ``agnes artifact summary``.
+        """
+        payload: dict[str, Any] = {}
+        if clear_summary:
+            payload["summary"] = None
+        elif summary is not None:
+            payload["summary"] = summary
+        if keywords is not None:
+            payload["keywords"] = keywords
+        async with httpx.AsyncClient() as c:
+            if number is None:
+                head = await c.get(f"{base_url}/api/artifacts/{publication_id}", headers=headers_fn(), timeout=30)
+                _raise_for_status_with_detail(head)
+                number = head.json().get("head_version")
+                if number is None:
+                    raise ValueError("this artifact has no live version yet — pass `number` explicitly")
+            r = await c.patch(
+                f"{base_url}/api/artifacts/{publication_id}/versions/{number}/summary",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,

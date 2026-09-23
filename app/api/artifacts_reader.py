@@ -824,7 +824,9 @@ sees the stored snapshot (or, where the author allowed it, a public one).
 
 Before contributing a version: read /meta and /versions, send the
 `base_version` you worked from, always send `markdown_source` alongside HTML,
-and stop if the artifact's status is "final".
+always send a one-to-two sentence `summary` and a few `keywords` (they are
+what the artifacts list shows and searches), and stop if the artifact's
+status is "final".
 """
     response = PlainTextResponse(body)
     apply_chrome_headers(response)
@@ -955,6 +957,7 @@ def context() -> Response:
                     "GET /api/artifacts/{id}",
                     "GET /api/artifacts/{id}/versions",
                     "POST /api/artifacts/{id}/versions (propose a version)",
+                    "PATCH /api/artifacts/{id}/versions/{n}/summary (edit a version's summary and keywords)",
                     "GET /api/artifacts/{id}/comments",
                     "POST /api/artifacts/{id}/comments",
                     "GET /api/artifacts/design-systems",
@@ -972,12 +975,15 @@ def context() -> Response:
                 "artifact_comments",
                 "artifact_comment",
                 "artifact_share",
+                "artifact_set_summary",
             ],
             "cli": "agnes artifact ...",
             "skill": "artifact-publisher",
             "operating_rules": [
                 "read /meta, /versions and /comments (or the equivalent MCP tools) before writing anything",
                 "always send `markdown_source` alongside HTML content",
+                "always send a one-to-two sentence `summary` and a few `keywords` when publishing a version "
+                "-- they are what the artifacts list shows and searches",
                 "always send the `base_version` you worked from when proposing a version",
                 "stop proposing once the artifact's status is 'final'",
             ],
@@ -1739,6 +1745,9 @@ async def submit_version(request: Request, ctx: ReaderContext = _READ) -> Respon
         # it (spec section 4) -- a proposal is never a head, and only the
         # head's manifest is ever run or served.
         queries=queries,
+        # A guest's summary is theirs to write, same as a signed-in author's.
+        summary=submit.summary,
+        keywords=submit.keywords,
     )
     _audit_version_submit(ctx, v)
     response = JSONResponse(jsonable_encoder({**v, **_service().reader_urls(ctx.publication)}), status_code=201)

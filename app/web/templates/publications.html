@@ -118,6 +118,8 @@
   .art-title-cell { min-width: 0; }
   .art-title { display: block; min-width: 0; font-weight: var(--font-semibold); color: var(--ds-text-primary); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .art-title:hover, .art-title:focus-visible { color: var(--ds-primary); text-decoration: underline; text-underline-offset: 2px; }
+  /* The head version's summary (wave 3): one muted line, the full text on hover. */
+  .art-summary { margin: 2px 0 0; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* One compact meta line: status, live data, my tags, "+ tag" — inline,
      wrapping only when the row genuinely runs out of room. */
   .art-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; min-width: 0; }
@@ -289,6 +291,7 @@
       <tr data-artifact-id="{{ p.id }}">
         <td class="art-title-cell">
           <a class="art-title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title }}</a>
+          {% if p.head_summary %}<p class="art-summary" title="{{ p.head_summary }}">{{ p.head_summary }}</p>{% endif %}
           <div class="art-meta">
             {% if p.status == 'final' %}<span class="badge badge--success">final</span>
             {% elif p.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
@@ -381,16 +384,18 @@
   </nav>
 
   {# ── Search + filters ── one GET form: the search runs server-side over
-     the whole set (title, owner, your tags), never over the visible page. #}
+     the whole set (title, head summary + keywords, owner, your tags), never
+     over the visible page. #}
   <form class="fbar fbar--ranked art-bar" method="get" action="/artifacts" role="search">
     <input type="hidden" name="view" value="{{ view }}">
     {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
+    {% if keyword %}<input type="hidden" name="keyword" value="{{ keyword }}">{% endif %}
     {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
     {% if live %}<input type="hidden" name="live" value="1">{% endif %}
     {% if grouped and group_by == 'owner' %}<input type="hidden" name="group" value="owner">{% endif %}
     <label class="fbar__search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input type="search" name="q" value="{{ q }}" placeholder="Search title, owner or your tags" aria-label="Search artifacts" autocomplete="off">
+      <input type="search" name="q" value="{{ q }}" placeholder="Search title, summary, keywords, owner or your tags" aria-label="Search artifacts" autocomplete="off">
     </label>
     <div class="fbar-seg" role="group" aria-label="Status">
       <a class="fbar-seg__btn{{ ' is-active' if not status }}" href="{{ list_url(status=None, offset=None) }}">Any status</a>
@@ -410,9 +415,10 @@
   <div class="fbar-chips" aria-label="Active filters">
     {% if q %}<span class="fbar-chip"><span class="fbar-chip__label">Search: {{ q }}</span><a class="fbar-chip__x" href="{{ list_url(q=None, offset=None) }}" aria-label="Clear search">&times;</a></span>{% endif %}
     {% if tag %}<span class="fbar-chip"><span class="fbar-chip__label">Tag: {{ tag }}</span><a class="fbar-chip__x" href="{{ list_url(tag=None, offset=None) }}" aria-label="Clear tag filter">&times;</a></span>{% endif %}
+    {% if keyword %}<span class="fbar-chip"><span class="fbar-chip__label">Keyword: {{ keyword }}</span><a class="fbar-chip__x" href="{{ list_url(keyword=None, offset=None) }}" aria-label="Clear keyword filter">&times;</a></span>{% endif %}
     {% if status %}<span class="fbar-chip"><span class="fbar-chip__label">Status: {{ status }}</span><a class="fbar-chip__x" href="{{ list_url(status=None, offset=None) }}" aria-label="Clear status filter">&times;</a></span>{% endif %}
     {% if live %}<span class="fbar-chip"><span class="fbar-chip__label">Has live data</span><a class="fbar-chip__x" href="{{ list_url(live=None, offset=None) }}" aria-label="Clear live-data filter">&times;</a></span>{% endif %}
-    <a class="fbar-chips__clear" href="{{ list_url(q=None, tag=None, status=None, live=None, offset=None) }}">Clear all</a>
+    <a class="fbar-chips__clear" href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, offset=None) }}">Clear all</a>
   </div>
   {% endif %}
 
@@ -436,7 +442,7 @@
       <div class="empty-state">
         {% if filters_active %}
         <p>No artifacts match these filters.</p>
-        <p><a href="{{ list_url(q=None, tag=None, status=None, live=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
+        <p><a href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
         {% elif view == 'shared' %}
         <p>Nothing shared with you yet.</p>
         <p>Artifacts someone shares with a group you belong to, or with everyone on this instance, show up here.</p>

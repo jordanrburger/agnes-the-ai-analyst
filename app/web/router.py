@@ -14378,6 +14378,19 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         except InvalidTag:
             tag = None
 
+    # A keyword of the head version's summary (wave 3) — what a keyword chip
+    # on the detail page links to. A malformed one is dropped, like `tag`.
+    keyword = None
+    raw_keyword = (qp.get("keyword") or "").strip()
+    if raw_keyword:
+        from src.artifacts.errors import PublicationError
+        from src.artifacts.summaries import normalize_keywords
+
+        try:
+            keyword = (normalize_keywords([raw_keyword]) or [None])[0]
+        except PublicationError:
+            keyword = None
+
     grouped = view == "shared"
     limit = _ARTIFACT_LIST_GROUPED_PAGE if grouped else _ARTIFACT_LIST_PAGE
     rows, total = svc.repo.list_view(
@@ -14387,6 +14400,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         is_admin=is_admin,
         q=q or None,
         tag=tag,
+        keyword=keyword,
         status=status,
         include_trashed=status == "trashed",
         has_live_data=True if live else None,
@@ -14461,6 +14475,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
             "view": view,
             "q": q or None,
             "tag": tag,
+            "keyword": keyword,
             "status": status,
             "live": "1" if live else None,
             "sort": sort if sort != "updated" else None,
@@ -14469,7 +14484,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
         params.update(over)
         return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
 
-    filters_active = bool(q or tag or status or live)
+    filters_active = bool(q or tag or keyword or status or live)
     design_systems = svc.design_systems.list()
     return templates.TemplateResponse(
         request,
@@ -14486,6 +14501,7 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
             "sort": sort,
             "q": q,
             "tag": tag,
+            "keyword": keyword,
             "status": status,
             "live": live,
             "my_tags": my_tags,
@@ -14575,6 +14591,9 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             and v["base_version"] < (pub.get("head_version") or 0)
         )
     versions.sort(key=lambda v: v["number"], reverse=True)
+    # Wave 3: the head version's summary + keywords sit under the header. The
+    # head is always a live version, so it is in `versions` whenever it exists.
+    head_row = next((v for v in versions if v["number"] == pub.get("head_version")), None) or {}
 
     threads = svc.comments.list_threads(pub["id"])
     invitations = (
@@ -14610,6 +14629,17 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             "pub": svc._decorated(pub),
             "level": level,
             "versions": versions,
+            "head_summary": head_row.get("summary"),
+            "head_keywords": list(head_row.get("keywords") or []),
+            "head_summary_source": head_row.get("summary_source"),
+            # Editing a summary is for a manager or the head version's own
+            # author — the same rule `PublicationsService.set_version_summary`
+            # enforces; the button is simply absent for anybody else.
+            "can_edit_summary": bool(head_row)
+            and (
+                at_least(level, "manage")
+                or (bool(head_row.get("author_user_id")) and head_row.get("author_user_id") == human_id(user))
+            ),
             "threads_open": sum(1 for t in threads if not t.get("resolved")),
             "invitations": invitations,
             "is_page_admin": is_user_admin(human_id(user)),

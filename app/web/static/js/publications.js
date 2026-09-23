@@ -728,6 +728,41 @@
       }
     });
 
+    // Summary (wave 3) — the head version's summary + keywords, edited in
+    // place for a manager or the version's author. Keywords go up as a list;
+    // the server trims, lower-cases and de-duplicates them.
+    const summaryEditBtn = $("pd-summary-edit");
+    const summaryForm = $("pd-summary-form");
+    if (summaryEditBtn && summaryForm) {
+      summaryEditBtn.addEventListener("click", function () {
+        summaryForm.hidden = false;
+        summaryEditBtn.hidden = true;
+        $("pd-summary-input").focus();
+      });
+      $("pd-summary-cancel").addEventListener("click", function () {
+        summaryForm.hidden = true;
+        summaryEditBtn.hidden = false;
+      });
+      const saveSummaryBtn = $("pd-summary-save");
+      saveSummaryBtn.addEventListener("click", async function () {
+        const keywords = $("pd-keywords-input").value.split(",")
+          .map(function (k) { return k.trim(); })
+          .filter(function (k) { return k; });
+        setBusy(saveSummaryBtn, true, "Saving…");
+        try {
+          const res = await patchJSON(
+            base + "/versions/" + encodeURIComponent(summaryEditBtn.dataset.version) + "/summary",
+            { summary: $("pd-summary-input").value.trim() || null, keywords: keywords }
+          );
+          if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the summary")); return; }
+          toast("success", "Summary saved");
+          await reload();
+        } finally {
+          setBusy(saveSummaryBtn, false, "Save summary");
+        }
+      });
+    }
+
     // Invitations: create (secret shown once).
     const inviteBtn = $("pd-invite-create");
     if (inviteBtn) inviteBtn.addEventListener("click", async function () {

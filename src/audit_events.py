@@ -1862,6 +1862,11 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
     ),
+    "artifact.version.summary.update": AuditEvent(
+        "artifact.version.summary.update",
+        "mutation",
+        "A version's author or an artifact manager edited that version's summary or keywords.",
+    ),
     "publication.gc": AuditEvent(
         "publication.gc",
         "system",

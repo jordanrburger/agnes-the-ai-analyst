@@ -753,3 +753,114 @@ def test_tags_lists_counts(runner, api):
     result = runner.invoke(app, ["artifact", "tags"])
     assert result.exit_code == 0, result.output
     assert "4  board" in result.output
+
+
+# ---------------------------------------------------------------------------
+# summaries (wave 3)
+# ---------------------------------------------------------------------------
+def test_create_sends_summary_and_split_keywords(runner, api, tmp_path):
+    md = tmp_path / "r.md"
+    md.write_text("# R")
+    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "head_version": 1, "title": "R"}))
+    result = runner.invoke(
+        app, ["artifact", "create", "--markdown", str(md), "--summary", "Q3 in brief.", "--keywords", "Revenue, q3,"]
+    )
+    assert result.exit_code == 0, result.output
+    body = api.calls[-1][2]["json"]
+    assert body["summary"] == "Q3 in brief." and body["keywords"] == ["Revenue", "q3"]
+
+
+def test_update_reads_the_summary_from_a_file(runner, api, tmp_path):
+    md = tmp_path / "r.md"
+    md.write_text("# R")
+    summary = tmp_path / "s.txt"
+    summary.write_text("From a file.")
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    result = runner.invoke(
+        app,
+        ["artifact", "update", "p1", "--markdown", str(md), "--base-version", "1", "--summary-file", str(summary)],
+    )
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["summary"] == "From a file."
+    assert "keywords" not in api.calls[-1][2]["json"]
+
+
+def test_summary_and_summary_file_together_are_refused(runner, api, tmp_path):
+    md = tmp_path / "r.md"
+    md.write_text("# R")
+    summary = tmp_path / "s.txt"
+    summary.write_text("x")
+    result = runner.invoke(
+        app, ["artifact", "create", "--markdown", str(md), "--summary", "a", "--summary-file", str(summary)]
+    )
+    assert result.exit_code == 2
+    assert not api.calls
+
+
+def test_summary_command_edits_the_head_by_default(runner, api):
+    api.route("GET", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "head_version": 3}))
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1/versions/3/summary",
+        httpx.Response(200, json={"number": 3, "summary": "New.", "keywords": ["a", "b"], "summary_source": "author"}),
+    )
+    result = runner.invoke(app, ["artifact", "summary", "p1", "--set", "New.", "--keywords", "a,b"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][:2] == ("PATCH", "/api/artifacts/p1/versions/3/summary")
+    assert api.calls[-1][2]["json"] == {"summary": "New.", "keywords": ["a", "b"]}
+    assert "v3 summary (author): New." in result.output and "keywords: a, b" in result.output
+
+
+def test_summary_command_clear_on_an_explicit_version(runner, api):
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1/versions/2/summary",
+        httpx.Response(200, json={"number": 2, "summary": None, "keywords": []}),
+    )
+    result = runner.invoke(app, ["artifact", "summary", "p1", "--version", "2", "--clear"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"summary": None}
+    assert "(none)" in result.output
+
+
+def test_summary_command_without_changes_shows_the_version(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/versions/2",
+        httpx.Response(200, json={"number": 2, "summary": "Shown.", "keywords": ["k"], "summary_source": "llm"}),
+    )
+    result = runner.invoke(app, ["artifact", "summary", "p1", "--version", "2"])
+    assert result.exit_code == 0, result.output
+    assert [c[0] for c in api.calls] == ["GET"]
+    assert "v2 summary (llm): Shown." in result.output
+
+
+def test_summary_command_refused_by_the_server_fails(runner, api):
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1/versions/1/summary",
+        httpx.Response(403, json={"detail": {"error": "insufficient_level", "message": "only the author"}}),
+    )
+    result = runner.invoke(app, ["artifact", "summary", "p1", "--version", "1", "--set", "x"])
+    assert result.exit_code == 1
+    assert "only the author" in result.output
+
+
+def test_list_forwards_keyword_and_prints_the_summary_line(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts",
+        httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "p1", "title": "Runbook", "status": "draft", "head_summary": "How to\nrestart the stack."}
+                ],
+                "total": 1,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "list", "--keyword", "ops"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["keyword"] == "ops"
+    assert "How to restart the stack." in result.output

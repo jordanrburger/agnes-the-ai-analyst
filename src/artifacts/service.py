@@ -78,6 +78,7 @@ from src.artifacts.selectors import (
     text_of_html,
     validate_body,
 )
+from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.models.publications import (
     ACCEPT_VERSIONS_MODES,
     COMMENTS_MODES,
@@ -277,9 +278,15 @@ class PublicationsService:
         design_system_ref: str | None,
         state: str,
         queries: Manifest | None = None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
+
+        ``summary``/``keywords`` (already normalized) ride transaction A on
+        the reserved row — a version's summary is written with it, never
+        inherited from an earlier one.
 
         ``queries`` (already validated) rides the SAME two phases as the
         content: its object goes up with ``index.html`` and its key/hash land
@@ -323,6 +330,8 @@ class PublicationsService:
                 html_key=html_key,
                 source_key=source_key,
                 design_system_ref=design_system_ref,
+                summary=summary,
+                keywords=keywords,
             )
 
         try:  # upload
@@ -363,7 +372,43 @@ class PublicationsService:
                 # live version without a design system clears it rather than
                 # leaving the previous one claiming credit.
                 self.repo.update_settings_in(conn, publication_id, design_system_ref=design_system_ref)
+        if not summary:
+            self._enqueue_summary(publication_id, number)
         return self.repo.get_version(publication_id, number)  # type: ignore[return-value]
+
+    def head_summary(self, publication: dict) -> dict:
+        """``head_summary`` / ``head_keywords`` / ``head_summary_source`` —
+        the HEAD version's summary, the one the list and detail page show
+        (the list query computes the same three columns in SQL)."""
+        head = publication.get("head_version")
+        version = self.repo.get_version(publication["id"], int(head)) if head else None
+        version = version or {}
+        return {
+            "head_summary": version.get("summary"),
+            "head_keywords": list(version.get("keywords") or []),
+            "head_summary_source": version.get("summary_source"),
+        }
+
+    def _enqueue_summary(self, publication_id: str, number: int) -> None:
+        """Ask the worker for an LLM summary of a version published without
+        one — only when ``artifacts.summaries.llm_enabled`` is on.
+
+        Best-effort, like :meth:`notify_changed`: it runs after the version
+        is committed, and a queue hiccup must never fail a publish that has
+        already succeeded. The idempotency key makes a retried call a no-op.
+        """
+        if not self.config.get("summaries_llm_enabled"):
+            return
+        try:
+            from src.repositories import jobs_repo
+
+            jobs_repo().enqueue(
+                "artifacts-summarize",
+                {"publication_id": publication_id, "number": number},
+                idempotency_key=f"artifacts-summarize:{publication_id}:{number}",
+            )
+        except Exception:
+            log.exception("publications: could not enqueue a summary for %s/v%s", publication_id, number)
 
     def _abort_reserved(
         self, publication_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None = None
@@ -421,6 +466,8 @@ class PublicationsService:
         password: str | None,
         design_system_ref: str | None,
         queries: list[dict] | None = None,
+        summary: str | None = None,
+        keywords: list[str] | str | None = None,
     ) -> dict:
         """Create a publication and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -429,6 +476,7 @@ class PublicationsService:
         _one_of("comments_mode", comments_mode, COMMENTS_MODES)
         self._require_design_system(design_system_ref)
         self._check_title(title)
+        summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
         built = self._build(content, title)
         # Validated BEFORE the publication row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
@@ -461,6 +509,8 @@ class PublicationsService:
             design_system_ref=design_system_ref,
             state="live",
             queries=manifest,
+            summary=summary,
+            keywords=keywords,
         )
         return self._decorated(self._require(publication["id"]))
 
@@ -475,6 +525,8 @@ class PublicationsService:
         title: str | None,
         design_system_ref: str | None,
         queries: list[dict] | None = None,
+        summary: str | None = None,
+        keywords: list[str] | str | None = None,
     ) -> dict:
         """Add a version — ``live`` for a manager, ``proposed`` for everyone
         else the publication's ``accept_versions_mode`` lets in, and
@@ -502,6 +554,7 @@ class PublicationsService:
         self._require_design_system(design_system_ref)
         self._check_title(title)
         self._check_note(note)
+        summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
         base = self._check_base_version(publication_id, base_version)
         built = self._build(content, title)
         manifest = self._validate_queries(queries, remote_allowed=bool(publication.get("remote_allowed")))
@@ -514,9 +567,45 @@ class PublicationsService:
             design_system_ref=design_system_ref,
             state=state,
             queries=manifest,
+            summary=summary,
+            keywords=keywords,
         )
         self.notify_changed(publication_id, "version" if state == "live" else "proposal")
         return written
+
+    def set_version_summary(self, *, actor: Any, publication_id: str, number: int, **fields: Any) -> dict:
+        """Edit one version's ``summary`` and/or ``keywords`` after publishing.
+
+        Allowed for a manager (owner, ``manage`` level, admin) and for the
+        version's own author — the same two people who could have written it
+        at publish time. Only the keys passed change; an explicit ``None``/
+        empty summary clears it. A summary is metadata, not content, so a
+        ``final`` artifact still takes one.
+        """
+        from app.artifacts.access import at_least
+
+        unknown = set(fields) - {"summary", "keywords"}
+        if unknown:
+            raise InvalidContent(f"not a summary field: {sorted(unknown)}")
+        publication = self._require(publication_id)
+        version = self._require_version(publication_id, number, servable=True)
+        is_author = bool(version.get("author_user_id")) and version.get("author_user_id") == self._user_id(
+            actor, required=False
+        )
+        if not (is_author or at_least(self._level(actor, publication), "manage")):
+            raise InsufficientLevel(
+                "only the version's author or a manager can edit its summary",
+                hint="ask the owner for the manage level",
+            )
+        patch: dict[str, Any] = {}
+        if "summary" in fields:
+            patch["summary"] = normalize_summary(fields["summary"])
+        if "keywords" in fields:
+            patch["keywords"] = normalize_keywords(fields["keywords"]) or []
+        updated = self.repo.set_version_summary(publication_id, number, **patch)
+        if updated is None:
+            raise NotFound(f"no such version: v{number}")
+        return updated
 
     def promote(self, *, actor: Any, publication_id: str, number: int, expected_head: int | None = None) -> dict:
         """Turn a proposal into the live version, moving the head with it."""

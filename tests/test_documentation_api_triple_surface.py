@@ -354,6 +354,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{publication_id}": ("artifact show", "artifact_get"),
     "/api/artifacts/{publication_id}/versions": ("artifact propose", "artifact_propose"),
     "/api/artifacts/{publication_id}/versions/{number}/promote": ("artifact promote", "artifact_promote"),
+    # Wave 3: edit one version's summary + keywords after publishing.
+    "/api/artifacts/{publication_id}/versions/{number}/summary": ("artifact summary", "artifact_set_summary"),
     "/api/artifacts/{publication_id}/diff/{spec}": ("artifact diff", "artifact_diff"),
     "/api/artifacts/{publication_id}/comments": ("artifact comments", "artifact_comments"),
     # Live data (wave 2 Task 4, spec §2.1/§2.3/§6). REST landed in Task 4;

@@ -194,6 +194,16 @@ reference.
 > `markdown_source` is valid **only** together with `html` — sending it with
 > `markdown`, or on its own, is a 422/400.
 
+> **Always send a `summary` and a few `keywords`.** A one-to-two sentence
+> `summary` (what the document is and who it is for, at most 2000
+> characters) and 3-8 short `keywords` (at most 20, each at most 40
+> characters; stored lower-cased) on every `artifact_create`,
+> `artifact_update` and `artifact_propose`. They are what the artifacts list
+> shows under the title and what its search matches. A summary belongs to
+> ONE version — a new version inherits none, so send it again with every
+> version. Fix one afterwards with `artifact_set_summary` (the version's
+> author or a manager).
+
 ### Publish HTML
 
 ```python
@@ -201,6 +211,8 @@ artifact_create(
     html="<!doctype html><html><body><h1>Hello</h1></body></html>",
     markdown_source="# Hello\n",
     title="My report",
+    summary="A one-page hello for the onboarding team.",
+    keywords=["onboarding", "hello"],
 )
 ```
 
@@ -210,7 +222,8 @@ or, over REST:
 curl -s -X POST "$AGNES/api/artifacts" \
   -H "Authorization: Bearer $AGNES_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"html": "<!doctype html>...", "markdown_source": "# Hello\n", "title": "My report"}'
+  -d '{"html": "<!doctype html>...", "markdown_source": "# Hello\n", "title": "My report",
+       "summary": "A one-page hello for the onboarding team.", "keywords": ["onboarding", "hello"]}'
 ```
 
 `markdown_source` is stored as this version's source. It is optional, but
@@ -344,7 +357,8 @@ Versions have one of two states:
 ### Submit or propose a version
 
 ```python
-artifact_update("aBcD...", base_version=3, markdown="# Q3 review\n\nCorrected the revenue table.", note="fix Q3 totals")
+artifact_update("aBcD...", base_version=3, markdown="# Q3 review\n\nCorrected the revenue table.", note="fix Q3 totals",
+                summary="Q3 review with corrected revenue totals.", keywords=["q3", "revenue"])
 # or, from a contributor's own agent:
 artifact_propose("aBcD...", base_version=3, markdown="# Q3 review\n\n...", note="fix Q3 totals")
 ```

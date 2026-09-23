@@ -53,6 +53,7 @@ def test_artifact_tools_registered():
         "artifact_get",
         "artifact_list",
         "artifact_tag",
+        "artifact_set_summary",
         "artifact_versions",
         "artifact_diff",
         "artifact_comments",
@@ -783,3 +784,74 @@ class TestArtifactTagTool:
             _run(mod.artifact_tag("pub1", tags=[]))
 
         assert mock_put.call_args[1]["json"] == {"add": [], "remove": [], "tags": []}
+
+
+# ── summaries (wave 3) ────────────────────────────────────────────────────────
+
+
+class TestArtifactSummaryTools:
+    def test_create_sends_summary_and_keywords(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"id": "p1"}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_create(markdown="# T", summary="What it is.", keywords=["q3"]))
+
+        assert mock_post.call_args[1]["json"] == {"markdown": "# T", "summary": "What it is.", "keywords": ["q3"]}
+
+    def test_update_and_propose_send_summary_only_when_given(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2, "state": "live"}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("p1", base_version=1, markdown="# T", summary="Changed."))
+            first = mock_post.call_args[1]["json"]
+            _run(mod.artifact_propose("p1", base_version=1, markdown="# T", keywords=["a"]))
+            second = mock_post.call_args[1]["json"]
+
+        assert first == {"markdown": "# T", "base_version": 1, "summary": "Changed."}
+        assert second == {"markdown": "# T", "base_version": 1, "keywords": ["a"]}
+
+    def test_set_summary_patches_an_explicit_version(self):
+        mod = _import_mod()
+        data = {"number": 2, "summary": "Edited.", "keywords": ["k"], "summary_source": "author"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_patch = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.patch = mock_patch
+            result = _run(mod.artifact_set_summary("p1", number=2, summary="Edited.", keywords=["k"]))
+
+        assert result == data
+        assert mock_patch.call_args[0][0].endswith("/api/artifacts/p1/versions/2/summary")
+        assert mock_patch.call_args[1]["json"] == {"summary": "Edited.", "keywords": ["k"]}
+
+    def test_set_summary_defaults_to_the_head_and_can_clear(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp({"id": "p1", "head_version": 4}))
+            mock_patch = AsyncMock(return_value=_mock_resp({"number": 4, "summary": None}))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            MC.return_value.__aenter__.return_value.patch = mock_patch
+            _run(mod.artifact_set_summary("p1", clear_summary=True))
+
+        assert mock_get.call_args[0][0].endswith("/api/artifacts/p1")
+        assert mock_patch.call_args[0][0].endswith("/api/artifacts/p1/versions/4/summary")
+        assert mock_patch.call_args[1]["json"] == {"summary": None}
+
+    def test_list_forwards_keyword(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp({"data": []}))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            _run(mod.artifact_list(keyword="revenue"))
+
+        assert mock_get.call_args[1]["params"]["keyword"] == "revenue"

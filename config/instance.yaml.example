@@ -2442,6 +2442,12 @@ studio:
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
 #   invitation_ttl_days: 90
+#   summaries:
+#     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
+#     # version is published without an author summary. Sends the document's
+#     # text (capped ~20 KB) to that provider; never overwrites an author
+#     # summary. Off by default.
+#     llm_enabled: false              # env AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED
 #   object_store:
 #     bucket: my-agnes-publications
 #     prefix: agnes/publications

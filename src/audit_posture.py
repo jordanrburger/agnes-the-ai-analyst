@@ -840,6 +840,9 @@ POSTURE: dict[str, str] = {
     # Personal tags: the caller's private labels on an artifact they can
     # read. Tag values are the caller's content and never enter params.
     "PUT /api/artifacts/{publication_id}/tags": "artifact.tags.update",
+    # Wave 3: a version's summary + keywords, edited after publishing. The
+    # text is the author's content and never enters params.
+    "PATCH /api/artifacts/{publication_id}/versions/{number}/summary": "artifact.version.summary.update",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -2048,6 +2051,10 @@ JOB_POSTURE: dict[str, str] = {
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
     "artifact-webhook-deliver": "job.run",
+    # Wave 3: the optional LLM summary of a version published without one.
+    # Its LLM call lands in the `llm_calls` ledger; the audit trail needs
+    # nothing beyond the generic `job.run` row.
+    "artifacts-summarize": "job.run",
     "artifacts-refresh": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
@@ -2346,6 +2353,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
+    "artifact_set_summary": "artifact.version.summary.update",
     "admin_artifacts_audience": "artifact.audience.update",
     "publication_create": "publication.create",
     "publication_update": "publication.version.submit",

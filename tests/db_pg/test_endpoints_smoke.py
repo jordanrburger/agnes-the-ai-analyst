@@ -4693,6 +4693,9 @@ KNOWN_UNTESTED = {
     "GET /api/artifacts/{publication_id}/versions/{number}",
     "DELETE /api/artifacts/{publication_id}/versions/{number}",
     "POST /api/artifacts/{publication_id}/versions/{number}/promote",
+    # Wave 3 version summary edit: PG-only; access rules, errors and the
+    # DuckDB 501 are covered by tests/db_pg/test_artifact_summaries_api_pg.py.
+    "PATCH /api/artifacts/{publication_id}/versions/{number}/summary",
     "GET /api/artifacts/{publication_id}/diff/{spec}",
     # Compare modal's one-time embed codes: needs a created artifact and a
     # configured reader host; covered by tests/test_artifacts_embed_codes.py

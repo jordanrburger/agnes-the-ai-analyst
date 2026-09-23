@@ -2957,7 +2957,17 @@ def publications_config() -> dict:
         "reader_menu_default": bool(raw.get("reader_menu_default", True)),
         "upload_grace_seconds": int(raw.get("upload_grace_seconds") or 900),
         "invitation_ttl_days": int(raw.get("invitation_ttl_days") or 90),
+        # Wave 3: ask the server-side LLM for a summary + keywords when a
+        # version is published without an author summary. Off by default —
+        # it sends the document's text to the instance's `ai:` provider.
+        "summaries_llm_enabled": coerce_flag_value(
+            (raw.get("summaries") or {}).get("llm_enabled") if isinstance(raw.get("summaries"), dict) else None,
+            default=False,
+        ),
     }
+    env_summaries = _artifacts_env("SUMMARIES_LLM_ENABLED")
+    if env_summaries is not None:
+        cfg["summaries_llm_enabled"] = coerce_flag_value(env_summaries, default=False)
     env_enabled = _artifacts_env("ENABLED")
     if env_enabled is not None:
         cfg["enabled"] = coerce_flag_value(env_enabled, default=False)

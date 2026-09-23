@@ -106,6 +106,13 @@ distribution mirror, and the api-role write conversions) map onto:
   plaintext ``agent_webhooks.secret``) and is reached through its own repo
   factory — see ``_run_artifact_webhook_deliver``'s docstring. Registered
   UNCONDITIONALLY, same reasoning as ``webhook-deliver``.
+- ``artifacts-summarize`` (LIGHT) — artifacts wave 3: one server-side LLM
+  call that writes a summary + keywords for a version published without an
+  author summary. Enqueued by
+  ``src.artifacts.service.PublicationsService._enqueue_summary`` only when
+  ``artifacts.summaries.llm_enabled`` is on; the handler re-checks the switch
+  and skips cleanly when it has been turned off since. Logic lives in
+  ``src.artifacts.summaries.run_summarize_job``.
 - ``corpus-extraction``    (EXTRACTION — its own lane, spec §7.5 / §16
   step 7 of docs/superpowers/specs/2026-08-27-fact-graph-over-collections-
   design.md) — document extraction for one SharePoint connection. Off by
@@ -1369,6 +1376,14 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"artifact-webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _run_artifacts_summarize(payload: dict) -> dict:
+    """``artifacts-summarize`` — see ``src.artifacts.summaries.run_summarize_job``.
+    Lazy import, same posture as ``_run_session_facets``."""
+    from src.artifacts.summaries import run_summarize_job
+
+    return run_summarize_job(payload)
+
+
 def _publications_grace_seconds(payload: dict) -> int:
     """Resolve the reserved-version/reconcile grace window (Task 8, spec
     §6): an explicit ``payload["grace_seconds"]`` override first (used by
@@ -2166,6 +2181,19 @@ def register_all_kinds() -> None:
             # this job's attempts) is what ultimately disables a
             # permanently-dead endpoint.
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-summarize",
+            handler=_run_artifacts_summarize,
+            lane=LIGHT_LANE,
+            # One bounded LLM call (at most ~20 KB of input, a few hundred
+            # output tokens) — well inside the LIGHT-lane default lease.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # A provider hiccup clears in minutes; the job's max_attempts
+            # (not an ever-growing backoff) is what gives up on a version.
+            retry_in_seconds=300,
         )
     )
     register_kind(

@@ -709,6 +709,7 @@ class TestToolRegistration:
             "artifact_get",
             "artifact_list",
             "artifact_tag",
+            "artifact_set_summary",
             "artifact_versions",
             "artifact_diff",
             "artifact_comments",
