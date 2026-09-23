@@ -1354,7 +1354,7 @@ offset), and applying one lands on exactly what was saved — a key the view
 omits goes back to its default, not to whatever the operator had open. Its
 own table rather than a scope inside the audit page's saved views, whose one
 `UNIQUE (user_id, name)` cannot tell the two pages apart. Postgres-only
-(`session_saved_views`, 0139); a DuckDB instance answers the typed `501`.
+(`session_saved_views`, 0144); a DuckDB instance answers the typed `501`.
 
 - /api/admin/sessions/facets
 - /api/admin/sessions/kpis
@@ -3271,6 +3271,28 @@ purpose**: the two read different tables, and an id minted here may equal a
 tracker's, so one route trying both would authorize a file with the other
 direction's rules.
 
+`DELETE /api/issues/{issue_id}/uploads/{upload_id}` (the comment's author
+only; an admin reading the thread may not) deletes a file that has not left
+this instance: the bytes are unlinked, the row is kept and the thread stops
+listing it. `204` on success; `409 already_sent` once the file may have
+reached the support tracker (it holds an id, or a send was attempted and its
+answer lost), with a hint to ask support to remove it there (which reaches
+this instance as a tombstone, below); `409 upload_in_flight` while the file
+is being sent; `503 delete_failed` when the bytes could not be removed (nothing changed; retry); `404` for anything that is not the caller's own live upload.
+`DELETE` is outside what a cross-origin form can send, which is the same
+CSRF reasoning as the upload's fixed content type.
+
+**Files support removed.** A push may name tracker attachment ids in
+`removed_attachments` (see `/api/support/changes`). For each one, on that
+report only and in both directions, the bytes are unlinked and the row is
+stamped `removed_at` and kept: both serve routes answer 404, an inbound file
+not fetched yet leaves the fetch queue, and `GET /api/issues/{issue_id}`
+carries the gap for the thread to draw "Removed by support" with the
+filename. Each comment carries the thread's `removed_attachments: [{id, filename}]`
+(inbound files support removed, which a body may still link to, from any
+comment), and each upload `sent` (it may have reached the tracker),
+`removed` and `deletable` (whether the caller may delete it now).
+
 `POST /api/issues/{issue_id}/comments` takes an optional `attachment_count`
 (default `0`) saying how many uploads are coming on follow-up requests. It is
 what stops the outbound mirror sending the comment before its files exist —
@@ -3429,8 +3451,17 @@ administrator of this instance. `"support"` is accepted as itself too: no
 sender says it today, and accepting it is what lets the translation be
 retired rather than making one wire word mean opposite parties by direction.
 
+A change may carry `removed_attachments`: tracker attachment ids support
+removed from that ticket (1 to 128 ASCII digits each, strings, at most 500).
+Absent or empty means none; an id this instance does not hold is a no-op,
+never a refusal, because the sender repeats a ticket's whole removal history
+on every push. A malformed id refuses the batch like any other bad field.
+Removals apply even when the change itself is stale: a tracker never gives a
+deleted id back, so there is no ordering to protect. What a removal does to
+the thread is described under `/api/issues` above.
+
 Responses: `200` with `{ok, applied, stale, unknown, conflicts,
-comments_added}`; `401 unauthorized`; `400 invalid_payload` /
+comments_added, attachments_added, attachments_removed}`; `401 unauthorized`; `400 invalid_payload` /
 `unsupported_version`; `409 apply_conflict` when a concurrent push won a
 comment insert (retryable — re-push); `413` past 5 MiB; and `503
 not_configured` when no push secret is set, which is also what an instance
@@ -5328,7 +5359,7 @@ Event vocabulary on this stream:
 | `TEXT_MESSAGE_END` | `content` | no |
 | `TOOL_CALL_START` | `name`, `args` | no |
 | `TOOL_CALL_END` | `result` | no |
-| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds` | no |
+| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds`, `plan?` | no |
 | `APPROVAL_RESOLVED` | `request_id`, `decision` (`allow`\|`allow_session`\|`deny`\|`timeout`\|`cancelled`\|`unattended`), `reason?`, `remembered?` | no |
 | `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |
 | `QUESTION_RESOLVED` | `request_id`, `decision` (`answered`\|`dismissed`\|`timeout`\|`cancelled`\|`unattended`), `answers?`, `reason?` | no |

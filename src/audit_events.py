@@ -1700,6 +1700,11 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.comment_upload": AuditEvent(
         "issue.comment_upload", "mutation", "A file was attached to an issue comment"
     ),
+    "issue.comment_upload_delete": AuditEvent(
+        "issue.comment_upload_delete",
+        "mutation",
+        "The uploader deleted a file on their own issue comment before it reached the support tracker",
+    ),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
     "issue.external_filed": AuditEvent(
         "issue.external_filed",

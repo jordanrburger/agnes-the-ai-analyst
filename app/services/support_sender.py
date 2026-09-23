@@ -49,7 +49,8 @@ import atexit
 import base64
 import logging
 import time
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from threading import Lock
 from typing import Any
@@ -57,7 +58,7 @@ from typing import Any
 import httpx
 
 from app import support_config
-from src.models.issue_reports import ATTACHMENT_ID_RE, OUTBOUND_AUTHOR_KINDS
+from src.models.issue_reports import ATTACHMENT_ID_RE, OUTBOUND_AUTHOR_KINDS, TRACKER_ATTACHMENT_ID_RE
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +144,15 @@ class SendResult:
     #: operator fixes a typo. Defaults to ``True`` so anything that reached
     #: the wire, including every test stub, counts.
     attempted: bool = True
+    #: The files a successful ``op: "comment"`` named that the tracker did
+    #: NOT draw into it (``dropped_attachment_ids``). Empty on every other
+    #: operation and on the ordinary comment.
+    dropped_attachment_ids: tuple[str, ...] = ()
+    #: An upload removed since the queue read it (the uploader deleted it, or
+    #: support removed it), so nothing was sent and nothing ever will be. Not
+    #: a failure of the file and not a reason to hold its comment, which goes
+    #: without it — unlike a plain ``attempted=False``, which defers it.
+    withdrawn: bool = False
 
     @property
     def ok(self) -> bool:
@@ -461,7 +471,7 @@ def post_file(row: dict[str, Any]) -> SendResult:
     return _delivered_id(_post(payload, op="file"), "issue_key", op="file", ref=row["id"])
 
 
-def post_comment(comment: dict[str, Any]) -> SendResult:
+def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) -> SendResult:
     """Send one comment written here. Returns the tracker's comment id.
 
     **The author rides the payload**, since 2026-09-22, because the receiver
@@ -510,20 +520,135 @@ def post_comment(comment: dict[str, Any]) -> SendResult:
     The kind is sent for a reporter too, not only for an admin. The receiver
     reads an absent one as ``reporter``, so the two are equivalent on the wire
     and the explicit one says what it means.
+
+    ``attachment_ids`` are the TRACKER's ids for files already sent with
+    :func:`post_comment_attachment`, and the key is left off entirely when
+    there are none: absent is what the receiver reads as "no files", and it is
+    the shape every comment had before files existed.
     """
+    body: dict[str, Any] = {
+        "id": comment["id"],
+        "body": comment.get("body"),
+        "created_at": _iso(comment.get("created_at")),
+        "author_kind": comment.get("author_kind"),
+        "author_display_name": comment.get("author_display_name") or comment.get("author_email"),
+    }
+    if attachment_ids:
+        body["attachment_ids"] = list(attachment_ids)
+    payload = {"contract_version": CONTRACT_VERSION, "op": "comment", "issue_id": comment["issue_id"], "comment": body}
+    answer = _post(payload, op="comment")
+    result = _delivered_id(answer, "external_comment_id", op="comment", ref=comment["id"])
+    if result.ok and isinstance(answer, dict):
+        dropped = answer.get("dropped_attachment_ids")
+        # Read defensively and never raised on: the comment HAS been posted,
+        # and a malformed report about its pictures must not turn a delivery
+        # into an exception that leaves it queued to be posted twice.
+        if isinstance(dropped, list):
+            # Strings on the wire today; a number is accepted too, since the
+            # ids are numeric and a JSON encoder may one day say so.
+            ids = tuple(str(d) for d in dropped if isinstance(d, str | int) and not isinstance(d, bool))
+            result = replace(result, dropped_attachment_ids=ids)
+    return result
+
+
+#: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.
+_MAX_COMMENT_ATTACHMENTS = 5
+
+
+def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
+    """One uploaded file's bytes, or the outcome that stands in for them.
+
+    The path is ``app/api/issues.py``'s, like the screenshot's, so the layout
+    is written once. The id is re-validated against ``ATTACHMENT_ID_RE``
+    HERE, where it is appended to a directory, rather than trusted because
+    the route that minted it validated it — the implicit coupling
+    ``security.md`` §6 says not to rely on, and the same re-check the serve
+    route makes.
+
+    **Missing bytes are permanent**: Agnes is the only place they ever were,
+    so no retry brings them back. Any other read failure is transient.
+    """
+    from app.api.issues import _MAX_UPLOAD_BYTES, upload_dir
+
+    upload_id = str(upload.get("id") or "")
+    if not ATTACHMENT_ID_RE.match(upload_id):
+        logger.error("upload %r has an id this instance will not read a path from; stamping it", upload_id)
+        return SendResult(permanent_error="unusable upload id", attempted=False)
+    try:
+        path = upload_dir(str(upload["issue_id"])) / upload_id
+        data = path.read_bytes()
+    except FileNotFoundError:
+        logger.error("upload %s: its bytes are gone from this instance; stamping it", upload_id)
+        return SendResult(permanent_error="the file is no longer stored on this instance", attempted=False)
+    except Exception:  # a read failure is this instance's, and may clear
+        logger.warning("upload %s could not be read; will retry", upload_id, exc_info=True)
+        return SendResult()
+    if len(data) > _MAX_UPLOAD_BYTES:
+        # Unreachable through the upload route, which refuses at the same
+        # number. The receiver would refuse it as `invalid_payload` anyway;
+        # this saves sending 4.7 MB of base64 to be told so.
+        return SendResult(
+            permanent_error=f"{len(data)} bytes is over the {_MAX_UPLOAD_BYTES} byte limit", attempted=False
+        )
+    return data
+
+
+def post_comment_attachment(upload: dict[str, Any]) -> SendResult:
+    """Put one uploaded file on the ticket. Returns the tracker's id for it.
+
+    Phase 1 of a comment's delivery, one call per file: the request cap is per
+    call and base64 inflates by four thirds, so a comment's files cannot share
+    one. Posts NO comment on the far side — measured — which is why the
+    comment must follow, naming the id this returns.
+
+    ``attachment.id`` is THIS instance's id for the file, and it is what the
+    receiver keys idempotency on: a crash between its answer and the id being
+    recorded re-sends and gets the same tracker id back as a replay, not a
+    second copy on the ticket.
+    """
+    data = _upload_bytes(upload)
+    if isinstance(data, SendResult):
+        return data
+    from app.api.issues import normalize_upload_filename
+
+    # The route's own rule, not a second one: a no-op on a name the route
+    # already normalized, and the repair for a row written before it did.
+    filename = normalize_upload_filename(upload.get("filename"))
     payload = {
         "contract_version": CONTRACT_VERSION,
-        "op": "comment",
-        "issue_id": comment["issue_id"],
-        "comment": {
-            "id": comment["id"],
-            "body": comment.get("body"),
-            "created_at": _iso(comment.get("created_at")),
-            "author_kind": comment.get("author_kind"),
-            "author_display_name": comment.get("author_display_name") or comment.get("author_email"),
+        "op": "comment_attachment",
+        "issue_id": upload["issue_id"],
+        # Carried for the receiver's log line; it resolves the ticket from the
+        # issue id, as every other operation does.
+        "comment_id": upload["comment_id"],
+        "attachment": {
+            "id": upload["id"],
+            "filename": filename,
+            # The stored type, already reduced to a bare storable token by the
+            # upload route. The receiver passes it through and Jira sniffs only
+            # the generic one; a wrong specific type costs a link where a
+            # picture was meant, which is not worth a refusal.
+            "content_type": upload.get("media_type") or None,
+            "data_base64": base64.b64encode(data).decode("ascii"),
         },
     }
-    return _delivered_id(_post(payload, op="comment"), "external_comment_id", op="comment", ref=comment["id"])
+    result = _delivered_id(
+        _post(payload, op="comment_attachment"), "external_attachment_id", op="comment_attachment", ref=upload["id"]
+    )
+    # What the receiver accepts in `comment.attachment_ids`, refused otherwise
+    # as `invalid_payload`, permanently: checked here, where a bad id costs a
+    # retry of one file, rather than on the comment, where it would strand it.
+    if result.ok and not TRACKER_ATTACHMENT_ID_RE.match(str(result.external_id)):
+        # Permanent, not retried: the receiver keys this operation's
+        # idempotency on THIS instance's upload id, so every retry is answered
+        # with a replay of the same unusable id. Retrying only re-sends the
+        # whole file to be told the same thing.
+        logger.warning(
+            "support comment_attachment for %s returned an id the comment operation would refuse; stamping it",
+            upload["id"],
+        )
+        return SendResult(permanent_error="the tracker returned an attachment id the comment cannot name")
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -761,7 +886,237 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
     return landed < expected
 
 
-def _deliver_comment(comment: dict[str, Any]) -> bool:
+#: How many transient failures one file may cost before it stops holding its
+#: comment back.
+#:
+#: The comment waits for its files because the order cannot be repaired (see
+#: the "Files first" note in :func:`_deliver_comment`); a file that never
+#: crosses must not cost the reporter their words, so the wait is bounded.
+#: Five failures on the backoff below is at least half an
+#: hour of trying, and in practice over an hour, since the worker offers the
+#: comment only once per retry interval.
+#:
+#: **Reaching it does not abandon the file.** It is tried once more, schedule
+#: notwithstanding, right before the comment goes, and stamped only once the
+#: comment HAS gone (``mark_uploads_left_out``). During an outage the comment
+#: fails as well and nothing is stamped, so an outage alone never costs a
+#: picture; what costs one is a tracker that takes the words and keeps
+#: refusing the file.
+_UPLOAD_HOLD_ATTEMPTS = 5
+
+
+def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
+    """Send one file and record what the answer meant.
+
+    Returns the answer and the file's attempt count afterwards, which is what
+    tells the comment's delivery whether a transient failure still holds it
+    back. The shared step of both triggers, as :func:`_deliver_comment` is for
+    comments: the comment's own delivery calls it for the files it is owed,
+    and the queue drain for whatever is due.
+
+    **Under the file's own claim, against a fresh read.** ``upload`` is a
+    queue read, and between it and here the uploader may have deleted the
+    file or a concurrent drain may have sent it. The delete refuses while the
+    claim is held, so once it is held the re-read is the truth: a removed
+    file answers ``withdrawn`` and is never posted, and one that
+    already crossed answers its tracker id without a second copy on the wire.
+    Not won means another process holds the file right now, which is
+    "nothing was sent" to every caller.
+    """
+    attempts = int(upload.get("attempts") or 0)
+    with repo.claim_upload_send(str(upload["id"])) as claimed:
+        if not claimed:
+            return SendResult(attempted=False), attempts
+        fresh = repo.get_upload(str(upload["issue_id"]), str(upload["id"]))
+        if fresh is None or fresh.get("removed_at"):
+            return SendResult(attempted=False, withdrawn=True), attempts
+        if fresh.get("external_attachment_id"):
+            return SendResult(external_id=str(fresh["external_attachment_id"])), attempts
+        if fresh.get("external_error"):
+            return SendResult(permanent_error=str(fresh["external_error"]), attempted=False), attempts
+        return _post_upload(upload, repo, attempts)
+
+
+def _post_upload(upload: dict[str, Any], repo: Any, attempts: int) -> tuple[SendResult, int]:
+    """:func:`_send_upload` past its claim: the request, and what it meant.
+
+    The attempt is recorded BEFORE the request (``mark_upload_send_attempted``),
+    since after it there may be nothing left to record it: an answer lost to
+    a timeout, or a process that dies. From then on the uploader's delete is
+    refused. Conservative on the few paths inside the call that send nothing
+    (bytes that cannot be read, a URL refused as cleartext): those files are
+    lost or misconfigured anyway.
+    """
+    repo.mark_upload_send_attempted(str(upload["id"]))
+    result = post_comment_attachment(upload)
+    if result.ok and result.external_id:
+        if not repo.mark_upload_external(
+            str(upload["id"]), external_attachment_id=result.external_id, issue_key=upload.get("issue_key")
+        ):
+            # The report moved to another ticket while this was in flight;
+            # the id is the old ticket's. Left queued for the new one, and not
+            # counted as a failure of the file.
+            logger.warning(
+                "support upload %s crossed to a ticket the report no longer points at; left queued", upload["id"]
+            )
+            return SendResult(attempted=False), attempts
+    elif result.permanent_error:
+        # A refusal the TRACKER returned is guarded on its ticket, like the
+        # id above; one from this instance (`attempted=False`: no request was
+        # made, e.g. the bytes are gone) stands whatever ticket is current.
+        if not repo.mark_upload_external_error(
+            str(upload["id"]),
+            error=result.permanent_error,
+            issue_key=upload.get("issue_key") if result.attempted else None,
+        ):
+            # Refused by a ticket the report no longer points at: no verdict
+            # on this file, and the comment must not post under that ticket.
+            logger.warning(
+                "support upload %s was refused by a ticket the report no longer points at; left queued", upload["id"]
+            )
+            return SendResult(attempted=False), attempts
+    elif result.attempted:
+        # Nothing-was-sent (`attempted=False`) is not counted, for the reason
+        # `_deliver_report` gives: backing off on a configuration gap pushes
+        # a whole backlog into the future while the operator fixes a typo.
+        attempts = repo.record_failed_upload_send(
+            str(upload["id"]), base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+        logger.info("support upload %s failed transiently (attempt %d); backing off", upload["id"], attempts)
+    return result, attempts
+
+
+def _near_deadline(deadline: float | None) -> bool:
+    """Whether another whole send would overrun a tick's budget — the margin
+    ``fetch_pending_attachments`` explains, applied to the sends here."""
+    return deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS
+
+
+def _send_comment_files(
+    comment: dict[str, Any], repo: Any, *, deadline: float | None, issue_key: str | None = None
+) -> list[str] | None:
+    """Phase 1: make sure the tracker holds every file this comment is owed.
+
+    Returns the tracker ids to name on the comment, or ``None`` to defer it.
+
+    **What happens when ONE file fails for good: the comment goes anyway,
+    with the files that worked.** A reporter's words are the thing support
+    needs; a picture is evidence for them. Holding the words hostage to one
+    refused file means support never hears from this person at all, over an
+    outcome no retry can change — and "a thread that is missing a picture"
+    is a smaller and more honest failure than "a thread that is missing a
+    reply". The cost is real and accepted: the text may say "see the
+    screenshot" about a file that is not there. What keeps that from being
+    silent is the stamp on the file (``external_error``), which is the record
+    that the thread and this instance disagree. Telling support on the ticket
+    itself would need a receiver field for it; nothing in the contract today
+    carries one, and rewriting the reporter's body to say so is ruled out.
+
+    A TRANSIENT failure is the opposite call, because waiting can fix it: the
+    comment defers while the file backs off, up to ``_UPLOAD_HOLD_ATTEMPTS``.
+
+    Sends stop at the first transient failure that still holds: the comment
+    is not going this pass, so every further file would only be spending a
+    timeout against a tracker that has just failed. The queue drain sends
+    those on their own schedule.
+    """
+    sent: list[str] = []
+    attempted_any = False
+    holding = False
+    for upload in repo.list_comment_uploads(str(comment["id"])):
+        if upload.get("external_attachment_id"):
+            sent.append(str(upload["external_attachment_id"]))
+            continue
+        if upload.get("external_error"):
+            continue  # refused for good; the comment goes without it
+        attempts = int(upload.get("attempts") or 0)
+        exhausted = attempts >= _UPLOAD_HOLD_ATTEMPTS
+        if not upload.get("due") and not exhausted:
+            holding = True  # backing off, and still entitled to hold
+            continue
+        if attempted_any and _near_deadline(deadline):
+            return None
+        attempted_any = True
+        result, attempts = _send_upload({**upload, "issue_key": issue_key}, repo)
+        if result.withdrawn:
+            continue  # deleted since this list was read; the comment goes without it
+        if result.ok and result.external_id:
+            sent.append(str(result.external_id))
+        elif result.permanent_error:
+            logger.warning(
+                "comment %s: file %s was refused permanently (%s); the comment will go without it",
+                comment["id"],
+                upload["id"],
+                result.permanent_error,
+            )
+        elif not result.attempted:
+            return None  # nothing left this instance; not the file's fault
+        elif attempts < _UPLOAD_HOLD_ATTEMPTS:
+            return None
+    if holding:
+        return None
+    # The comment's own send is one more call against the same budget.
+    if attempted_any and _near_deadline(deadline):
+        return None
+    # Every id here passed `TRACKER_ATTACHMENT_ID_RE` before it was stored.
+    # The slice is the receiver's own cap; the upload route enforces the same
+    # number under a row lock, so it is not expected to bite — but if it ever
+    # does, naming five of six files beats a comment refused as
+    # `invalid_payload`, which is permanent.
+    return sent[:_MAX_COMMENT_ATTACHMENTS]
+
+
+def _record_comment_files(comment: dict[str, Any], repo: Any, named: list[str], result: SendResult) -> None:
+    """After the comment is recorded as sent: say which files are not in it.
+
+    Two ways a file ends up outside the thread, and both are recorded on the
+    file rather than only logged, because the comment has just left the
+    queue and nothing will ever look at it again:
+
+    * **Dropped by the receiver** (``dropped_attachment_ids``). The tracker
+      holds the file but did not draw it. The two sides disagree, and this
+      is the only record of it.
+    * **Not named**: the comment went without it — the hold gave up, the cap
+      cut it, or the queue drain put it on the tracker while the comment was
+      already on its way. Stamped now, and not earlier, so an outage that
+      failed the comment as well abandoned nothing.
+
+    **Never raises.** The comment is already recorded as sent; a failure here
+    must not turn a delivered comment into a failed one and stall its thread.
+    It costs the stamps, which is said loudly rather than swallowed.
+    """
+    try:
+        _stamp_left_out_files(comment, repo, named, result)
+    except Exception:
+        logger.exception(
+            "comment %s was sent, but recording which of its files are not in it failed; those rows are unstamped",
+            comment.get("id"),
+        )
+
+
+def _stamp_left_out_files(comment: dict[str, Any], repo: Any, named: list[str], result: SendResult) -> None:
+    comment_id = str(comment["id"])
+    dropped = [d for d in result.dropped_attachment_ids if d in named]
+    if result.dropped_attachment_ids:
+        logger.warning(
+            "comment %s: the tracker did not draw file(s) %s into it; recorded on the file rows",
+            comment_id,
+            ", ".join(result.dropped_attachment_ids),
+        )
+    if dropped:
+        repo.record_dropped_uploads(
+            comment_id,
+            dropped,
+            error="the tracker holds this file but dropped it from the comment (dropped_attachment_ids)",
+        )
+    left_out = repo.mark_uploads_left_out(
+        comment_id, named=named, error="not in the thread: the comment was sent without it"
+    )
+    if left_out:
+        logger.warning("comment %s went without %d of its file(s)", comment_id, left_out)
+
+
+def _deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) -> bool:
     """Send one reporter comment if it still needs sending.
 
     Takes the row rather than an id: both callers already hold one (the write
@@ -789,6 +1144,33 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
         # one place that cannot be bypassed by a new caller.
         return False
     repo = _repo()
+    # **One delivery of a comment at a time, across every process.** The
+    # upload trigger and a worker tick can both get here; the receiver keeps
+    # the first payload it is sent for this comment and replays it to the
+    # second, so two deliveries reading different file sets would each record
+    # their own set against a thread that holds one. The loser defers, and the
+    # winner re-reads the markers the previous holder may have just written.
+    with repo.claim_comment_delivery(str(comment["id"])) as claimed:
+        if not claimed:
+            logger.info("comment %s is being delivered elsewhere; leaving it to that delivery", comment["id"])
+            return False
+        fresh = repo.get_comment(str(comment["id"]))
+        if fresh is None:
+            return False
+        comment = {
+            **comment,
+            "external_comment_id": fresh.get("external_comment_id"),
+            "external_error": fresh.get("external_error"),
+        }
+        if comment["external_comment_id"]:
+            return True
+        if comment["external_error"]:
+            return False
+        return _deliver_claimed_comment(comment, repo, deadline=deadline)
+
+
+def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: float | None) -> bool:
+    """:func:`_deliver_comment` past its claim: the send itself."""
     issue = repo.get(str(comment["issue_id"]))
     if issue is None or not issue.get("external_key"):
         return False
@@ -822,7 +1204,18 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
         )
         return False
 
-    result = post_comment(comment)
+    # **Files first.** The receiver draws a file into a comment at the moment
+    # the comment is written and never re-reads it, so a comment sent before
+    # its files names nothing, and a file sent after it is invisible. Past
+    # the ordering guard above on purpose: only the thread's oldest unsent
+    # comment spends a single byte on the wire.
+    issue_key = str(issue["external_key"])
+    named = _send_comment_files(comment, repo, deadline=deadline, issue_key=issue_key)
+    if named is None:
+        logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
+        return False
+
+    result = post_comment(comment, attachment_ids=named)
     if not result.ok and not result.permanent_error and result.attempted:
         # Transient. Back the THREAD off, for the same reason a report backs
         # off: the comment window is ordered with a LIMIT, so threads whose
@@ -854,11 +1247,47 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
         # next line, not an event. Logging one per comment would add the
         # feature's highest-volume write to the audit trail while recording
         # no decision anybody made.
-        repo.mark_comment_external(str(comment["id"]), external_comment_id=result.external_id)
+        if not repo.mark_comment_external(
+            str(comment["id"]), external_comment_id=result.external_id, issue_key=issue_key
+        ):
+            # Unlinked while in flight, and the tracker ACCEPTED it: the reply
+            # is on a ticket the report no longer points at. Its id is not
+            # recorded (that link is gone), and it is not re-queued either —
+            # the next filing would post the same words to a second ticket.
+            # A terminal stamp naming where it went leaves that choice to a
+            # person, and its files go out of the queue with it.
+            stamp = f"reached {issue_key} after the report was unlinked from it; not re-sent"
+            logger.warning("comment %s %s", comment["id"], stamp)
+            repo.mark_comment_external_error(str(comment["id"]), error=stamp)
+            _stamp_refused_comment_files(
+                repo, str(comment["id"]), error="not in the thread: its comment reached a ticket since unlinked"
+            )
+            return False
+        _record_comment_files(comment, repo, named, result)
         return True
     if result.permanent_error:
-        repo.mark_comment_external_error(str(comment["id"]), error=result.permanent_error)
+        if not repo.mark_comment_external_error(str(comment["id"]), error=result.permanent_error, issue_key=issue_key):
+            return False
+        # Its files leave the queue with it (the queue excludes a refused
+        # comment), so they are stamped rather than left unsent and unmarked
+        # — the ones that crossed as well: they are in the ticket's panel but
+        # in no comment. `named=[]` because the refused comment named nothing.
+        # Unlinking the report releases both stamps together.
+        _stamp_refused_comment_files(repo, str(comment["id"]))
     return False
+
+
+#: What a file on a comment the tracker refused for good is stamped with.
+_REFUSED_COMMENT_FILE_ERROR = "not in the thread: the tracker refused the comment it belongs to"
+
+
+def _stamp_refused_comment_files(repo: Any, comment_id: str, *, error: str = _REFUSED_COMMENT_FILE_ERROR) -> None:
+    try:
+        repo.mark_uploads_left_out(comment_id, named=[], error=error)
+    except Exception:
+        logger.exception(
+            "comment %s was refused, but its files could not be stamped; those rows are unmarked", comment_id
+        )
 
 
 def deliver_report(issue_id: str) -> bool:
@@ -866,9 +1295,94 @@ def deliver_report(issue_id: str) -> bool:
     return _guarded("file", issue_id, lambda: _deliver_report(issue_id))
 
 
-def deliver_comment(comment: dict[str, Any]) -> bool:
-    """:func:`_deliver_comment`, with the batch boundary."""
-    return _guarded("comment", str(comment.get("id")), lambda: _deliver_comment(comment))
+def deliver_comment_after_upload(comment_id: str) -> bool:
+    """The upload route's trigger: deliver one comment, read fresh.
+
+    **By id, not by the route's row**, because that row was read before the
+    upload and a worker tick may have sent the comment since. A stale row
+    passes every "already sent" check and re-sends the comment and all its
+    files.
+
+    **A file that landed after its comment went is recorded as left out.**
+    The upload route accepts it — a retry on a failed chip, an API caller
+    that announced nothing — and the queue will never send it, because the
+    receiver can no longer draw it into a comment that is already written.
+    Without the stamp that row would sit unsent and unmarked for ever.
+    """
+
+    def _one() -> bool:
+        repo = _repo()
+        comment = repo.get_comment(comment_id)
+        if comment is None:
+            return False
+        if comment.get("external_comment_id"):
+            if repo.mark_uploads_left_out(
+                comment_id, named=None, error="not in the thread: uploaded after the comment had been sent"
+            ):
+                logger.warning("comment %s had already been sent when a file was uploaded onto it", comment_id)
+            return True
+        if comment.get("external_error"):
+            # Refused for good: the same dead end as a sent comment, one
+            # branch over, and nothing would ever send this file either.
+            _stamp_refused_comment_files(repo, comment_id)
+            return False
+        return _deliver_comment(comment)
+
+    return _guarded("comment", comment_id, _one)
+
+
+def deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) -> bool:
+    """:func:`_deliver_comment`, with the batch boundary.
+
+    ``deadline`` is the worker's tick budget (``time.monotonic()``), so a
+    comment still owed several files stops before a send that would overrun
+    it; the write paths pass none.
+    """
+    return _guarded("comment", str(comment.get("id")), lambda: _deliver_comment(comment, deadline=deadline))
+
+
+# ---------------------------------------------------------------------------
+# Uploads: the queue of files a comment is owed, drained ahead of the comments.
+# ---------------------------------------------------------------------------
+
+#: How many files one drain pass will send. Each is a request carrying up to
+#: 4.7 MB of base64, so it is the inbound fetch's number rather than the
+#: comment batch's; the per-row deadline is what actually protects a tick.
+_UPLOAD_BATCH = 10
+
+#: Held for one drain and never waited on — ``_ATTACHMENT_DRAIN_LOCK``'s
+#: reasoning, for the same pile-up: selecting is not claiming, so two drains
+#: together would send the same files twice.
+_UPLOAD_DRAIN_LOCK = Lock()
+
+
+def send_pending_uploads(
+    *, limit: int = _UPLOAD_BATCH, deadline: float | None = None, first_row_always: bool = True
+) -> int:
+    """Send whatever files are due, and return how many the tracker now holds.
+
+    **Why a queue of its own when a comment's delivery sends its files
+    anyway.** That pass runs only for a thread's oldest unsent comment and
+    stops at the first failure, so without this a comment's files would all
+    be sent inline in the comment phase, against that phase's budget. Drained
+    ahead of the comments, a comment's turn is usually one small request.
+    Gate, lock and deadline rules are :func:`_drain`'s.
+
+    The worker passes ``first_row_always=False``: inside a tick, a forced
+    upload past the slice would spend the comments' time, and nothing is
+    stranded by skipping it — a comment's own delivery sends the files it is
+    owed, and the upload route triggers that on every upload.
+    """
+    # The repo is resolved inside the drain, after its credential gate: on an
+    # instance without the Postgres backend that resolution raises.
+    return _drain(
+        _UPLOAD_DRAIN_LOCK,
+        lambda: _repo().list_pending_uploads(limit=limit),
+        lambda row: _guarded("comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok),
+        deadline=deadline,
+        what="upload send",
+        first_row_always=first_row_always,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1092,7 +1606,16 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
         return False
 
     stored_path = _store_attachment_bytes(str(row["issue_id"]), external_id, data)
-    repo.mark_attachment_stored(attachment_id, stored_path=stored_path)
+    if not repo.mark_attachment_stored(attachment_id, stored_path=stored_path):
+        # Support removed the file while this fetch was in flight. The row
+        # stays a tombstone, and the bytes that raced in come back off: the
+        # removal's own unlink ran before they existed. Every row naming this
+        # id on this report was removed together, so nothing else reads them.
+        from src.repositories.issue_reports_pg import unlink_removed_files
+
+        unlink_removed_files(str(row["issue_id"]), [("issue_comment_attachments", external_id)])
+        logger.info("support attachment %s was removed during its fetch; the bytes were discarded", attachment_id)
+        return False
     logger.info("support attachment %s stored (%d bytes)", attachment_id, len(data))
     return True
 
@@ -1100,6 +1623,59 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
 def fetch_attachment(row: dict[str, Any]) -> bool:
     """:func:`_fetch_attachment`, with the batch boundary."""
     return _guarded("attachment_get", str(row.get("id")), lambda: _fetch_attachment(row))
+
+
+def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str, first_row_always: bool = True) -> int:
+    """Run one queue drain: gate, lock, read, then ``one`` per row until done.
+
+    The shared scaffold of :func:`fetch_pending_attachments` and
+    :func:`send_pending_uploads`, written once so a fix to either rule below
+    reaches both queues. Returns how many rows ``one`` reported as done.
+
+    **Gated on the outbound credentials**, because both queues ride them.
+
+    **The lock is never waited on**: a drain already running will take these
+    rows, and a second thread blocking here would be the pile-up this exists
+    to stop. Selecting is not claiming, so two drains together would repeat
+    each other's work.
+
+    **The deadline is checked per row, and against the time one call can
+    take** (:func:`_near_deadline`): each is a whole file against
+    ``_TIMEOUT_SECONDS``, so a plain ``>= deadline`` would start one with a
+    millisecond left and overrun by the full timeout.
+
+    **Never before the first row, though**, or a short retry interval strands
+    the queue for ever. The worker gives a tick ``retry_interval * 0.6`` and
+    ``retry_interval_seconds`` accepts any positive value, so an interval of
+    50 s or less yields a budget smaller than the margin: the test would be
+    true on entry, every tick would break before doing anything, and nothing
+    would ever drain. Guaranteeing one call costs at most one timeout's
+    overrun, and the lock keeps that from compounding.
+
+    ``first_row_always=False`` drops that guarantee, for a caller whose later
+    phases need the time more than this queue needs the one call — and that
+    has another way to reach its rows (see :func:`send_pending_uploads`).
+    """
+    if not support_config.outbound_can_reach_tracker():
+        return 0
+    if not lock.acquire(blocking=False):
+        return 0
+    try:
+        try:
+            rows = read()
+        except Exception:
+            logger.exception("support %s queue could not be read; nothing done this pass", what)
+            return 0
+        done = 0
+        for position, row in enumerate(rows):
+            if (position or not first_row_always) and _near_deadline(deadline):
+                logger.info("support %s stopped at its deadline; the rest stays queued", what)
+                break
+            if one(row):
+                done += 1
+        return done
+    finally:
+        lock.release()
 
 
 def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None) -> int:
@@ -1116,43 +1692,10 @@ def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float
     bytes, and its thread shows the filenames without the pictures — which is
     why the refs are stored regardless of whether the fetch can run.
     """
-    if not support_config.outbound_can_reach_tracker():
-        return 0
-    # Never waited on: a drain already running will take these rows, and a
-    # second thread blocking here would be the pile-up this exists to stop.
-    if not _ATTACHMENT_DRAIN_LOCK.acquire(blocking=False):
-        return 0
-    try:
-        try:
-            rows = _repo().list_pending_attachments(limit=limit)
-        except Exception:
-            logger.exception("support attachment queue could not be read; nothing fetched this pass")
-            return 0
-
-        fetched = 0
-        for position, row in enumerate(rows):
-            # **Checked per row, and against the time a fetch actually takes.**
-            # Each one is a whole file against `_TIMEOUT_SECONDS`, so a plain
-            # `>= deadline` test would start a fetch with a millisecond left
-            # and overrun by the full timeout -- and the tick budget exists
-            # precisely so one tick finishes before the next is due. Leaving
-            # room for the worst case is what makes the budget honest.
-            #
-            # **Never before the first row, though**, or a short retry interval
-            # strands every attachment for ever. The worker gives a tick
-            # `retry_interval * 0.6`, and `retry_interval_seconds` accepts any
-            # positive value, so an interval of 50 s or less produces a budget
-            # smaller than the margin: the test would be true on entry, every
-            # tick would break before fetching anything, and the queue would
-            # never drain. Guaranteeing one attempt costs at most one
-            # timeout's overrun, and `_ATTACHMENT_DRAIN_LOCK` is what keeps
-            # that from compounding -- a tick that overlaps the previous one's
-            # drain returns immediately rather than fetching in parallel.
-            if position and deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS:
-                logger.info("support attachment fetch stopped at its deadline; the rest stays queued")
-                break
-            if fetch_attachment(row):
-                fetched += 1
-        return fetched
-    finally:
-        _ATTACHMENT_DRAIN_LOCK.release()
+    return _drain(
+        _ATTACHMENT_DRAIN_LOCK,
+        lambda: _repo().list_pending_attachments(limit=limit),
+        lambda row: fetch_attachment(row),  # looked up per call, so a patched module attribute is honoured
+        deadline=deadline,
+        what="attachment fetch",
+    )

@@ -573,7 +573,10 @@ _ISSUE_UPLOAD_REASON = (
     "streams them back for the browser to draw in the thread, so neither has a JSON analogue for "
     "MCP. Nor is there anything for a CLI to do with it: the surface that picks the files is the "
     "reply box, the id is minted by the POST, and the thread that carries them is already "
-    "reachable through `agnes issue show` (binary-body precedent: _ISSUE_ATTACHMENT_REASON)"
+    "reachable through `agnes issue show` (binary-body precedent: _ISSUE_ATTACHMENT_REASON). "
+    "DELETE is the uploader taking back a file that has not left the instance, a control on the "
+    "strip the same reply box painted; with no CLI or MCP way to attach a file there is none to "
+    "take one back either"
 )
 
 

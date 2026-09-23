@@ -75,6 +75,7 @@ Node.prototype.appendChild = function (c) { this.children.push(c); return c; };
 Node.prototype.addEventListener = function () {};
 var document = { createElement: function (tag) { return new Node(tag); } };
 function relTime(iso) { return "3d"; }
+function absTime(iso) { return "abs:" + iso; }
 function openDetail() {}
 """
 
@@ -216,7 +217,7 @@ class TestTheCategoryColumn:
 
 class TestTheDetailDrawerAgrees:
     def test_the_title_uses_the_same_identifier_as_the_row(self):
-        body = _slice(_pages_js(), "function renderDetail(row)", "function renderContext(row)")
+        body = _slice(_pages_js(), "function renderHeader(row)", "function renderContext(row)")
         assert 'textContent = issueRef(row) + " " + (row.title || "")' in body, (
             "the drawer must name the report the same way the row does, or the same "
             "report reads as two different tickets depending on where you look"
@@ -228,7 +229,7 @@ class TestTheDetailDrawerAgrees:
         assert 'row.external_key ? "#" + row.number' in body
 
     def test_the_category_badge_is_omitted_rather_than_defaulted(self):
-        body = _slice(_pages_js(), "function renderDetail(row)", "function renderContext(row)")
+        body = _slice(_pages_js(), "function renderHeader(row)", "function renderContext(row)")
         assert "if (category) badges.appendChild(badge(category));" in body
         assert "kindLabel" not in _pages_js()
 
@@ -532,3 +533,27 @@ class TestTheGapIsOnlyReportedWhenItIsConfusing:
         answer, calls = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=RuntimeError("no pg"))
         assert answer == []
         assert len(calls) == 1
+
+
+class TestTheColumnOrder:
+    """The row and the header are two files, so the order is pinned on the
+    row here and on the header in `tests/test_issue_pages.py`. Updated before
+    Created: the one a reader scans for is what moved."""
+
+    def test_a_reporters_row(self):
+        (row,) = _render_rows([{**_FILED, "last_activity_at": "2026-09-10T10:00:00Z"}], is_admin=False)
+        # The status cell's text is its badge's, which the harness reports apart.
+        assert row["texts"] == ["SUP-123", "Tables render raw", "Technical issues", "", "3d", "3d"]
+        assert row["cells"][3]["badges"] == ["Open"]
+        assert [c["field"] for c in row["cells"]][-2:] == ["updated", "created"]
+
+    def test_the_admin_queue_names_the_reporter_after_the_title(self):
+        (row,) = _render_rows([{**_FILED, "created_by_email": "ana@example.com"}], is_admin=True)
+        assert row["texts"][:3] == ["SUP-123", "Tables render raw", "ana@example.com"]
+        assert len(row["texts"]) == 7
+
+    def test_updated_is_last_activity_and_falls_back_to_created(self):
+        """A report nobody has touched since filing has no separate activity,
+        and a blank cell would read as missing data."""
+        (row,) = _render_rows([_FILED], is_admin=False)
+        assert row["texts"][-2:] == ["3d", "3d"]

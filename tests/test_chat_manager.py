@@ -5982,11 +5982,21 @@ def test_a_stalled_drain_is_bounded_and_reports_failed(manager: ChatManager, mon
         started = asyncio.get_running_loop().time()
         result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
         assert result.outcome is DeliveryOutcome.FAILED
-        # Two orders of magnitude above the patched 0.05s and two below the
-        # real 5.0s default: pins that the bound applied is the NAMED,
-        # monkeypatchable constant, not a hardcoded fallback that happens to
-        # also finish under 5s (review Minor 4).
-        assert asyncio.get_running_loop().time() - started < 1.0
+        # Pins that the bound applied is the NAMED, monkeypatchable constant
+        # and not a hardcoded fallback (review Minor 4). The discriminator is
+        # the real 5.0s default: this stub's drain blocks for 30s, so an
+        # implementation ignoring the patched 0.05s would return no earlier
+        # than 5.0s. Anything well under that proves the patched constant is
+        # what bounded the wait.
+        #
+        # The ceiling is a sanity margin, not a performance requirement, so
+        # it is set by what scheduling noise can add rather than by the bound
+        # itself. It was 1.0s and flaked: the ~0.1s of actual work here
+        # stretched to 1.107s on a contended CI runner (xdist workers
+        # competing for two cores), failing a test whose subject had behaved
+        # correctly. 3.0s keeps the 5.0s discrimination intact with room that
+        # load cannot plausibly eat.
+        assert asyncio.get_running_loop().time() - started < 3.0
 
     asyncio.run(_run())
 
