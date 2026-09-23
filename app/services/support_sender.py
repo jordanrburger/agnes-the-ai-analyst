@@ -1167,7 +1167,26 @@ def _deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) 
         return True
     if result.permanent_error:
         repo.mark_comment_external_error(str(comment["id"]), error=result.permanent_error)
+        # Its files leave the queue with it (the queue excludes a refused
+        # comment), so they are stamped rather than left unsent and unmarked
+        # — the ones that crossed as well: they are in the ticket's panel but
+        # in no comment. `named=[]` because the refused comment named nothing.
+        # Unlinking the report releases both stamps together.
+        _stamp_refused_comment_files(repo, str(comment["id"]))
     return False
+
+
+#: What a file on a comment the tracker refused for good is stamped with.
+_REFUSED_COMMENT_FILE_ERROR = "not in the thread: the tracker refused the comment it belongs to"
+
+
+def _stamp_refused_comment_files(repo: Any, comment_id: str) -> None:
+    try:
+        repo.mark_uploads_left_out(comment_id, named=[], error=_REFUSED_COMMENT_FILE_ERROR)
+    except Exception:
+        logger.exception(
+            "comment %s was refused, but its files could not be stamped; those rows are unmarked", comment_id
+        )
 
 
 def deliver_report(issue_id: str) -> bool:
@@ -1201,6 +1220,11 @@ def deliver_comment_after_upload(comment_id: str) -> bool:
             ):
                 logger.warning("comment %s had already been sent when a file was uploaded onto it", comment_id)
             return True
+        if comment.get("external_error"):
+            # Refused for good: the same dead end as a sent comment, one
+            # branch over, and nothing would ever send this file either.
+            _stamp_refused_comment_files(repo, comment_id)
+            return False
         return _deliver_comment(comment)
 
     return _guarded("comment", comment_id, _one)
@@ -1231,7 +1255,9 @@ _UPLOAD_BATCH = 10
 _UPLOAD_DRAIN_LOCK = Lock()
 
 
-def send_pending_uploads(*, limit: int = _UPLOAD_BATCH, deadline: float | None = None) -> int:
+def send_pending_uploads(
+    *, limit: int = _UPLOAD_BATCH, deadline: float | None = None, first_row_always: bool = True
+) -> int:
     """Send whatever files are due, and return how many the tracker now holds.
 
     **Why a queue of its own when a comment's delivery sends its files
@@ -1240,6 +1266,11 @@ def send_pending_uploads(*, limit: int = _UPLOAD_BATCH, deadline: float | None =
     be sent inline in the comment phase, against that phase's budget. Drained
     ahead of the comments, a comment's turn is usually one small request.
     Gate, lock and deadline rules are :func:`_drain`'s.
+
+    The worker passes ``first_row_always=False``: inside a tick, a forced
+    upload past the slice would spend the comments' time, and nothing is
+    stranded by skipping it — a comment's own delivery sends the files it is
+    owed, and the upload route triggers that on every upload.
     """
     # The repo is resolved inside the drain, after its credential gate: on an
     # instance without the Postgres backend that resolution raises.
@@ -1249,6 +1280,7 @@ def send_pending_uploads(*, limit: int = _UPLOAD_BATCH, deadline: float | None =
         lambda row: _guarded("comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok),
         deadline=deadline,
         what="upload send",
+        first_row_always=first_row_always,
     )
 
 
@@ -1483,7 +1515,7 @@ def fetch_attachment(row: dict[str, Any]) -> bool:
     return _guarded("attachment_get", str(row.get("id")), lambda: _fetch_attachment(row))
 
 
-def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str) -> int:
+def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str, first_row_always: bool = True) -> int:
     """Run one queue drain: gate, lock, read, then ``one`` per row until done.
 
     The shared scaffold of :func:`fetch_pending_attachments` and
@@ -1509,6 +1541,10 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
     true on entry, every tick would break before doing anything, and nothing
     would ever drain. Guaranteeing one call costs at most one timeout's
     overrun, and the lock keeps that from compounding.
+
+    ``first_row_always=False`` drops that guarantee, for a caller whose later
+    phases need the time more than this queue needs the one call — and that
+    has another way to reach its rows (see :func:`send_pending_uploads`).
     """
     if not support_config.outbound_can_reach_tracker():
         return 0
@@ -1522,7 +1558,7 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
             return 0
         done = 0
         for position, row in enumerate(rows):
-            if position and _near_deadline(deadline):
+            if (position or not first_row_always) and _near_deadline(deadline):
                 logger.info("support %s stopped at its deadline; the rest stays queued", what)
                 break
             if one(row):

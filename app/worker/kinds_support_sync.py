@@ -184,16 +184,18 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     # its files, and `send_pending_uploads` for why they are drained here too.
     #
     # **No clock gate out here, unlike the phases around it.** The deadline
-    # goes IN, and the drain checks it before every file but the first, so
-    # an empty queue costs one query and no clock read, and a tick that
-    # arrives late sends at most one file past the slice — the same one-send
-    # overrun the report loop already accepts. It does not set
+    # goes IN, and the drain checks it before EVERY file here, the first
+    # included (`first_row_always=False`): at a short interval a report
+    # overrun plus one forced upload would otherwise leave the comment phase
+    # nothing, every tick. Skipping strands nothing — a comment's own delivery
+    # sends the files it is owed. An empty queue costs one query and no clock
+    # read. It does not set
     # `deadline_reached` either: the only signal it could use is the margin
     # test the attachment phase below applies, and on a short budget that
     # test is true on entry, which would report every tick as cut short.
     from app.services.support_sender import send_pending_uploads
 
-    summary["uploads_sent"] = send_pending_uploads(deadline=upload_deadline)
+    summary["uploads_sent"] = send_pending_uploads(deadline=upload_deadline, first_row_always=False)
 
     # Comments run even when reports used their whole slice — see above.
     if time.monotonic() < overall_deadline:
@@ -246,9 +248,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         # A bigger batch than the request path takes: the per-row deadline is
         # what protects a tick, not the count, and at ten per 15-minute tick a
         # backlog after an outage would clear at forty files an hour.
-        summary["attachments_fetched"] = fetch_pending_attachments(
-            limit=_ATTACHMENT_BATCH, deadline=overall_deadline
-        )
+        summary["attachments_fetched"] = fetch_pending_attachments(limit=_ATTACHMENT_BATCH, deadline=overall_deadline)
         # **Against the same margin the drain stops at**, not against the
         # deadline itself. The drain leaves room for one whole fetch
         # (`_TIMEOUT_SECONDS`) before it breaks, so a plain `>= overall_deadline`

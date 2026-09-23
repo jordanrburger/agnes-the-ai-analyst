@@ -664,3 +664,87 @@ def test_a_name_over_the_routes_limit_is_refused_before_anything_is_stored(
 
     assert r.status_code == 400 and "filename_too_long" in r.text
     assert _uploads(comment["id"]) == []
+
+
+# ---------------------------------------------------------------------------
+# A refused comment takes its files out of the thread with it
+# ---------------------------------------------------------------------------
+
+
+class TestARefusedComment:
+    def test_its_files_are_stamped_when_the_tracker_refuses_it(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """A permanently refused comment leaves the queue, and so does every
+        file on it (the queue excludes errored comments) — so without a stamp
+        its files would sit unsent and unmarked for ever, sent ones included:
+        they are in the ticket's panel, but in no comment."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        wire.comment_result = wire.sender.SendResult(permanent_error="400 jira_rejected from support intake")
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        _upload(c, tok, row["id"], comment["id"])
+
+        assert _comment_row(comment["id"])["external_error"]
+        (up,) = _uploads(comment["id"])
+        assert up["external_attachment_id"], "the file itself did cross"
+        assert "refused" in (up["external_error"] or "")
+
+    def test_a_file_uploaded_onto_it_afterwards_is_stamped_too(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        wire.comment_result = wire.sender.SendResult(permanent_error="400 jira_rejected from support intake")
+        comment = _comment(c, tok, row["id"], expect=0)
+        assert _comment_row(comment["id"])["external_error"], "refused at its own 201"
+        wire.order.clear()
+
+        _upload(c, tok, row["id"], comment["id"])
+
+        assert wire.files() == [], "nothing to send it into"
+        (up,) = _uploads(comment["id"])
+        assert "refused" in (up["external_error"] or "")
+
+    def test_unlinking_releases_both_again(self, state_backend, seeded_app_both, configured, monkeypatch):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        wire.comment_result = wire.sender.SendResult(permanent_error="404 unknown_issue from support intake")
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        _upload(c, tok, row["id"], comment["id"])
+
+        _repo().clear_external_link(row["id"])
+
+        assert _comment_row(comment["id"])["external_error"] is None
+        assert _uploads(comment["id"])[0]["external_error"] is None
+
+
+def test_the_worker_does_not_force_an_upload_past_its_slice(state_backend, seeded_app_both, configured, monkeypatch):
+    """A standalone drain always tries its first row, so a short interval
+    cannot strand its queue. Inside the worker that guarantee would spend the
+    comments' time: at a 60 s interval a report overrun plus one forced upload
+    leaves nothing, every tick. The worker opts out — no file is stranded by
+    it, because a comment's own delivery and the upload trigger still send
+    them."""
+    _pg_only(state_backend)
+    wire = _Wire(monkeypatch)
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
+    _staged(c, tok, files=1)
+    _make_uploads_due()
+    wire2 = _Wire(monkeypatch)
+    import app.worker.kinds_support_sync as worker
+
+    # A budget already spent: the upload slice is over before the phase runs.
+    monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 1e-9)
+
+    summary = worker.run_support_sync({})
+
+    assert summary["uploads_sent"] == 0
+    assert wire2.files() == []
