@@ -700,25 +700,14 @@
       );
     });
 
-    // Settings — one Save for the whole section. Link reach ("who can open
-    // the link") is a SEPARATE endpoint from the rest (`PUT .../visibility`
-    // vs `PATCH …`) and is owner-only, so the select is simply absent for a
-    // manager; when it is there and unchanged, it is not sent at all.
+    // Settings — status and the reader menu. Who can open the link, comments
+    // and proposals are in People & access (accessPanel below).
     const saveSettingsBtn = $("pd-save-settings");
     if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", async function () {
-      const visSelect = $("pd-visibility");
-      const visibility = visSelect ? visSelect.value : null;
-      const visibilityChanged = !!visSelect && visibility !== visSelect.dataset.initial;
       setBusy(saveSettingsBtn, true, "Saving…");
       try {
-        if (visibilityChanged) {
-          const visRes = await putJSON(base + "/visibility", { visibility: visibility });
-          if (!visRes.ok) { await window.alertModal(await errorMessage(visRes, "Could not update who can open the link")); return; }
-        }
         const res = await patchJSON(base, {
           status: $("pd-status").value,
-          accept_versions_mode: $("pd-accept-versions").value,
-          comments_mode: $("pd-comments-mode").value,
           reader_menu: $("pd-reader-menu").checked,
         });
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save settings")); return; }
@@ -728,6 +717,250 @@
         setBusy(saveSettingsBtn, false, "Save settings");
       }
     });
+
+    // People & access (PO, 2026-09-23) — groups + levels, who can open the
+    // link, and the comment/proposal rules, saved with one button through the
+    // EXISTING APIs, each only when its part changed:
+    //   rules  → PATCH /api/artifacts/{id} (comments_mode, accept_versions_mode)
+    //   groups → PUT /api/sharing/publication/{id} (group_ids + levels)
+    //   link   → PATCH instance_audience, then PUT …/visibility when it moves
+    //            between public and signed-in
+    // The server validates all of it; this only explains a refusal in plain
+    // words. Every node is built with createElement/textContent — group
+    // names are other people's text.
+    (function accessPanel() {
+      const panel = $("pd-access-panel");
+      if (!panel) return;
+      const editGroups = panel.dataset.editGroups === "true";
+      const tbody = $("pd-access-tbody");
+      const emptyRow = $("pd-access-empty");
+      const addInput = $("pd-access-add-input");
+      const addBtn = $("pd-access-add");
+      const options = $("pd-access-add-options");
+      const commentsSel = $("pd-access-comments");
+      const versionsSel = $("pd-access-versions");
+      const saveBtn = $("pd-access-save");
+      const errEl = $("pd-access-err");
+      const dirtyEl = $("pd-access-dirty");
+      const initial = {
+        reach: panel.dataset.reach,
+        comments: commentsSel ? commentsSel.value : null,
+        versions: versionsSel ? versionsSel.value : null,
+      };
+      const LEVELS = ["read", "contribute", "manage"];
+      let groupsDirty = false;
+      let targets = [];
+
+      // The header's Share and the card's "Change sharing" jump here; land
+      // on the group picker so the next keystroke searches.
+      document.querySelectorAll("[data-access-jump]").forEach(function (link) {
+        link.addEventListener("click", function () {
+          if (!addInput) return;
+          window.setTimeout(function () { addInput.focus({ preventScroll: true }); }, 350);
+        });
+      });
+
+      function markDirty() { if (dirtyEl) dirtyEl.hidden = false; }
+      function groupRows() { return Array.prototype.slice.call(tbody.querySelectorAll("tr[data-access-group]")); }
+      function presentIds() { return new Set(groupRows().map(function (tr) { return tr.dataset.accessGroup; })); }
+      function syncEmpty() { if (emptyRow) emptyRow.hidden = groupRows().length > 0; }
+
+      function onGroupsChanged() { groupsDirty = true; markDirty(); syncEmpty(); refreshOptions(); }
+      function wireRow(tr) {
+        const sel = tr.querySelector("[data-access-level]");
+        if (sel) sel.addEventListener("change", onGroupsChanged);
+        const rm = tr.querySelector("[data-access-remove]");
+        if (rm) rm.addEventListener("click", function () { tr.remove(); onGroupsChanged(); });
+      }
+      groupRows().forEach(wireRow);
+
+      function refreshOptions() {
+        if (!options) return;
+        const present = presentIds();
+        options.replaceChildren();
+        targets.forEach(function (t) {
+          if (t.is_everyone || present.has(t.id)) return;
+          const opt = document.createElement("option");
+          opt.value = t.name;
+          options.appendChild(opt);
+        });
+      }
+
+      // A group the caller cannot share into (an admin shared it) is kept
+      // as it is — the sharing API preserves it — so its row is read-only.
+      function lockForeignRows(shareable) {
+        groupRows().forEach(function (tr) {
+          if (shareable.has(tr.dataset.accessGroup)) return;
+          tr.dataset.accessLocked = "true";
+          tr.querySelectorAll("select, button").forEach(function (c) { c.disabled = true; });
+          tr.cells[0].appendChild(el("span", "pd-access__locked", "Shared by an admin — only an admin can change it."));
+        });
+      }
+
+      if (editGroups) {
+        fetch("/api/sharing/groups", { credentials: "same-origin" })
+          .then(function (r) { return r.ok ? r.json() : []; })
+          .then(function (list) {
+            targets = Array.isArray(list) ? list : [];
+            lockForeignRows(new Set(targets.map(function (t) { return t.id; })));
+            refreshOptions();
+          })
+          .catch(function () { /* the picker stays empty; saving still works */ });
+      }
+
+      function findTarget(query) {
+        const q = query.trim().toLowerCase();
+        if (!q) return null;
+        const present = presentIds();
+        const open = targets.filter(function (t) { return !t.is_everyone && !present.has(t.id); });
+        const exact = open.filter(function (t) { return String(t.name).toLowerCase() === q; });
+        if (exact.length) return exact[0];
+        const partial = open.filter(function (t) { return String(t.name).toLowerCase().indexOf(q) !== -1; });
+        return partial.length === 1 ? partial[0] : null;
+      }
+
+      function newRow(target) {
+        const tr = document.createElement("tr");
+        tr.className = "is-new";
+        tr.dataset.accessGroup = target.id;
+        tr.dataset.accessName = target.name;
+        const name = cell(String(target.name));
+        name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        tr.appendChild(name);
+        tr.appendChild(cell("—", "num pd-access__members"));
+        const wrap = el("span", "fbar-select");
+        const sel = document.createElement("select");
+        sel.setAttribute("data-access-level", "");
+        sel.setAttribute("aria-label", "Level for " + target.name);
+        LEVELS.forEach(function (lv) {
+          const opt = document.createElement("option");
+          opt.value = lv;
+          opt.textContent = lv.charAt(0).toUpperCase() + lv.slice(1);
+          sel.appendChild(opt);
+        });
+        wrap.appendChild(sel);
+        tr.appendChild(cell(wrap));
+        const rm = el("button", "btn btn-secondary btn-sm", "Remove");
+        rm.type = "button";
+        rm.setAttribute("data-access-remove", "");
+        rm.setAttribute("aria-label", "Remove " + target.name);
+        tr.appendChild(cell(rm, "pd-actions-cell"));
+        return tr;
+      }
+
+      function addGroup() {
+        if (!addInput) return;
+        const typed = addInput.value.trim();
+        if (!typed) { addInput.focus(); return; }
+        const target = findTarget(typed);
+        if (!target) {
+          showErr(errEl, "No group you can share with matches “" + typed + "”. Pick one from the list.");
+          return;
+        }
+        clearErr(errEl);
+        const tr = newRow(target);
+        tbody.insertBefore(tr, emptyRow);
+        wireRow(tr);
+        addInput.value = "";
+        onGroupsChanged();
+      }
+      if (addBtn) addBtn.addEventListener("click", addGroup);
+      if (addInput) addInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); addGroup(); }
+      });
+
+      panel.querySelectorAll('input[name="pd-access-reach"]').forEach(function (radio) {
+        radio.addEventListener("change", function () {
+          panel.querySelectorAll("[data-reach-card]").forEach(function (card) {
+            card.classList.toggle("is-selected", card.dataset.reachCard === radio.value);
+          });
+          markDirty();
+        });
+      });
+      [commentsSel, versionsSel].forEach(function (sel) { if (sel) sel.addEventListener("change", markDirty); });
+
+      // The refusal a reader of this page can act on, in words — the codes
+      // the sharing/settings APIs answer with (`audience_exceeded` is a 409
+      // from the audience rule, `group_not_shareable` a 403 from sharing).
+      async function refusal(res, fallback) {
+        let body = null;
+        try { body = await res.json(); } catch (_) { /* empty body */ }
+        const detail = body && body.detail;
+        const code = typeof detail === "string" ? detail : (detail && detail.error) || "";
+        if (code === "audience_exceeded") {
+          return "The technical account that fetches this artifact's live data may not serve everyone this change "
+            + "would let in. Keep the narrower setting, or ask an admin to widen that account's artifact audience.";
+        }
+        if (code === "group_not_shareable") {
+          return "You can only share with groups you belong to. Remove that group, or ask an admin to share it.";
+        }
+        if (detail && typeof detail === "object" && detail.message) {
+          return detail.message + (detail.hint ? " (" + detail.hint + ")" : "");
+        }
+        return fallback + " (HTTP " + res.status + ")";
+      }
+
+      function sharePayload() {
+        const ids = [];
+        const levels = {};
+        groupRows().forEach(function (tr) {
+          if (tr.dataset.accessLocked === "true") return;  // preserved server-side
+          const id = tr.dataset.accessGroup;
+          ids.push(id);
+          const sel = tr.querySelector("[data-access-level]");
+          if (sel && sel.value !== "read") levels[id] = sel.value;
+        });
+        return { group_ids: ids, levels: levels };
+      }
+
+      function currentReach() {
+        const checked = panel.querySelector('input[name="pd-access-reach"]:checked');
+        return checked ? checked.value : initial.reach;
+      }
+
+      if (saveBtn) saveBtn.addEventListener("click", async function () {
+        clearErr(errEl);
+        const saved = [];
+        function fail(what, msg) {
+          showErr(errEl, "Could not save " + what + ": " + msg
+            + (saved.length ? " Already saved: " + saved.join(", ") + "." : ""));
+        }
+        setBusy(saveBtn, true, "Saving…");
+        try {
+          const rules = {};
+          if (commentsSel && commentsSel.value !== initial.comments) rules.comments_mode = commentsSel.value;
+          if (versionsSel && versionsSel.value !== initial.versions) rules.accept_versions_mode = versionsSel.value;
+          if (Object.keys(rules).length) {
+            const res = await patchJSON(base, rules);
+            if (!res.ok) { fail("the comment and version rules", await refusal(res, "Request failed")); return; }
+            saved.push("the comment and version rules");
+          }
+          if (editGroups && groupsDirty) {
+            const res = await putJSON("/api/sharing/publication/" + encodeURIComponent(pubId), sharePayload());
+            if (!res.ok) { fail("the groups", await refusal(res, "Request failed")); return; }
+            saved.push("the groups");
+          }
+          const reach = currentReach();
+          if (editGroups && reach !== initial.reach) {
+            if (reach !== "public") {
+              const aud = await patchJSON(base, { instance_audience: reach === "everyone" ? "everyone" : "shared" });
+              if (!aud.ok) { fail("who can open the link", await refusal(aud, "Request failed")); return; }
+            }
+            if (reach === "public" || initial.reach === "public") {
+              const vis = await putJSON(base + "/visibility", { visibility: reach === "public" ? "public" : "instance" });
+              if (!vis.ok) { fail("who can open the link", await refusal(vis, "Request failed")); return; }
+            }
+            saved.push("the link");
+          }
+          toast("success", saved.length ? "Access saved" : "Nothing to save");
+          if (saved.length) await reload();
+        } catch (e) {
+          fail("access", e && e.message ? e.message : String(e));
+        } finally {
+          setBusy(saveBtn, false, "Save access");
+        }
+      });
+    })();
 
     // Summary (wave 3) — the head version's summary + keywords, edited in
     // place for a manager or the version's author. Keywords go up as a list;

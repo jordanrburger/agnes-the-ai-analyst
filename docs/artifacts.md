@@ -140,37 +140,66 @@ regardless of what an individual artifact's owner sets.
 | read `public` (+ password, if set — managers, owner and Admins skip it) | yes | yes | yes | yes | yes | yes | yes |
 | read `instance` | – | own invitation | yes | yes | yes | yes | yes |
 | read a proposal | – | – | – | own only | yes | yes | yes |
-| comment (mode `anyone`) | – | yes | yes | yes | yes | yes | yes |
-| comment (mode `shared`) | – | yes | – | yes | yes | yes | yes |
-| submit a version | – | – | mode-dependent | proposal | live | live | live |
+| comment / send feedback — "Everyone who can open it" (`anyone`) | – | yes | yes | yes | yes | yes | yes |
+| comment / send feedback — "Only groups with Contribute or Manage" (`shared`) | – | yes | – | yes | yes | yes | yes |
+| comment / send feedback — "Off" (`off`) | – | yes | – | – | yes | yes | yes |
+| propose a version — "Anyone who can open it may propose" (`anyone`) | – | if invited to | proposal | proposal | live | live | live |
+| propose a version — "Only groups with Contribute may propose" (`shared`) | – | if invited to | – | proposal | live | live | live |
+| propose a version — "Only managers publish" (`off`) | – | if invited to | – | – | live | live | live |
 | promote / reject / pin head / delete version | – | – | – | – | yes | yes | yes |
 | settings, password (public links only), visibility, rotate link, purge | – | – | – | – | some* | yes | yes |
 | share (grant read/contribute/manage) | – | – | – | – | – | yes | yes |
 | transfer ownership | – | – | – | – | – | – | yes |
 
-\* managers can change non-content settings (modes, reader menu, title,
-draft/final) and trash/restore; only the owner (or Admin) can set a
-password, flip visibility to `public`, rotate the link, or purge.
+\* managers can change non-content settings (the comment and version
+rules, reader menu, title, draft/final) and trash/restore; only the owner
+(or Admin) can share, make the link public, set a password, rotate the
+link, or purge. (Through the API a manager may still switch
+`instance_audience` between everyone signed in and the shared groups; the
+page leaves the whole link choice to the owner.)
 
-**Setting the levels.** The owner (or an Admin) opens **Share** on the
-artifact's own page — the same dialog the Library uses for every other
-resource, with one addition for artifacts: each checked group carries a
-level select (Read / Contribute / Manage). Saving is one idempotent `PUT
-/api/sharing/publication/{id}` carrying `group_ids` plus a `levels` map
-(`read`, `contribute` or `manage`, case-insensitive; `read` just shares the
-group, anything else is `422 invalid_level`), and
-the server reconciles `publication_grants` to exactly that end state, so
-unchecking a group also clears any contribute/manage grant it held. The
-page's **Shared with** block lists the current groups and their levels
-underneath, and the same dialog is reachable from the sharing badge on the
-`/artifacts` list. Grants to groups the caller cannot share into are
-preserved untouched — an owner can never revoke an Admin's grant from here.
-The whole request is validated before anything is written: every group in
-`group_ids` AND in `levels` must be one the caller may share into (`403
-group_not_shareable`), and — because a contribute/manage level alone
-already lets the group read — both sets together are the audience the
-audience rule below checks (`409 audience_exceeded`). A refused request
-leaves the sharing exactly as it was.
+"viewer" here is anyone with plain Read — a group granted Read, or every
+signed-in account when the link is set to *Everyone signed in*;
+"contributor" is a group granted Contribute. A visitor of a public link who
+is not signed in can read only. "if invited to" is the invitation's own
+`may_propose` switch (§ Guest proposals), independent of the artifact's rule.
+
+**People & access.** Everything about who may do what is in one section of
+the artifact's own page, **People & access** (the header's **Share** button
+and the "Change sharing" link on the *Who sees what* card jump to it). It
+shows the owner, the groups with access — each with its member count and a
+level: *Read* (open and read, and comment / send feedback if comments
+allow), *Contribute* (also propose new versions), *Manage* (also promote
+versions, change settings and moderate) — and three plain choices:
+
+| Control | Choices (stored value) |
+|---|---|
+| Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the groups above* (`instance` + `instance_audience=shared`) |
+| Comments & feedback | *Everyone who can open it (including invited guests)* (`anyone`) · *Only groups with Contribute or Manage* (`shared`) · *Off* (`off`). Feedback follows the same setting; managers and invited guests can always comment. |
+| New versions from others | *Only managers publish* (`off`) · *Anyone who can open it may propose (you review)* (`anyone`) · *Only groups with Contribute may propose (you review)* (`shared`). A proposal waits for a manager to promote it. |
+
+The owner (or an Admin) edits all of it; a manager edits the two rules;
+anyone else sees the same section read-only. The Settings panel keeps only
+Status (draft/final) and the reader menu. One **Save access** writes only
+what changed, through the existing APIs: the rules through `PATCH
+/api/artifacts/{id}`, the link through `instance_audience` on that PATCH
+plus `PUT /api/artifacts/{id}/visibility`, and the groups through one
+idempotent `PUT /api/sharing/publication/{id}` carrying `group_ids` plus a
+`levels` map (`read`, `contribute` or `manage`, case-insensitive; `read`
+just shares the group, anything else is `422 invalid_level`). The server
+reconciles `publication_grants` to exactly that end state, so removing a
+group also clears any contribute/manage grant it held. The group picker
+offers the groups the caller may share into; a group shared by an Admin that
+the caller cannot share into is shown locked and preserved untouched — an
+owner can never revoke an Admin's grant from here. The same sharing
+endpoint also sits behind the sharing badge on the `/artifacts` list and
+the CLI/MCP. The whole request is validated before anything is written:
+every group in `group_ids` AND in `levels` must be one the caller may share
+into (`403 group_not_shareable`), and — because a contribute/manage level
+alone already lets the group read — both sets together are the audience the
+audience rule below checks (`409 audience_exceeded`). The page explains
+both refusals in plain words; a refused request leaves the sharing exactly
+as it was.
 
 **Guests** hold an invitation (`pin_<16 hex>` id + a secret shown once,
 stored hashed) scoped to one artifact; they read it, read its comments,

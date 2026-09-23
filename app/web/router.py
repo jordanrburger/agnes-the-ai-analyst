@@ -14656,6 +14656,18 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _publication_shared_with(svc.repo, pub["id"])
+    # People & access shows how many people each group holds — one count per
+    # shared group, on this page only (list pages batch `shared_with` and
+    # never pay for it). An unreadable count is simply not shown.
+    from src.repositories import user_group_members_repo
+
+    for row in shared_with:
+        if row.get("is_everyone"):
+            continue
+        try:
+            row["members"] = user_group_members_repo().count_members(row["id"])
+        except Exception:
+            row["members"] = None
     # The "Who sees what" card: who can open it, whose access fetches its
     # numbers, and whether the two agree — computed here, in plain language,
     # from the same audience rule the data routes enforce.

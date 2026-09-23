@@ -41,9 +41,6 @@
 {% block head_extra %}
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
-{# The Sharing badge in the rail IS this artifact's share control, so the
-   page ships the dialog behind it — only for a caller who may re-share. #}
-{% if can_owner %}{{ detail.share_assets() }}{% endif %}
 {# `.fbar-select` — the design system's one styled select, which
    `ds.drawer_select` wraps its control in. See publications.html (the Artifacts list template). #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
@@ -107,13 +104,6 @@
   .pd-feedback__send textarea { width: 100%; min-height: 160px; font-family: var(--ds-font-mono); font-size: 12.5px; }
   .pd-feedback__heading { margin: 0 0 8px; font-size: 14px; }
   .pd-feedback__about { margin: 0; align-self: center; }
-
-  /* "Shared with" — the rail's list of groups and their levels, under the
-     Sharing badge that changes them. */
-  .pd-shared { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .pd-shared li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
-  .pd-shared__name { color: var(--ds-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pd-shared__level { flex: 0 0 auto; }
 
   /* ── Data: the three modes as selectable choices ─────────────────────
      Form controls, not layout cards: each is one radio with its
@@ -244,6 +234,52 @@
   .pd-reach__check--danger { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); }
   .pd-reach__pw { margin: 12px 0 0; padding: 6px 10px; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-reach__pw--inert { color: var(--ds-text-muted); background: none; border-style: dashed; }
+
+  /* ── People & access (PO, 2026-09-23) ─────────────────────────────────
+     Sharing on the page instead of behind a small dialog: owner, groups
+     and levels, who can open the link, and the two "what may others do"
+     rules. Every sub-block is a titled group of whitespace inside the one
+     panel — no cards inside the panel. */
+  .pd-access { display: flex; flex-direction: column; gap: 20px; }
+  .pd-access__block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  /* `.pd-access` prefix: `.ds-card h3` (style-custom.css) outranks a lone class. */
+  .pd-access .pd-access__title { margin: 0; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-access__owner { margin: 0; font-size: 13.5px; color: var(--ds-text-primary); }
+  .pd-access__groups td { vertical-align: middle; }
+  .pd-access__groups .fbar-select { display: inline-flex; width: 140px; }
+  .pd-access__groups .fbar-select select { width: 100%; height: 34px; }
+  .pd-access__groups tr.is-new td:first-child { font-style: italic; }
+  .pd-access__locked { display: block; font-size: 12px; color: var(--ds-text-muted); }
+  .pd-access__levels { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); }
+  .pd-access__levels b { color: var(--ds-text-primary); font-weight: var(--font-semibold); }
+  .pd-access__add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pd-access .pd-access__add input {
+    flex: 1 1 220px; min-width: 0; max-width: 360px; height: 34px; box-sizing: border-box; margin: 0;
+    padding: 0 12px; font: inherit; font-size: 13px;
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+    background: var(--ds-surface); color: var(--ds-text-primary);
+  }
+  .pd-access .pd-access__add input:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+  /* One rule per row: the plain-language choices are long, and a two-up
+     grid truncated them inside the select. */
+  .pd-access__rules { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .pd-access__rules .ds-drawer__select { max-width: 520px; }
+  .pd-access__rules .ds-drawer__field { margin: 0; }
+  .pd-access__rules .ds-drawer__select { display: block; }
+  .pd-access__rules .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+  .pd-access__rules .ds-drawer__select > .fbar-select { display: flex; width: 100%; }
+  .pd-access__rules .ds-drawer__select > .fbar-select > select { width: 100%; }
+  .pd-access__value { margin: 0; font-size: 13.5px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .pd-access .pd-note { margin: 0; }
+  .pd-access__footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .pd-access__footer .pd-err { margin: 0; flex: 1 1 100%; }
+  @media (max-width: 480px) {
+    .pd-access__groups .fbar-select { width: 100px; }
+    .pd-access .pd-access__groups th, .pd-access .pd-access__groups td { padding-left: 8px; padding-right: 8px; }
+    /* Keep Remove on screen rather than behind a sideways scroll. */
+    .pd-access__members { display: none; }
+    .pd-access .pd-access__add input { max-width: none; }
+  }
 </style>
 {% endblock %}
 
@@ -252,14 +288,24 @@
 
 {% set _status_tone = {'final': 'ok', 'trashed': 'danger'}.get(pub.status, '') %}
 {% set _status_label = {'final': 'Final', 'trashed': 'In trash'}.get(pub.status, 'Draft') %}
-{% set _reach_label = 'Public link' if pub.visibility == 'public' else 'Signed-in only' %}
-
-{# What the Share dialog changes: this artifact's group grants AND the
-   contribute/manage level on top of them (the dialog grows a level select
-   for `resourceType === "publication"`). Only for a caller who may re-share
-   — a badge whose save would 403 is worse than a read-out. #}
-{% set _share = {'type': 'publication', 'id': pub.id, 'title': pub.title,
-                 'note': 'Groups here can read this Artifact. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.'} if can_owner else None %}
+{# People & access vocabulary — ONE set of words for the section, the rail
+   and the header, so a setting is never called two things on one page.
+   The stored values are unchanged; only the labels are plain language.
+   Semantics (app/artifacts/access.py): managers may always comment and
+   publish; an invited guest may always comment, and propose when the
+   invitation allows it — whatever these settings say. #}
+{% set _reach_choice = 'public' if pub.visibility == 'public' else ('everyone' if pub.instance_audience == 'everyone' else 'groups') %}
+{% set _reach_choices = [
+     {'value': 'public', 'title': 'Public link', 'desc': 'Anyone with the link can open it, signed in or not.'},
+     {'value': 'everyone', 'title': 'Everyone signed in', 'desc': 'Everyone signed in to ' ~ config.INSTANCE_NAME ~ ' can open it.'},
+     {'value': 'groups', 'title': 'Only the groups above', 'desc': 'Only you, the groups listed above and guests you invite.'},
+   ] %}
+{% set _reach_label = {'public': 'Public link', 'everyone': 'Everyone signed in', 'groups': 'Only the shared groups'}[_reach_choice] %}
+{% set _comment_labels = {'anyone': 'Everyone who can open it (including invited guests)',
+                          'shared': 'Only groups with Contribute or Manage', 'off': 'Off'} %}
+{% set _version_labels = {'off': 'Only managers publish',
+                          'anyone': 'Anyone who can open it may propose (you review)',
+                          'shared': 'Only groups with Contribute may propose (you review)'} %}
 
 {% set _meta = [{'icon': 'key', 'text': _reach_label}] %}
 {% if pub.head_version %}{% set _ = _meta.append({'icon': 'history', 'text': 'Head v' ~ pub.head_version}) %}{% endif %}
@@ -309,15 +355,10 @@
   <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
   <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
   {% endif %}
-  {% if can_owner %}
-  {# A plain element (not `ds.button`'s `attrs=` string) so `pub.title` goes
-     through ordinary Jinja `{{ }}` interpolation — autoescaped, unlike
-     `attrs`, which the macro renders `| safe`. A title containing `"` would
-     otherwise break out of the attribute. #}
-  <button type="button" class="btn btn-secondary" data-share-open
-          data-share-type="publication" data-share-id="{{ pub.id }}"
-          data-share-title="{{ pub.title }}"
-          data-share-note="Groups here can read this Artifact. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.">Share</button>
+  {% if can_owner and pub.status != 'trashed' %}
+  {# A shortcut, not a second editing path: sharing is edited in the People
+     & access section below, and this jumps there (js focuses its picker). #}
+  <a class="btn btn-secondary" href="#pd-access" data-access-jump>Share</a>
   {% endif %}
 {% endcall %}
 
@@ -325,6 +366,130 @@
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
 {{ detail.cols_open() }}
 {% if not detail.redesign %}{% set reach_variant = 'section' %}{% include "_publication_reach.html" %}{% endif %}
+
+{# ── People & access (PO, 2026-09-23) ────────────────────────────────────
+   Sharing lives on the page, not only behind a small dialog: the owner,
+   the groups with access and their level, who can open the link, and what
+   others may do (comment, send feedback, propose versions). ONE place —
+   the Settings panel no longer repeats any of it.
+
+   Every write goes through the existing APIs, which validate everything:
+   groups + levels → `PUT /api/sharing/publication/{id}` (owner/admin),
+   the link → `PUT …/visibility` (owner) + `instance_audience` in
+   `PATCH /api/artifacts/{id}` (manage), the two rules → the same PATCH.
+   So the owner edits all of it, a manager edits the two rules, and anybody
+   else reads it — a control the API would refuse is not drawn. #}
+{% set _access_live = pub.status != 'trashed' %}
+{% set _edit_groups = can_owner and _access_live %}
+{% set _edit_rules = can_manage and _access_live %}
+{{ detail.section_open('People & access', icon='user', id='pd-access') }}
+<div class="pd-access" id="pd-access-panel"
+     data-edit-groups="{{ 'true' if _edit_groups else 'false' }}"
+     data-edit-rules="{{ 'true' if _edit_rules else 'false' }}"
+     data-reach="{{ _reach_choice }}">
+  <div class="pd-access__block">
+    <h3 class="pd-access__title">Groups with access</h3>
+    <p class="pd-access__owner">Owner: <strong>{{ owner_label }}</strong> — full control.</p>
+    <div class="data-table-wrap">
+      <table class="data-table pd-access__groups" id="pd-access-groups">
+        <thead><tr><th>Group</th><th class="num pd-access__members">Members</th><th>Level</th>{% if _edit_groups %}<th aria-label="Actions"></th>{% endif %}</tr></thead>
+        <tbody id="pd-access-tbody">
+          {% for g in shared_with %}
+          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}>
+            <td>{{ g.name }}{% if g.is_everyone %}<span class="pd-sub">everyone signed in</span>{% endif %}</td>
+            <td class="num pd-access__members">{{ g.members if (g.members is defined and g.members is not none) else '—' }}</td>
+            <td>
+              {% if _edit_groups and not g.is_everyone %}
+              <span class="fbar-select"><select data-access-level aria-label="Level for {{ g.name }}">
+                {% for lv in ('read', 'contribute', 'manage') %}<option value="{{ lv }}"{% if g.level == lv %} selected{% endif %}>{{ lv | capitalize }}</option>{% endfor %}
+              </select></span>
+              {% else %}
+              {{ detail.status(g.level | capitalize, 'info' if g.level != 'read' else '') }}
+              {% endif %}
+            </td>
+            {% if _edit_groups %}
+            <td class="pd-actions-cell"><button type="button" class="btn btn-secondary btn-sm" data-access-remove aria-label="Remove {{ g.name }}">Remove</button></td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+          <tr id="pd-access-empty"{% if shared_with %} hidden{% endif %}><td colspan="{{ 4 if _edit_groups else 3 }}">Not shared with any group yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul class="pd-access__levels">
+      <li><b>Read</b> — open and read (and comment/send feedback if comments allow).</li>
+      <li><b>Contribute</b> — also propose new versions.</li>
+      <li><b>Manage</b> — also promote versions, change settings and moderate.</li>
+    </ul>
+    {% if _edit_groups %}
+    <div class="pd-access__add">
+      <input type="search" id="pd-access-add-input" list="pd-access-add-options"
+             placeholder="Search your groups…" aria-label="Group to add" autocomplete="off">
+      <datalist id="pd-access-add-options"></datalist>
+      {{ ds.button('Add group', variant='secondary', size='sm', id='pd-access-add') }}
+    </div>
+    <p class="pd-note">You can add the groups you belong to. A new group starts at Read.</p>
+    {% endif %}
+  </div>
+
+  <div class="pd-access__block">
+    <h3 class="pd-access__title">Who can open the link</h3>
+    {% if _edit_groups %}
+    <fieldset class="pd-modes" id="pd-access-reach" role="radiogroup" aria-label="Who can open the link">
+      {% for c in _reach_choices %}
+      <div class="pd-mode{% if _reach_choice == c.value %} is-selected{% endif %}" data-reach-card="{{ c.value }}">
+        <label class="pd-mode__choice">
+          <input type="radio" name="pd-access-reach" value="{{ c.value }}"{% if _reach_choice == c.value %} checked{% endif %}>
+          <span class="pd-mode__title">{{ c.title }}</span>
+          <span class="pd-mode__desc">{{ c.desc }}</span>
+        </label>
+      </div>
+      {% endfor %}
+    </fieldset>
+    {% else %}
+    {% for c in _reach_choices if c.value == _reach_choice %}
+    <p class="pd-access__value">{{ c.title }}</p>
+    <p class="pd-note">{{ c.desc }}</p>
+    {% endfor %}
+    {% endif %}
+  </div>
+
+  <div class="pd-access__rules">
+    <div class="pd-access__block">
+      <h3 class="pd-access__title">Comments &amp; feedback</h3>
+      {% if _edit_rules %}
+      {{ ds.drawer_select(id='pd-access-comments', label='Who may comment', selected=pub.comments_mode, options=[
+           {'value': 'anyone', 'label': _comment_labels['anyone']},
+           {'value': 'shared', 'label': _comment_labels['shared']},
+           {'value': 'off', 'label': _comment_labels['off']}]) }}
+      {% else %}
+      <p class="pd-access__value">{{ _comment_labels.get(pub.comments_mode, pub.comments_mode) }}</p>
+      {% endif %}
+      <p class="pd-note">Feedback follows the same setting. People with Manage and invited guests can always comment.</p>
+    </div>
+    <div class="pd-access__block">
+      <h3 class="pd-access__title">New versions from others</h3>
+      {% if _edit_rules %}
+      {{ ds.drawer_select(id='pd-access-versions', label='Who may propose', selected=pub.accept_versions_mode, options=[
+           {'value': 'off', 'label': _version_labels['off']},
+           {'value': 'anyone', 'label': _version_labels['anyone']},
+           {'value': 'shared', 'label': _version_labels['shared']}]) }}
+      {% else %}
+      <p class="pd-access__value">{{ _version_labels.get(pub.accept_versions_mode, pub.accept_versions_mode) }}</p>
+      {% endif %}
+      <p class="pd-note">A proposal waits until someone with Manage promotes it. People with Manage publish directly; a guest invitation can allow proposing on its own.</p>
+    </div>
+  </div>
+
+  {% if _edit_rules %}
+  <div class="pd-access__footer">
+    <p class="pd-err" id="pd-access-err" role="alert" hidden></p>
+    {{ ds.button('Save access', variant='primary', size='sm', id='pd-access-save') }}
+    <span class="pd-note" id="pd-access-dirty" hidden>Unsaved changes.</span>
+  </div>
+  {% endif %}
+</div>
+{{ detail.section_close() }}
 
 {# Wave 3: the HEAD version's summary + keywords — what the list shows and
    searches. A summary belongs to its version, so a new head without one
@@ -504,23 +669,11 @@
 
 {% if can_manage and pub.status != 'trashed' %}
 {{ detail.section_open('Settings', icon='edit', id='pd-settings') }}
+  {# Who can open the link, comments and proposals moved to People & access
+     — one place for everything about who may do what. #}
   <div class="pd-form-row">
-    {% if can_owner %}
-    {# `data-initial` is what lets one Save serve two endpoints: the reach
-       select is only PUT when it actually changed (js/publications.js). #}
-    {{ ds.drawer_select(id='pd-visibility', label='Who can open the link', selected=pub.visibility,
-         attrs='data-initial="' ~ pub.visibility ~ '"', options=[
-         {'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'},
-         {'value': 'public', 'label': 'Public — anyone with the link'}]) }}
-    {% endif %}
     {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
          {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
-    {{ ds.drawer_select(id='pd-accept-versions', label='Accept versions', selected=pub.accept_versions_mode, options=[
-         {'value': 'off', 'label': 'Off'}, {'value': 'anyone', 'label': 'Anyone (as proposals)'},
-         {'value': 'shared', 'label': 'Contributors (as proposals)'}]) }}
-    {{ ds.drawer_select(id='pd-comments-mode', label='Comments', selected=pub.comments_mode, options=[
-         {'value': 'off', 'label': 'Off'}, {'value': 'anyone', 'label': 'Anyone signed in'},
-         {'value': 'shared', 'label': 'Contributors+'}]) }}
     {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu) }}
     {{ ds.button('Save settings', variant='primary', size='sm', id='pd-save-settings') }}
   </div>
@@ -686,27 +839,9 @@
 {{ detail.section_close() }}
 {% endif %}
 
-{# Sharing and the facts live in the rail under the editorial layout. On a
-   non-paper instance there IS no rail (`cols_open`/`aside_open` emit
-   nothing), so the same content renders as ordinary main-column sections
-   below rather than disappearing. #}
-{% if not detail.redesign %}
-{{ detail.section_open('Sharing', icon='share') }}
-  {{ detail.visibility_chip(share_visibility, id='pd-vis-chip', share=_share) }}
-  {% if shared_with %}
-  <ul class="pd-shared">
-    {% for g in shared_with %}
-    <li>
-      <span class="pd-shared__name">{{ g.name }}</span>
-      <span class="pd-shared__level">{{ detail.status(g.level|capitalize, 'info' if g.level != 'read' else '') }}</span>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="pd-note">Not shared with any group yet.</p>
-  {% endif %}
-{{ detail.section_close() }}
-{% endif %}
+{# On a non-paper instance there is no rail; the groups and levels are in
+   People & access at the top of the main column, so there is no separate
+   Sharing section repeating them. #}
 
 {{ detail.aside_open() }}
 {% if detail.redesign %}
@@ -721,7 +856,7 @@
        {'key': 'Password', 'val': ('Set' if pub.password_active else 'Stored, inactive (not a public link)') if pub.has_password else 'None'},
        {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
        {'key': 'Your level', 'val': level|capitalize},
-       {'key': 'Comments', 'val': {'off': 'Off', 'anyone': 'Anyone signed in', 'shared': 'Contributors+'}.get(pub.comments_mode, '')},
+       {'key': 'Comments', 'val': _comment_labels.get(pub.comments_mode, '')},
        {'key': 'Updated', 'html': True, 'val': rel_time(pub.updated_at) if pub.updated_at else ''},
      ]) }}
 {{ detail.side_close() }}
@@ -730,23 +865,11 @@
   {{ detail.owner(owner_label) }}
 {{ detail.side_close() }}
 
-{# Sharing in its canonical rail position: the badge IS the control (it
-   opens the same dialog the header's Share button does), and the list
-   underneath answers "who, and with what level" without opening anything. #}
+{# Sharing in its canonical rail position, as a read-out: the groups, their
+   levels and every control are in People & access (main column). #}
 {{ detail.side_open('Sharing', icon='share') }}
-  {{ detail.visibility_chip(share_visibility, id='pd-vis-chip', share=_share) }}
-  {% if shared_with %}
-  <ul class="pd-shared">
-    {% for g in shared_with %}
-    <li>
-      <span class="pd-shared__name">{{ g.name }}</span>
-      <span class="pd-shared__level">{{ detail.status(g.level|capitalize, 'info' if g.level != 'read' else '') }}</span>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="detail-side__note">Not shared with any group yet.{% if can_owner %} Use Share to give a group read, contribute or manage.{% endif %}</p>
-  {% endif %}
+  {{ detail.visibility_chip(share_visibility, id='pd-vis-chip') }}
+  <p class="detail-side__note">{% if shared_with %}{{ shared_with | length }} group{{ 's' if shared_with | length != 1 else '' }} — {% else %}Not shared with any group yet — {% endif %}<a href="#pd-access">see People &amp; access</a>.</p>
 {{ detail.side_close() }}
 
 {% endif %}

@@ -116,7 +116,7 @@ their own email, unless they are in Finance or Leadership.
 | E. Access analytics + webhook | {{E_PAGE}} | {{E_READER}} |
 | F. Over-sharing guard | {{F_PAGE}} | {{F_READER}} |
 
-The **artifact page** is where the owner manages the artifact (versions, sharing, settings,
+The **artifact page** is where the owner manages the artifact (versions, people & access, settings,
 data, analytics, webhooks). The **reader link** is what readers open.
 
 ---
@@ -143,6 +143,7 @@ Open this guide's artifact page: {{GUIDE_PAGE}}
 | # | Do | You should see | |
 |---|---|---|---|
 | 2.1 | Look at the header | Top right: **Open ↗**, **Copy link**, **Share**, and a **⋯** (More actions) menu. | ☐ |
+| 2.1a | Click **Share** | The page scrolls to **People & access**: the owner, the groups with their level (Read / Contribute / Manage, explained under the table), **Who can open the link**, **Comments & feedback** and **New versions from others** — all on the page, one **Save access**. | ☐ |
 | 2.2 | Click **Open ↗** | A new tab with this guide at `https://hub.localhost/p/…`. | ☐ |
 | 2.3 | Back on the artifact page, in **Versions**, click **Compare with head** on an older version | A **Compare versions** window, with two version pickers and a count of changes (+x −y). | ☐ |
 | 2.4 | Tab **Changes** | A line-by-line coloured diff: green added, red removed; unchanged stretches folded. | ☐ |
@@ -212,7 +213,7 @@ policy on the sales table filters them.
 | B.3 | Another private window, view as Carol, same link | Only `carol@example.com`, region NA. Her totals differ from Bob's. | ☐ |
 | B.4 | Another private window, view as Alice, same link | Every rep and region (Finance may see all rows). | ☐ |
 | B.5 | You, as admin, open the same link | Every row (admins bypass row policies). | ☐ |
-| B.6 | **Taking access away.** Keep Bob's window open. As admin on {{B_PAGE}} click **Share**, untick **Sales**, click **Save**. In Bob's window click **Refresh**. | The refresh is refused with a request to reload the document. After a reload Bob gets "no such publication". | ☐ |
+| B.6 | **Taking access away.** Keep Bob's window open. As admin on {{B_PAGE}} in **People & access** click **Remove** on **Sales**, click **Save access**. In Bob's window click **Refresh**. | The refresh is refused with a request to reload the document. After a reload Bob gets "no such publication". | ☐ |
 | B.7 | Restore the sharing: run the seed again (0.2) | | ☐ |
 
 Optional, for engineers: while Bob has the page open, run `simulate.py requery` (a new version
@@ -327,8 +328,8 @@ Alice, with real numbers. The refusal only appears when someone tries to widen w
 |---|---|---|---|
 | F.1 | Open {{F_READER}} | "Board pack — preliminary numbers" with four KPI cards, revenue by region, "Data as of …" and a **Refresh** button, plus the Demo note. | ☐ |
 | F.2 | Open {{F_PAGE}}, section **Data** | **Same data for everyone**, account "Artifacts demo", two queries each with rows and a refresh time. | ☐ |
-| F.3 | Click **Share**, tick **Sales**, click **Save** | The change is refused ("audience exceeded"). Sharing stays Finance + Leadership. Nothing is silently narrowed or widened. | ☐ |
-| F.4 | In **Settings** set **Who can open the link** to **Public — anyone with the link**, click **Save settings** | Also refused: the account may not serve the whole internet. | ☐ |
+| F.3 | In **People & access** type **Sales** in the group search, click **Add group**, then **Save access** | The change is refused, in plain words (the technical account may not serve everyone the change would let in). Sharing stays Finance + Leadership. Nothing is silently narrowed or widened. | ☐ |
+| F.4 | Reload the page. In **People & access** set **Who can open the link** to **Public link**, click **Save access** | Also refused: the account may not serve the whole internet. | ☐ |
 | F.5 | Go to http://localhost:8010/admin/users, section **Service accounts**, row "Artifacts demo", click **Set audience**, tick **Sales**, **Save**. Repeat F.3. | Now the sharing is accepted. | ☐ |
 | F.6 | Put everything back: run the seed (0.2) | Audience and sharing return to Finance + Leadership. | ☐ |
 
