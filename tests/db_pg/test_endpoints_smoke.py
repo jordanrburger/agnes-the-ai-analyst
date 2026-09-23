@@ -4774,6 +4774,7 @@ class TestAgentRunsSmoke:
         "GET /api/v1/agents/{slug}/runs",
         "GET /api/v1/agents/{slug}/runs/{run_id}",
         "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge",
+        "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
     }
 
@@ -4897,6 +4898,30 @@ class TestAgentRunsSmoke:
         r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
+
+    def test_reporting_an_outcome_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        """`POST …/outcome` (autonomous-coding-agents §G). The full RBAC /
+        idempotency contract lives in `tests/db_pg/test_agent_run_outcome_pg.py`;
+        this is the both-backends smoke: a typed 501 on DuckDB, and on PG a run
+        with no session is the documented 409 rather than a crash."""
+        env = seeded_app_both
+        agent_id = self._seed_agent(env)
+        body = {"result": "success", "kind": "pr_merged"}
+        if env["backend"] == "duckdb":
+            r = env["client"].post("/api/v1/agents/run-smoke/runs/run_x/outcome", json=body, headers=self._headers(env))
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().open_run(
+            id="run_smoke_outcome", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="api", prompt="x"
+        )
+        r = env["client"].post(
+            "/api/v1/agents/run-smoke/runs/run_smoke_outcome/outcome", json=body, headers=self._headers(env)
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "run_has_no_session"
 
 
 class TestAgentPromptBindingSmoke:

@@ -334,6 +334,7 @@ POSTURE: dict[str, str] = {
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
+    "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
@@ -2071,6 +2072,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # _AGENT_RUN_ACK_REASON).
     "agent_runs": "exempt:self",
     "agent_run_get": "exempt:self",
+    # Thin HTTP self-call onto POST /api/v1/agents/{slug}/runs/{run_id}/outcome,
+    # which writes the same action itself.
+    "agent_run_report_outcome": "agent.run_outcome.record",
     "agent_attention": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",

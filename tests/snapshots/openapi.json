@@ -10985,6 +10985,60 @@
         "title": "RotateSecretRequest",
         "type": "object"
       },
+      "RunOutcomeRequest": {
+        "description": "Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "pr_merged",
+              "pr_closed",
+              "reverted",
+              "reopened",
+              "custom"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "result": {
+            "enum": [
+              "success",
+              "failure"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "result",
+          "kind"
+        ],
+        "title": "RunOutcomeRequest",
+        "type": "object"
+      },
       "RunScriptRequest": {
         "properties": {
           "name": {
@@ -15680,7 +15734,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.101.0"
+    "version": "0.0.0+dev"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -68400,6 +68454,92 @@
           }
         },
         "summary": "Acknowledge Agent Run",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/runs/{run_id}/outcome": {
+      "post": {
+        "description": "Record what became of a run's work \u2014 its PR merged, closed, reverted.\n\nThe retrospective half of an autonomous agent (autonomous-coding-agents\ndesign \u00a7G): the signal lands days after the run, from whoever watches the\noutcome (a retrospective schedule, CI, a person). It is written twice, on\npurpose:\n\n- as a `chat_message_feedback` row on the run's own last turn,\n  `user_id=\"external:<kind>\"`, `source=\"external_outcome\"` \u2014 so session\n  analysis reconciles it on its own rung (after a human thumb, before\n  everything inferred) through the existing late-feedback sweep, with no\n  new LLM call;\n- merged into `agent_runs.outcome_json` as `{\"external_outcome\": {kind,\n  result, url, recorded_at}}` \u2014 so the run itself says how it went.\n\nOwner only: the owner's session or PAT, or this agent's own agent PAT\n(the principal already refuses another agent's PAT). A grantee who may\nRUN a shared agent may not rescore it. Idempotent per `(run, kind)`: a\nre-report updates the same feedback row.\n\n`409 run_has_no_session` when the run never reached a conversation turn\n(queued, dispatch failed) \u2014 there is nothing for session analysis to\nattach the outcome to.",
+        "operationId": "record_agent_run_outcome_api_v1_agents__slug__runs__run_id__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Record Agent Run Outcome Api V1 Agents  Slug  Runs  Run Id  Outcome Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Agent Run Outcome",
         "tags": [
           "agent-runtime"
         ]

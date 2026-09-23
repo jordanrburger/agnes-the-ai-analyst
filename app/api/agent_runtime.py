@@ -51,11 +51,11 @@ import re
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
@@ -73,6 +73,8 @@ from src.audit_helpers import log_safe
 from src.repositories import (
     agent_runs_repo,
     agents_repo,
+    chat_message_feedback_repo,
+    chat_message_repo,
     idempotency_repo,
     jobs_repo,
     llm_usage_repo,
@@ -1038,6 +1040,177 @@ async def acknowledge_agent_run(
     row = _load_own_run(principal.agent, run_id)
     agent_runs_repo().acknowledge(row["id"], principal.user["id"])
     return _serialize_run(_load_own_run(principal.agent, run_id))
+
+
+#: What an external outcome can say happened to a run's work. Closed on
+#: purpose: the reconcile ladder reads only `result`, but `kind` is part of the
+#: feedback row's identity (`user_id="external:<kind>"`), so an open string
+#: would let one outcome be filed under unboundedly many keys.
+RUN_OUTCOME_KINDS = ("pr_merged", "pr_closed", "reverted", "reopened", "custom")
+
+#: Bound on the free-text note (and the reference URL). A note lands in
+#: `chat_message_feedback.comment`, which the admin queue and the conversation
+#: export both carry.
+_RUN_OUTCOME_TEXT_MAX = 2000
+
+
+class RunOutcomeRequest(BaseModel):
+    """Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`."""
+
+    result: Literal["success", "failure"]
+    kind: Literal["pr_merged", "pr_closed", "reverted", "reopened", "custom"]
+    url: str | None = Field(default=None, max_length=_RUN_OUTCOME_TEXT_MAX)
+    note: str | None = Field(default=None, max_length=_RUN_OUTCOME_TEXT_MAX)
+
+    @field_validator("url")
+    @classmethod
+    def _http_url_only(cls, value: str | None) -> str | None:
+        # The reference is rendered as a link wherever runs are shown; only an
+        # http(s) URL may become one (no `javascript:` / `data:` scheme).
+        if value is None or value == "":
+            return None
+        lowered = value.strip().lower()
+        if not lowered.startswith(("https://", "http://")):
+            raise ValueError("url must be an http(s) URL")
+        return value.strip()
+
+
+#: How far back in a session `_outcome_turn_id` looks for the run's turns.
+_OUTCOME_TURN_SCAN = 500
+
+
+def _outcome_turn_id(run: dict[str, Any], feedback_user_id: str) -> str | None:
+    """The turn an external outcome is filed against: the run's LAST turn.
+
+    "The run's", not "the session's": a chat-triggered run is one TURN of a
+    long-lived session (`app/chat/agent_run_chat.py`), so several runs share
+    a session and its newest turn may belong to a later run. The run's turns
+    are the ones written inside its own window, `[started_at, finished_at]`
+    (open-ended while it is still running).
+
+    If this outcome kind was already reported on one of those turns, that
+    turn is reused: idempotency is per `(run, kind)`, and a still-running run
+    that grew a turn since the first report would otherwise split one outcome
+    across two rows.
+    """
+    session_id = run.get("session_id")
+    if not session_id:
+        return None
+    started_at = run.get("started_at")
+    finished_at = run.get("finished_at")
+    turns: list[str] = []
+    for message in chat_message_repo().list_recent_messages(session_id, limit=_OUTCOME_TURN_SCAN):
+        created = message.created_at
+        if isinstance(created, datetime) and created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        if started_at is not None and isinstance(created, datetime) and created < started_at:
+            continue
+        if finished_at is not None and isinstance(created, datetime) and created > finished_at:
+            continue
+        if message.turn_id and message.turn_id not in turns:
+            turns.append(message.turn_id)
+    if not turns:
+        return None
+    existing = chat_message_feedback_repo().list_for_sessions([session_id]).get(session_id) or []
+    for row in existing:
+        if row.get("user_id") == feedback_user_id and row.get("turn_id") in turns:
+            return row.get("turn_id")
+    return turns[0]
+
+
+@router.post("/agents/{slug}/runs/{run_id}/outcome")
+async def record_agent_run_outcome(
+    slug: str,
+    run_id: str,
+    body: RunOutcomeRequest,
+    request: Request,
+    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+) -> dict:
+    """Record what became of a run's work — its PR merged, closed, reverted.
+
+    The retrospective half of an autonomous agent (autonomous-coding-agents
+    design §G): the signal lands days after the run, from whoever watches the
+    outcome (a retrospective schedule, CI, a person). It is written twice, on
+    purpose:
+
+    - as a `chat_message_feedback` row on the run's own last turn,
+      `user_id="external:<kind>"`, `source="external_outcome"` — so session
+      analysis reconciles it on its own rung (after a human thumb, before
+      everything inferred) through the existing late-feedback sweep, with no
+      new LLM call;
+    - merged into `agent_runs.outcome_json` as `{"external_outcome": {kind,
+      result, url, recorded_at}}` — so the run itself says how it went.
+
+    Owner only: the owner's session or PAT, or this agent's own agent PAT
+    (the principal already refuses another agent's PAT). A grantee who may
+    RUN a shared agent may not rescore it. Idempotent per `(run, kind)`: a
+    re-report updates the same feedback row.
+
+    `409 run_has_no_session` when the run never reached a conversation turn
+    (queued, dispatch failed) — there is nothing for session analysis to
+    attach the outcome to.
+    """
+    agent = principal.agent
+    if agent.get("owner_user_id") != principal.user["id"]:
+        raise HTTPException(status_code=403, detail={"code": "agent_outcome_owner_only"})
+    run = _load_own_run(agent, run_id)
+
+    feedback_user_id = f"external:{body.kind}"
+    session_id = run.get("session_id")
+    turn_id = _outcome_turn_id(run, feedback_user_id)
+    if not session_id or not turn_id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "run_has_no_session",
+                "hint": "this run never reached a conversation turn, so there is nothing to attach an outcome to",
+            },
+        )
+
+    feedback = chat_message_feedback_repo().upsert(
+        session_id=session_id,
+        turn_id=turn_id,
+        user_id=feedback_user_id,
+        verdict="up" if body.result == "success" else "down",
+        comment=body.note or body.url,
+        source="external_outcome",
+        external_ref=body.url,
+    )
+    outcome = {
+        "kind": body.kind,
+        "result": body.result,
+        "url": body.url,
+        "recorded_at": datetime.now(UTC).isoformat(),
+    }
+    agent_runs_repo().merge_outcome(run["id"], {"external_outcome": outcome})
+
+    # Written here rather than left to the fallback middleware because the
+    # handler can say more — which outcome, on which session — and never the
+    # note or the URL (free text / a reference into someone's repository).
+    log_safe(
+        user_id=principal.user["id"],
+        action="agent.run_outcome.record",
+        resource=f"agent_run:{run['id']}",
+        params={
+            "agent_id": agent["id"],
+            "run_id": run["id"],
+            "session_id": session_id,
+            "kind": body.kind,
+            "result": body.result,
+            "has_url": body.url is not None,
+            "has_note": bool(body.note),
+            "via_agent_pat": agent_id_from_request(request) is not None,
+        },
+        result="success",
+    )
+
+    updated = _load_own_run(agent, run_id)
+    return {
+        **_serialize_run(updated),
+        "outcome": updated.get("outcome_json"),
+        "feedback_id": feedback["id"],
+        "turn_id": turn_id,
+    }
 
 
 @router.get("/agent-runs/attention")
