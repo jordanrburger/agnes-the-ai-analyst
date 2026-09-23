@@ -199,6 +199,26 @@ def test_a_turn_that_reports_nothing_says_so():
     assert "ended without an answer" in block
 
 
+def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
+    """A proposal reaches the panel ahead of the reply.
+
+    `onToolCall` sanitizes and merges it on its own, so a turn that dies
+    afterwards has still changed what the owner is looking at — and the
+    notice used to tell them "Nothing was changed", contradicting the
+    configuration in front of them (Devin Review on this PR).
+    """
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
+    assert "turnProposed = true;" in block, "a proposal that landed must be remembered"
+    assert block.index("turnProposed = true;") < block.index("engineReplyPatch(args.patch);")
+    # The denial is reachable ONLY when nothing was proposed.
+    notice = block[block.index("else if (!turnAnswered) {") :]
+    assert "turnProposed" in notice[:400], "the wording has to branch on it"
+    assert "What it proposed is in the configuration, unsaved" in notice
+    assert "Nothing was changed" in notice
+    send = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "turnProposed = false;" in send, "and it is per turn, not per conversation"
+
+
 def test_a_turn_the_owner_stops_is_not_reported_as_silent():
     """Stop is an answer of its own — the notice above is for a turn that
     stopped on its own."""

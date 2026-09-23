@@ -1550,6 +1550,10 @@
       if (!/agent_builder_propose$/i.test(String(frame.tool || ''))) return;
       var args = frame.args || {};
       if (!args.patch || typeof args.patch !== 'object') return;
+      // A proposal reaches the panel on its own, ahead of the reply — so a
+      // turn that dies afterwards has still changed what the owner is
+      // looking at, and must not be told otherwise (Devin Review).
+      turnProposed = true;
       engineReplyPatch(args.patch);
     },
     onUpdate: function () {
@@ -1567,8 +1571,13 @@
            what it knows; when it knows nothing, saying so is the honest
            answer. */
         else if (!turnAnswered) {
-          convErr = 'That turn ended without an answer — the assistant stopped before it replied. ' +
-            'Nothing was changed; try again.';
+          convErr = 'That turn ended without an answer — the assistant stopped before it replied. ' + (
+            turnProposed
+              /* It proposed before it died, and that patch is already merged
+                 into the panel: "nothing was changed" would contradict what
+                 the owner can see. Saving is still their click. */
+              ? 'What it proposed is in the configuration, unsaved — keep it, or try again.'
+              : 'Nothing was changed; try again.');
         }
       }
       renderConvPane();
@@ -1579,6 +1588,7 @@
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
   var turnAnswered = false;     // did THIS turn report anything at all (see onUpdate)
+  var turnProposed = false;     // ...and did it reach the panel before it did
   var lastSentCfg = null;       // the draft as the session last saw it (hand-edit note)
   var handKept = {};            // hand-edited fields the session could not be shown in full → owner's on the next merge
   /* The merge baseline for the turn in flight: what was dispatched, updated
@@ -2102,7 +2112,7 @@
     // opening turn.
     var directive = startersApply() ? OPENING_DIRECTIVE : '';
     conv.push({ role: 'user', text: text });
-    convBusy = true; convErr = null; convDraft = ''; turnAnswered = false;
+    convBusy = true; convErr = null; convDraft = ''; turnAnswered = false; turnProposed = false;
     turnSent = deepCopy(agentPayload(a));
     if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
