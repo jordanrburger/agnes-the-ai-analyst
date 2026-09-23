@@ -98,7 +98,7 @@ requests*) — the agent tooling appends them and `main` already carries
 them, so never report them:
 
 - the `Co-Authored-By: Claude …` commit trailer,
-- the `🤖 Generated with [Claude Code](…)` PR-body footer.
+- the `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer.
 
 Report any OTHER claim of AI authorship: in a commit subject, in a commit
 BODY outside that trailer, in the PR title or prose, or in added code,
@@ -186,8 +186,8 @@ are no longer a feature PR's job — they are cut once a day by
 `.github/workflows/daily-cut.yml` into a dedicated PR labeled `release-cut`.
 Check: does this diff touch `pyproject.toml`'s `version`, `server.json`'s
 `version`, or rename `## [Unreleased]` to a version heading? If yes AND this
-PR is not itself the `release-cut` PR, that is Missing — the bullet under
-`[Unreleased]` is enough; drop the version-bump/rename hunks and let the
+PR is not itself the `release-cut` PR, that is Missing — the `changelog.d/`
+fragment is enough; drop the version-bump/rename hunks and let the
 daily cut PR pick them up. If the PR IS the `release-cut` PR (or an
 explicit emergency/milestone cut a human asked for), Done.
 

@@ -404,7 +404,7 @@ print('ok' if orphan_members == 0 and orphan_grants == 0 else 'MISMATCH — inve
 ### Health endpoint
 
 ```bash
-curl -sf http://localhost:5000/api/health | python3 -m json.tool
+curl -sf http://localhost:8000/api/health | python3 -m json.tool
 # Expected: {"status": "ok", "db_schema": "ok", "current": 124, "expected": 124, ...}
 # (db_schema is a status string — "ok" / "mismatch" / "unreachable";
 #  the numeric schema version is in "current".)
@@ -423,7 +423,7 @@ curl -sf http://localhost:5000/api/health | python3 -m json.tool
 | `_ensure_schema` | `src/db.py` — takes pre-migrate snapshot; runs post-migration `CHECKPOINT` |
 | `refresh_rolling_snapshot` | `src/db.py` — Option A2: rolling `system.duckdb.rolling-snapshot/` refresh (#380) |
 | `ensure_knowledge_fts_index` / `ensure_glossary_fts_index` | `src/fts.py` — build the `fts_main_*` BM25 index schemas; boot-time rebuild in `app/main.py` (Option A2 search-index note) |
-| `SCHEMA_VERSION` | `src/db.py` line 51 — current target version |
+| `SCHEMA_VERSION` | `src/db.py` — current target version |
 | `schema_version` table | `src/db.py` `_SYSTEM_SCHEMA` — `version INTEGER`, `applied_at TIMESTAMP` |
 | WAL-recovery tests | `tests/test_db_wal_recovery.py` |
 | Rolling-snapshot tests | `tests/test_rolling_snapshot.py` |

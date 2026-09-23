@@ -424,10 +424,10 @@ def test_both_forks_honour_an_explicit_session_id(tmp_path):
 def test_duckdb_accepts_the_builder_marker_and_drops_it(tmp_path):
     """The A3 degradation, pinned from the frozen side.
 
-    `chat_sessions.profile` / `profile_subject_id` arrive with migration 0144
+    `chat_sessions.profile` / `profile_subject_id` arrive with migration 0145
     and are Postgres-only, so this backend must take the two arguments without
     complaint and answer "not a builder session" to everything they drive.
-    That is the pre-0144 behaviour — a builder conversation shows in the rail
+    That is the pre-0145 behaviour — a builder conversation shows in the rail
     and reopening a draft starts a fresh one — which is degraded, not broken,
     and never a 500 in the middle of someone's turn.
     """

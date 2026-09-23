@@ -1100,7 +1100,7 @@ def test_spawn_live_falls_back_to_the_row_when_nothing_is_cached(spawn_env):
 
     `_session_profiles` is process-local and the shared entry has a 24h TTL
     that teardown also deletes — while a builder conversation is resumable
-    for as long as it exists (migration 0144). A respawn after either was
+    for as long as it exists (migration 0145). A respawn after either was
     gone came back as a plain analyst chat wearing the builder's name: no
     persona, and nothing saying which draft it was configuring (Devin
     Review, #2736).

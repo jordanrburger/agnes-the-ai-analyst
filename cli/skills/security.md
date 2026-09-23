@@ -30,7 +30,7 @@ Removed in v19: `agnes admin set-role` (use group memberships instead). Old call
 
 ```bash
 agnes admin grant resource-types                # see registered resource types
-agnes admin grant create --group <id> --type table --id <table-id>
+agnes admin grant create <group-id-or-name> table <table-id>   # positional: group, resource type, resource id
 agnes admin grant list
 agnes admin grant delete <grant-id>
 ```
@@ -42,7 +42,7 @@ The web UI at `/admin/access` shows the same model: groups on the left, grantabl
 Every API mutation is logged:
 
 ```bash
-agnes query "SELECT * FROM system.audit_log ORDER BY timestamp DESC LIMIT 20" --remote
+agnes query "SELECT * FROM agnes_audit ORDER BY timestamp DESC LIMIT 20" --remote   # server-side view over audit_log
 ```
 
 ## Script sandboxing
@@ -56,7 +56,7 @@ User scripts run in an isolated subprocess with:
 
 ## JWT tokens
 
-- Session tokens: issued on interactive login (`agnes auth login`), valid 24 hours.
+- Session tokens: issued on interactive login (`agnes auth login`), valid 30 days by default (`ACCESS_TOKEN_EXPIRE_HOURS` in `app/auth/jwt.py`).
 - For long-lived CLI / CI use, create a Personal Access Token via the UI (`/me/profile` → New token) or CLI (`agnes auth token create`).
 - PATs are revocable and auditable; session tokens are not.
 - Claims: `sub` (user_id), `email`, `typ`, `exp`, `jti`. **No `role` claim** — admin status derives from `user_group_members` at request time via `app.auth.access.is_user_admin`.

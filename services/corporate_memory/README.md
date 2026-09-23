@@ -320,7 +320,7 @@ The endpoint respects the caller's identity — agents running as a specific use
 
 ### For knowledge admins
 
-The admin UI at `/corporate-memory/admin` provides:
+The admin UI at `/admin/corporate-memory` provides:
 
 **Review queue** — pending items appear here after collection. One click to approve, reject, mandate, or revoke. Batch actions available for queue clearing.
 
@@ -399,10 +399,10 @@ agnes-the-ai-analyst/
 │   └── ...
 │
 ├── app/api/memory.py               ← FastAPI router (all /api/memory/* endpoints)
-├── app/web/router.py               ← Web UI routes (/corporate-memory, /corporate-memory/admin)
+├── app/web/router.py               ← Web UI routes (/corporate-memory, /admin/corporate-memory)
 ├── app/web/templates/
 │   ├── corporate_memory.html          User-facing knowledge browser + voting
-│   └── corporate_memory_admin.html    Admin review queue + contradiction dashboard
+│   └── admin_corporate_memory.html    Admin review queue + contradiction dashboard
 │
 ├── src/repositories/knowledge.py   ← DuckDB CRUD (no SQL in API layer)
 ├── src/db.py                       ← Schema: knowledge_items + 4 supporting tables
@@ -520,7 +520,7 @@ If you are an AI agent that has been given access to a system running Corporate 
 
 **As an analyst:** Add facts to your `CLAUDE.local.md` file. The collector picks them up on the next scheduled run and routes them to the admin review queue. Or submit directly via the web UI at `/corporate-memory`.
 
-**As an admin:** Review pending items at `/corporate-memory/admin`. Approve individual items or use batch actions. Mandate critical facts to ensure they always appear in agent contexts.
+**As an admin:** Review pending items at `/admin/corporate-memory`. Approve individual items or use batch actions. Mandate critical facts to ensure they always appear in agent contexts.
 
 **Via API:**
 ```bash

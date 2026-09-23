@@ -1762,7 +1762,7 @@ class ChatManager:
             session_id=engine_session_id(self._config),
             # Persisted, unlike the spawn-time profile state below: this is
             # what keeps a builder conversation out of the rail and findable
-            # from the thing it builds, across a reload and a restart (0144).
+            # from the thing it builds, across a reload and a restart (0145).
             profile=profile,
             profile_subject_id=profile_subject_id,
         )
@@ -2538,7 +2538,7 @@ class ChatManager:
             if prof_slug is None:
                 # ...and the ROW outlives both. The shared entry has a 24h TTL
                 # and teardown deletes it, while a builder conversation is now
-                # resumable for as long as it exists (0144) — so a respawn
+                # resumable for as long as it exists (0145) — so a respawn
                 # after either came back as a plain analyst chat wearing the
                 # builder's name, with no persona and no draft to configure
                 # (Devin Review, #2736).

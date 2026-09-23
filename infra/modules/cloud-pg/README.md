@@ -105,7 +105,7 @@ module "agnes_cloud_pg" {
   high_availability = true              # prod
 
   authorized_cidrs = [
-    { name = "agnes-vm", value = "${module.agnes_vm.external_ip}/32" },
+    { name = "agnes-vm", value = "${module.agnes_vm.prod_ip}/32" },
   ]
 
   password_secret_id = google_secret_manager_secret.agnes_cloud_pg_password.id
