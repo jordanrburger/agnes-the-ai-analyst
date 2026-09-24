@@ -28,6 +28,11 @@
       "skip": "Deliberately raises to exercise the error surface; only mounted when DEBUG=1."
     },
     {
+      "path": "/activity",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/admin",
       "maxDiffRatio": 0.001,
       "masks": []
@@ -298,6 +303,11 @@
       "skip": "Alias for whatever the operator configured as home_route (AGNES_HOME_ROUTE > instance.home_route), so it redirects and the target varies with the instance's own config. The concrete home pages are gated under their own paths."
     },
     {
+      "path": "/data-packages",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/documentation/api",
       "maxDiffRatio": 0.001,
       "masks": []
@@ -420,6 +430,11 @@
       "maxDiffRatio": 0.001,
       "masks": [],
       "skip": "Permanent (301) alias for /me/activity; no page of its own. /me/activity is gated directly."
+    },
+    {
+      "path": "/memory",
+      "maxDiffRatio": 0.001,
+      "masks": []
     },
     {
       "path": "/news",
