@@ -43,7 +43,7 @@ agnes agent run outcome coder <run_id> --result failure --kind reverted \
 The same write is `POST /api/v1/agents/coder/runs/<run_id>/outcome` and the
 MCP tool `agent_run_report_outcome`. `kind` is one of `pr_merged`,
 `pr_closed`, `reverted`, `reopened`, `custom`. It is filed as feedback on the
-run's last turn (`user_id="external:<kind>"`) and merged into the run's
+run's last turn (`user_id="external:<run_id>:<kind>"`) and merged into the run's
 `outcome_json` as `external_outcome`. Re-reporting the same kind updates it;
 the **latest** outcome decides the verdict, so "merged, then reverted" reads
 as a failure. A person's own thumbs-up/down on that conversation always

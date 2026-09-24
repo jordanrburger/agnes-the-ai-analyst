@@ -328,6 +328,58 @@ class TestFire:
         assert second.json() == {"status": "duplicate", "run_id": first.json()["run_id"]}
         assert len(_jobs(env)) == 1
 
+    def test_a_retry_after_a_failed_enqueue_binds_the_same_run_to_the_same_job(self, trig_env, monkeypatch):
+        """The job persisted but the request died: the sender's retry must
+        not publish a second run id for that one job."""
+        env = trig_env
+        t = _created(env)
+        import app.api.agent_triggers as mod
+
+        real = mod.jobs_repo
+        calls = {"n": 0}
+
+        class _PersistThenFail:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def enqueue(self, *a, **kw):
+                job = self._inner.enqueue(*a, **kw)
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise RuntimeError("connection lost after insert")
+                return job
+
+        monkeypatch.setattr(mod, "jobs_repo", lambda: _PersistThenFail(real()))
+        first = _agnes_fire(env, t, delivery="retry-me")
+        assert first.status_code == 503
+        retry = _agnes_fire(env, t, delivery="retry-me")
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["status"] == "accepted"
+        jobs = _jobs(env)
+        assert len(jobs) == 1
+
+        from src.repositories import agent_runs_repo, agent_triggers_repo
+
+        run = agent_runs_repo().get(retry.json()["run_id"])
+        assert run is not None and run["job_id"]
+        assert agent_runs_repo().get_by_job_id(run["job_id"])["id"] == run["id"]
+        assert agent_triggers_repo().get_delivery(t["id"], "retry-me")["run_id"] == run["id"]
+
+    def test_a_retry_of_a_delivery_whose_run_already_exists_enqueues_nothing(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        first = _agnes_fire(env, t, delivery="twice")
+        assert first.status_code == 202
+        from src.repositories import agent_triggers_repo
+
+        # The first attempt ran to completion but was recorded as failed
+        # (e.g. the response never reached the sender and it marked a retry).
+        agent_triggers_repo().set_delivery_status(t["id"], "twice", "failed")
+        again = _agnes_fire(env, t, delivery="twice")
+        assert again.status_code == 202, again.text
+        assert again.json() == {"status": "accepted", "run_id": first.json()["run_id"]}
+        assert len(_jobs(env)) == 1
+
     def test_a_bad_signature_is_401_and_audited(self, trig_env):
         env = trig_env
         t = _created(env)

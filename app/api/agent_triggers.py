@@ -34,6 +34,7 @@ raises ``RequiresPostgresBackend`` → typed ``501``.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import secrets
@@ -462,6 +463,20 @@ def _prune_old_deliveries(now: datetime) -> None:
         logger.warning("agent_trigger: delivery prune failed (non-fatal)", exc_info=True)
 
 
+def _run_id_for_delivery(trigger_id: str, delivery_id: str) -> str:
+    """The one run id a delivery can ever be accepted under."""
+    digest = hashlib.sha256(f"agent-trigger:{trigger_id}:{delivery_id}".encode()).hexdigest()
+    return f"run_{digest[:16]}"
+
+
+def _existing_run(run_id: str) -> dict[str, Any] | None:
+    try:
+        return agent_runs_repo().get(run_id)
+    except Exception:
+        logger.warning("agent_trigger: could not read run %s (treated as absent)", run_id, exc_info=True)
+        return None
+
+
 def _open_run(agent: dict[str, Any], trigger_id: str, run_id: str, prompt: str, job_id: str, now: datetime) -> None:
     """Record the ``agent_runs`` row for a dispatched delivery — the same
     best-effort shape as a schedule tick
@@ -572,7 +587,10 @@ async def fire_trigger(trigger_id: str, request: Request):
         repo.record_fire(trigger_id, "failed_enqueue", at=now)
         raise _not_found()
 
-    run_id = f"run_{uuid.uuid4().hex[:16]}"
+    # Deterministic per delivery, so a retry of a delivery whose first attempt
+    # died after enqueue (the job persisted, the response did not) binds the
+    # SAME run to the SAME job instead of publishing a second run id for it.
+    run_id = _run_id_for_delivery(trigger_id, delivery.delivery_id)
     # The claim is both the dedupe decision (two concurrent redeliveries of
     # the same id: exactly one wins) and the authoritative rate-limit check:
     # count + claim in one transaction under a per-trigger advisory lock, so
@@ -590,6 +608,13 @@ async def fire_trigger(trigger_id: str, request: Request):
         return JSONResponse({"status": "duplicate", "run_id": winner.get("run_id")}, status_code=202)
     if outcome == "rate_limited":
         raise _rate_limited()
+
+    existing_run = _existing_run(run_id)
+    if existing_run is not None and existing_run.get("job_id"):
+        # An earlier attempt got as far as opening the run: the work is
+        # already queued (or done). Re-accept it, never enqueue it twice.
+        repo.set_delivery_status(trigger_id, delivery.delivery_id, "accepted")
+        return JSONResponse({"status": "accepted", "run_id": run_id}, status_code=202)
 
     try:
         job = jobs_repo().enqueue(

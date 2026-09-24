@@ -79,7 +79,7 @@ class TestNativeRunnerNames:
 
 
 class TestEngineNames:
-    def test_the_last_segment_matches_a_unique_exposed_name(self):
+    def test_the_host_server_matches_a_unique_exposed_name(self):
         assert ta.tool_approval_keys_for_frame("mcp__host__create_pr", "ag_1", engine=True) == [
             "tool:t_gh_pr",
             "source:src_gh",
@@ -89,13 +89,22 @@ class TestEngineNames:
         # github.search and linear.search both expose `search` raw.
         assert ta.tool_approval_keys_for_frame("mcp__host__search", "ag_1", engine=True) == []
 
-    def test_a_foundation_tool_is_matched_on_the_last_segment(self):
+    def test_a_foundation_tool_is_matched_on_the_host_server(self):
         assert ta.tool_approval_keys_for_frame("mcp__host__report_issue", "ag_1", engine=True) == ["agnes:report_issue"]
 
     def test_a_name_that_is_both_foundation_and_passthrough_is_refused(self, monkeypatch):
         clash = dict(_TOOLS[0], tool_id="t_clash", exposed_name="report_issue")
         monkeypatch.setattr(ta, "_passthrough_index", lambda: [*_TOOLS, clash])
         assert ta.tool_approval_keys_for_frame("mcp__host__report_issue", "ag_1", engine=True) == []
+
+    @pytest.mark.parametrize(
+        "name",
+        ["mcp__plugin__create_pr", "mcp__keboola__create_pr", "mcp__cmcp__report_issue", "mcp__agnes__create_pr"],
+    )
+    def test_a_same_named_tool_on_another_server_inherits_nothing(self, name):
+        # Only the engine's `host` server is Agnes; a plugin's or the
+        # engine's own server exposing the same tool name gets no approval.
+        assert ta.tool_approval_keys_for_frame(name, "ag_1", engine=True) == []
 
 
 class TestNeverApprovable:

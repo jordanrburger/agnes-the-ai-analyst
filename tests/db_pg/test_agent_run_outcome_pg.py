@@ -48,6 +48,10 @@ def _mint_agent_pat(user_id: str, email: str, agent_id: str) -> str:
     return jwt_token
 
 
+def _ext(run_id: str, kind: str) -> str:
+    return f"external:{run_id}:{kind}"
+
+
 def _seed(env, *, with_session: bool = True, with_turn: bool = True) -> dict:
     """analyst1 owns agent ``coder`` with one closed run.
 
@@ -157,7 +161,7 @@ def test_owner_records_an_outcome_on_the_runs_last_turn(pg_env):
 
     from src.repositories import chat_message_feedback_repo
 
-    row = chat_message_feedback_repo().get("t2", "external:pr_merged")
+    row = chat_message_feedback_repo().get("t2", _ext(seeded["run_id"], "pr_merged"))
     assert row is not None
     assert row["session_id"] == seeded["session_id"]
     assert row["source"] == "external_outcome"
@@ -178,7 +182,7 @@ def test_a_failure_is_a_thumbs_down_and_the_note_is_the_comment(pg_env):
     assert r.status_code == 200, r.text
     from src.repositories import chat_message_feedback_repo
 
-    row = chat_message_feedback_repo().get("t2", "external:reverted")
+    row = chat_message_feedback_repo().get("t2", _ext(seeded["run_id"], "reverted"))
     assert row["verdict"] == "down"
     assert row["comment"] == "Broke the nightly build."
     assert row["external_ref"] is None
@@ -218,7 +222,7 @@ def test_a_later_turn_does_not_split_one_outcome_kind_across_two_rows(pg_env):
     assert again.status_code == 200, again.text
     assert again.json()["turn_id"] == "t2"
     rows = chat_message_feedback_repo().list_for_sessions([seeded["session_id"]])[seeded["session_id"]]
-    assert len([r for r in rows if r["user_id"] == "external:pr_merged"]) == 1
+    assert len([r for r in rows if r["user_id"] == _ext(seeded["run_id"], "pr_merged")]) == 1
 
 
 def test_different_kinds_are_different_rows_and_the_latest_is_on_the_run(pg_env):
@@ -233,7 +237,7 @@ def test_different_kinds_are_different_rows_and_the_latest_is_on_the_run(pg_env)
     from src.repositories import chat_message_feedback_repo
 
     rows = chat_message_feedback_repo().list_for_sessions([seeded["session_id"]])[seeded["session_id"]]
-    assert {r["user_id"] for r in rows} == {"external:pr_merged", "external:reverted"}
+    assert {r["user_id"] for r in rows} == {_ext(seeded["run_id"], "pr_merged"), _ext(seeded["run_id"], "reverted")}
 
 
 def test_the_agents_own_pat_may_report(pg_env):
@@ -387,5 +391,38 @@ def test_a_chat_run_is_scored_on_its_own_turn_not_the_sessions_newest(pg_env):
     assert second.status_code == 200, second.text
     assert second.json()["turn_id"] == "t3"
     # Two runs, same kind, same session — two rows, neither overwrote the other.
-    assert chat_message_feedback_repo().get("t2", "external:pr_merged")["verdict"] == "up"
-    assert chat_message_feedback_repo().get("t3", "external:pr_merged")["verdict"] == "down"
+    assert chat_message_feedback_repo().get("t2", _ext(seeded["run_id"], "pr_merged"))["verdict"] == "up"
+    assert chat_message_feedback_repo().get("t3", _ext(later, "pr_merged"))["verdict"] == "down"
+
+
+def test_two_runs_sharing_a_turn_keep_one_outcome_row_each(pg_env):
+    """Two runs whose windows cover the same turn report the same kind for
+    different pull requests: each keeps its own row, neither overwrites."""
+    env = pg_env
+    seeded = _seed(env)
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_runs_repo, chat_message_feedback_repo
+
+    other = "run_same_turn"
+    agent_runs_repo().open_run(
+        id=other,
+        agent_id=seeded["agent_id"],
+        owner_user_id="analyst1",
+        trigger_kind="webhook",
+        prompt="Fix ticket 2.",
+        session_id=seeded["session_id"],
+        started_at=datetime.now(UTC) - timedelta(days=1),
+    )
+    headers = _auth(env["analyst_token"])
+    first_pr = {"result": "failure", "kind": "pr_closed", "url": "https://github.com/acme/api/pull/1"}
+    second_pr = {"result": "failure", "kind": "pr_closed", "url": "https://github.com/acme/api/pull/2"}
+    a = env["client"].post(_url(seeded["run_id"]), json=first_pr, headers=headers)
+    b = env["client"].post(_url(other), json=second_pr, headers=headers)
+    assert a.status_code == 200 and b.status_code == 200, b.text
+    assert a.json()["turn_id"] == b.json()["turn_id"] == "t2"
+    assert a.json()["feedback_id"] != b.json()["feedback_id"]
+    first = chat_message_feedback_repo().get("t2", _ext(seeded["run_id"], "pr_closed"))
+    second = chat_message_feedback_repo().get("t2", _ext(other, "pr_closed"))
+    assert first["external_ref"] == first_pr["url"]
+    assert second["external_ref"] == second_pr["url"]

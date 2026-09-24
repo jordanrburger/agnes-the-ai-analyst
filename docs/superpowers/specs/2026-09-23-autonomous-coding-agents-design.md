@@ -202,10 +202,11 @@ existing `Surface.API` / `request_id` / `handle` guards, before the
    back to candidate grant keys:
    - native runner: `mcp__agnes__<source_name>.<exposed_name>` (passthrough)
      and `mcp__agnes__<tool>` (foundation);
-   - kai engine: whatever `/api/kai/mcp` exposes (raw `exposed_name` behind
-     the engine's server prefix) — match the last `__` segment against
-     `exposed_name`, **refuse on ambiguity** (two sources exposing the same
-     name → no auto-approval).
+   - kai engine: whatever `/api/kai/mcp` exposes (raw `exposed_name`) under
+     the one server the engine's sandbox registers for the host,
+     `mcp__host__<name>` — any other server prefix (a plugin's, the engine's
+     own) never inherits an approval; **refuse on ambiguity** (two sources
+     exposing the same name → no auto-approval).
 4. If any key is approved: audit `chat.approval_auto_allowed`
    `{session_id, request_id, agent_id, tool, grant_key}`, deliver `"allow"`
    through `_deliver_local_approval`, return.
@@ -401,7 +402,7 @@ working:
   "success"|"failure", kind: "pr_merged"|"pr_closed"|"reverted"|"reopened"|
   "custom", url?, note?}` — owner session/PAT or that agent's own PAT.
   Writes a feedback row on the run's session's last turn with
-  `user_id="external:<kind>"`, `source='external_outcome'`, and merges
+  `user_id="external:<run_id>:<kind>"`, `source='external_outcome'`, and merges
   `{external_outcome: …}` into `agent_runs.outcome_json`. Idempotent per
   `(run_id, kind)`. Audit `agent.run_outcome.record`.
 - MCP foundation tool `agent_run_report_outcome` + CLI

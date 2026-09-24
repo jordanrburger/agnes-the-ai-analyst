@@ -27,8 +27,11 @@ Sandbox-facing names:
   server is ever considered — a plugin's own MCP server exposing a same-named
   tool must not inherit an approval meant for the Agnes one.
 - kai engine: ``/api/kai/mcp`` exposes the raw ``exposed_name`` (and the
-  foundation tools by name) behind whatever server prefix the engine
-  registers, so the LAST ``__`` segment is matched. A segment that could mean
+  foundation tools by name) under the one server the engine's sandbox
+  registers for the host (``HOST_MCP_SERVER_NAME = "host"`` in
+  ``kai-agent-sandbox``), so ``mcp__host__<name>``. Any other server prefix —
+  the engine's own ``keboola``/``cmcp`` servers, a plugin's server — never
+  inherits an approval, even for a same-named tool. A name that could mean
   two tools (two sources exposing the same name, or a passthrough name equal
   to a foundation tool) matches NEITHER.
 
@@ -51,6 +54,10 @@ logger = logging.getLogger(__name__)
 #: (``app/chat/runner.py::_AGNES_MCP_SERVER_NAME``). Restated rather than
 #: imported so this module stays importable without the runner's globals.
 AGNES_MCP_SERVER = "agnes"
+
+#: The server name the kai engine's sandbox registers the host (Agnes) MCP
+#: under (``packages/kai-agent-sandbox/src/tools.ts::HOST_MCP_SERVER_NAME``).
+KAI_HOST_MCP_SERVER = "host"
 
 GRANT_KINDS = ("tool", "source", "agnes")
 
@@ -119,8 +126,10 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     most specific first — ``[]`` when the name maps to nothing or to more
     than one thing.
 
-    ``engine`` selects the kai engine's naming (last-segment match under any
-    server prefix); otherwise only the native ``mcp__agnes__…`` shapes count.
+    ``engine`` selects the kai engine's naming (``mcp__host__<name>``);
+    otherwise only the native ``mcp__agnes__…`` shapes count. The server
+    segment is always checked, so a same-named tool on another MCP server
+    never inherits an approval.
     """
     if not agent_id or not isinstance(tool_name, str):
         return []
@@ -133,14 +142,13 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     passthrough: dict[str, dict[str, Any]] = {}
     foundation: str | None = None
     if engine:
-        tail = tool_name.rsplit("__", 1)[-1]
-        if not tail:
+        if server != KAI_HOST_MCP_SERVER:
             return []
         for tool in _passthrough_index():
-            if tool["exposed_name"] == tail:
+            if tool["exposed_name"] == rest:
                 passthrough[tool["tool_id"]] = tool
-        if tail in approvable:
-            foundation = tail
+        if rest in approvable:
+            foundation = rest
     else:
         if server != AGNES_MCP_SERVER:
             return []

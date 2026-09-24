@@ -1044,7 +1044,7 @@ async def acknowledge_agent_run(
 
 #: What an external outcome can say happened to a run's work. Closed on
 #: purpose: the reconcile ladder reads only `result`, but `kind` is part of the
-#: feedback row's identity (`user_id="external:<kind>"`), so an open string
+#: feedback row's identity (`user_id="external:<run_id>:<kind>"`), so an open string
 #: would let one outcome be filed under unboundedly many keys.
 RUN_OUTCOME_KINDS = ("pr_merged", "pr_closed", "reverted", "reopened", "custom")
 
@@ -1127,7 +1127,7 @@ async def record_agent_run_outcome(
     purpose:
 
     - as a `chat_message_feedback` row on the run's own last turn,
-      `user_id="external:<kind>"`, `source="external_outcome"` — so session
+      `user_id="external:<run_id>:<kind>"`, `source="external_outcome"` — so session
       analysis reconciles it on its own rung (after a human thumb, before
       everything inferred) through the existing late-feedback sweep, with no
       new LLM call;
@@ -1148,7 +1148,10 @@ async def record_agent_run_outcome(
         raise HTTPException(status_code=403, detail={"code": "agent_outcome_owner_only"})
     run = _load_own_run(agent, run_id)
 
-    feedback_user_id = f"external:{body.kind}"
+    # The run is part of the identity: two runs of one session can share a
+    # turn, and one run's `pr_closed` must never overwrite another's.
+    # Session analysis recognises these rows by `source`, not by this id.
+    feedback_user_id = f"external:{run['id']}:{body.kind}"
     session_id = run.get("session_id")
     turn_id = _outcome_turn_id(run, feedback_user_id)
     if not session_id or not turn_id:
