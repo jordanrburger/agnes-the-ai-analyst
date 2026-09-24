@@ -246,6 +246,44 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.summary_active_days_by_user``. See that
+        docstring for the ``tools_used`` approximation and the two callers
+        (self strip / community leaderboard)."""
+        where = ["user_id IS NOT NULL", "started_at >= :since"]
+        params: dict = {"since": since}
+        if user_id is not None:
+            where.append("user_id = :user_id")
+            params["user_id"] = user_id
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT
+                            user_id,
+                            COUNT(DISTINCT CAST((started_at AT TIME ZONE 'UTC') AS DATE)) AS active_days,
+                            COUNT(*) AS sessions,
+                            COALESCE(SUM(user_messages), 0) AS prompts,
+                            SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
+                            COALESCE(SUM(distinct_tools), 0) AS tools_used
+                        FROM usage_session_summary
+                        WHERE {" AND ".join(where)}
+                        GROUP BY user_id
+                        ORDER BY active_days DESC, sessions DESC"""
+                ),
+                params,
+            ).fetchall()
+        return [
+            {
+                "user_id": r[0],
+                "active_days": int(r[1] or 0),
+                "sessions": int(r[2] or 0),
+                "prompts": int(r[3] or 0),
+                "prompted_sessions": int(r[4] or 0),
+                "tools_used": int(r[5] or 0),
+            }
+            for r in rows
+        ]
+
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
         # Python percentile helper so DuckDB and PG return identical shapes.
@@ -706,9 +744,7 @@ class UsagePgRepository:
                 # whose absence `unknown` asserts.
                 where.append("1 = 0")
             else:
-                corpus = (
-                    "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
-                )
+                corpus = "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
                 terms = [
                     "f.thread_id = usage_session_summary.session_id",
                     f"f.source = {corpus}",
@@ -1139,12 +1175,21 @@ class UsagePgRepository:
     # Keyed on ``user_id`` (see list_sessions_for_user_self).
     # ------------------------------------------------------------------
 
-    def tokens_daily_series(self, user_id: str, days: int) -> list[dict]:
+    def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.tokens_daily_series`` (explicit ``since``
+        boundary, else the rolling last ``days`` days)."""
         # PARITY: PG interval window mirrors delete_older_than's dialect.
+        if since is not None:
+            window, params = "started_at >= :since", {"uid": user_id, "since": since}
+        else:
+            window, params = (
+                "started_at >= (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day'))",
+                {"uid": user_id, "days": days},
+            )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """
+                    f"""
                     SELECT
                         CAST((started_at AT TIME ZONE 'UTC') AS DATE) AS day,
                         COALESCE(SUM(input_tokens), 0)          AS input_tokens,
@@ -1154,12 +1199,12 @@ class UsagePgRepository:
                         COUNT(*) AS sessions
                     FROM usage_session_summary
                     WHERE user_id = :uid
-                      AND started_at >= (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day'))
+                      AND {window}
                     GROUP BY 1
                     ORDER BY 1
                     """
                 ),
-                {"uid": user_id, "days": days},
+                params,
             ).fetchall()
         return [
             {
@@ -1212,11 +1257,18 @@ class UsagePgRepository:
             for (m, i, o, cr, cc, s) in rows
         ]
 
-    def tokens_top_sessions(self, user_id: str, limit: int = 10) -> list[dict]:
+    def tokens_top_sessions(self, user_id: str, limit: int = 10, since: datetime | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.tokens_top_sessions`` (``since`` narrows
+        to sessions started at or after it; ``None`` is the lifetime read)."""
+        where = ["user_id = :uid"]
+        params: dict = {"uid": user_id, "lim": limit}
+        if since is not None:
+            where.append("started_at >= :since")
+            params["since"] = since
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """
+                    f"""
                     SELECT
                         session_file, session_id, started_at, primary_model,
                         input_tokens, output_tokens,
@@ -1225,12 +1277,12 @@ class UsagePgRepository:
                          + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0))
                         AS tokens_total
                     FROM usage_session_summary
-                    WHERE user_id = :uid
+                    WHERE {" AND ".join(where)}
                     ORDER BY tokens_total DESC
                     LIMIT :lim
                     """
                 ),
-                {"uid": user_id, "lim": limit},
+                params,
             ).fetchall()
         return [
             {

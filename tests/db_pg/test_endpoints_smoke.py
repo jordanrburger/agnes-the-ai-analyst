@@ -2790,9 +2790,7 @@ class TestIssueReportsSmoke:
         octet = {**_analyst_headers(s), "Content-Type": "application/octet-stream"}
         if s["backend"] != "pg":
             _assert_issue_501(
-                s["client"].post(
-                    "/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet
-                )
+                s["client"].post("/api/issues/iss_x/comments/isc_x/uploads?filename=a.png", content=b"x", headers=octet)
             )
             _assert_issue_501(s["client"].get("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
             _assert_issue_501(s["client"].delete("/api/issues/iss_x/uploads/deadbeef", headers=_analyst_headers(s)))
@@ -3630,6 +3628,9 @@ KNOWN_UNTESTED = {
     # Admin audit view over all Data Packages / Memory Domains (catalog
     # reshape) — rendering covered by tests/test_web_catalog_reshape.py.
     "GET /admin/data-packages",
+    # Plain alias to GET /me/activity (design doc 2026-09-23, named browse
+    # destinations) — rendering covered by tests/test_rail_named_destinations.py.
+    "GET /activity",
     # A data package's own page (tables · sharing · at a glance) — rendering
     # covered by tests/test_web_admin_package_detail.py.
     "GET /admin/data-packages/{package_id}",
@@ -3654,6 +3655,10 @@ KNOWN_UNTESTED = {
     # covered by tests/test_web_chats_page.py.
     "GET /chats",
     "GET /corporate-memory",
+    # Data packages — named destination when `named_browse_destinations` is
+    # on (302 to /library when off); rendering covered by
+    # tests/test_rail_named_destinations.py.
+    "GET /data-packages",
     "GET /dashboard",
     "GET /docs",
     "GET /documentation/api",
@@ -3697,6 +3702,10 @@ KNOWN_UNTESTED = {
     "GET /me/mcp",
     "GET /me/profile",
     "GET /me/stats",
+    # Memory — named destination when `named_browse_destinations` is on (302
+    # to /library when off; unconditional 302 target for /corporate-memory
+    # when on); rendering covered by tests/test_rail_named_destinations.py.
+    "GET /memory",
     "GET /memory/d/{slug}",
     "GET /news",
     "GET /openapi.json",

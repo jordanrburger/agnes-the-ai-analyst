@@ -137,7 +137,13 @@ def _user_facing_page_routes() -> set[str]:
             continue  # test_web_admin_nav.py owns these
         if "get_current_user" not in body:
             continue  # pre-auth page: no chrome to be reachable from
-        if "templates.TemplateResponse(" not in body:
+        # A page is anything that ends in a template render — directly, or
+        # through `_render_library(...)`, the shared renderer the named browse
+        # destinations (/marketplace, /data-packages, /memory) go through.
+        # Matching only the literal `templates.TemplateResponse(` let those
+        # three ship invisible to this sweep: real pages with no door would
+        # have passed as "just redirects".
+        if "templates.TemplateResponse(" not in body and "_render_library(" not in body:
             continue  # a bare redirect is not a page
         path = m.group(1).rstrip("/") or "/"
         if path.startswith("/_debug/") and "_is_debug()" in body:
@@ -245,7 +251,7 @@ def test_redirected_entries_really_redirect(seeded_app, monkeypatch):
         assert resp.headers["location"] == target
 
 
-def test_a_retired_browse_page_is_folded_not_stranded():
+def test_a_retired_browse_page_is_folded_not_stranded(seeded_app, monkeypatch):
     """A page the rail stopped linking needs a destination, not a menu row.
 
     This used to require `library.html` to carry `href="/marketplace"` and
@@ -253,26 +259,35 @@ def test_a_retired_browse_page_is_folded_not_stranded():
     them: the rail had retired both nav entries and PR #1276 put the links in
     that menu to stop two live pages being orphans.
 
-    Both are now folded INTO the Library (`REDIRECTED_UNDER_RAIL`), which is
-    the durable answer the merge spec (2026-08-12) already gave for
+    Both fold INTO the Library by default (`REDIRECTED_UNDER_RAIL`), the
+    durable answer the merge spec (2026-08-12) already gave for
     /corporate-memory, /apps and /stack — so an inbound link from the very
-    page they redirect to would be a loop. What must hold is the weaker, truer
-    thing: every retired browse page either redirects somewhere real, or is
-    still linked. `test_redirected_entries_really_redirect` above proves the
-    redirect end; this proves nothing is left in neither state.
+    page they redirect to would be a loop.
+
+    `named_browse_destinations` (default off) changes what "folded" means for
+    one of the two: /marketplace becomes a real page of its own (a rail row,
+    `app/web/browse_destinations.py::MARKETPLACE`) rather than a redirect, and
+    /catalog still folds — into Data packages instead of the Library. This is
+    asserted BEHAVIORALLY in both states, not by grepping `library.html` for a
+    literal href: a static grep cannot tell "folded" and "linked, and a real
+    page besides" apart, which is exactly the distinction this switch adds.
     """
-    library = LIBRARY.read_text()
+    c = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+    monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
     for href in ("/marketplace", "/catalog"):
-        folded = href in REDIRECTED_UNDER_RAIL
-        linked = f'href="{href}"' in library
-        assert folded or linked, (
-            f"{href} is neither folded into the Library nor linked from it — "
-            "it is reachable only by typing the URL. Add it to "
-            "REDIRECTED_UNDER_RAIL with its target, or link it."
-        )
-        assert not (folded and linked), (
-            f"{href} both redirects to the Library and is linked from it — the link is a loop through a 302. Drop one."
-        )
+        resp = c.get(href, headers=headers, follow_redirects=False)
+        assert resp.status_code == 302, f"{href} does not redirect with the switch off"
+        assert resp.headers["location"] == REDIRECTED_UNDER_RAIL[href]
+
+    monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+    resp = c.get("/marketplace", headers=headers, follow_redirects=False)
+    assert resp.status_code == 200, "/marketplace must render, not redirect, once the switch is on"
+    assert 'href="/marketplace"' in RAIL.read_text(), "/marketplace needs a rail row once it is a real page"
+    resp = c.get("/catalog", headers=headers, follow_redirects=False)
+    assert resp.status_code == 302, "/catalog must still fold — into Data packages, not render itself"
+    assert resp.headers["location"] == "/data-packages"
 
 
 #: The rail's own destination rows. The broad sweep above cannot see one of

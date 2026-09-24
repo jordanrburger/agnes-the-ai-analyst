@@ -370,64 +370,25 @@ def test_global_toast_is_announced_and_dismissable(seeded_app):
     assert "@media (prefers-reduced-motion: reduce)" in css.split(".toast-container {")[1]
 
 
-def test_skills_page_arms_new_skill_spotlight(seeded_app):
-    """/skills still carries the one-step coach-mark that the Marketplace's
-    "Submit a skill or plugin" CTA arrives with (`?spotlight=new-skill`)."""
+def test_skills_page_no_longer_arms_a_spotlight_tour(seeded_app):
+    """The one-step `skill-builder` coach-mark was removed (2026-09-23): nothing
+    linked to `/skills?spotlight=new-skill` any more — the Marketplace's
+    "+ Build" items deep-link with `?type=` — so the card could never launch,
+    and the builder page explains itself. The page must not carry the dead
+    launcher, and tour.js must not carry the dead tour."""
+    from pathlib import Path
+
     c = seeded_app["client"]
     body = c.get("/skills", headers=_auth(seeded_app["analyst_token"])).text
-
-    assert "spotlight" in body and "new-skill" in body
-    assert "js/tour.js" in body  # lazy dynamic import of the engine
-    assert "launchTour('skill-builder')" in body
-    # The anchor covers BOTH arrivals: the type cards on a cold visit, the
-    # Identity section once a type is chosen — a `?type=` deep link, or a
-    # resumed draft, neither of which renders the picker. Anchoring on the
-    # cards alone silently skipped the tour for everyone with a draft.
-    assert '\'[data-sk-type], [data-sec="identity"]\'' in body
-    # And the one-shot param is stripped BEFORE any early return, or an
-    # arrival with no anchor re-arms it on every later visit.
-    strip = body.index("params.delete('spotlight')")
-    guard = body.index("document.querySelector('[data-sk-type], [data-sec=\"identity\"]')")
-    assert strip < guard, "the spotlight param outlives an arrival that cannot show the tour"
-    # One-shot: the param is stripped so a reload doesn't re-pop the coach-mark.
-    assert "history.replaceState" in body
-    assert "maybeSpotlightNew()" in body
+    assert "maybeSpotlightNew" not in body
+    assert "launchTour('skill-builder')" not in body
+    js = Path("app/web/static/js/tour.js").read_text()
+    assert "'skill-builder':" not in js
     # The CTA promises "skill or plugin". Plugins are built right here now, so
     # the onward path is the Plugin type itself — the builder must NOT hand the
     # author off to the old curated-marketplace guide, a concept the new UI no
     # longer carries.
     assert "/marketplace/guide/curated" not in body
-
-
-def test_skill_builder_tour_anchors_on_the_type_step():
-    """The `skill-builder` tour is a single step on /skills, anchored on the
-    TYPE step — the first thing on the page and the first decision to make.
-
-    Anchor history is the point of this guard: it was the "+ New skill" card,
-    then the name field, and the name field broke when type became step 1
-    (that field is not in the DOM until a type is picked, so the coach-mark
-    pointed at nothing). The cards are the only state now — the collapsed
-    collapsed "Change" form was retired with the header's type badge, whose
-    click set a flag nothing read — and anchoring on the picker alone then
-    skipped the tour for every arrival that already had a type. Both states
-    are covered.
-    Single-step tours render in the popover's solo form (no dots / no "explore
-    on my own"), so guard the branch that produces it too."""
-    from pathlib import Path
-
-    js = Path("app/web/static/js/tour.js").read_text()
-    assert "'skill-builder':" in js
-    assert '\'[data-sk-type], [data-sec="identity"]\'' in js
-    assert "[data-sk-change]" not in js  # retired anchor — the button it named is gone
-    assert "[data-sk-new]" not in js  # retired anchor
-    assert '[data-sk-field="name"]' not in js  # retired anchor — breaks on cold arrival
-    assert "page: '/skills'" in js
-    # Solo rendering: one step ⇒ 'Got it', no dots, no escape-hatch button.
-    assert "const solo = total === 1;" in js
-    assert "tour-popover-footer--solo" in js
-    assert Path("app/web/static/css/tour.css").read_text().count(".tour-popover-footer--solo"), (
-        "solo footer modifier must be styled or the action row sits left"
-    )
 
 
 def test_skills_index_requires_login(seeded_app):

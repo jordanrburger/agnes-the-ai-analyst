@@ -6,7 +6,9 @@ It is tempting to read `POST /api/data-apps/{slug}/git-credential` as a
 privilege escalation: a PAT calls it and walks away with a git *push*
 credential. It is not. The git surface (`app/api/data_apps_git.py`) admits any
 token that resolves to a user and computes `allowed = is_owner or admin` for a
-push; a plain PAT carries no `scope` claim, so it falls straight through.
+push, and additionally requires the `data_app_authoring` capability
+(TEAG-138); a plain PAT carries no `scope` claim, so it falls straight
+through.
 `tests/test_data_apps_git.py::test_push_allowed_for_owner` pins exactly that —
 an owner's ordinary PAT gets 200 on `git-receive-pack` with no mint call at
 all. Gating the mint behind `require_session_token` would therefore break
@@ -99,6 +101,21 @@ def parent_binding_env(e2e_env, shared_app):
     try:
         UserRepository(conn).create(id="owner1", email="owner@test.local", name="Owner")
         DataAppsRepository(conn).create(slug="sales", name="Sales App", owner_user_id="owner1")
+
+        # Minting a credential and pushing both require the authoring
+        # capability on top of ownership (TEAG-138), so the owner holds it —
+        # these tests are about the credential's lifetime, not the gate.
+        from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
+
+        authors = UserGroupsRepository(conn).create(name="App authors", description="test")
+        UserGroupMembersRepository(conn).add_member("owner1", authors["id"], source="system_seed")
+        ResourceGrantsRepository(conn).create(
+            group_id=authors["id"],
+            resource_type="data_app_authoring",
+            resource_id="data_app_authoring",
+        )
 
         token_repo = AccessTokenRepository(conn)
         pat_id = str(uuid.uuid4())

@@ -55,6 +55,7 @@ class ResourceType(StrEnum):
     COLLECTION = "collection"
     KNOWLEDGE_DIGEST = "knowledge_digest"
     DATA_APP = "data_app"
+    DATA_APP_AUTHORING = "data_app_authoring"
     AGENT = "agent"
     CORPUS_FILE = "corpus_file"
     STORE_ENTITY = "store_entity"
@@ -577,6 +578,30 @@ def _chat_blocks() -> list[Block]:
                     "resource_id": "chat",
                     "name": "Cloud chat",
                     "description": ("Access to the cloud-hosted Claude chat (the /chat web UI and the Slack DM bot)."),
+                }
+            ],
+        }
+    ]
+
+
+def _data_app_authoring_blocks() -> list[Block]:
+    """Singleton feature resource: the one grantable item gating who may author
+    a data app. Default-deny. See docs/RBAC.md -> "Authoring an app is its own
+    capability, separate from reading one", which also records what it does not
+    reach.
+    """
+    return [
+        {
+            "id": "data_app_authoring",
+            "name": "Data app authoring",
+            "items": [
+                {
+                    "resource_id": "data_app_authoring",
+                    "name": "Author data apps",
+                    "description": (
+                        "Create data apps, push code to their repositories and deploy them. "
+                        "Viewing an app someone else authored is granted per app instead."
+                    ),
                 }
             ],
         }
@@ -1247,6 +1272,19 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="chat",
         list_blocks=_chat_blocks,
+    ),
+    ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
+        key=ResourceType.DATA_APP_AUTHORING,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Data app authoring",
+        description=(
+            "Who may create, push to and deploy data apps. With no grant it "
+            "is denied to everyone (except admins); grant it to a group to "
+            "let that group author apps. Read access to a single app is "
+            "granted with the Data apps type instead."
+        ),
+        id_format="data_app_authoring",
+        list_blocks=_data_app_authoring_blocks,
     ),
     ResourceType.SLACK_CHANNEL: ResourceTypeSpec(
         key=ResourceType.SLACK_CHANNEL,

@@ -43,6 +43,18 @@ def _owner():
 
     users_repo().create(id="owner1", email="owner@test.com", name="Owner")
     users_repo().create(id="stranger1", email="stranger@test.com", name="Stranger")
+
+    # Changing `data_identity` redeploys, so it needs the authoring
+    # capability on top of ownership (TEAG-138).
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    _authors = user_groups_repo().create(name="App authors", description="test")
+    user_group_members_repo().add_member("owner1", _authors["id"], source="system_seed")
+    resource_grants_repo().create(
+        group_id=_authors["id"],
+        resource_type="data_app_authoring",
+        resource_id="data_app_authoring",
+    )
     return create_access_token("owner1", "owner@test.com"), create_access_token("stranger1", "stranger@test.com")
 
 
@@ -724,6 +736,43 @@ def test_share_narrowing_owner_mode_needs_no_confirmation(tmp_path, monkeypatch,
     # Narrow to [A] only, unconfirmed — must succeed.
     r = client.put("/api/sharing/data_app/share-narrow-owner", json={"group_ids": [gid_a]}, headers=_auth(owner_token))
     assert r.status_code == 200, r.text
+
+
+def test_resending_the_current_identity_needs_no_authoring_capability(tmp_path, monkeypatch, pg_engine):
+    """A client that PATCHes its whole body resends the identity it already
+    has. That changes nothing and redeploys nothing, so it must not need the
+    authoring capability — only an actual change does, because only a change
+    re-clones the app's branch."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    data_apps_repo().create(slug="noop-identity-authz", name="Noop Identity", owner_user_id="owner1")
+    assert resource_grants_repo().delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+
+    r = client.patch(
+        "/api/data-apps/noop-identity-authz",
+        json={"data_identity": "owner", "description": "edited"},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_changing_the_identity_does_need_the_authoring_capability(tmp_path, monkeypatch, pg_engine):
+    """The other half: a real change redeploys, so it is authoring."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    data_apps_repo().create(slug="real-identity-authz", name="Real Identity", owner_user_id="owner1")
+    assert resource_grants_repo().delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+
+    r = client.patch(
+        "/api/data-apps/real-identity-authz",
+        json={"data_identity": "viewer"},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert r.status_code == 403, r.text
 
 
 def test_patch_resending_the_same_identity_needs_no_confirmation(tmp_path, monkeypatch, pg_engine):

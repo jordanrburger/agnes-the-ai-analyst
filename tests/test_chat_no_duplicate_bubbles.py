@@ -67,7 +67,7 @@ class TestOpenSessionDropsTheReplayWatermark:
     def test_history_is_still_reloaded_in_the_same_call(self):
         # The clear is only correct BECAUSE the reload is unconditional here.
         body = _slice(_js(), "async function openSession(", "const proto =")
-        assert "await loadAndRenderHistory(chatId);" in body
+        assert "await loadAndRenderHistory(chatId, { switching: _switchingSession });" in body
 
     def test_full_refresh_keeps_its_own_clear(self):
         # That handler reloads history directly, without going through

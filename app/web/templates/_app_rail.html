@@ -54,6 +54,16 @@
        that did NOT carry over when the rail was first built; it is back
        (above Zone 1), because with no second chrome there was nothing else
        searching across tables, knowledge and documents.
+   A FOURTH presentation, `.rail-flat`, rides the `named_browse_destinations`
+   switch (app/switches.py, default off): search · New chat · Chats · one
+   divider · the browse destinations directly beneath · a second divider ·
+   Activity center · Admin, with the foot ("Take {brand} to your tools",
+   setup, profile) pinned to the bottom. No conversation list in the column (the `.rail-history`
+   region is not rendered), and the Chats row is an ordinary row rather than
+   the collapsed-only stand-in. Same DOM, same zones, one class on this <nav>
+   plus a `{% if %}` around the list — the topbar keeps its own placement
+   (the flat rules are scoped `:not(.rail-topbar)` in rail.css).
+
    Styles live in app/web/static/css/rail.css (.rail-* prefix),
    activated by html[data-ui-layout="rail"]. #}
 {% import "macros/_agnes_orb.html" as agnes_orb %}
@@ -141,7 +151,7 @@
    throwaway prototype: an unscoped `.rail.rail-topbar > *` rule turns the
    inline `<script>` tags below into flex items and prints their source as
    visible text in the bar. #}
-<nav class="rail{% if _admin_page and nav_style != 'topbar' %} rail-icon-mode rail-strip-only{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}" aria-label="Primary"
+<nav class="rail{% if _admin_page and nav_style != 'topbar' %} rail-icon-mode rail-strip-only{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}{% if named_browse_destinations %} rail-flat{% endif %}" aria-label="Primary"
      data-rail-context="{{ 'admin' if _admin_page else 'app' }}">
     <script>
       (function () {
@@ -300,20 +310,45 @@
        with it off `_on_library` ignores the three and lights on the bare
        path test, so `/library?scope=available` etc. still land on a lit
        Library row instead of nothing. #}
-    {% set _on_data_packages = _path == '/library' and request.query_params.get('section') == 'data_package' %}
-    {% set _on_memory = _path == '/library' and request.query_params.get('section') == 'memory_domain'
-                        and not _on_data_packages %}
-    {% set _on_marketplace = _path == '/library' and request.query_params.get('scope') == 'available'
-                             and not (_on_data_packages or _on_memory) %}
+    {# `named_browse_destinations` (default off — app/switches.py) WINS over
+       `rail_library_bands`: Marketplace/Data Packages/Memory become real
+       pages (`/marketplace`, `/data-packages`, `/memory` — the latter also
+       owning `/catalog/*` and `/memory/d/*`, their detail routes), so their
+       "on" state reads the PATH, not a query string on `/library`, and
+       `/library` itself no longer claims those prefixes at all. The
+       query-string ("band") computations below stay exactly what they were
+       — active only while named is off, same as `rail_library_bands` alone
+       always was. #}
+    {% set _band_on_data_packages = _path == '/library' and request.query_params.get('section') == 'data_package' %}
+    {% set _band_on_memory = _path == '/library' and request.query_params.get('section') == 'memory_domain'
+                             and not _band_on_data_packages %}
+    {% set _band_on_marketplace = _path == '/library' and request.query_params.get('scope') == 'available'
+                                  and not (_band_on_data_packages or _band_on_memory) %}
+    {% set _on_marketplace = _path.startswith('/marketplace') if named_browse_destinations
+                             else (rail_library_bands and _band_on_marketplace) %}
+    {% set _on_data_packages = (_path.startswith('/data-packages') or _path.startswith('/catalog') or _path.startswith('/semantic-layer')) if named_browse_destinations
+                               else (rail_library_bands and _band_on_data_packages) %}
+    {% set _on_memory = _path.startswith('/memory') if named_browse_destinations
+                        else (rail_library_bands and _band_on_memory) %}
     {% set _on_library = (_path.startswith('/library') or _path == '/artefacts'
-                         or _path.startswith('/catalog')
-                         or _path.startswith('/semantic-layer')
-                         or _path.startswith('/memory/d')
+                         or (not named_browse_destinations and _path.startswith('/semantic-layer'))
                          or _path.startswith('/apps/detail')
-                         or _path.startswith('/marketplace'))
-                         and not (rail_library_bands and (_on_data_packages or _on_memory or _on_marketplace)) %}
+                         or (not named_browse_destinations and (
+                             _path.startswith('/catalog') or _path.startswith('/memory/d') or _path.startswith('/marketplace')
+                         )))
+                         and not (_on_marketplace or _on_data_packages or _on_memory) %}
     {% set _on_agents = _path == '/agents' %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
+    {# The Agents row, captured ONCE and emitted in exactly one zone: with
+       New chat and Chats under the flat layout (`named_browse_destinations`),
+       in the browse zone otherwise. One element, one id, whichever zone. #}
+    {% set _agents_row %}
+        <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
+            <span class="rail-i-label">Agents</span>
+        </a>
+    {% endset %}
+    {% set _on_activity = _path.startswith('/me/activity') or _path == '/activity' %}
 
     {# ── Global search — one box across tables, curated knowledge, and
        uploaded documents (GET /api/knowledge/search; wiring in
@@ -435,11 +470,23 @@
            `.on` on /chats and nowhere else: /chat's pre-conversation state
            belongs to New chat above, and an open conversation is marked in the
            list below. #}
-        <a class="rail-i rail-i--collapsed-only {% if _path.startswith('/chats') %}on{% endif %}"
+        {# Under `named_browse_destinations` the conversation list below is not
+           rendered (see the `.rail-flat` note in the header comment), so this
+           row is no longer a stand-in for it: it is THE way to the chat list,
+           an ordinary row at every width. `rail-i--collapsed-only` — the
+           fold-away-when-expanded behaviour — is therefore the off-state's
+           alone. #}
+        <a class="rail-i {% if not named_browse_destinations %}rail-i--collapsed-only {% endif %}{% if _path.startswith('/chats') %}on{% endif %}"
            id="nav-chats" href="/chats">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Chats</span>
         </a>
+        {# Flat layout: Agents sits with New chat and Chats — the things you
+           DO — ahead of the divider that opens the places you browse. The row
+           itself is `_agents_row`, captured once above zone 1, so the template
+           carries the Agents link and its element id exactly once whichever
+           zone emits it (tests/test_rail_topbar_overflow.py pins both). #}
+        {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
     </div>
 
     {# Rendered on EVERY rail page, admin included (#1898 item 6). It used to be
@@ -531,6 +578,15 @@
            is the user putting a section away; the cap on Recent is ours, and the
            Chats row above is where it is honest about it — a destination that
            navigates, never a "Show more" that expands in place. #}
+    {# `.rail-flat` (named_browse_destinations on): the conversation list does
+       not live in the rail at all. The people this layout serves asked for a
+       rail of named places, and two scrolling lists of conversation titles
+       between New chat and Marketplace were what made it read as "messy". The
+       Chats row above is the one door to the list, which /chats renders in
+       full. Every script that draws into `#chat-list` / `#pinned-chat-list`
+       already null-guards its absence (chat.js, rail_history.js) — the region
+       was already conditional on `can_chat`. #}
+    {% if not named_browse_destinations %}
     <section class="rail-history" id="rail-history">
         <div class="rail-history-body" id="rail-history-body">
             {# Pinned — hidden until there is something in it (see above). No
@@ -600,6 +656,15 @@
             <a class="rail-history-all" href="/chats">View all chats</a>
         </div>
     </section>
+    {% endif %}{# /not named_browse_destinations — the list itself #}
+    {% elif named_browse_destinations and can_agent_profiles %}
+    {# No chat grant, flat layout: zone 1 still has to hold Agents, which the
+       classic layout keeps in zone 2 ungated. Without this the row vanished
+       for every reader without chat access — an instance rolling chat out
+       group by group would lose Agents for everyone not yet granted. #}
+    <div class="rail-nav rail-nav-top">
+        {{ _agents_row }}
+    </div>
     {% endif %}{# /can_chat — end of zone 1 #}
 
     {# ── Zone 2 (bottom): browse destinations, then Admin behind a divider ──
@@ -607,7 +672,35 @@
        the thing you do on arrival — they sit at the foot of the rail so the
        chat zone owns the top and the two zones stay put while the conversation
        list between them scrolls. #}
-    <div class="rail-nav rail-nav-bottom">
+    {# `data-first-zone`: nothing rendered above this zone (no chat grant and
+       no agent profiles), so the flat layout's divider on top of it would be
+       a rule under nothing. An attribute rather than a class modifier so the
+       zone's class list stays the literal the topbar guard reads. #}
+    <div class="rail-nav rail-nav-bottom"{% if named_browse_destinations and not can_chat and not can_agent_profiles %} data-first-zone{% endif %}>
+        {# Marketplace, Data Packages and Memory — NAMED destinations, each
+           its own page, drawn AHEAD of Library (design doc §3.1) — the
+           opposite order from the `rail_library_bands` rows below, which sit
+           after it as Library's own siblings. `named_browse_destinations`
+           WINS over `rail_library_bands`: on, these render and the bands
+           below never do (see that block's own gate); off, this block
+           renders nothing and the rail is exactly what it always was. Same
+           `.rail-i` treatment, same `.rail-nav-bottom` zone, no new zone and
+           no `nav_style` branch — the rail's one navigation model, extended
+           by three more rows in it. #}
+        {% if named_browse_destinations %}
+        <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/marketplace" id="nav-marketplace">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 8h12l-1 12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 8V6a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Marketplace</span>
+        </a>
+        <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="/data-packages" id="nav-data-packages">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.3l7.5 4.3v8.8L12 20.7l-7.5-4.3V7.6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4.5 7.6L12 12l7.5-4.4M12 12v8.7" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Data packages</span>
+        </a>
+        <a class="rail-i {% if _on_memory %}on{% endif %}" href="/memory" id="nav-memory">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.7 3.6a2.6 2.6 0 0 0-2.6 2.6c0 .3 0 .5.1.8A2.6 2.6 0 0 0 4.5 9.3v.4a2.6 2.6 0 0 0 1.3 4.6c.1 1.4 1.3 2.5 2.7 2.5a2.5 2.5 0 0 0 2.5-2.5V6.1a2.5 2.5 0 0 0-2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M15.3 3.6a2.6 2.6 0 0 1 2.6 2.6c0 .3 0 .5-.1.8a2.6 2.6 0 0 1 1.7 2.3v.4a2.6 2.6 0 0 1-1.3 4.6c-.1 1.4-1.3 2.5-2.7 2.5a2.5 2.5 0 0 1-2.5-2.5V6.1a2.5 2.5 0 0 1 2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Memory</span>
+        </a>
+        {% endif %}
         {# Library — the umbrella for the things the caller has and creates:
            their private collections of files (moved off My Stack), skills and
            agents today and, soon, their data apps. #}
@@ -645,8 +738,13 @@
            them so the Library row lights up for a direct hit instead of
            lighting nothing. Same gate for both `nav_style` presentations
            (no branch here), consistent with the "one navigation model" rule
-           the note above already states. #}
-        {% if rail_library_bands %}
+           the note above already states.
+
+           `and not named_browse_destinations`: named wins (app/switches.py,
+           `_render_library`'s docstring) — these rows would otherwise
+           duplicate the named Marketplace/Data Packages/Memory rows drawn
+           above Library when both switches are on. #}
+        {% if rail_library_bands and not named_browse_destinations %}
         <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/library?scope=available" id="nav-marketplace">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 8h12l-1 12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 8V6a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Marketplace</span>
@@ -671,10 +769,28 @@
         {# Hidden when the instance-level agent-profiles toggle is off
            (`can_agent_profiles` — same gate as the topnav dropdown entry and
            the command-palette row; the hard gate lives on the routes). #}
-        {% if can_agent_profiles %}
-        <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
-            <span class="rail-i-label">Agents</span>
+        {# Under the flat layout Agents moves UP beside Chats (below); here it
+           renders only for the classic rail. Same element id either way — the
+           topbar's overflow script moves `#nav-agents` by id and must find
+           exactly one. #}
+        {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
+        {# Activity center — the promoted `/me/activity` page (design doc
+           §3.6). It existed before this switch, reachable only from the
+           profile menu; this is its first rail entry, so it is gated on
+           `named_browse_destinations` alone (no separate feature flag —
+           the page itself has always been `get_current_user`-gated, not
+           admin-only). Last in the bottom zone, ahead of the Admin divider,
+           same position the design doc's rail ordering gives it. #}
+        {% if named_browse_destinations %}
+        {# A divider ahead of Activity center: the rows above are PLACES to
+           browse, this one is a report about you — a different kind of
+           destination, the same distinction the Admin divider draws below.
+           Inside the zone (not a zone of its own), so the topbar's structural
+           coverage is untouched; rail.css hides it in the bar. #}
+        <div class="rail-divider" aria-hidden="true"></div>
+        <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12h4l2.5 6L14 6l2 6h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Activity center</span>
         </a>
         {% endif %}
         {# Data apps are still not a row here: /apps 302s into the Library's
@@ -1234,7 +1350,7 @@
                    menu, not the nav column. The rail redesign shipped without
                    it, leaving /me/connections URL-only under `rail`. #}
                 <a class="app-user-menu-item {% if _path.startswith('/me/connections') %}is-active{% endif %}" role="menuitem" href="/me/connections">My connections</a>
-                <a class="app-user-menu-item {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">My activity</a>
+                <a class="app-user-menu-item {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">Activity center</a>
                 {% if can_artifacts %}<a class="app-user-menu-item {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">My watches</a>{% endif %}
                 {# News — same #1159 reasoning as the topnav dropdown: /news
                    needs a NON-admin entry point on every chrome, and the rail

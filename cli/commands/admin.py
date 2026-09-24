@@ -241,7 +241,12 @@ def register_table(
     description: str = typer.Option("", help="Table description"),
     sync_schedule: str = typer.Option(
         "",
-        help="Cron schedule (e.g. 'every 6h' / 'daily 03:00'); honored by materialized BQ rows",
+        help=(
+            "Refresh behaviour: 'on_change' (Keboola only — check Storage every sync "
+            "cycle, download only when it changed), 'manual' (never on the automatic "
+            "sweep), or a schedule expression ('every 6h' / 'daily 03:00' / "
+            "'cron 0 */4 * * *') — downloaded whenever due"
+        ),
     ),
     # v26 Keboola sync-strategy support
     sync_strategy: str = typer.Option(
@@ -799,7 +804,12 @@ def update_table(
     sync_schedule: str = typer.Option(
         None,
         "--sync-schedule",
-        help="New cron schedule (e.g. 'every 6h' / 'daily 03:00'); honored by materialized BQ rows",
+        help=(
+            "New refresh behaviour: 'on_change' (Keboola only — check Storage every "
+            "sync cycle, download only when it changed), 'manual' (never on the "
+            "automatic sweep), or a schedule expression ('every 6h' / 'daily 03:00' / "
+            "'cron 0 */4 * * *') — downloaded whenever due"
+        ),
     ),
     source_type: str = typer.Option(
         None,

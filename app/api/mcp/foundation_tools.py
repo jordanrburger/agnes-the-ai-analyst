@@ -1262,6 +1262,13 @@ def register_foundation_tools(
         - ``query_mode`` — local | remote | materialized
         - ``sql_flavor`` — duckdb or bigquery (affects SQL dialect in query)
         - ``rows``       — approximate row count (may be null)
+        - ``refresh_mode`` — how this table's data refreshes: ``on_change``
+          (checked every sync cycle, downloaded only when it changed
+          upstream), ``manual`` (never on the automatic sweep), ``scheduled``
+          (downloaded whenever due) or ``always`` (every sweep, legacy
+          default). ``downloaded_at`` / ``upstream_changed_at`` (Keboola
+          only) say when it was last pulled and when Storage last reported a
+          change.
 
         Always call this first so you know what data is available.
         """

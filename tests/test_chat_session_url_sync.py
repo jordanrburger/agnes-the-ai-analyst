@@ -81,7 +81,7 @@ def test_load_and_render_history_reaching_turns_goes_through_mark_started():
     js = _chat_js()
     body = _slice(
         js,
-        "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+        "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
         "/** A deep-link restore that could not be completed",
     )
     assert "_markConversationStarted();" in body
@@ -110,7 +110,7 @@ def test_open_session_writes_the_url_from_session_has_turns():
     # waiting on the network).
     reset_idx = body.index("if (_switchingSession) _sessionHasTurns = false;")
     sync_idx = body.index(sync_call)
-    fetch_idx = body.index("await loadAndRenderHistory(chatId);")
+    fetch_idx = body.index("await loadAndRenderHistory(chatId, { switching: _switchingSession });")
     assert reset_idx < sync_idx < fetch_idx
 
 

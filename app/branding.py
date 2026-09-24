@@ -1,0 +1,425 @@
+"""Operator brand file: resolve, validate, cache, and derive CSS from it.
+
+Project: Agnes — self-hosted AI harness.
+Module: app/branding.py
+Deps:   jsonschema; app.instance_config (which imports THIS module lazily —
+  keep the reverse import at module level here and never the other way round)
+Tested: tests/test_branding.py
+
+Key responsibilities:
+- Resolve WHICH brand file applies: ``AGNES_BRAND_FILE`` env > ``instance.brand_file``
+  (relative to ``CONFIG_DIR``, like instance.yaml) > the bundled default
+  ``config/brands/agnes-paper.json``.
+- Validate it against ``config/schemas/brand.schema.json`` (Draft 2020-12) and
+  cache the parsed brand keyed by (path, mtime, ctime).
+- Derive: the ``--ds-*``/legacy overrides for the Jinja chrome (ONLY when an
+  operator brand is active), the scoped "R G B" tokens for the SPA mount, the
+  nav style implied by ``shell``, and WCAG AA contrast findings.
+
+Design constraints:
+- The bundled default must be a no-op. ``_theme.html`` renders overrides under a
+  selector that matches every ``data-theme`` value, so emitting paper values
+  there would repaint the blue/navy/dark palettes. ``brand_css_overrides()``
+  returns ``{}`` unless :func:`is_operator_brand_active`.
+- Customer brand files live OUTSIDE this repository (mounted, pointed at by the
+  two knobs above). Nothing here fetches a brand from the network.
+- A broken brand file must never take the instance down: ``get_brand()`` logs
+  once and serves the bundled default, and that fallback does NOT count as an
+  operator brand (so it emits nothing either).
+- Values from the file reach a ``<style>`` block. The schema's ``cssValue``
+  pattern is what keeps ``;`` ``{`` ``}`` ``<`` ``>`` out of them; do not relax
+  it without moving the rendering to a stricter escaper.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import threading
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Final
+
+from jsonschema import Draft202012Validator
+
+from app import instance_config as _cfg
+
+logger = logging.getLogger(__name__)
+
+_REPO_ROOT: Final = Path(__file__).resolve().parents[1]
+BRAND_SCHEMA_PATH: Final = _REPO_ROOT / "config" / "schemas" / "brand.schema.json"
+DEFAULT_BRAND_PATH: Final = _REPO_ROOT / "config" / "brands" / "agnes-paper.json"
+BRAND_FILE_ENV: Final = "AGNES_BRAND_FILE"
+
+
+class BrandError(ValueError):
+    """The brand file is missing, unreadable, or fails the schema."""
+
+
+@dataclass(frozen=True)
+class Brand:
+    id: str
+    name: str
+    colors: dict[str, str]  # only the "R G B" string entries of theme.colors
+    shell: str  # "sidebar" | "topnav"
+    logo: dict[str, str]
+    tokens: dict[str, str]  # extensions.agnes.tokens, verbatim
+    raw: dict[str, Any]
+    path: Path
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any], path: Path) -> Brand:
+        colors = {k: v for k, v in raw["theme"]["colors"].items() if isinstance(v, str)}
+        agnes_ext = raw.get("extensions", {}).get("agnes", {})
+        return cls(
+            id=raw["id"],
+            name=raw["name"],
+            colors=colors,
+            shell=raw.get("shell", "sidebar"),
+            logo=dict(raw.get("logo", {})),
+            tokens=dict(agnes_ext.get("tokens", {})),
+            raw=raw,
+            path=path,
+        )
+
+
+@lru_cache(maxsize=1)
+def _validator() -> Draft202012Validator:
+    schema = json.loads(BRAND_SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+def validate_brand_dict(raw: Any) -> list[str]:
+    """Schema findings as ``"<json path>: <message>"`` lines; empty when valid."""
+    errors = sorted(_validator().iter_errors(raw), key=lambda e: [str(p) for p in e.absolute_path])
+    return [f"{'/'.join(str(p) for p in err.absolute_path) or '<root>'}: {err.message}" for err in errors]
+
+
+def load_brand(path: Path) -> Brand:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise BrandError(f"brand file not found: {path}") from exc
+    except (OSError, ValueError) as exc:
+        raise BrandError(f"brand file unreadable: {path}: {exc}") from exc
+    findings = validate_brand_dict(raw)
+    if findings:
+        raise BrandError(f"brand file {path} fails schema: " + "; ".join(findings[:5]))
+    return Brand.from_dict(raw, path)
+
+
+def configured_brand_path() -> Path | None:
+    """The operator's brand file, or ``None`` when none is configured.
+
+    ``AGNES_BRAND_FILE`` wins over ``instance.brand_file``. The relative-path
+    rule is the same for both: a path that is not absolute — whichever knob it
+    came from — resolves against ``CONFIG_DIR``, exactly as ``instance.yaml``
+    does. An env var is usually read verbatim, so say it rather than leave an
+    operator to discover that ``AGNES_BRAND_FILE=brands/acme.json`` is not
+    relative to the working directory.
+    """
+    raw = os.environ.get(BRAND_FILE_ENV) or _cfg.get_value("instance", "brand_file", default=None)
+    if not raw:
+        return None
+    path = Path(str(raw))
+    if not path.is_absolute():
+        # Same base config/loader.py resolves instance.yaml against.
+        path = Path(os.environ.get("CONFIG_DIR", "./config")) / path
+    return path
+
+
+def is_brand_configured() -> bool:
+    return configured_brand_path() is not None
+
+
+#: Brands keyed on ``(path, mtime_ns, ctime_ns)`` — and, under the same key, the
+#: ``BrandError`` a file that failed to load produced. Caching the failure
+#: matters as much as caching the success: an operator brand that fails the
+#: schema is read and revalidated on the fallback path otherwise, once per
+#: request, for as long as the file stays broken.
+#:
+#: ``ctime_ns`` is in the key because a repair need not touch the content.
+#: ``chmod`` on an unreadable brand moves ctime and leaves mtime alone, so on
+#: mtime alone the cached "unreadable" verdict outlived the permissions that
+#: caused it and branding stayed off until the file was edited or the process
+#: restarted. It only ever invalidates more, never less.
+_BRAND_CACHE: dict[tuple[str, int, int], Brand | BrandError] = {}
+#: Guards every mutation of the cache above. The cache is read from
+#: FastAPI's threadpool on every themed render, and replacing a mounted
+#: brand file makes two of those threads evict the same stale key at once:
+#: unlocked, the second deletion raised ``KeyError`` and a walk concurrent
+#: with an insert raised ``RuntimeError``, failing the requests in flight
+#: at exactly the moment an operator is watching. The read itself stays
+#: OUTSIDE the lock — parsing and validating a brand under it would
+#: serialise every render behind one file read.
+_CACHE_LOCK: Final = threading.Lock()
+_warned_keys: set[str] = set()
+
+
+def _warn_once(key: str, message: str) -> None:
+    if key in _warned_keys:
+        return
+    _warned_keys.add(key)
+    logger.warning(message)
+
+
+def reset_brand_cache() -> None:
+    """Test hook: forget loaded brands and one-time warnings."""
+    with _CACHE_LOCK:
+        _BRAND_CACHE.clear()
+    _warned_keys.clear()
+
+
+def _load_cached(path: Path) -> Brand:
+    """The brand at ``path``, read and validated at most once per file state.
+
+    Storing an entry evicts only the *other states of the same path*, never the
+    whole cache: an operator brand and the bundled default are both live at
+    once on the fallback path, and clearing wholesale made each eviction cost
+    the other a re-read. That eviction plus the insert it belongs to are one
+    atomic step under :data:`_CACHE_LOCK`; the file read is deliberately not.
+    """
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        raise BrandError(f"brand file not found: {path}") from exc
+    key = (str(path), stat.st_mtime_ns, stat.st_ctime_ns)
+    with _CACHE_LOCK:
+        cached = _BRAND_CACHE.get(key)
+    if cached is None:
+        try:
+            loaded: Brand | BrandError = load_brand(path)
+        except BrandError as exc:
+            loaded = exc
+        with _CACHE_LOCK:
+            # Another thread may have read the same new file state while this
+            # one parsed. Its entry is this one's answer, and deferring to it
+            # keeps each file state to a single eviction pass.
+            cached = _BRAND_CACHE.get(key)
+            if cached is None:
+                for stale in [k for k in _BRAND_CACHE if k[0] == key[0]]:
+                    del _BRAND_CACHE[stale]
+                _BRAND_CACHE[key] = loaded
+                cached = loaded
+    if isinstance(cached, BrandError):
+        # A fresh error: re-raising the stored instance would accrete one
+        # traceback frame per call for the life of the process.
+        raise BrandError(str(cached))
+    return cached
+
+
+def get_brand() -> Brand:
+    """The effective brand: the operator's file when configured and valid, else
+    the bundled default. A broken operator file is logged once and falls back —
+    a typo in a brand must never take the instance down."""
+    configured = configured_brand_path()
+    if configured is None:
+        return _load_cached(DEFAULT_BRAND_PATH)
+    try:
+        brand = _load_cached(configured)
+    except BrandError as exc:
+        _warn_once(f"brand:{configured}", f"{exc}; using the bundled default brand")
+        return _load_cached(DEFAULT_BRAND_PATH)
+    for finding in check_brand_contrast(brand):
+        _warn_once(f"brand-contrast:{configured}:{finding}", f"brand {brand.id}: {finding}")
+    return brand
+
+
+def is_operator_brand(brand: Brand) -> bool:
+    """True when ``brand`` came from an operator file rather than the fallback.
+
+    Takes the brand rather than resolving one, so a caller that needs both the
+    gate and the values asks :func:`get_brand` exactly once. Two resolutions
+    can disagree — the file may be rewritten, or become invalid, between them —
+    and the pair that disagrees emits the fallback's own colours as if an
+    operator had chosen them.
+    """
+    return brand.path != DEFAULT_BRAND_PATH
+
+
+def is_operator_brand_active() -> bool:
+    """True when the effective brand came from an operator file (not the fallback)."""
+    return is_operator_brand(get_brand())
+
+
+# --------------------------------------------------------------------------
+# Colour conversion
+# --------------------------------------------------------------------------
+
+_HEX_RE: Final = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+def hex_to_rgb_triplet(value: str) -> str:
+    """``#0284c7`` → ``"2 132 199"``; ``#abc`` expands to ``#aabbcc``."""
+    if not _HEX_RE.match(value):
+        raise ValueError(f"not a plain hex colour: {value!r}")
+    digits = value[1:]
+    if len(digits) == 3:
+        digits = "".join(ch * 2 for ch in digits)
+    r, g, b = (int(digits[i : i + 2], 16) for i in (0, 2, 4))
+    return f"{r} {g} {b}"
+
+
+def rgb_triplet_to_hex(triplet: str) -> str:
+    """``"2 132 199"`` → ``#0284c7`` (lower-case)."""
+    r, g, b = (int(p) for p in triplet.split())
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+# --------------------------------------------------------------------------
+# Jinja chrome: --ds-* / legacy overrides
+# --------------------------------------------------------------------------
+
+# Registry colour → the operator `theme:` key it corresponds to. Expanded through
+# instance_config.THEME_CSS_VAR_MAP so a brand recolors exactly the legacy `--*`
+# + `--ds-*` pairs an operator `theme:` block would — one mapping, not two.
+BRAND_TO_THEME_KEY: Final[dict[str, str]] = {
+    "primary": "primary",
+    "accentForeground": "primary_dark",
+    "accent": "primary_light",
+    "background": "background",
+    "card": "surface",
+    "border": "border",
+    "foreground": "text_primary",
+    "mutedForeground": "text_secondary",
+    "success": "success",
+    "warning": "warning",
+    "destructive": "error",
+}
+# Registry colours with a `--ds-*` home but no operator `theme:` key.
+BRAND_TO_DS_EXTRA: Final[dict[str, tuple[str, ...]]] = {
+    "muted": ("--ds-surface-dim",),
+    "secondary": ("--ds-surface-sunken",),
+    "info": ("--ds-info-ink",),
+    # The label ON the primary fill. Every `.btn-primary` rule used to hardcode
+    # white, which is right for each theme shipped in this repo and wrong for a
+    # brand with a light primary: the background followed the brand and the
+    # label stayed white, so the one prominent CTA came out unreadable while the
+    # brand file had already stated the ink to use.
+    "primaryForeground": ("--ds-primary-ink",),
+}
+
+
+def brand_to_ds_overrides(brand: Brand) -> dict[str, str]:
+    """Every CSS variable ``brand`` recolors in the Jinja chrome, as ``{var: value}``.
+
+    Pure: does not consult which brand is active. Registry colours go through
+    THEME_CSS_VAR_MAP first, then ``extensions.agnes.tokens`` overlays verbatim
+    so a per-token value always wins over a derived one.
+    """
+    out: dict[str, str] = {}
+    for color, theme_key in BRAND_TO_THEME_KEY.items():
+        triplet = brand.colors.get(color)
+        if triplet is None:
+            continue
+        for css_var in _cfg.THEME_CSS_VAR_MAP.get(theme_key, ()):
+            out[css_var] = rgb_triplet_to_hex(triplet)
+    for color, css_vars in BRAND_TO_DS_EXTRA.items():
+        triplet = brand.colors.get(color)
+        if triplet is None:
+            continue
+        for css_var in css_vars:
+            out[css_var] = rgb_triplet_to_hex(triplet)
+    out.update(brand.tokens)
+    return out
+
+
+def brand_css_overrides() -> dict[str, str]:
+    """Overrides for ``_theme.html`` — ``{}`` unless an operator brand is active.
+
+    The bundled default is an identity over the paper theme, but ``_theme.html``'s
+    selector matches every ``data-theme`` value, so emitting it would repaint the
+    blue/navy/dark palettes with paper colours. Hence the gate.
+    """
+    brand = get_brand()
+    if not is_operator_brand(brand):
+        return {}
+    return brand_to_ds_overrides(brand)
+
+
+# --------------------------------------------------------------------------
+# SPA mount: scoped "R G B" tokens (Plan C consumes these)
+# --------------------------------------------------------------------------
+
+SPA_TOKEN_SELECTOR: Final = "#agnes-spa, [data-agnes-spa-portal]"
+
+
+def _kebab(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def brand_spa_tokens(brand: Brand) -> dict[str, str]:
+    """``{"--background": "243 246 250", ...}`` — the custom properties the React
+    design system's theme layer reads as ``rgb(var(--background))``, one per
+    registry colour, camelCase → kebab-case."""
+    return {f"--{_kebab(name)}": triplet for name, triplet in brand.colors.items()}
+
+
+def brand_spa_tokens_css(brand: Brand, selector: str = SPA_TOKEN_SELECTOR) -> str:
+    """One CSS rule scoping the SPA tokens to ``selector`` — never ``:root``, so the
+    Jinja chrome's own variables are untouched."""
+    tokens = brand_spa_tokens(brand)
+    if not tokens:
+        return ""
+    body = " ".join(f"{name}: {value};" for name, value in tokens.items())
+    return f"{selector} {{ {body} }}"
+
+
+# --------------------------------------------------------------------------
+# Chrome shell → nav style
+# --------------------------------------------------------------------------
+
+SHELL_TO_NAV_STYLE: Final[dict[str, str]] = {"sidebar": "rail", "topnav": "topbar"}
+
+
+def brand_nav_style() -> str | None:
+    """``"rail"``/``"topbar"`` implied by the operator brand's ``shell``; ``None``
+    when no operator brand is active (the caller then uses the switch default)."""
+    brand = get_brand()
+    if not is_operator_brand(brand):
+        return None
+    return SHELL_TO_NAV_STYLE.get(brand.shell)
+
+
+# --------------------------------------------------------------------------
+# WCAG contrast (warnings only)
+# --------------------------------------------------------------------------
+
+AA_CONTRAST_MIN: Final = 4.5  # mirrors AA_CONTRAST_MIN in @keboola/brand-registry
+_CONTRAST_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    ("foreground", "background"),
+    ("primaryForeground", "primary"),
+    ("destructiveForeground", "destructive"),
+)
+
+
+def _relative_luminance(triplet: str) -> float:
+    def channel(c: int) -> float:
+        s = c / 255
+        return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (int(p) for p in triplet.split())
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast_ratio(a: str, b: str) -> float:
+    """WCAG 2.x contrast ratio between two ``"R G B"`` colours (1.0 … 21.0)."""
+    la, lb = _relative_luminance(a), _relative_luminance(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def check_brand_contrast(brand: Brand) -> list[str]:
+    """Human-readable AA findings for the text/background pairs a brand defines.
+    Pure; ``get_brand()`` logs them once for an operator brand."""
+    findings: list[str] = []
+    for fg, bg in _CONTRAST_PAIRS:
+        if fg in brand.colors and bg in brand.colors:
+            ratio = contrast_ratio(brand.colors[fg], brand.colors[bg])
+            if ratio < AA_CONTRAST_MIN:
+                findings.append(f"{fg} on {bg} is {ratio:.2f}:1, below WCAG AA {AA_CONTRAST_MIN}:1")
+    return findings
