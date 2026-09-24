@@ -221,3 +221,58 @@ def test_operator_brand_low_contrast_is_warned_once(tmp_path, monkeypatch, caplo
         branding.get_brand()
     warnings = [r.message for r in caplog.records if "below WCAG AA" in r.message]
     assert len(warnings) == 1 and "foreground on background" in warnings[0]
+
+
+def test_a_broken_operator_brand_is_read_once_per_mtime(tmp_path, monkeypatch):
+    """The fallback path loads two files. Neither may evict the other, and the
+    failure must be cached like a success — otherwise every request re-reads and
+    re-validates the broken file for as long as it stays broken."""
+    path = _write(tmp_path, {"id": "x"})
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    loaded: list[Path] = []
+    real = branding.load_brand
+    monkeypatch.setattr(branding, "load_brand", lambda p: (loaded.append(p), real(p))[1])
+
+    for _ in range(3):
+        assert branding.get_brand().id == "agnes-paper"
+
+    assert loaded.count(path) == 1, "a failed load is cached under its own (path, mtime) key"
+    assert loaded.count(branding.DEFAULT_BRAND_PATH) == 1, "the fallback must not evict the default"
+
+
+def test_a_repaired_brand_file_is_picked_up(tmp_path, monkeypatch):
+    """Caching the failure must not outlive the file that caused it."""
+    import os
+
+    path = _write(tmp_path, {"id": "x"})
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    assert branding.get_brand().id == "agnes-paper"
+
+    _write(tmp_path, VALID)
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    assert branding.get_brand().id == "example-brand"
+    assert sum(1 for key in branding._BRAND_CACHE if key[0] == str(path)) == 1, "stale mtimes are evicted"
+
+
+def test_css_overrides_and_nav_style_resolve_the_brand_once(tmp_path, monkeypatch):
+    """The gate and the values come from ONE resolution. Two calls can disagree —
+    the file is re-read whenever its mtime moves, and an operator brand that just
+    became invalid answers the second call with the fallback — and the pair that
+    disagrees emits the bundled default's colours as if an operator chose them."""
+    operator = branding.load_brand(_write(tmp_path, VALID))
+    default = branding.get_brand()
+    calls: list[None] = []
+
+    def _first_operator_then_default():
+        calls.append(None)
+        return operator if len(calls) == 1 else default
+
+    monkeypatch.setattr(branding, "get_brand", _first_operator_then_default)
+
+    assert branding.brand_css_overrides() == branding.brand_to_ds_overrides(operator)
+    assert len(calls) == 1
+
+    calls.clear()
+    assert branding.brand_nav_style() == "topbar"
+    assert len(calls) == 1
