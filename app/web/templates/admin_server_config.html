@@ -512,7 +512,8 @@
             <summary>Setup checklist</summary>
             <ol>
               <li>Ask the customer's Entra admin to register a <em>Web</em> app with
-                redirect URI <code>{{ public_base_url }}/auth/sso/callback</code> and
+                redirect URI <code>{{ sso_callback_url }}</code> (one per hostname
+                users sign in from — each host sends its own callback) and
                 delegated scopes <code>openid email profile</code>; to set
                 <em>Assignment required?</em> to <strong>Yes</strong> on its
                 Enterprise Application and assign the intended users or groups

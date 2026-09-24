@@ -112,7 +112,10 @@ class TestSetupHelpIsOnTheInstance:
         assert "https://agnes.example.com/api/slack/events" in body
         assert "YOUR-AGNES-HOST" not in body
 
-    def test_sso_checklist_names_the_callback_to_register(self, seeded_app, monkeypatch):
+    def test_sso_checklist_names_the_callback_sso_login_sends(self, seeded_app, monkeypatch):
+        """The callback comes from the request host, as in sso_login — not
+        from SERVER_URL, which a domain alias would contradict."""
         monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
         body = _load_page(seeded_app)
-        assert "https://agnes.example.com/auth/sso/callback" in body
+        assert "http://testserver/auth/sso/callback" in body
+        assert "https://agnes.example.com/auth/sso/callback" not in body

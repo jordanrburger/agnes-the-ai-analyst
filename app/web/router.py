@@ -8589,9 +8589,10 @@ async def admin_server_config_page(
     ctx = _build_context(request, user=user)
     # The Slack and SSO setup help is rendered here, with this instance's
     # host filled in: the operator docs it comes from do not ship.
-    base_url = public_base_url(request=request)
-    host = urlsplit(base_url).netloc
-    ctx["public_base_url"] = base_url
+    host = urlsplit(public_base_url(request=request)).netloc
+    # Built exactly as sso_login builds the redirect_uri it sends to Entra
+    # (the request's own host), so a domain alias shows its own callback.
+    ctx["sso_callback_url"] = str(request.url_for("sso_callback"))
     ctx["slack_manifest_http"] = render_manifest(host, transport="http")
     ctx["slack_manifest_socket"] = render_manifest(host, transport="socket")
     return templates.TemplateResponse(request, "admin_server_config.html", ctx)
