@@ -5100,33 +5100,6 @@
     }
   });
 
-  /* ── Spotlight onboarding ──
-     Authors arrive here from the Marketplace's "Submit a skill or plugin"
-     CTA (/skills?spotlight=new-skill). One-shot: the query param is stripped
-     once the coach-mark is up, so a reload or a back-button return doesn't
-     re-pop it. Silent no-op if the anchor is missing or the engine fails to
-     load — onboarding is additive and must never block the page. */
-  function maybeSpotlightNew() {
-    var params = new URLSearchParams(window.location.search);
-    if (params.get('spotlight') !== 'new-skill') return;
-    /* Strip FIRST. The param is one-shot, and returning before this left it
-       in the URL — so a visitor with a draft (no picker on screen) re-armed
-       the coach-mark on every later visit and never saw it once. */
-    params.delete('spotlight');
-    var qs = params.toString();
-    try {
-      history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
-    } catch (e) { /* history unavailable — non-fatal */ }
-    /* Anchor on whatever this arrival actually shows: the type cards on a
-       cold visit, the Identity section once a type is chosen (a deep link, or
-       a resumed draft). The old fallback was the header's Change button,
-       which is gone — and was inert long before that. */
-    if (!document.querySelector('[data-sk-type], [data-sec="identity"]')) return;
-    import("{{ static_url('js/tour.js') }}")
-      .then(function (mod) { mod.launchTour('skill-builder'); })
-      .catch(function () { /* coach-mark is additive — never block the page */ });
-  }
-
   /* ── Boot ──
      `?type=` lands with step 1 already answered and collapsed (the Library's
      "+ Add" menu deep-links this way — the menu item already made the choice,
@@ -5165,7 +5138,6 @@
        resume above and would strand it. */
     else window.location.replace('/library');
   }
-  maybeSpotlightNew();
 
   /* Load a saved item into the builder. Order matters: `chooseType` resets
      the draft (it is how a type switch works), so `editing` is set BEFORE it

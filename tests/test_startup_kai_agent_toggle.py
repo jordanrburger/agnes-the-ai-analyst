@@ -658,7 +658,12 @@ def test_compose_attaches_the_sidecar_to_the_sandbox_bridge():
     # The gateway reaches each sandbox's envd by IP on a bridge the sidecar
     # must itself be on; the network is compose-owned (the sidecar refuses to
     # create one it would not be attached to), and it is NOT internal.
-    assert "networks: [default, agnes-apps, agnes-kai-sandbox]" in body
+    #
+    # `agnes-apps` is deliberately absent: the sidecar reaches the containers
+    # it manages through the Docker socket and opens no socket to one, so
+    # being on the apps' bridge only let an app reach the process holding that
+    # socket (TEAG-138).
+    assert "networks: [default, agnes-kai-sandbox]" in body
     assert "  agnes-kai-sandbox:\n    name: agnes-kai-sandbox\n" in body
     assert "- KAI_SANDBOX_NETWORK=agnes-kai-sandbox" in body
     assert "- KAI_SANDBOX_GATEWAY_KEY=${KAI_SANDBOX_GATEWAY_KEY:-}" in body
