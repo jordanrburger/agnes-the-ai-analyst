@@ -535,39 +535,39 @@ def test_response_format_error_agrees_with_what_validate_can_enforce():
 
 
 @pytest.mark.parametrize(
-    "ref",
+    "schema",
     [
-        "#/$defs/missing",  # a definition that is not there
-        "#/$defs/a/properties/nope",  # a pointer that runs off the end
-        "https://example.com/schema.json",  # remote: jsonschema will not fetch it
-        "other.json",  # a relative file
-        "#nowhere",  # an anchor nobody declared
+        {"$defs": {"n": {"type": "integer"}}, "properties": {"x": {"$ref": "#/$defs/n"}}},  # a perfectly good one
+        {"properties": {"x": {"$ref": "#/$defs/missing"}}},  # dangling
+        {"properties": {"x": {"$ref": "https://example.com/schema.json"}}},  # remote
+        {"properties": {"x": {"$ref": "other.json"}}},  # a relative file
+        {"$defs": {"a": {"type": "integer"}}, "$ref": "#/$defs/a/type"},  # lands on a non-schema value
+        {"properties": {"default": {"$ref": "#/$defs/missing"}}},  # a property NAMED like a data keyword
+        {"properties": {"const": {"$ref": "#"}}},
+        {"items": {"$ref": "#"}},
+        {"allOf": [{"type": "object"}, {"$ref": "#/$defs/x"}]},
+        {"properties": {"x": {"$dynamicRef": "#node"}}},
+        {"$recursiveRef": "#"},
     ],
 )
-def test_response_format_error_rejects_a_ref_that_does_not_resolve_inside_the_schema(ref):
-    schema = {"type": "object", "$defs": {"a": {"type": "integer"}}, "properties": {"x": {"$ref": ref}}}
+def test_response_format_error_refuses_a_schema_that_uses_a_reference(schema):
     message = response_format_error({"type": "json_schema", "schema": schema})
-    assert message and "$ref" in message
+    assert message and "may not" in message
 
 
-def test_response_format_error_accepts_refs_that_resolve_inside_the_schema():
+def test_response_format_error_does_not_mistake_names_or_data_for_references():
+    """Property NAMES that are also keywords, and `$ref`-shaped values inside
+    data keywords, are not references — refusing them would reject a schema that
+    can never fail at validation time."""
     schema = {
         "type": "object",
-        "$defs": {
-            "n": {"type": "integer"},
-            "tag": {"$anchor": "tag", "type": "string"},
-            "a~b/c": {"type": "null"},
-            "a b": {"type": "boolean"},
-        },
         "properties": {
-            "count": {"$ref": "#/$defs/n"},
-            "label": {"$ref": "#tag"},
-            "odd": {"$ref": "#/$defs/a~0b~1c"},
-            "spaced": {"$ref": "#/$defs/a%20b"},
-            "self": {"$ref": "#"},
-            "list": {"items": {"$ref": "#/$defs/n"}},
-            # A literal `$ref` inside data is not a reference.
-            "literal": {"const": {"$ref": "not-a-reference"}},
+            "default": {"type": "string"},
+            "const": {"type": "integer"},
+            "enum": {"type": "boolean"},
+            "$ref": {"type": "string"},  # a property literally called "$ref"
+            "kind": {"const": {"$ref": "not-a-reference"}, "default": {"$ref": "x"}, "examples": [{"$ref": "y"}]},
+            "pick": {"enum": [{"$ref": "z"}, 1]},
         },
     }
     assert response_format_error({"type": "json_schema", "schema": schema}) is None

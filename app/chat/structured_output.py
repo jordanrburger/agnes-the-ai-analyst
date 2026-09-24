@@ -26,7 +26,6 @@ from __future__ import annotations
 import json
 import re
 from typing import Any, Optional, Tuple
-from urllib.parse import unquote
 
 import jsonschema
 
@@ -116,47 +115,41 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     return True, parsed, None
 
 
+#: Keywords that make a schema depend on a lookup which can fail — jsonschema
+#: only performs it when an answer reaches the reference, i.e. after the turn.
+_REFERENCE_KEYWORDS = frozenset({"$ref", "$dynamicRef", "$recursiveRef"})
+
 #: Keywords whose value is DATA (an instance), not a subschema: a literal
 #: ``{"$ref": ...}`` inside one is not a reference.
 _DATA_KEYWORDS = frozenset({"enum", "const", "default", "examples"})
 
-
-def _collect_refs(node: Any, refs: list[str], anchors: set[str]) -> None:
-    """Gather every ``$ref`` (and every declared ``$anchor``) under ``node``."""
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key in _DATA_KEYWORDS:
-                continue
-            if key == "$ref" and isinstance(value, str):
-                refs.append(value)
-            elif key == "$anchor" and isinstance(value, str):
-                anchors.add(value)
-            else:
-                _collect_refs(value, refs, anchors)
-    elif isinstance(node, list):
-        for item in node:
-            _collect_refs(item, refs, anchors)
+#: Keywords whose value maps NAMES to subschemas. The names are the caller's
+#: own — a property may well be called ``default`` or ``$ref`` — so they are
+#: never read as keywords.
+_SCHEMA_MAP_KEYWORDS = frozenset(
+    {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"}
+)
 
 
-def _ref_resolves_locally(root: dict, ref: str, anchors: set[str]) -> bool:
-    """Whether ``ref`` points at something INSIDE ``root``: ``#``, a ``#/...``
-    JSON Pointer that exists, or ``#name`` for a declared ``$anchor``. Anything
-    else — a URL, a relative file — names a document this schema cannot
-    supply, and jsonschema will not fetch it."""
-    if ref == "#":
-        return True
-    if not ref.startswith("#/"):
-        return ref.startswith("#") and ref[1:] in anchors
-    node: Any = root
-    for token in ref[2:].split("/"):
-        token = unquote(token).replace("~1", "/").replace("~0", "~")
-        if isinstance(node, dict) and token in node:
-            node = node[token]
-        elif isinstance(node, list) and token.isdigit() and int(token) < len(node):
-            node = node[int(token)]
-        else:
-            return False
-    return True
+def _reference_keyword(node: Any) -> Optional[str]:
+    """The first reference keyword used anywhere in the (sub)schema ``node``,
+    or ``None``. Position-aware: a name under ``properties``/``$defs`` and a
+    value under ``enum``/``const``/``default``/``examples`` are not keywords."""
+    if isinstance(node, list):
+        return next((found for item in node if (found := _reference_keyword(item))), None)
+    if not isinstance(node, dict):
+        return None
+    for keyword, value in node.items():
+        if keyword in _REFERENCE_KEYWORDS and isinstance(value, str):
+            return keyword
+        if keyword in _DATA_KEYWORDS:
+            continue
+        subschemas = value.values() if keyword in _SCHEMA_MAP_KEYWORDS and isinstance(value, dict) else (value,)
+        for sub in subschemas:
+            found = _reference_keyword(sub)
+            if found is not None:
+                return found
+    return None
 
 
 def response_format_error(response_format: Optional[dict]) -> Optional[str]:
@@ -170,10 +163,14 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     spend a turn on every tick. Such callers check the format here, when it is
     saved. ``None`` means no structured output was requested, which is fine.
 
-    Beyond the shape and the JSON Schema itself, every ``$ref`` has to resolve
-    INSIDE the schema (a local ``#/...`` pointer or a declared ``$anchor``):
-    ``check_schema`` verifies syntax only and never looks a reference up, so a
-    dangling one would otherwise fail every scheduled run at validation time.
+    Beyond the shape and the JSON Schema itself, references (``$ref`` and its
+    dynamic/recursive kin) are refused outright rather than checked. A
+    reference that dangles, points outside the schema or lands on something that
+    is not a schema only fails when an answer reaches it — after the turn was
+    paid for, on every tick — and telling those cases apart soundly means
+    re-implementing JSON Schema's own reference resolution. A scheduled schema
+    is small and runs unattended, so inlining the definition is the cheaper
+    rule.
     """
     if response_format is None:
         return None
@@ -186,19 +183,15 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
         # The same class jsonschema.validate() picks for this schema, so this
         # accepts exactly what validate() can later enforce.
         jsonschema.validators.validator_for(schema).check_schema(schema)
-        refs: list[str] = []
-        anchors: set[str] = set()
-        _collect_refs(schema, refs, anchors)
+        keyword = _reference_keyword(schema)
     except jsonschema.SchemaError as exc:
         return f"response_format.schema is not a valid JSON Schema: {exc.message}"
     except RecursionError:
         return "response_format.schema is nested too deeply"
-    for ref in refs:
-        if not _ref_resolves_locally(schema, ref, anchors):
-            return (
-                "response_format.schema has a $ref that does not resolve inside the schema "
-                f"(only local '#/...' references are supported): {ref[:200]}"
-            )
+    if keyword is not None:
+        return (
+            f"response_format.schema uses {keyword}, which a scheduled schema may not (inline the definition instead)"
+        )
     return None
 
 
