@@ -1,0 +1,243 @@
+"""Read the bundled ``CHANGELOG.md`` for the in-app "What's new" page.
+
+The image ships the changelog of exactly the build it runs, so the page can
+never announce a version newer than the instance — an instance pinned weeks
+behind ``main`` simply shows its own history. ``[Unreleased]`` is always
+empty in a released image (the daily cut folds fragments into a numbered
+section) and is skipped.
+
+Parsing is cheap but the file is multi-megabyte, so the parse is cached per
+file mtime; HTML for a version is rendered lazily and cached with it.
+
+Shape of an entry, as the changelog writes it::
+
+    - **Lead sentence the user sees.** Then the mechanism, endpoints, flags,
+      hanging-indented continuation lines.
+
+The bold lead becomes the headline; the rest is the collapsible detail. A
+bullet without a bold lead (older releases) uses its first sentence.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.markdown_render import render_safe
+
+CHANGELOG_PATH = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+#: Pending fragments. A build between two daily cuts carries its changes here
+#: rather than under a numbered heading, and the image ships the directory, so
+#: its fragments are exactly what this build adds on top of the last release.
+FRAGMENTS_DIR = CHANGELOG_PATH.parent / "changelog.d"
+#: Pseudo-version under which the fragments are grouped.
+BUILD_VERSION = "__build__"
+
+#: Sections that carry nothing a reader of the product needs. Dropped.
+HIDDEN_SECTIONS = frozenset({"internal", "test", "review", "tracker-only", "documentation"})
+#: Sections collapsed to a one-line "+N fixes" summary.
+COLLAPSED_SECTIONS = frozenset({"fixed"})
+#: Display order; anything unlisted follows in file order.
+SECTION_ORDER = ("Added", "Changed", "Security", "Deprecated", "Removed", "Fixed")
+
+_VERSION_RE = re.compile(r"^## \[(?P<version>[^\]]+)\](?:\s*[-—–]\s*(?P<date>\d{4}-\d{2}-\d{2}))?")
+_SECTION_RE = re.compile(r"^### (?P<name>.+?)\s*$")
+_BOLD_LEAD_RE = re.compile(r"^\*\*(?P<lead>.+?)\*\*\s*(?P<rest>.*)$", re.DOTALL)
+_SENTENCE_RE = re.compile(r"^(?P<lead>.+?[.!?])(?:\s+(?P<rest>.*))?$", re.DOTALL)
+
+
+@dataclass
+class Entry:
+    headline_md: str
+    detail_md: str
+    breaking: bool
+    headline_html: str = ""
+    detail_html: str = ""
+
+
+@dataclass
+class Section:
+    name: str
+    entries: list[Entry] = field(default_factory=list)
+
+    @property
+    def collapsed(self) -> bool:
+        return self.name.lower() in COLLAPSED_SECTIONS
+
+    @property
+    def is_removed(self) -> bool:
+        return self.name.lower() == "removed"
+
+
+@dataclass
+class Version:
+    version: str
+    date: str | None
+    sections: list[Section] = field(default_factory=list)
+    rendered: bool = False
+
+    @property
+    def is_build(self) -> bool:
+        return self.version == BUILD_VERSION
+
+    @property
+    def breaking_count(self) -> int:
+        return sum(1 for s in self.sections for e in s.entries if e.breaking)
+
+    @property
+    def entry_count(self) -> int:
+        return sum(len(s.entries) for s in self.sections)
+
+
+def _split_entry(text: str) -> Entry:
+    text = text.strip()
+    breaking = text.startswith("**BREAKING**")
+    if breaking:
+        text = text[len("**BREAKING**") :].lstrip(" :—-")
+    m = _BOLD_LEAD_RE.match(text)
+    if m:
+        lead = m["lead"].strip()
+        # A bold lead that stops mid-sentence continues in the detail.
+        if not lead.endswith((".", "!", "?", ":")):
+            lead += "…"
+        return Entry(lead, m["rest"].strip(), breaking)
+    first_para, _, tail = text.partition("\n\n")
+    flat = " ".join(first_para.split())
+    m = _SENTENCE_RE.match(flat)
+    if m and len(m["lead"]) <= 240:
+        rest = ((m["rest"] or "") + ("\n\n" + tail if tail else "")).strip()
+        return Entry(m["lead"], rest, breaking)
+    return Entry(flat, tail.strip(), breaking)
+
+
+def _flush_bullet(section: Section | None, lines: list[str]) -> None:
+    if section is None or not lines:
+        return
+    # Drop the hanging indent the continuation lines carry.
+    body = "\n".join(line.removeprefix("  ") for line in lines)
+    section.entries.append(_split_entry(body))
+
+
+def parse(text: str) -> list[Version]:
+    versions: list[Version] = []
+    version: Version | None = None
+    section: Section | None = None
+    bullet: list[str] = []
+
+    for raw in text.splitlines():
+        vm = _VERSION_RE.match(raw)
+        if vm:
+            _flush_bullet(section, bullet)
+            bullet, section = [], None
+            if vm["version"].lower() == "unreleased":
+                version = None
+                continue
+            version = Version(vm["version"], vm["date"])
+            versions.append(version)
+            continue
+        if version is None:
+            continue
+        sm = _SECTION_RE.match(raw)
+        if sm:
+            _flush_bullet(section, bullet)
+            bullet = []
+            name = sm["name"].strip()
+            if name.lower() in HIDDEN_SECTIONS:
+                section = None
+                continue
+            section = next((s for s in version.sections if s.name == name), None)
+            if section is None:
+                section = Section(name)
+                version.sections.append(section)
+            continue
+        if section is None:
+            continue
+        if raw.startswith(("- ", "* ")):
+            _flush_bullet(section, bullet)
+            bullet = [raw[2:]]
+        elif bullet and (raw.startswith(" ") or raw == ""):
+            bullet.append(raw)
+        elif raw.strip() == "---":
+            continue
+        else:
+            _flush_bullet(section, bullet)
+            bullet = []
+
+    _flush_bullet(section, bullet)
+
+    order = {name: i for i, name in enumerate(SECTION_ORDER)}
+    for v in versions:
+        v.sections = [s for s in v.sections if s.entries]
+        v.sections.sort(key=lambda s: order.get(s.name, len(order)))
+    return [v for v in versions if v.sections]
+
+
+def _render(version: Version) -> None:
+    if version.rendered:
+        return
+    for s in version.sections:
+        for e in s.entries:
+            e.headline_html = render_safe(e.headline_md)
+            e.detail_html = render_safe(e.detail_md) if e.detail_md else ""
+    version.rendered = True
+
+
+_lock = threading.Lock()
+_cache: tuple[float, list[Version]] | None = None
+
+
+def load_versions(path: Path = CHANGELOG_PATH) -> list[Version]:
+    """Parsed versions, newest first; ``[]`` when the file is absent."""
+    global _cache
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return []
+    with _lock:
+        if _cache is None or _cache[0] != mtime:
+            _cache = (mtime, parse(path.read_text(encoding="utf-8")))
+        return _cache[1]
+
+
+def base_version(version: str) -> str:
+    """``1.3.0+2026.09.123`` -> ``1.3.0``: the build stamp is a PEP 440 local
+    segment (``scripts/ci/stamp_build_version.py``), the changelog knows only
+    the public part."""
+    return version.split("+", 1)[0]
+
+
+_build_cache: tuple[tuple, Version | None] | None = None
+
+
+def load_build(directory: Path = FRAGMENTS_DIR) -> Version | None:
+    """The fragments in ``changelog.d/`` as one pseudo-version, or ``None``."""
+    global _build_cache
+    try:
+        files = sorted(p for p in directory.glob("*.md") if p.name != "README.md")
+        key = tuple((p.name, p.stat().st_mtime) for p in files)
+    except OSError:
+        return None
+    with _lock:
+        if _build_cache is None or _build_cache[0] != key:
+            body = "\n".join(p.read_text(encoding="utf-8") for p in files)
+            parsed = parse(f"## [{BUILD_VERSION}]\n{body}") if files else []
+            _build_cache = (key, parsed[0] if parsed else None)
+        return _build_cache[1]
+
+
+def page(page_no: int, per_page: int = 10) -> tuple[list[Version], int]:
+    """One page of rendered versions and the total page count. Page 1 opens
+    with this build's unreleased changes when there are any."""
+    versions = load_versions()
+    build = load_build()
+    if build is not None:
+        versions = [build, *versions]
+    total = max(1, -(-len(versions) // per_page))
+    page_no = min(max(1, page_no), total)
+    chunk = versions[(page_no - 1) * per_page : page_no * per_page]
+    with _lock:
+        for v in chunk:
+            _render(v)
+    return chunk, total

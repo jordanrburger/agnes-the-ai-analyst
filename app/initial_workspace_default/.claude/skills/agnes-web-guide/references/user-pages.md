@@ -125,6 +125,12 @@ user sees there, and when to send them.
   machine / where is my token" here — not to `/home`, which no page links to.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
+- `/whats-new` — what changed in the build this instance runs, newest release
+  first: each change's lead sentence with its detail one click away, fixes
+  collapsed to a count, breaking and removed changes labelled; changes not yet
+  in a numbered release open the page as "This build". Linked from the
+  version in the page footer and from the account menu ("What's new"). Send
+  anyone asking "what's new / what changed / did X ship yet" here.
 - `/news` — in-app news and announcements. **Hidden by default**
   (`features.news_enabled`) — it redirects home, and the account menu shows no
   News item, unless the instance turned it back on.
