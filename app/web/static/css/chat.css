@@ -484,6 +484,43 @@ body.chat-page-body main { margin: 0; padding: 0; }
   margin-right: auto;
 }
 
+/* History-loading skeleton (TEAG-158) — painted while switching onto a
+   different conversation's history. Own markup rather than reused
+   .msg/.msg-bubble nodes: rail's per-role message styling (avatars
+   dropped, assistant bubbles transparent/full-width, user bubbles a
+   forced solid fill — see ~4320 below) sits at higher specificity than an
+   override here could win cleanly, so this shapes itself after what rail
+   actually draws instead — assistant turns as plain text lines, one
+   right-aligned pill standing in for a user turn. */
+.cloud-chat-history-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.cloud-chat-history-loading .chl-line,
+.cloud-chat-history-loading .chl-bubble {
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, var(--ds-surface-dim) 25%, var(--ds-border-light) 37%, var(--ds-surface-dim) 63%);
+  background-size: 400% 100%;
+  animation: chat-history-skeleton 1.4s ease infinite;
+}
+.cloud-chat-history-loading .chl-bubble {
+  align-self: flex-end;
+  height: 32px;
+  border-radius: 16px;
+}
+@keyframes chat-history-skeleton {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-chat-history-loading .chl-line,
+  .cloud-chat-history-loading .chl-bubble {
+    animation: none;
+  }
+}
+
 /* ============================================================ message bubbles
    Each turn is a row of [avatar | bubble]. User turns flip to [bubble
    | avatar] via flex-direction: row-reverse. The bubble is sized to
