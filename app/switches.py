@@ -634,28 +634,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="keboola_skip_unchanged",
-        config_keys=("data_source", "keboola", "skip_unchanged"),
-        env_var="AGNES_KEBOOLA_SKIP_UNCHANGED",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "On the scheduled sync, ask Keboola Storage whether a due local table has changed "
-            "since its parquet was extracted (lastImportDate / lastChangeDate vs the extract's "
-            "own extracted_at) and skip the download when nothing upstream is newer — one "
-            "bucket listing per tick instead of one export per table, so a short schedule "
-            "(every 5m) is cheap and a table is fresh within one interval of the flow that "
-            "loads it. On by default as a documented exception to default-off: it adds no "
-            "surface, the same tables end up with the same data, and every doubt (no "
-            "extract yet, alias table, listing failed, last sync errored) resolves to "
-            "extracting. Explicit triggers (POST /api/sync/trigger with tables=[...]) always "
-            "extract. Turn off to re-download every due table on every tick as before."
-        ),
-    ),
-    Switch(
         name="microsoft_group_sync",
         config_keys=("auth", "microsoft", "group_sync_enabled"),
         env_var="AGNES_MICROSOFT_GROUP_SYNC_ENABLED",

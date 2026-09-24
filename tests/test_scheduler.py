@@ -8,6 +8,7 @@ from src.scheduler import (
     _is_daily_due,
     _parse_daily_times,
     _parse_timestamp,
+    classify_schedule,
     format_duration_minutes,
     is_table_due,
     is_valid_schedule,
@@ -1122,3 +1123,59 @@ class TestFormatDurationMinutes:
     def test_round_trips_through_the_parser(self) -> None:
         for minutes in (5, 90, 720, 1440, 10080):
             assert parse_duration_minutes(format_duration_minutes(minutes)) == minutes
+
+
+class TestRefreshModeTokens:
+    """``on_change`` / ``manual`` sync_schedule tokens (TEAG-45 Part 1b)."""
+
+    def test_on_change_is_valid(self) -> None:
+        assert is_valid_schedule("on_change") is True
+
+    def test_manual_is_valid(self) -> None:
+        assert is_valid_schedule("manual") is True
+
+    def test_manual_never_due(self) -> None:
+        # Never synced, last synced ages ago, last synced just now — always
+        # False. Only an explicit tables=[...] trigger extracts a manual row.
+        assert is_table_due("manual", None, now=NOW) is False
+        assert is_table_due("manual", "2020-01-01T00:00:00+00:00", now=NOW) is False
+        assert is_table_due("manual", NOW.isoformat(), now=NOW) is False
+
+    def test_on_change_always_due(self) -> None:
+        assert is_table_due("on_change", None, now=NOW) is True
+        assert is_table_due("on_change", "2020-01-01T00:00:00+00:00", now=NOW) is True
+        assert is_table_due("on_change", NOW.isoformat(), now=NOW) is True
+
+
+class TestClassifySchedule:
+    """classify_schedule() — the refresh mode a sync_schedule string expresses."""
+
+    def test_none_is_always(self) -> None:
+        assert classify_schedule(None) == "always"
+
+    def test_empty_string_is_always(self) -> None:
+        assert classify_schedule("") == "always"
+
+    def test_whitespace_only_is_always(self) -> None:
+        assert classify_schedule("   ") == "always"
+
+    def test_on_change(self) -> None:
+        assert classify_schedule("on_change") == "on_change"
+
+    def test_on_change_case_insensitive(self) -> None:
+        assert classify_schedule("ON_CHANGE") == "on_change"
+
+    def test_manual(self) -> None:
+        assert classify_schedule("manual") == "manual"
+
+    def test_manual_case_insensitive(self) -> None:
+        assert classify_schedule("MANUAL") == "manual"
+
+    def test_every_is_scheduled(self) -> None:
+        assert classify_schedule("every 6h") == "scheduled"
+
+    def test_daily_is_scheduled(self) -> None:
+        assert classify_schedule("daily 03:00") == "scheduled"
+
+    def test_cron_is_scheduled(self) -> None:
+        assert classify_schedule("cron 0 5 * * *") == "scheduled"

@@ -125,7 +125,6 @@ class TestFeatureFlagsRegistry:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
-            "keboola_skip_unchanged",
             "rail_library_bands",
         }
 
@@ -346,7 +345,6 @@ class TestServerConfigFeatureFlagsInventory:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
-            "keboola_skip_unchanged",
             "rail_library_bands",
         }
         # The retired `instance.experience` preset no longer leads the

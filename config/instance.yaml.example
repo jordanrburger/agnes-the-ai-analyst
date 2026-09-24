@@ -704,11 +704,6 @@ data_source:
     #                               # AGNES_REMOTE_ATTACH_TOKEN_ENVS) — any other name is refused
     #                               # on save and never read. Falls back to KEBOOLA_STORAGE_TOKEN
     #                               # and then the datasource-credentials vault.
-    # skip_unchanged: true          # Scheduled sync asks Storage (lastImportDate / lastChangeDate)
-    #                               # before downloading a due local table and skips it when nothing
-    #                               # is newer than the parquet on disk. Makes `every 5m` cheap.
-    #                               # Env: AGNES_KEBOOLA_SKIP_UNCHANGED. Explicit triggers always
-    #                               # extract. See docs/feature-flags.md.
   bigquery:
     project: "${BIGQUERY_PROJECT}"       # GCP project hosting the data (used in FROM clause)
     location: "${BIGQUERY_LOCATION}"     # BigQuery location (e.g., "us-central1", "US")
