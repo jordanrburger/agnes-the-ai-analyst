@@ -1194,6 +1194,38 @@ def get_agent_profiles_enabled() -> bool:
     return feature_enabled("agent_profiles", "enabled", env_var="AGNES_AGENT_PROFILES_ENABLED", default=True)
 
 
+def get_agent_inbound_triggers_enabled() -> bool:
+    """Whether the public inbound-trigger endpoint
+    (``POST /api/v1/triggers/{trigger_id}/fire``) answers at all.
+
+    OFF by default: it is an endpoint that acts without a session credential
+    — admission is only the trigger's own HMAC signature — so an operator
+    opts in explicitly. ``agent_profiles.enabled`` is not a sufficient gate
+    for that. While off the fire route answers ``404`` for every id, exactly
+    like an unknown trigger. The owner-facing management routes stay
+    available so triggers can be prepared before the switch is flipped.
+
+    Resolution: ``AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`` env >
+    ``agents.inbound_triggers.enabled`` YAML > False — the
+    ``agent_inbound_triggers`` entry in ``app.switches.SWITCHES``.
+    """
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_inbound_triggers"))
+
+
+def get_agent_execution_config() -> dict:
+    """``agents.execution`` block — the operator's bounds on agent execution
+    profiles (``app/agent_execution_policy.py``): ``allowed_templates``,
+    ``allowed_egress_hosts``, ``max_turns_ceiling``, ``tool_timeout_s_ceiling``,
+    ``run_budget_usd_ceiling``. Always a dict (an absent or explicitly null
+    block is ``{}``); defaults and coercion live in
+    ``app.agent_execution_policy.policy_from_config``.
+    """
+    block = get_value("agents", "execution", default={})
+    return block if isinstance(block, dict) else {}
+
+
 _GENERIC_INSTANCE_NAME = "AI Harness"
 
 

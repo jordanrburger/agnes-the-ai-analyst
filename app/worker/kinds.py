@@ -1102,6 +1102,14 @@ CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 #: more than a one-line hint to recover the paid-for answer.
 SCHEMA_VALIDATION_ERROR_PREFIX = "schema_validation_failed: "
 
+#: Prefix of the error a job fails with when its turn ended on an engine
+#: `error` frame with no answer (refused, runner crashed, a budget cap). Same
+#: JSON-body contract as `SCHEMA_VALIDATION_ERROR_PREFIX` (`code` = the
+#: frame's kind, `message`, `session_id`, `usage`) so the job reads `failed`
+#: everywhere — its status, the `job.failed` webhook, `agnes agent ask` — and
+#: the run row still gets the session and the tokens the turn spent.
+TURN_FAILED_ERROR_PREFIX = "turn_failed: "
+
 
 def _agent_response_job_timeout_seconds() -> int:
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
@@ -1204,7 +1212,12 @@ def _run_agent_response(payload: dict) -> dict:
     # finalizes straight to `'failed'`, matching C13 ("the job goes failed
     # with the same structured error").
     response_format = payload.get("response_format")
-    if response_format is not None and not run_result["timed_out"]:
+    # A turn that ended on an `error` frame with no answer failed in the
+    # engine (refused, runner crashed, a budget cap). Report THAT error —
+    # validating its empty answer against the schema would misreport it as
+    # `schema_validation_failed` and lose the reason.
+    turn_failed = bool(run_result.get("error")) and not run_result["answer"]
+    if response_format is not None and not run_result["timed_out"] and not turn_failed:
         # Validation applies to FINAL answers only. A timed-out leg's
         # answer is empty/partial by definition — validating it would fail
         # the job as schema_validation_failed and misreport a healthy
@@ -1238,12 +1251,28 @@ def _run_agent_response(payload: dict) -> dict:
     # another continue leg. Failing the job here would misreport a
     # healthy long-running turn as an error (and with retries disabled
     # on this kind, would dead-end it).
-    return {
+    out = {
         "answer": run_result["answer"],
         "session_id": run_result["chat_id"],
         "usage": usage,
         "timed_out": run_result["timed_out"],
     }
+    # A turn that ended on an `error` frame (engine refused it, runner
+    # crashed, a budget cap) with no answer FAILS the job — with a JSON body
+    # carrying the session and usage, so nothing the turn spent is lost
+    # (`app/chat/agent_run_close.py` files the run from it) and every surface
+    # that reads the job's status or its webhook sees the failure.
+    if turn_failed:
+        turn_error = run_result["error"] if isinstance(run_result["error"], dict) else {}
+        kind = str(turn_error.get("kind") or "turn_failed")
+        error_payload = {
+            "code": kind,
+            "message": str(turn_error.get("message") or kind),
+            "session_id": run_result["chat_id"],
+            "usage": usage,
+        }
+        raise RuntimeError(f"{TURN_FAILED_ERROR_PREFIX}{json.dumps(error_payload)}")
+    return out
 
 
 def _flush_usage_accumulator() -> None:
@@ -1644,6 +1673,8 @@ def _run_next_action_mining(payload: dict) -> dict:
     from app.worker.kinds_next_action_mining import run_next_action_mining
 
     return run_next_action_mining(payload)
+
+
 def _run_session_topics_assign(payload: dict) -> dict:
     """``session-topics-assign`` — embed pending facet text, assign it to the
     nearest centroid of the active clustering run, and decide whether a

@@ -59,8 +59,10 @@ from app.api.broker_agent_policy import (
     check_budget,
     check_model,
     check_model_value,
+    check_run_budget,
     parse_usage,
     parse_usage_from_edges,
+    run_budget_state,
     usage_accumulator,
 )
 from app.api.broker_vertex import (
@@ -1533,6 +1535,26 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # exhaustion (spec §3); `budget_headers` carries only the
                 # x-agnes-budget-* pair, never Retry-After.
                 raise HTTPException(status_code=429, detail={"code": budget_err}, headers=budget_headers or None)
+        # Per-RUN spend cap (agent execution profile, §E of the 2026-09-23
+        # autonomous-coding-agents design): the priced `llm_calls` spend of
+        # THIS chat session against the agent's `run_budget_usd`. Refused
+        # only once spend has reached the cap — the completion that crosses
+        # it is allowed, the next one is not. Same no-Retry-After rule as the
+        # monthly budget above: an SDK must not auto-retry an exhaustion.
+        # Off the event loop (1-2 repo reads); `None` on the DuckDB backend.
+        run_state = await asyncio.to_thread(run_budget_state, agent_row["id"], row.get("session_id"))
+        run_err = check_run_budget(run_state)
+        if run_err:
+            budget_limit, spent = run_state  # type: ignore[misc]
+            raise HTTPException(
+                status_code=429,
+                detail={"code": run_err},
+                headers={
+                    **budget_headers,
+                    "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
+                    "x-agnes-run-spent-usd": f"{spent:.4f}",
+                },
+            )
 
     # Opt-in LLM dispatcher (token-arbitrage PoC). When LLM_DISPATCHER_URL is
     # set, chat completions (POST /v1/messages) forward to the dispatcher
@@ -2316,3 +2338,11 @@ def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:
     except Exception:
         # Audit logging must never break the request path itself.
         pass
+
+
+# Git broker for agents (§D, `app/api/broker_git.py`) — mounted under this
+# router so it shares the `/api/broker` prefix, tag and ticket dependency.
+# Imported last, once `require_broker_ticket` exists.
+from app.api.broker_git import build_router as _build_git_router  # noqa: E402
+
+router.include_router(_build_git_router(require_broker_ticket))

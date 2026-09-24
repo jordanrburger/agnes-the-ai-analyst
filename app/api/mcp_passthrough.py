@@ -31,17 +31,20 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api.mcp_policy import (
+    AgentIdentityUnavailable,
     GrantDenied,
     MutatingNotAllowed,
     PerUserCredentialMissing,
     RateLimited,
     SourceUrlRefused,
+    agent_call_authority,
     caller_authority,
     connection_scope_ids,
+    credential_agent_id,
     enforce_passthrough_access,
     enforce_per_user_credential,
     enforce_source_url_runtime_policy,
@@ -50,7 +53,7 @@ from app.api.mcp_policy import (
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
-from connectors.mcp.client import call_tool_async, exc_summary
+from connectors.mcp.client import call_tool_async, credential_origin, exc_summary
 from src.audit_helpers import log_safe
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -159,20 +162,35 @@ def _visible_passthrough_tools(user: Any) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_agent_or_503(user: dict, request: Request) -> Optional[str]:
+    """The agent a passthrough call runs for (see ``credential_agent_id``).
+    A lookup failure is a retryable 503 — never a silent fall back to the
+    owner's authority."""
+    try:
+        return credential_agent_id(user, chat_session_id=getattr(request.state, "chat_session_id", None))
+    except AgentIdentityUnavailable:
+        raise HTTPException(status_code=503, detail="agent_identity_unavailable") from None
+
+
 @router.get("/tools", response_model=List[PassthroughToolDTO])
 async def list_passthrough_tools(
+    request: Request,
     user: dict = Depends(get_current_user),
 ) -> List[PassthroughToolDTO]:
     """List passthrough MCP tools visible to the caller.
 
     Used by the stdio MCP server (``agnes mcp``) at startup so analyst
     workspaces dynamically gain access to upstream MCP tools their admin
-    has curated and granted to their groups.
+    has curated and granted to their groups. A call made for an agent (the
+    passthrough agent's owner JWT with a ``chat_session_id`` claim) lists
+    under the same restricted authority the call seam gates with.
     """
+    agent_id = _resolve_agent_or_503(user, request)
+    authority = agent_call_authority(user, agent_id)
     # Index sources once so each tool can resolve its source name cheaply.
     source_names: Dict[str, str] = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
     out: List[PassthroughToolDTO] = []
-    for tool in _visible_passthrough_tools(user):
+    for tool in _visible_passthrough_tools(authority):
         source_name = source_names.get(tool["source_id"])
         if source_name is None:
             # Source disabled or absent — skip silently, matches the
@@ -186,6 +204,7 @@ async def list_passthrough_tools(
 async def invoke_passthrough_tool(
     tool_id: str,
     body: InvokeRequest,
+    request: Request,
     user: dict = Depends(get_current_user),
 ) -> InvokeResponse:
     """Forward a tool call to the upstream MCP source and return its content.
@@ -196,7 +215,14 @@ async def invoke_passthrough_tool(
     MCP sources in its ``connection`` scope — enforced HERE, at the call seam,
     not merely by omission from ``/tools``.
     """
-    authority = caller_authority(user)
+    # The agent this forward runs for, if any — an AgentPrincipal's own, or
+    # the session's agent behind a passthrough agent's plain owner JWT
+    # (``chat_session_id`` claim). One helper shared with the Streamable MCP
+    # transport so both seams agree on whose credential rides. Resolved
+    # BEFORE the gate: once an agent is known the call is gated as that agent
+    # (restricted, never the owner's admin short-circuit).
+    agent_id = _resolve_agent_or_503(user, request)
+    authority = agent_call_authority(user, agent_id)
     if not authority.user_id:
         # A restricted principal with no single owner (co-session) — nothing
         # to resolve grants or per-user credentials from. Fail closed.
@@ -212,7 +238,7 @@ async def invoke_passthrough_tool(
     # mutating → connection scope → rate-limit. PII redaction is applied
     # *after* a successful forward, below.
     try:
-        enforce_passthrough_access(tool, user)
+        enforce_passthrough_access(tool, authority)
     except (GrantDenied, MutatingNotAllowed) as exc:
         log_safe(
             user_id=authority.user_id,
@@ -288,20 +314,22 @@ async def invoke_passthrough_tool(
     # stored credential, else the forward would connect anonymously and degrade
     # to an opaque upstream auth error.
     try:
-        enforce_per_user_credential(source, authority.user_id)
+        enforce_per_user_credential(source, authority.user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     try:
         # Thread the caller's user_id through so sources with
         # ``scope='per_user'`` resolve the analyst's own credential. An agent
-        # forwards under its OWNER's credential — it holds none of its own,
-        # and the connection it is using is one the owner authorized above.
+        # that holds its OWN credential for this source (``agent_credentials``)
+        # forwards under that one, regardless of scope; otherwise it forwards
+        # under its OWNER's, over a connection the owner authorized above.
         result = await call_tool_async(
             source,
             tool["original_name"],
             arguments=body.arguments,
             caller_user_id=authority.user_id,
+            caller_agent_id=agent_id,
         )
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
@@ -329,6 +357,12 @@ async def invoke_passthrough_tool(
         user_id=authority.user_id,
         action="mcp.passthrough_call",
         resource=f"mcp_source:{tool['source_id']}",
-        params={"tool_id": tool_id, "is_error": result.is_error},
+        params={
+            "tool_id": tool_id,
+            "is_error": result.is_error,
+            # Which credential rode — agent|user|shared|env|none, never the value.
+            "credential": credential_origin(source, caller_user_id=authority.user_id, caller_agent_id=agent_id),
+            **({"agent_id": agent_id} if agent_id else {}),
+        },
     )
     return InvokeResponse(is_error=result.is_error, text=redacted_text, data=redacted_data)

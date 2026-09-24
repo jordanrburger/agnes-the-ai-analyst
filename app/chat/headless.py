@@ -52,6 +52,11 @@ class HeadlessSink:
         self.frames: list[dict] = []
         self.done_event = asyncio.Event()
         self.answer: str = ""
+        #: The last ``error`` frame's ``{kind, message}`` — an engine failure,
+        #: a crashed runner, a budget cap. A turn can end with ``done`` after
+        #: one and no answer at all; without this the caller could not tell
+        #: that from a turn that simply answered nothing.
+        self.error: Optional[dict] = None
 
     async def send_json(self, frame: dict) -> None:
         self.frames.append(frame)
@@ -59,6 +64,9 @@ class HeadlessSink:
             content = frame.get("content")
             if content:
                 self.answer = content
+        if frame.get("type") == "error":
+            kind = str(frame.get("kind") or "error")
+            self.error = {"kind": kind, "message": str(frame.get("message") or kind)}
         if frame.get("type") == "done":
             self.done_event.set()
 
@@ -233,7 +241,7 @@ async def run_one_shot(
         agent_id=agent_id,
         owner_user_id=owner_user_id,
     )
-    return {"chat_id": chat_id, "answer": sink.answer, "timed_out": timed_out}
+    return {"chat_id": chat_id, "answer": sink.answer, "timed_out": timed_out, "error": sink.error}
 
 
 def _last_assistant_message(manager, chat_id: str) -> Optional[str]:
@@ -304,6 +312,21 @@ async def await_completion(
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
     if live is not None and not live.turn_in_flight and not sink.frames:
         answer = _last_assistant_message(manager, chat_id)
+        error_kind = getattr(live, "turn_error_kind", None)
+        if isinstance(error_kind, str) and error_kind and not answer:
+            # The turn already ended on an error with no answer (or only an
+            # empty assistant message persisted after a tool call): its
+            # `done` went out before this sink attached, so waiting would
+            # only run out the job timeout and report `wait_exhausted`, and
+            # accepting the empty message would report a success.
+            await manager.detach_sink(chat_id, sink)
+            message = getattr(live, "turn_error_message", None) or error_kind
+            return {
+                "chat_id": chat_id,
+                "answer": None,
+                "timed_out": False,
+                "error": {"kind": error_kind, "message": str(message)},
+            }
         if answer is not None:
             # The turn already finished before this sink attached (no "done"
             # frame is coming for it to see) — harvest here since
@@ -325,4 +348,4 @@ async def await_completion(
         fallback = _last_assistant_message(manager, chat_id)
         if fallback:
             return {"chat_id": chat_id, "answer": fallback, "timed_out": False}
-    return {"chat_id": chat_id, "answer": sink.answer, "timed_out": timed_out}
+    return {"chat_id": chat_id, "answer": sink.answer, "timed_out": timed_out, "error": sink.error}

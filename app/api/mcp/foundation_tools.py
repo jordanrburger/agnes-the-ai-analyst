@@ -763,6 +763,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_runs",
     "agent_run_get",
     "agent_attention",
+    # External outcomes (autonomous-coding-agents design §G) — triple-surface
+    # with POST /api/v1/agents/{slug}/runs/{run_id}/outcome +
+    # `agnes agent run outcome`. The retrospective loop's write.
+    "agent_run_report_outcome",
     # Hosted data apps (data-apps platform plan, Task 11) — triple-surface
     # with /api/data-apps* + `agnes app list/show/deploy/logs`.
     "data_apps_list",
@@ -977,6 +981,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_runs",
         "agent_run_get",
         "agent_attention",
+        "agent_run_report_outcome",
         "agent_job_get",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
@@ -5652,6 +5657,58 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_run_report_outcome(
+        slug: str,
+        run_id: str,
+        result: str,
+        kind: str,
+        url: str = "",
+        note: str = "",
+    ) -> dict:
+        """Report what became of one of your agent's runs — its pull request
+        merged, closed, reverted — so session analysis and the run record it.
+
+        The retrospective loop's write: a scheduled review (on this agent or a
+        sibling) finds the runs whose work has settled since yesterday and
+        reports each one. The outcome is filed as feedback on the run's last
+        turn and outranks everything inferred from the transcript; a person's
+        own thumbs-up/down on that conversation still wins over it.
+
+        Owner only (your session or PAT, or this agent's own agent PAT).
+        Idempotent per ``(run_id, kind)`` — reporting the same kind again
+        updates it. A run that never reached a conversation turn answers
+        ``409 run_has_no_session``.
+
+        Args:
+            slug:    Agent slug (from ``agent_list``).
+            run_id:  Run id (from ``agent_runs``).
+            result:  ``success`` or ``failure``.
+            kind:    ``pr_merged`` | ``pr_closed`` | ``reverted`` |
+                     ``reopened`` | ``custom``.
+            url:     Optional http(s) reference, e.g. the pull request URL.
+            note:    Optional short explanation (at most 2000 characters).
+
+        Returns the run (as ``agent_run_get`` does) with its merged
+        ``outcome.external_outcome``, plus ``feedback_id`` and ``turn_id``.
+        Mirrors ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome`` and
+        ``agnes agent run outcome``.
+        """
+        body: dict[str, Any] = {"result": result, "kind": kind}
+        if url:
+            body["url"] = url
+        if note:
+            body["note"] = note
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/agents/{slug}/runs/{run_id}/outcome",
+                json=body,
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

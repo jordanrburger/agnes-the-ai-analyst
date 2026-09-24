@@ -41,7 +41,7 @@ services:
       AGNES_INTERNAL_URL: "http://agnes:8000"
       # The docker provider routes every Docker call through the sidecar.
       APPS_RUNNER_URL: "http://apps-runner:8600"
-      APPS_RUNNER_TOKEN: "${APPS_RUNNER_TOKEN:-e2e-apps-runner-token}"
+      APPS_RUNNER_TOKEN: "${APPS_RUNNER_TOKEN:-e2e-apps-runner-token-at-least-32-chars}"
       # Optional: set AGNES_E2E_FAKE_AGENT=1 on the host to flip the
       # runner into deterministic-echo mode (no Anthropic dependency).
       AGNES_RUNNER_FAKE_AGENT: "${AGNES_E2E_FAKE_AGENT:-}"
@@ -53,6 +53,11 @@ services:
       DATA_DIR: "/data"
     ports:
       - "${AGNES_E2E_PORT:-8000}:8000"
+    networks:
+      # `default` first: the published port and outbound traffic ride it;
+      # `sandbox-internal` only makes the app reachable from sandboxes.
+      - default
+      - sandbox-internal
     volumes:
       - agnes_data:/data
     depends_on:
@@ -81,7 +86,7 @@ services:
       dockerfile: tests/e2e/Dockerfile.e2e
     command: ["/opt/venv/bin/python", "-m", "services.apps_runner"]
     environment:
-      APPS_RUNNER_TOKEN: "${APPS_RUNNER_TOKEN:-e2e-apps-runner-token}"
+      APPS_RUNNER_TOKEN: "${APPS_RUNNER_TOKEN:-e2e-apps-runner-token-at-least-32-chars}"
       # Image-prefix allowlist for the chat-sandbox half of the API
       # (/sandboxes/*). Must cover chat.docker_image in instance.yaml.e2e.
       CHAT_SANDBOX_IMAGE_PREFIX: "agnes-chat-sandbox"
@@ -110,3 +115,14 @@ networks:
   # sidecar-spawned sandbox containers land on the same bridge as the app.
   default:
     name: agnes-e2e
+  # Where sandboxes actually land: under `chat.docker_egress_mode: none` (the
+  # default instance.yaml.e2e keeps) the docker provider joins them to
+  # `<docker_network>-internal`, an `internal` bridge with no route off the
+  # host. The app must sit on it too or `http://agnes:8000` does not resolve
+  # from inside a sandbox — every relay/broker call (the in-sandbox `agnes`
+  # CLI, its MCP server, the LLM leg) failed with a DNS error. Pre-created
+  # here as internal, which the sidecar accepts (it refuses only a same-named
+  # NON-internal bridge).
+  sandbox-internal:
+    name: agnes-e2e-internal
+    internal: true

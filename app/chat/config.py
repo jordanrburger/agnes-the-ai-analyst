@@ -106,6 +106,11 @@ class ChatConfig:
     # additionally enforces CHAT_SANDBOX_IMAGE_PREFIX, so a tag outside the
     # allowlisted prefix is refused at create time.
     docker_image: str = "agnes-chat-sandbox:latest"
+    # Per-template images for agent execution profiles (``sandbox_template``,
+    # ``agents.execution.allowed_templates``): template name -> image. A
+    # spawn naming a mapped template runs that image; anything else runs
+    # ``docker_image``. Same CHAT_SANDBOX_IMAGE_PREFIX enforcement applies.
+    docker_images: dict[str, str] = field(default_factory=dict)
     # Docker network the sandbox joins. Must be one the Agnes app is also
     # attached to, or AGNES_SERVER won't resolve from inside the container.
     docker_network: str = "agnes-apps"
@@ -301,6 +306,24 @@ def _raw_int(raw: dict, key: str, default: int) -> int:
 
 def _raw_float(raw: dict, key: str, default: float) -> float:
     return _raw_number(raw, key, default, float)
+
+
+def _parse_docker_images(raw: dict) -> dict[str, str]:
+    """``chat.docker_images`` as ``{template: image}``. A non-mapping is
+    ignored with a warning; empty values are dropped (an empty image would
+    only fail later, at spawn, inside somebody's chat)."""
+    value = raw.get("docker_images")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        logger.warning("chat.docker_images must be a mapping of template name -> image; ignoring it")
+        return {}
+    out: dict[str, str] = {}
+    for key, image in value.items():
+        image_s = str(image or "").strip()
+        if image_s:
+            out[str(key)] = image_s
+    return out
 
 
 def _parse_docker_egress_mode(raw: dict) -> str:
@@ -576,6 +599,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         approvals_enabled=_resolve_chat_approvals(raw),
         marketplace_sha_debounce_seconds=_raw_int(raw, "marketplace_sha_debounce_seconds", 5 * 60),
         docker_image=str(raw.get("docker_image") or "agnes-chat-sandbox:latest"),
+        docker_images=_parse_docker_images(raw),
         docker_network=str(raw.get("docker_network") or "agnes-apps"),
         docker_mem_limit=str(raw.get("docker_mem_limit") or "2g"),
         docker_cpus=_raw_float(raw, "docker_cpus", 1.0),

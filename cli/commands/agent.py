@@ -22,6 +22,9 @@ Each subcommand maps 1:1 to one HTTP endpoint:
   - ``scope set``  -> ``PUT  /api/v1/agents/{id}/scope``
   - ``token``      -> ``POST /api/v1/agents/{id}/tokens``
   - ``delete``     -> ``DELETE /api/v1/agents/{id}``
+  - ``run show``   -> ``GET  /api/v1/agents/{slug}/runs/{run_id}`` (the bare
+                       ``run <slug> <run_id>`` spelling routes here too)
+  - ``run outcome`` -> ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome``
   - ``ask``        -> ``POST /api/v1/agents/{slug}/responses`` (runtime
                        surface takes the slug directly, not the id), then
                        polls ``GET /api/v1/jobs/{id}`` on a `202` until the
@@ -51,6 +54,7 @@ from pathlib import Path
 from typing import Optional
 
 import typer
+from typer.core import TyperGroup
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.error_render import render_error
@@ -64,6 +68,20 @@ memory_app = typer.Typer(help="Manage an agent's private memory notebook (owner-
 agent_app.add_typer(memory_app, name="memory")
 schedule_app = typer.Typer(help="Manage an agent's scheduled runs")
 agent_app.add_typer(schedule_app, name="schedule")
+# Inbound webhook triggers live in their own module (one sub-typer per
+# concern keeps this file from growing a section per feature).
+from cli.commands.agent_trigger import trigger_app  # noqa: E402
+
+agent_app.add_typer(trigger_app, name="trigger")
+
+# Execution profile (sandbox template, egress, turn/tool-timeout/USD limits) --
+# its own module (no import back into this one, so no cycle).
+from cli.commands.agent_profile import profile_app  # noqa: E402
+
+agent_app.add_typer(profile_app, name="profile")
+
+credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right (owner-facing)")
+agent_app.add_typer(credential_app, name="credential")
 
 # Valid `?status=` filter values for `GET /api/v1/agents/{id}/memories` —
 # mirrors `app/api/agents_admin.py`'s memory-row `status` column (the server
@@ -167,13 +185,11 @@ def _print_policy_disclosure(row: dict) -> None:
         return
     typer.echo("")
     plural = "s" if len(ids) != 1 else ""
-    typer.echo(f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy.")
     typer.echo(
-        "  A Slack channel bound to this agent, or a scheduled run, answers everyone with the"
+        f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy."
     )
-    typer.echo(
-        "  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,"
-    )
+    typer.echo("  A Slack channel bound to this agent, or a scheduled run, answers everyone with the")
+    typer.echo("  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,")
     typer.echo("  chat, or a delegated turn) sees its own slice instead.")
     for t in row.get("policied_tables") or []:
         p = t.get("policy") or {}
@@ -477,7 +493,7 @@ def _print_run_row(row: dict) -> None:
     trigger = f"{trigger}:{ref}" if ref else trigger
     started = (row.get("started_at") or "")[:19].replace("T", " ")
     typer.echo(
-        f"{marker} {started:<19}  {row.get('status',''):<12} {trigger:<28} "
+        f"{marker} {started:<19}  {row.get('status', ''):<12} {trigger:<28} "
         f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
         f"{row.get('summary') or row.get('attention_reason') or ''}"
     )
@@ -486,9 +502,7 @@ def _print_run_row(row: dict) -> None:
 @agent_app.command("runs")
 def agent_runs(
     slug: str = typer.Argument("", help="Agent slug (omit with --attention to span every agent)"),
-    attention: bool = typer.Option(
-        False, "--attention", help="Only runs waiting on you, across every agent you own"
-    ),
+    attention: bool = typer.Option(False, "--attention", help="Only runs waiting on you, across every agent you own"),
     status: Optional[str] = typer.Option(None, "--status", help="Filter by run status"),
     trigger: Optional[str] = typer.Option(None, "--trigger", help="Filter by trigger kind"),
     limit: int = typer.Option(20, "--limit", help="Max runs to show"),
@@ -545,7 +559,34 @@ def agent_runs(
         typer.echo("(more — raise --limit to see further back)")
 
 
-@agent_app.command("run")
+class _RunGroup(TyperGroup):
+    """Route a bare ``agnes agent run <slug> <run_id>`` to ``run show``.
+
+    ``agnes agent run`` shipped as a single command (show one run) before it
+    grew ``outcome``; Click cannot resolve a group that has both a positional
+    callback and named subcommands, so — the same trick as
+    ``cli/commands/chat.py::_FilesGroup`` — an unrecognized first token is
+    treated as a slug for ``show``. An agent literally named ``show`` or
+    ``outcome`` is still reachable as ``agnes agent run show <slug> …``.
+    """
+
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and not args[0].startswith("-"):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
+run_app = typer.Typer(cls=_RunGroup, help="Show one agent run, or report what became of its work")
+agent_app.add_typer(run_app, name="run")
+
+# Mirrors `app/api/agent_runtime.py::RUN_OUTCOME_KINDS` (pinned by
+# tests/test_cli_agent_run_outcome.py) — the CLI has no import-time
+# dependency on the FastAPI router.
+_RUN_OUTCOME_KINDS = ("pr_merged", "pr_closed", "reverted", "reopened", "custom")
+_RUN_OUTCOME_RESULTS = ("success", "failure")
+
+
+@run_app.command("show")
 def agent_run_show(
     slug: str = typer.Argument(..., help="Agent slug"),
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
@@ -565,7 +606,9 @@ def agent_run_show(
     typer.echo("[scope] server — run history is server-side only", err=True)
     typer.echo(f"id:          {body.get('id')}")
     typer.echo(f"status:      {body.get('status')}")
-    typer.echo(f"trigger:     {body.get('trigger_kind')}{' ' + (body.get('trigger_ref') or '') if body.get('trigger_ref') else ''}")
+    typer.echo(
+        f"trigger:     {body.get('trigger_kind')}{' ' + (body.get('trigger_ref') or '') if body.get('trigger_ref') else ''}"
+    )
     typer.echo(f"started:     {body.get('started_at')}")
     typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
     typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
@@ -591,6 +634,50 @@ def agent_run_show(
         typer.echo("")
         typer.echo("prompt:")
         typer.echo(f"  {body.get('prompt')}")
+
+
+@run_app.command("outcome")
+def agent_run_outcome(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
+    result: str = typer.Option(..., "--result", help="success | failure"),
+    kind: str = typer.Option(..., "--kind", help=" | ".join(_RUN_OUTCOME_KINDS)),
+    url: Optional[str] = typer.Option(None, "--url", help="http(s) reference, e.g. the pull request URL"),
+    note: Optional[str] = typer.Option(None, "--note", help="Short explanation (at most 2000 characters)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Report what became of a run's work — its PR merged, closed, reverted.
+
+    Filed as feedback on the run's last turn (session analysis ranks it right
+    after a person's own thumbs-up/down) and merged into the run's outcome.
+    Owner only; reporting the same --kind again updates it.
+
+    Maps to `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.
+    """
+    if result not in _RUN_OUTCOME_RESULTS:
+        typer.echo(f"--result must be one of: {', '.join(_RUN_OUTCOME_RESULTS)}", err=True)
+        raise typer.Exit(2)
+    if kind not in _RUN_OUTCOME_KINDS:
+        typer.echo(f"--kind must be one of: {', '.join(_RUN_OUTCOME_KINDS)}", err=True)
+        raise typer.Exit(2)
+    payload: dict = {"result": result, "kind": kind}
+    if url:
+        payload["url"] = url
+    if note:
+        payload["note"] = note
+    resp = api_post(f"/api/v1/agents/{slug}/runs/{run_id}/outcome", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    ext = (body.get("outcome") or {}).get("external_outcome") or {}
+    typer.echo(
+        f"Recorded {ext.get('kind', kind)} ({ext.get('result', result)}) for run {body.get('id', run_id)}"
+        + (f" on turn {body['turn_id']}" if body.get("turn_id") else "")
+        + "."
+    )
 
 
 def _render_ask_answer(body: dict, as_json: bool) -> None:
@@ -916,6 +1003,127 @@ def memory_delete(
 
 
 # ---------------------------------------------------------------------------
+# credential — the agent credential vault (§A of
+# docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md).
+# `GET/PUT/DELETE /api/v1/agents/{id}/credentials[/{kind}/{ref}]`. The value
+# travels in the request body only, is read from stdin (or a hidden prompt)
+# unless `--value` is given, and is never echoed or returned. Writes need an
+# interactive session token — the server refuses every PAT.
+# ---------------------------------------------------------------------------
+
+
+def _credential_target(mcp_source: Optional[str], git_host: Optional[str]) -> tuple[str, str]:
+    """``(kind, ref)`` from the two mutually exclusive target flags; exits 2
+    unless exactly one is given."""
+    if bool(mcp_source) == bool(git_host):
+        typer.echo("Give exactly one of --mcp-source <id> or --git-host <host>.", err=True)
+        raise typer.Exit(2)
+    if mcp_source:
+        return "mcp_source", mcp_source
+    return "git", git_host  # type: ignore[return-value]
+
+
+def _read_secret_value() -> str:
+    import sys
+
+    if sys.stdin.isatty():
+        return typer.prompt("Credential value", hide_input=True, default="", show_default=False)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@credential_app.command("list")
+def credential_list(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the credentials an agent holds — bindings only, never values."""
+    row = _resolve_agent(slug)
+    resp = api_get(f"/api/v1/agents/{row['id']}/credentials")
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json().get("data", [])
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        typer.echo(
+            f"Agent '{slug}' holds no credentials of its own — it forwards under yours. "
+            f"Add one with: agnes agent credential set {slug} --mcp-source <id>"
+        )
+        return
+    typer.echo(f"Credentials: {len(rows)}")
+    for r in rows:
+        line = f"  {r.get('kind'):<11} {r.get('ref')}"
+        if r.get("label") and r.get("label") != r.get("ref"):
+            line += f" ({r.get('label')})"
+        repos = (r.get("config") or {}).get("allowed_repos")
+        if repos:
+            line += f"  repos: {', '.join(repos)}"
+        line += f"  updated {r.get('updated_at')}"
+        typer.echo(line)
+
+
+@credential_app.command("set")
+def credential_set(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    mcp_source: Optional[str] = typer.Option(None, "--mcp-source", help="MCP source id to bind the credential to"),
+    git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
+    allow_repo: Optional[list[str]] = typer.Option(
+        None, "--allow-repo", help="owner/repo or owner/* the git credential may reach (repeatable)"
+    ),
+    value: Optional[str] = typer.Option(
+        None,
+        "--value",
+        help="Credential value. Omit to read it from stdin or a hidden prompt (keeps it out of shell history).",
+    ),
+):
+    """Store or rotate a credential the agent uses instead of yours.
+
+    MCP source: the agent's passthrough calls to that source forward this
+    credential. Git host: used by the git broker, limited to --allow-repo.
+    """
+    kind, ref = _credential_target(mcp_source, git_host)
+    repos = list(allow_repo or [])
+    if kind == "git" and not repos:
+        typer.echo("A git credential needs at least one --allow-repo owner/repo (or owner/*).", err=True)
+        raise typer.Exit(2)
+    if kind == "mcp_source" and repos:
+        typer.echo("--allow-repo applies to --git-host credentials only.", err=True)
+        raise typer.Exit(2)
+    if value is None:
+        value = _read_secret_value()
+    if not value:
+        typer.echo("set: credential value is empty — refusing.", err=True)
+        raise typer.Exit(2)
+    row = _resolve_agent(slug)
+    body: dict = {"value": value}
+    if kind == "git":
+        body["config"] = {"allowed_repos": repos}
+    resp = api_put(f"/api/v1/agents/{row['id']}/credentials/{kind}/{ref}", json=body)
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"Stored agent '{slug}' credential for {kind} {ref}.")
+
+
+@credential_app.command("remove")
+def credential_remove(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    mcp_source: Optional[str] = typer.Option(None, "--mcp-source", help="MCP source id"),
+    git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+):
+    """Remove one of the agent's credentials; its calls fall back to yours."""
+    kind, ref = _credential_target(mcp_source, git_host)
+    row = _resolve_agent(slug)
+    if not yes and not typer.confirm(f"Remove agent '{slug}' credential for {kind} {ref}?"):
+        raise typer.Abort()
+    resp = api_delete(f"/api/v1/agents/{row['id']}/credentials/{kind}/{ref}")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo(f"Removed agent '{slug}' credential for {kind} {ref}.")
+
+
+# ---------------------------------------------------------------------------
 # schedule — scheduled runs (agent-schedules design,
 # docs/superpowers/specs/2026-08-17-agent-schedules-design.md). Slug-keyed,
 # same as webhooks — `app/api/agent_schedules.py`'s CRUD has no get-by-name
@@ -1104,3 +1312,134 @@ def schedule_disable(
 ):
     """Disable a scheduled run."""
     _set_schedule_enabled(slug, name, False)
+
+
+# ---------------------------------------------------------------------------
+# approvals — unattended tool approvals (§B of
+# docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md).
+# `GET|PUT /api/v1/agents/{id}/tool-approvals`. The server stores the whole
+# set and PUT replaces it, so `add`/`remove` are a read-modify-write of the
+# list the server just returned. Writes need an interactive session token —
+# a standing grant of unattended write power is set by a person, never by a
+# PAT an agent could hold.
+# ---------------------------------------------------------------------------
+
+approvals_app = typer.Typer(
+    help=(
+        "Manage which tools an agent may run without asking in unattended runs "
+        "(keys: tool:<id>, source:<id>, agnes:<tool>)"
+    )
+)
+agent_app.add_typer(approvals_app, name="approvals")
+
+
+def _approvals_url(agent_id: str) -> str:
+    return f"/api/v1/agents/{agent_id}/tool-approvals"
+
+
+def _get_approvals(agent_id: str) -> dict:
+    resp = api_get(_approvals_url(agent_id))
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _put_approvals(agent_id: str, keys: list[str]) -> dict:
+    resp = api_put(_approvals_url(agent_id), json={"approvals": keys})
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _print_approvals(body: dict, *, show_available: bool) -> None:
+    approved = list(body.get("approvals") or [])
+    typer.echo(f"Approved for unattended runs: {len(approved)}")
+    for key in approved:
+        typer.echo(f"  {key}")
+    if not approved:
+        typer.echo("  (none — every tool that asks is denied in unattended runs)")
+    if not show_available:
+        return
+    available = body.get("available") or []
+    typer.echo("")
+    typer.echo(f"Available: {len(available)}")
+    held = set(approved)
+    for item in available:
+        mark = "x" if item.get("key") in held else " "
+        flags = " mutating" if item.get("mutating") else ""
+        typer.echo(f"  [{mark}] {item.get('key')}  ({item.get('source')}: {item.get('label')}{flags})")
+    if any(i.get("mutating") and i.get("kind") == "passthrough" for i in available):
+        typer.echo("")
+        typer.echo(
+            "Note: a mutating MCP tool still needs `allow_mutating` on the owner's tool grant — "
+            "an approval skips the question, never that check."
+        )
+
+
+@approvals_app.command("list")
+def approvals_list(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    available: bool = typer.Option(False, "--available", help="Also list every tool the agent could be approved for"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the tools an agent may run without asking in unattended runs."""
+    row = _resolve_agent(slug)
+    body = _get_approvals(row["id"])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_approvals(body, show_available=available)
+
+
+@approvals_app.command("set")
+def approvals_set(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    keys: Optional[list[str]] = typer.Argument(None, help="Grant keys; none clears every approval"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Replace the agent's unattended approvals with exactly KEYS."""
+    row = _resolve_agent(slug)
+    body = _put_approvals(row["id"], list(keys or []))
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_approvals(body, show_available=False)
+
+
+@approvals_app.command("add")
+def approvals_add(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    keys: list[str] = typer.Argument(..., help="Grant keys to approve (see `approvals list --available`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Approve more tools for unattended runs."""
+    row = _resolve_agent(slug)
+    current = list(_get_approvals(row["id"]).get("approvals") or [])
+    body = _put_approvals(row["id"], current + [k for k in keys if k not in current])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_approvals(body, show_available=False)
+
+
+@approvals_app.command("remove")
+def approvals_remove(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    keys: list[str] = typer.Argument(..., help="Grant keys to withdraw"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Withdraw unattended approvals."""
+    row = _resolve_agent(slug)
+    current = list(_get_approvals(row["id"]).get("approvals") or [])
+    missing = [k for k in keys if k not in current]
+    if missing:
+        typer.echo(
+            f"Not approved: {', '.join(missing)}. See what is with: agnes agent approvals list {slug}",
+            err=True,
+        )
+        raise typer.Exit(1)
+    body = _put_approvals(row["id"], [k for k in current if k not in keys])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_approvals(body, show_available=False)

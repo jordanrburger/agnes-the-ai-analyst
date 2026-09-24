@@ -1613,9 +1613,7 @@ class TestAdminSessionsSmoke:
     def test_sessions_saved_views_list(self, seeded_app_both):
         """PG answers with the caller's views; the frozen DuckDB backend
         refuses with a typed 501 rather than a crash."""
-        r = seeded_app_both["client"].get(
-            "/api/admin/sessions/views", headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get("/api/admin/sessions/views", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 501), r.text
         if r.status_code == 501:
             assert r.json()["error"] == "requires_postgres_backend"
@@ -3191,6 +3189,11 @@ KNOWN_UNTESTED = {
     # Behaviourally covered in tests/test_broker_data_apps_git.py.
     "GET /api/broker/data-apps.git/{slug}/{path}",
     "POST /api/broker/data-apps.git/{slug}/{path}",
+    # Git broker for agents (§D) — same ticket-authed, wire-protocol shape as
+    # the data-apps git transport above, upstream is GitHub. Behaviourally
+    # covered in tests/test_broker_git.py (fake smart-HTTP upstream).
+    "GET /api/broker/git/{host}/{owner}/{repo}/{path}",
+    "POST /api/broker/git/{host}/{owner}/{repo}/{path}",
     # Embedded kai-agent turn engine host wiring — same shape as the broker
     # routes above: /tickets, /mcp and /workspace are credential/ticket-authed
     # internal engine routes, and /sessions mints a credential as a side
@@ -4343,6 +4346,13 @@ KNOWN_UNTESTED = {
     "DELETE /api/v1/agents/{agent_id}",
     "PUT /api/v1/agents/{agent_id}/scope",
     "POST /api/v1/agents/{agent_id}/tokens",
+    # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
+    # design) — Postgres-only. Both backends (PG behaviour + the DuckDB
+    # typed 501) are covered by tests/db_pg/test_agent_tool_approvals_pg.py
+    # through `seeded_app_both`; the route needs an agent id, so it does not
+    # fit this sweep's parameter-free shape.
+    "GET /api/v1/agents/{agent_id}/tool-approvals",
+    "PUT /api/v1/agents/{agent_id}/tool-approvals",
     # Agent-as-API runtime (Task 9) — auth chain, idempotency, sync/background/
     # timeout-degrade paths covered by tests/test_agent_responses_api.py; not
     # duplicated in this PG smoke sweep.
@@ -4396,6 +4406,18 @@ KNOWN_UNTESTED = {
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}",
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}",
     "POST /api/v1/agents/run-due",
+    # Inbound agent triggers (0150, PG-only) — owner CRUD + the public signed
+    # fire route. Auth matrix, validation, signatures, dedupe, rate limit and
+    # dispatch are covered on Postgres by tests/db_pg/test_agent_triggers_pg.py
+    # and the DuckDB typed-501 by tests/test_agent_triggers_duckdb.py; not
+    # duplicated in this smoke sweep.
+    "GET /api/v1/agents/{slug}/triggers",
+    "POST /api/v1/agents/{slug}/triggers",
+    "PATCH /api/v1/agents/{slug}/triggers/{trigger_id}",
+    "DELETE /api/v1/agents/{slug}/triggers/{trigger_id}",
+    "POST /api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret",
+    "GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries",
+    "POST /api/v1/triggers/{trigger_id}/fire",
     # Agent memory admin (V1b) — owner-scoped list/approve-or-edit/reject of
     # an agent's candidate memories. Behaviour covered by
     # tests/test_agent_memory_admin_api.py; not duplicated in this PG smoke
@@ -4403,6 +4425,21 @@ KNOWN_UNTESTED = {
     "GET /api/v1/agents/{agent_id}/memories",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}",
+    # Agent execution profile (2026-09-23 autonomous-coding-agents design
+    # section E, PG-only table 0151). Both backends -- PG round trip, ceilings
+    # 422, auth matrix, cascade, and the typed DuckDB 501 -- are covered by
+    # tests/db_pg/test_agent_execution_profiles_pg.py (seeded_app_both);
+    # not duplicated in this smoke sweep.
+    "GET /api/v1/agents/{agent_id}/execution-profile",
+    "PUT /api/v1/agents/{agent_id}/execution-profile",
+    # Agent credential vault (0148_agent_credentials, PG-only). Owner/admin/
+    # grantee/sandbox-token matrix, validation, audit rows without values,
+    # the forward riding the agent's token, and the DuckDB typed 501 are all
+    # covered against both backends by tests/db_pg/test_agent_credentials_api.py;
+    # not duplicated in this parameter-free smoke sweep.
+    "GET /api/v1/agents/{agent_id}/credentials",
+    "PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}",
+    "DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}",
     # Agent memory write (V1b) — session-scoped "remember" tool write path.
     # Behaviour covered by tests/test_agent_memory_write_api.py; not
     # duplicated in this PG smoke sweep.
@@ -4761,6 +4798,7 @@ class TestAgentRunsSmoke:
         "GET /api/v1/agents/{slug}/runs",
         "GET /api/v1/agents/{slug}/runs/{run_id}",
         "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge",
+        "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
     }
 
@@ -4884,6 +4922,30 @@ class TestAgentRunsSmoke:
         r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
+
+    def test_reporting_an_outcome_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        """`POST …/outcome` (autonomous-coding-agents §G). The full RBAC /
+        idempotency contract lives in `tests/db_pg/test_agent_run_outcome_pg.py`;
+        this is the both-backends smoke: a typed 501 on DuckDB, and on PG a run
+        with no session is the documented 409 rather than a crash."""
+        env = seeded_app_both
+        agent_id = self._seed_agent(env)
+        body = {"result": "success", "kind": "pr_merged"}
+        if env["backend"] == "duckdb":
+            r = env["client"].post("/api/v1/agents/run-smoke/runs/run_x/outcome", json=body, headers=self._headers(env))
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().open_run(
+            id="run_smoke_outcome", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="api", prompt="x"
+        )
+        r = env["client"].post(
+            "/api/v1/agents/run-smoke/runs/run_smoke_outcome/outcome", json=body, headers=self._headers(env)
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "run_has_no_session"
 
 
 class TestAgentPromptBindingSmoke:
