@@ -2358,6 +2358,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history {
         /* `visibility`, NOT `display` — the whole choreography depends on it.
            `display: none` took every label and the conversation region OUT OF
@@ -2421,6 +2422,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-chev,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-search,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-history {
         opacity: 1;
@@ -2446,6 +2448,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-user-chev,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-search,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-history {
         transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s,
@@ -3309,6 +3312,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history,
     /* Both halves of the lockup ⇄ mark swap, for the same reason: with motion
        reduced the two exchange places on one frame rather than cross-fading. */
@@ -3322,6 +3326,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-chev,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-row .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:hover .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:focus-within .rail-toggle,
