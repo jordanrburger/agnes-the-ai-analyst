@@ -844,6 +844,9 @@
         readerMenu: readerMenuBox ? readerMenuBox.checked : null,
       };
       const LEVELS = ["read", "contribute", "manage"];
+      // The same words the server-rendered rows use (artifact_detail.html
+      // `_role`), so a group added in this session is not called differently.
+      const LEVEL_LABELS = { read: "Reader", contribute: "Commenter", manage: "Editor" };
       let groupsDirty = false;
       let targets = [];
 
@@ -927,11 +930,11 @@
         const wrap = el("span", "fbar-select");
         const sel = document.createElement("select");
         sel.setAttribute("data-access-level", "");
-        sel.setAttribute("aria-label", "Level for " + target.name);
+        sel.setAttribute("aria-label", "Role for " + target.name);
         LEVELS.forEach(function (lv) {
           const opt = document.createElement("option");
           opt.value = lv;
-          opt.textContent = lv.charAt(0).toUpperCase() + lv.slice(1);
+          opt.textContent = LEVEL_LABELS[lv];
           sel.appendChild(opt);
         });
         wrap.appendChild(sel);

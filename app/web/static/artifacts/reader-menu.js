@@ -185,6 +185,10 @@
   var readershipOn = script.getAttribute("data-readership") === "1";
   var signedIn = script.getAttribute("data-signed-in") === "1";
   var viewAs = script.getAttribute("data-view-as") === "1";
+  /* Offer commenting only to a reader the review page would let comment
+     (Reader role with comments closed, a Final artifact and a read-only
+     view-as session all may not). */
+  var mayComment = script.getAttribute("data-may-comment") === "1";
   if (!share) { return; }
 
   /* Built with createElement/textContent throughout rather than innerHTML:
@@ -307,11 +311,13 @@
      exist yet; its first manifest arrives as this event. */
   document.addEventListener("agnes:data", renderFreshness);
 
-  item(
-    link(base + "/review", "Comment on this document"),
-    "Select a passage and write a note, or leave a comment on the whole " +
-      "document. You need to be signed in to this Agnes instance."
-  );
+  if (mayComment) {
+    item(
+      link(base + "/review", "Comment on this document"),
+      "Select a passage and write a note, or leave a comment on the whole " +
+        "document."
+    );
+  }
   item(
     link(base + "/versions?format=html", "Versions and history"),
     "Every version this artifact has had, who submitted it and what changed."

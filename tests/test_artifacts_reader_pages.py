@@ -171,7 +171,7 @@ def test_reader_menu_tag_is_one_script_with_its_data_attributes():
     tag = pages.reader_menu_script_tag(SHARE)
     assert tag == (
         '<script src="/_static/reader-menu.js" data-share="sharE1" data-readership="0"'
-        ' data-signed-in="0" data-view-as="0"></script>'
+        ' data-signed-in="0" data-view-as="0" data-may-comment="0"></script>'
     )
 
 

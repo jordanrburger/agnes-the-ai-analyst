@@ -59,6 +59,7 @@ artifact is still instance-only.
 
 from __future__ import annotations
 
+import re
 import secrets as _secrets
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -85,6 +86,55 @@ VIEWER_COOKIE = "pub_session"
 #: consumed by ``/_handoff``. Ties the redemption to the browser that started
 #: the flow: a code intercepted in a log or a Referer is useless without it.
 HANDOFF_NONCE_COOKIE = "pub_hs"
+
+#: Where the reader was going when the handoff started (path + query on this
+#: host), set next to :data:`HANDOFF_NONCE_COOKIE` and spent with it. Host-only
+#: like every reader-host cookie. It is not trusted: author content on this
+#: host can write it, so ``/_handoff`` re-validates it with
+#: :func:`safe_return_path` against the share id the redeemed code names, and
+#: falls back to the document itself.
+HANDOFF_RETURN_COOKIE = "pub_hs_next"
+
+#: Upper bound on a return path. Real reader URLs are short; the cap keeps a
+#: planted cookie from carrying anything bulky into a ``Location`` header.
+RETURN_PATH_MAX_LENGTH = 512
+
+#: One path segment below ``/p/<share>``: unreserved characters only, so no
+#: percent-encoding (``%2e%2e``), backslash, ``:``, ``@`` or whitespace.
+_RETURN_SEGMENT_RE = re.compile(r"[A-Za-z0-9._~-]+")
+#: The query: plain ``key=value`` pairs. No ``/`` or ``:``, so a value never
+#: looks like a URL to anything that reads it later.
+_RETURN_QUERY_RE = re.compile(r"[A-Za-z0-9._~%+,=&-]*")
+
+
+def safe_return_path(value: str | None, share_id: str) -> str | None:
+    """``value`` if it is a path + query inside artifact ``share_id`` on this
+    host, else ``None``.
+
+    Strict on purpose — the result goes into a ``Location`` header: it must
+    be ``/p/<share_id>`` exactly or followed by ``/`` or ``?``; every path
+    segment is unreserved characters and never ``.`` / ``..``; no fragment,
+    no empty segment (``//``), and at most :data:`RETURN_PATH_MAX_LENGTH`.
+    """
+    if not value or not share_id or len(value) > RETURN_PATH_MAX_LENGTH:
+        return None
+    base = f"/p/{share_id}"
+    if not value.startswith(base):
+        return None
+    path, sep, query = value[len(base) :].partition("?")
+    if sep and not _RETURN_QUERY_RE.fullmatch(query):
+        return None
+    if path:
+        if not path.startswith("/"):
+            return None
+        segments = path[1:].split("/")
+        if path == "/":
+            segments = []
+        for segment in segments:
+            if segment in (".", "..") or not _RETURN_SEGMENT_RE.fullmatch(segment):
+                return None
+    return value
+
 
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several
 #: unlocked artifacts coexist in one browser, and part of the signed

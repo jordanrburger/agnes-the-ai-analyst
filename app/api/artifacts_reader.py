@@ -40,6 +40,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import (
@@ -70,6 +71,7 @@ from app.artifacts.host_middleware import INTERNAL_PREFIX
 from app.artifacts.reader_auth import (
     HANDOFF_NONCE_COOKIE,
     HANDOFF_NONCE_TTL_SECONDS,
+    HANDOFF_RETURN_COOKIE,
     VIEWER_COOKIE,
     DataContext,
     HandoffRequired,
@@ -81,6 +83,7 @@ from app.artifacts.reader_auth import (
     mint_csrf,
     mint_data_token,
     resolve_reader_context,
+    safe_return_path,
     set_csrf_cookie,
     unlock_cookie_name,
     verify_data_token,
@@ -412,6 +415,30 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
         samesite="lax",
         path="/",
     )
+    # Remember where the reader was going, so the handoff lands on the page
+    # they opened (a review page, a version, its query) rather than the
+    # document root. Re-validated on redemption; a path this rule refuses is
+    # simply not remembered, and a stale one from an earlier flow is cleared.
+    # The host middleware routes under INTERNAL_PREFIX; the browser's URL
+    # never carried it.
+    path = request.url.path
+    if path.startswith(INTERNAL_PREFIX + "/"):
+        path = path[len(INTERNAL_PREFIX) :]
+    target = path + (f"?{request.url.query}" if request.url.query else "")
+    if safe_return_path(target, challenge.share_id):
+        response.set_cookie(
+            HANDOFF_RETURN_COOKIE,
+            # Percent-encoded so the value is a plain cookie token, never a
+            # quoted string (`?`, `=`, `/` are not cookie-safe).
+            quote(target, safe=""),
+            max_age=HANDOFF_NONCE_TTL_SECONDS,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="lax",
+            path="/",
+        )
+    else:
+        response.delete_cookie(HANDOFF_RETURN_COOKIE, path="/")
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = GATE_CSP
     return response
@@ -1274,7 +1301,11 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
         if ttl_s <= 0:
             return failure
 
-    response = RedirectResponse(f"/p/{share_id}", status_code=302)
+    # Back to the page the reader opened, when it is still inside THIS
+    # artifact (the cookie is host-writable, so it is checked against the
+    # share id the redeemed code names, never taken on trust).
+    target = safe_return_path(unquote(request.cookies.get(HANDOFF_RETURN_COOKIE) or ""), share_id) or f"/p/{share_id}"
+    response = RedirectResponse(target, status_code=302)
     response.set_cookie(
         VIEWER_COOKIE,
         mint_viewer_cookie(
@@ -1293,6 +1324,7 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
         path="/",
     )
     response.delete_cookie(HANDOFF_NONCE_COOKIE, path="/")
+    response.delete_cookie(HANDOFF_RETURN_COOKIE, path="/")
     apply_chrome_headers(response)
     log_safe(
         user_id=user_id,
@@ -1414,6 +1446,7 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         readership_enabled=bool(pub.get("readership_enabled")),
         signed_in=ctx.actor is not None,
         view_as=ctx.read_only,
+        may_comment=_may_comment_now(ctx),
     )
     return ("\n" + tag).encode("utf-8")
 

@@ -668,7 +668,12 @@ site is not affected.</p>
 
 
 def reader_menu_script_tag(
-    share_id: str, *, readership_enabled: bool = False, signed_in: bool = False, view_as: bool = False
+    share_id: str,
+    *,
+    readership_enabled: bool = False,
+    signed_in: bool = False,
+    view_as: bool = False,
+    may_comment: bool = False,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -685,6 +690,11 @@ def reader_menu_script_tag(
     ``data-signed-in`` / ``data-view-as`` let the menu say whose reader
     session this is and offer to end it (``/_signout``). Neither names the
     person: the document around this tag is the author's.
+
+    ``data-may-comment`` gates the "Comment on this document" row: it comes
+    from the same rule as the review page's composer (``_may_comment_now``
+    in ``app/api/artifacts_reader.py``), so the menu never offers what the
+    review page would then refuse.
     """
     return (
         '<script src="/_static/reader-menu.js"'
@@ -692,6 +702,7 @@ def reader_menu_script_tag(
         f' data-readership="{"1" if readership_enabled else "0"}"'
         f' data-signed-in="{"1" if signed_in else "0"}"'
         f' data-view-as="{"1" if view_as else "0"}"'
+        f' data-may-comment="{"1" if may_comment else "0"}"'
         "></script>"
     )
 
