@@ -6,3 +6,4 @@
 
 ### Changed
 - Bundle assets are served with a one-year immutable cache. Their filenames carry a content hash, so a changed file is always a new URL and the `?v=` cache-buster other static assets need does not apply to them.
+- The design system ships its tokens on `:root`, which is the whole document rather than the part React owns; they are now declared on the React mount instead. Thirteen of those names are spelled the same as tokens the existing stylesheets already declare there, and the two disagree on format — the design system writes colors as bare channels, the existing sheets write colors — so on a page served by the SPA every existing rule reading one of those names substituted a value that is not a color and was discarded whole, which is how a filter input lost its border with its markup unchanged. Scoping the tokens leaves both sets intact.
