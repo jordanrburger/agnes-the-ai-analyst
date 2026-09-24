@@ -771,7 +771,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deploy",
     "data_app_logs",
     # "Add artifacts to My Stack" — triple-surface with
-    # /api/stack/artefacts* + `agnes stack artefacts list/add/remove`. Adds
+    # /api/stack/artefacts* + `agnes stack collections list/add/remove`. Adds
     # Stack MEMBERSHIP data only (see the module note on stack_subscribe) —
     # NOT a retrieval gate: knowledge_search/collections_search below still
     # fan out over every RBAC-accessible collection regardless of Stack

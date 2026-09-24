@@ -100,7 +100,7 @@ def test_mirrors_the_thin_prompt_shape():
         "agnes init",
         "agnes catalog",
         "agnes refresh-marketplace",
-        "agnes connectors show",
+        "agnes tools show",
         "Run diagnostics",
         "(Y/n)",
     ):

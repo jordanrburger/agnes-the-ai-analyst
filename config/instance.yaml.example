@@ -549,7 +549,7 @@ auth:
 #                                      # over this key when both are set
 #                                      # (back-compat). Pruned by its own
 #                                      # standalone POST /api/admin/usage/prune
-#                                      # job (agnes admin usage prune), not the
+#                                      # job (agnes admin telemetry prune), not the
 #                                      # retention-prune sweep below. Daily
 #                                      # rollup tables are never touched.
 

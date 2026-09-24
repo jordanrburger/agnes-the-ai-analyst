@@ -2627,7 +2627,7 @@ def get_agent_scope_snapshots_retention_days() -> int:
 
 def get_usage_events_retention_days() -> int:
     """How many days to keep ``usage_events`` rows before ``POST
-    /api/admin/usage/prune`` (``agnes admin usage prune``) deletes them.
+    /api/admin/usage/prune`` (``agnes admin telemetry prune``) deletes them.
 
     ``USAGE_EVENTS_RETENTION_DAYS`` env var wins when set (back-compat with
     the original Phase C.4 knob, still the documented CLI-facing name);
