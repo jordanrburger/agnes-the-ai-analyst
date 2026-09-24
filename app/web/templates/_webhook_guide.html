@@ -1,0 +1,82 @@
+{#
+  "Webhook created" — the signing secret, shown once, and a short guide to
+  verifying a delivery with it. Opened by js/artifact_watch.js
+  (`window.AgnesWebhookGuide.open({secret})`) right after an artifact webhook
+  or a URL watch channel is created, and later — without a secret — from each
+  webhook row's "How to verify" link. Static markup: the secret goes in
+  through `.value`/`textContent` only.
+
+  The snippets are the recipe the server signs by
+  (`app.chat.webhook_delivery.sign`): x-agnes-signature =
+  "sha256=" + hex(HMAC-SHA256(secret, raw request body)). The Python one is
+  executed by tests/test_artifacts_web.py against a real signature, so keep
+  it runnable as written.
+#}
+<div id="aw-guide" class="modal-backdrop modal-overlay aw-guide" role="dialog" aria-modal="true" aria-labelledby="aw-guide-title">
+  <div class="modal-card">
+    <div class="aw-guide__head">
+      <h3 id="aw-guide-title">Webhook created</h3>
+      {{ ds.button('Close', variant='secondary', size='sm', attrs='data-aw-guide-close') }}
+    </div>
+    <div class="aw-guide__body">
+      <div class="aw-guide__secret" data-aw-guide-secret>
+        <label for="aw-guide-secret-value">Signing secret</label>
+        <div class="aw-row">
+          <input id="aw-guide-secret-value" class="aw-guide__mono" type="text" readonly spellcheck="false">
+          {{ ds.button('Copy', variant='secondary', size='sm', attrs='data-aw-guide-copy') }}
+        </div>
+        <p class="aw-guide__warn">Shown only once. If you lose it, delete the webhook and create it again.</p>
+      </div>
+
+      <h4>What it's for</h4>
+      <p>It lets your receiver check that a delivery really came from Agnes and was not altered on the way.</p>
+
+      <h4>How to verify</h4>
+      <p>Every delivery carries an <code>x-agnes-signature</code> header: <code>sha256=</code> followed by the
+        hex HMAC-SHA256 of the <strong>raw request body</strong>, keyed with the secret. Compute the same over the
+        bytes you received — before any JSON parsing — and compare in constant time.</p>
+      {{ ds.tabs(kind='button', aria_label='Language', items=[
+           {'label': 'Python', 'data_tab': 'python', 'active': True},
+           {'label': 'Node.js', 'data_tab': 'node', 'active': False},
+           {'label': 'Shell', 'data_tab': 'shell', 'active': False},
+         ]) }}
+      <pre class="aw-guide__code" data-aw-guide-pane="python"><code data-snippet="python">import hashlib
+import hmac
+
+SECRET = "whsec_your-secret"  # the secret shown once
+
+
+def verify(raw_body: bytes, signature_header: str) -&gt; bool:
+    expected = "sha256=" + hmac.new(SECRET.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature_header or "")
+
+# Flask: verify(request.get_data(), request.headers.get("x-agnes-signature"))</code></pre>
+      <pre class="aw-guide__code" data-aw-guide-pane="node" hidden><code data-snippet="node">const crypto = require("crypto");
+
+const SECRET = "whsec_your-secret"; // the secret shown once
+
+function verify(rawBody, signatureHeader) {
+  const expected = "sha256=" + crypto.createHmac("sha256", SECRET).update(rawBody).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signatureHeader || "");
+  return a.length === b.length &amp;&amp; crypto.timingSafeEqual(a, b);
+}
+
+// Express: app.post("/hook", express.raw({ type: "application/json" }),
+//   (req, res) =&gt; res.sendStatus(verify(req.body, req.get("x-agnes-signature")) ? 204 : 401));</code></pre>
+      <pre class="aw-guide__code" data-aw-guide-pane="shell" hidden><code data-snippet="shell">SECRET='whsec_your-secret'
+# body.json holds the raw request body, byte for byte
+echo "sha256=$(openssl dgst -sha256 -hmac "$SECRET" -hex &lt; body.json | sed 's/^.* //')"
+# compare the output with the x-agnes-signature header</code></pre>
+      {{ ds.button('Copy code', variant='secondary', size='sm', attrs='data-aw-guide-copy-code') }}
+
+      <h4>What a delivery looks like</h4>
+      <pre class="aw-guide__code"><code>POST /your/receiver
+content-type: application/json
+x-agnes-signature: sha256=3f9a…
+
+{"artifact_id":"…","event":"artifact.changed","event_id":"evt_…","kinds":["version"],"ts":"2026-09-23T12:00:00+00:00","url":"https://&lt;reader host&gt;/p/&lt;share_id&gt;"}</code></pre>
+      <p class="aw-note">For a quick test with webhook.site or a similar request inspector you can ignore the secret.</p>
+    </div>
+  </div>
+</div>

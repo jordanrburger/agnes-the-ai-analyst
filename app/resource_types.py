@@ -60,6 +60,8 @@ class ResourceType(StrEnum):
     CORPUS_FILE = "corpus_file"
     STORE_ENTITY = "store_entity"
     MCP_SOURCE = "mcp_source"
+    ARTIFACT = "artifact"
+    DESIGN_SYSTEM = "design_system"
 
 
 class ResourceFamily(StrEnum):
@@ -1071,6 +1073,101 @@ def _mcp_source_blocks() -> list[Block]:
 
 
 # ---------------------------------------------------------------------------
+# Artifact projection
+# ---------------------------------------------------------------------------
+
+
+def _artifact_blocks() -> list[Block]:
+    """Project ``artifacts`` into the (block -> items) shape rendered by
+    the admin /access page.
+
+    One synthetic block ``"Artifacts"`` holds every non-trashed
+    artifact; ``resource_id`` is ``artifacts.id``. Read (not
+    contribute/manage — those levels are set by the owner via Share, see
+    ``app/artifacts/access.py``) is what a grant here controls.
+
+    ``ImportError`` (the artifacts repositories module doesn't exist —
+    e.g. mid-build, before the PG-only repo module lands) degrades to no
+    blocks rather than a 500 on the whole /admin/access page; a real
+    ``RequiresPostgresBackend`` (DuckDB app-state instance, PG-only feature)
+    also degrades to no blocks; any other repo exception surfaces normally.
+    """
+    try:
+        from src.repositories import artifacts_repo
+    except ImportError:
+        return []
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        rows = artifacts_repo().list_all(limit=_GRANT_PROJECTION_LIMIT)
+    except RequiresPostgresBackend:
+        # DuckDB app-state instance: the feature is PG-only, so the /access
+        # page simply has no artifacts to offer (never a 501 for the page).
+        return []
+    rows = [r for r in rows if r.get("status") != "trashed"]
+    if not rows:
+        return []
+    return [
+        {
+            "id": "artifacts",
+            "name": "Artifacts",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": r["title"],
+                    "category": "artifact",
+                    "description": f"{r['visibility']} · v{r['head_version'] or 0}",
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Design system projection
+# ---------------------------------------------------------------------------
+
+
+def _design_system_blocks() -> list[Block]:
+    """Project ``design_systems`` into the (block -> items) shape rendered
+    by the admin /access page.
+
+    One synthetic block ``"Design systems"`` holds every registered design
+    system; ``resource_id`` is ``design_systems.id``.
+
+    ``ImportError`` degrades to no blocks — see ``_artifact_blocks``.
+    """
+    try:
+        from src.repositories import design_systems_repo
+    except ImportError:
+        return []
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        rows = design_systems_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    except RequiresPostgresBackend:
+        return []
+    if not rows:
+        return []
+    return [
+        {
+            "id": "design_systems",
+            "name": "Design systems",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": r["name"],
+                    "category": "design_system",
+                    "description": r.get("description") or f"v{r.get('head_version') or 0}",
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Registry — the one place that gets edited when adding a new resource type
 # ---------------------------------------------------------------------------
 
@@ -1284,6 +1381,27 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<mcp_source_id>",
         list_blocks=_mcp_source_blocks,
+    ),
+    ResourceType.ARTIFACT: ResourceTypeSpec(
+        key=ResourceType.ARTIFACT,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Artifacts",
+        description=(
+            "A published HTML/Markdown document with versions and comments "
+            "(read access; Commenter/Editor roles are set by the owner in "
+            "People & access)."
+        ),
+        id_format="<artifact id>",
+        list_blocks=_artifact_blocks,
+    ),
+    ResourceType.DESIGN_SYSTEM: ResourceTypeSpec(
+        key=ResourceType.DESIGN_SYSTEM,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Design systems",
+        description="A versioned design-token bundle artifacts are authored against.",
+        id_format="<ds_id>",
+        list_blocks=_design_system_blocks,
+        offered_on_access=False,
     ),
 }
 

@@ -1,0 +1,290 @@
+"""One PG-backed round trip through the reader host.
+
+Why it exists: the other four reader-host files fake the service so they can
+exercise routing, headers and the handoff chain cheaply. That leaves one thing
+unproven — that the seams they fake MATCH reality. This file publishes a real
+artifact through the real ``ArtifactsService`` against Postgres (with a
+``FakeObjectStore`` for the blobs, as every artifacts test does) and then
+reads it back over HTTP: head document, ``/raw`` byte-exactness, metadata,
+versions, the diff, the review frame and a comment whose anchor the service
+verifies server-side.
+
+If the fakes drift from the repository or the service signature, this is the
+test that says so.
+"""
+
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
+
+HOST = "hub.agnes.example.com"
+BASE_URL = f"https://{HOST}"
+OWNER = "pubreader-owner"
+COMMENTER = "pubreader-commenter"
+
+MARKDOWN = "# Quarterly report\n\nRevenue grew by eleven percent this quarter.\n"
+QUOTE = "Revenue grew by eleven percent this quarter."
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture
+def config() -> dict:
+    return {
+        "enabled": True,
+        "host": HOST,
+        "external_access": "allow",
+        "default_visibility": "instance",
+        "reader_menu_default": True,
+        "upload_grace_seconds": 900,
+    }
+
+
+@pytest.fixture
+def published(pg_engine, config, monkeypatch):
+    """A real artifact, in Postgres, readable over the reader host."""
+    from app.instance_config import artifacts_limits
+    from src.artifacts.service import ArtifactsService
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+    _upgrade(pg_engine)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :e, now()) ON CONFLICT DO NOTHING"),
+            {"id": OWNER, "e": "owner@example.com"},
+        )
+
+    repo = ArtifactsPgRepository(pg_engine)
+    comments = ArtifactCommentsPgRepository(pg_engine)
+    store = FakeObjectStore()
+    svc = ArtifactsService(
+        repo=repo,
+        comments_repo=comments,
+        store=store,
+        limits=artifacts_limits(),
+        config=config,
+        design_systems_repo=DesignSystemsPgRepository(pg_engine),
+    )
+    artifact = svc.create(
+        actor={"id": OWNER},
+        title=None,
+        content={"markdown": MARKDOWN},
+        visibility="public",
+        instance_audience="shared",
+        comments_open=False,
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    svc.submit_version(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=artifact["id"],
+        content={"markdown": MARKDOWN + "\nAnd a second paragraph.\n"},
+        note="added a paragraph",
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+
+    # The routes resolve these lazily, so patching the factories is what puts
+    # the PG-backed objects in front of the reader.
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.artifact_comments_repo", lambda: comments)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: config)
+
+    # A signed-in Commenter. The reader host's identity resolution (viewer
+    # cookie / PAT) is proven elsewhere; here the seam is narrowed to one
+    # header so the comment writes go through the real service and Postgres.
+    # An ANONYMOUS link holder may not comment at all (spec §7) -- which is
+    # itself asserted below.
+    from app.artifacts import reader_auth
+
+    def _viewer(request, host):
+        return {"id": COMMENTER, "name": "Dana"} if request.headers.get("x-test-user") == COMMENTER else None
+
+    monkeypatch.setattr(reader_auth, "_viewer_user", _viewer)
+    monkeypatch.setattr(
+        reader_auth, "reader_level", lambda user, pub: "contribute" if user.get("id") == COMMENTER else "read"
+    )
+    return {
+        "service": svc,
+        "repo": repo,
+        "artifact": artifact,
+        "store": store,
+        "commenter": {"x-test-user": COMMENTER},
+    }
+
+
+@pytest.fixture
+def client(shared_app, published, tmp_path, monkeypatch) -> TestClient:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    return TestClient(shared_app, base_url=BASE_URL)
+
+
+def test_head_document_streams_with_the_menu_appended(client, published):
+    share = published["artifact"]["share_id"]
+    response = client.get(f"/p/{share}")
+    assert response.status_code == 200
+    assert "Quarterly report" in response.text
+    assert QUOTE in response.text
+    assert 'src="/_static/reader-menu.js"' in response.text
+    assert response.headers["content-security-policy"].startswith("sandbox allow-scripts")
+
+
+def test_raw_is_byte_identical_to_the_stored_object(client, published):
+    share = published["artifact"]["share_id"]
+    version = published["repo"].get_version(published["artifact"]["id"], 2)
+    assert client.get(f"/p/{share}/raw").content == published["store"].objects[version["html_key"]]
+
+
+def test_meta_and_versions_report_the_real_rows(client, published):
+    share = published["artifact"]["share_id"]
+    meta = client.get(f"/p/{share}/meta").json()
+    assert meta["head_version"] == 2
+    assert meta["protected"] is False
+    assert meta["title"] == "Quarterly report"
+
+    versions = client.get(f"/p/{share}/versions").json()
+    assert [row["number"] for row in versions["versions"]] == [2, 1]
+    assert versions["versions"][0]["is_head"] is True
+    assert versions["versions"][0]["note"] == "added a paragraph"
+
+
+def test_diff_and_source_and_export_come_from_the_service(client, published):
+    share = published["artifact"]["share_id"]
+    diff = client.get(f"/p/{share}/diff/1..2")
+    assert diff.status_code == 200
+    assert "second paragraph" in diff.text
+
+    source = client.get(f"/p/{share}/source")
+    assert source.status_code == 200
+    assert source.text.startswith("# Quarterly report")
+
+    export = client.get(f"/p/{share}/export/markdown")
+    assert export.status_code == 200
+    # The author's own Markdown was retained, so it comes back verbatim.
+    assert export.headers["x-artifact-markdown-source"] == "original"
+    assert "second paragraph" in export.text
+
+
+def test_review_frame_serves_a_specific_version_with_the_helper(client, published):
+    share = published["artifact"]["share_id"]
+    response = client.get(f"/p/{share}/review/frame?v=1")
+    assert response.status_code == 200
+    assert "second paragraph" not in response.text
+    assert 'src="/_static/review-helper.js"' in response.text
+    assert "frame-ancestors 'self'" in response.headers["content-security-policy"]
+
+
+def test_a_comment_anchors_only_to_a_quote_the_version_really_contains(client, published):
+    """The server-side anchor check (spec §8.4), over the real version text.
+
+    This is the step that makes a forged selection from author script
+    harmless, and it cannot be proven against a fake service.
+    """
+    share = published["artifact"]["share_id"]
+    good = client.get(f"/p/{share}/comments")
+    assert good.status_code == 200
+    assert good.json()["threads"] == []
+    # An anonymous link holder reads and does not write (spec §7).
+    assert good.json()["may_comment"] is False
+    assert client.post(f"/p/{share}/comments", json={"version": 2, "exact": QUOTE, "body": "x"}).status_code == 403
+
+    created = client.post(
+        f"/p/{share}/comments",
+        headers=published["commenter"],
+        json={"version": 2, "exact": QUOTE, "body": "which segment?"},
+    )
+    assert created.status_code == 201, created.text
+
+    forged = client.post(
+        f"/p/{share}/comments",
+        headers=published["commenter"],
+        json={"version": 2, "exact": "Revenue fell by ninety percent.", "body": "gotcha"},
+    )
+    assert forged.status_code == 422
+    assert forged.json()["error"] == "anchor_not_found"
+
+    listed = client.get(f"/p/{share}/comments").json()
+    assert len(listed["threads"]) == 1
+    assert listed["threads"][0]["selector"]["exact"] == QUOTE
+    # The author label is a display name, never the raw user id: a share link
+    # is not permission to enumerate the instance's users.
+    assert listed["threads"][0]["author_name"] != COMMENTER
+    assert listed["threads"][0]["kind"] == "passage" and listed["threads"][0]["status"] == "open"
+    assert "author_guest_id" not in listed["threads"][0]
+
+
+def test_a_document_comment_needs_no_anchor_and_a_reader_cannot_comment_while_limited(client, published):
+    share = published["artifact"]["share_id"]
+    doc = client.post(
+        f"/p/{share}/comments",
+        headers=published["commenter"],
+        json={"body": "## Suggested text\n\nRevenue grew by 11%.", "title": "Round 1"},
+    )
+    assert doc.status_code == 201, doc.text
+    assert doc.json()["kind"] == "document" and doc.json()["version_number"] == 2
+    # "Anyone who can open it may comment" is off: a plain reader is refused.
+    refused = published["service"].list_comments(
+        actor={"id": "someone", "level": "read"}, artifact_id=published["artifact"]["id"]
+    )
+    assert refused["may_comment"] is False
+    listed = client.get(f"/p/{share}/comments").json()
+    assert [t["kind"] for t in listed["threads"]] == ["document"]
+    assert listed["threads"][0]["title"] == "Round 1"
+
+
+def test_a_reply_and_a_status_go_through_the_same_service(client, published):
+    share = published["artifact"]["share_id"]
+    commenter = published["commenter"]
+    thread = client.post(
+        f"/p/{share}/comments", headers=commenter, json={"version": 2, "exact": QUOTE, "body": "q"}
+    ).json()["id"]
+
+    reply = client.post(f"/p/{share}/comments/{thread}/replies", headers=commenter, json={"body": "answer"})
+    assert reply.status_code == 201, reply.text
+    # A Commenter may not decide on a comment ...
+    refused = client.post(
+        f"/p/{share}/comments/{thread}/status",
+        headers=commenter,
+        json={"status": "addressed", "addressed_in_version": 2},
+    )
+    assert refused.status_code == 403
+    # ... but may withdraw their own open one.
+    withdrawn = client.post(f"/p/{share}/comments/{thread}/status", headers=commenter, json={"status": "dismissed"})
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["status"] == "dismissed"
+
+    listed = client.get(f"/p/{share}/comments").json()["threads"][0]
+    assert listed["status"] == "dismissed" and listed["status_note"] == "withdrawn by the author"
+    assert [reply["body"] for reply in listed["replies"]] == ["answer"]
+
+    assert client.delete(f"/p/{share}/comments/{thread}", headers=commenter).status_code == 204
+    assert client.get(f"/p/{share}/comments").json()["threads"] == []
+
+
+def test_an_unknown_share_id_is_404(client):
+    assert client.get("/p/not-a-real-share-id").status_code == 404
+
+
+def test_a_trashed_artifact_reads_as_gone(client, published):
+    share = published["artifact"]["share_id"]
+    published["service"].trash(actor={"id": OWNER, "level": "owner"}, artifact_id=published["artifact"]["id"])
+    assert client.get(f"/p/{share}").status_code == 404
+    assert client.get(f"/p/{share}/meta").status_code == 404

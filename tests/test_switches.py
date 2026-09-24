@@ -502,3 +502,11 @@ class TestBackwardCompatibility:
                 "non-bool default needs its own render path first (the `experience` select "
                 "above shows the pattern)"
             )
+
+
+def test_artifacts_switch_is_locked_and_restart_effect():
+    s = get_switch("artifacts")
+    assert s.config_keys == ("artifacts", "enabled")
+    assert s.env_var == "AGNES_ARTIFACTS_ENABLED"
+    assert s.default is False and s.kind == "bool" and s.effect == "restart"
+    assert s.editable is False and "artifacts.host" in s.lock_reason

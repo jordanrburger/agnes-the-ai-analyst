@@ -211,6 +211,14 @@ the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
 Design:
 [`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
+### Artifacts
+
+Self-contained HTML/Markdown documents published at a stable link on a
+dedicated host (`artifacts.host`), with versions, Reader/Commenter/Editor
+sharing, passage and document comments, password-protected public links,
+live data, watches and versioned design systems — off by default,
+PG-only. See [`docs/artifacts.md`](docs/artifacts.md) and
+[`docs/superpowers/specs/2026-09-15-publications-design.md`](docs/superpowers/specs/2026-09-15-publications-design.md).
 ### Session analysis (conversation facet extraction)
 
 `src/session_analysis/` is a pure core (no DB/HTTP/LLM client) that turns one

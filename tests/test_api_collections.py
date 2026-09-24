@@ -2802,7 +2802,7 @@ class TestAutoShareAdminUploads:
     def test_flag_on_chat_drop_by_admin_stays_private(self, seeded_app, monkeypatch):
         # Guard: the chat-upload path creates artifacts through
         # create_single_file_artefact, which the auto-share hook must not
-        # touch — an admin's ad-hoc chat file is not a publication.
+        # touch — an admin's ad-hoc chat file is not an artifact.
         monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
         from app.corpus_ingest import create_single_file_artefact
 

@@ -404,6 +404,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifacts",
+        config_keys=("artifacts", "enabled"),
+        env_var="AGNES_ARTIFACTS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
+            "under the instance's wildcard) and an object-store bucket "
+            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
+            "startup. Configure both in instance.yaml and restart."
+        ),
+        description=(
+            "Artifacts: self-contained HTML/Markdown documents published at a stable "
+            "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
+            "and design systems. Off by default."
+        ),
+    ),
+    Switch(
         name="library_show_unverified_trust",
         config_keys=("library", "show_unverified_trust"),
         env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",

@@ -220,6 +220,7 @@ that shipped `mcp.allow_query_param_token` without a write path.
 | `session_analysis` | `session_analysis.enabled` | `AGNES_SESSION_ANALYSIS_ENABLED` | `false` | yes (applies after restart) | On-instance conversation facet extraction (`/admin/session-analysis`). Costs one LLM call per conversation — off by default. Postgres-only; see [`session-analysis.md`](session-analysis.md). |
 | `data_apps` | `data_apps.enabled` | `AGNES_DATA_APPS_ENABLED` | `false` | no — apps_runner sidecar needs the `apps` Compose profile | New feature — off by default. |
 | `data_apps_allow_same_origin` | `data_apps.allow_same_origin` | `AGNES_DATA_APPS_ALLOW_SAME_ORIGIN` | `false` | no — deliberate security lock: a deployment decision, set in instance.yaml/env, not a live panel toggle | Serve hosted data apps on the MAIN origin (same origin as the Agnes `/api`) for ALL apps and callers. Off by default: a hosted app runs user-authored JS, and same-origin that JS shares the viewer's session and can read `/api` — no response header closes a same-origin read, so the supported isolation is `data_apps.subdomain_base` (per-app origins). Requests arriving on a data-app subdomain are always served regardless of this flag, and the in-chat preview works without it via its per-app `data-app-preview:<slug>` token. Turn on only when every app author is trusted with every viewer's session. See `docs/architecture.md#hosted-data-apps`. |
+| `artifacts` | `artifacts.enabled` | `AGNES_ARTIFACTS_ENABLED` | `false` | no — needs `artifacts.host` + `artifacts.object_store.bucket`, restart | Artifacts feature (spec 2026-09-15). |
 | `library_show_unverified_trust` | `library.show_unverified_trust` | `AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST` | `true` | yes | 'Community' trust marker for unverified Store items in the Library, so every row states its provenance (Organization / Verified / Community) and none is left silently unlabelled. On by default: the whole trust vocabulary is gated to the paper theme, so upgrade parity for a default blue instance comes from that gate, not from this flag. Set `false` for the older reading, where an unverified item is marked by the ABSENCE of a marker. |
 | `nav_style` | `instance.nav_style` | `AGNES_NAV_STYLE` | `rail` | yes | Where the navigation sits: `rail` (default, the left column) or `topbar` (the same destinations as a 56px horizontal bar). One presentation of one navigation, not a second chrome — template, markup and scripts are shared, and a guard test fails if a rail zone has no declared placement in the bar. In the bar, Chats, Agents and the connect link fold behind a … menu; below 1024px the rail's mobile behaviour applies either way. A separate axis from the retired `ui_layout`. |
 | `stack_auto_membership` | `features.stack_auto_membership` | `AGNES_STACK_AUTO_MEMBERSHIP` | `true` | yes | Stack membership mode. On (the default since Wave 0, 2026-08 — `experience` is always `redesign` now): auto-membership — every granted resource is in the caller's stack immediately; subscribe/unsubscribe only control the downloaded local copy, and `agnes pull` manifests list granted-but-unsubscribed tables as `server_only`. Off: the classic subscribe model — required plus subscribed grants — with the grant-downgrade subscription fan-out, exactly the pre-redesign behavior; still fully supported, and an explicit `false` always wins over the default. Flipping OFF after running ON: users lose visibility of granted-but-unsubscribed resources until they subscribe (no data loss — subscriptions are interpreted, never rewritten); flipping ON later only widens visibility. |
@@ -261,6 +262,45 @@ that shipped `mcp.allow_query_param_token` without a write path.
 > a separate choice: whenever the connector is on, a broken-inheritance
 > folder is always promoted to its own permission zone rather than merely
 > excluded.
+
+### `artifacts.summaries.llm_enabled` (Artifacts)
+
+Not a separate switch row — a sub-key of the locked `artifacts` section, set
+in `instance.yaml` (`artifacts.summaries.llm_enabled`) or with
+`AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`. Default `false`. When on, a version
+published without an author summary gets one from the server-side LLM
+through the `artifacts-summarize` worker job; the job re-reads the switch, so
+turning it off stops pending jobs too. Full context:
+[`docs/artifacts.md`](artifacts.md) → *Summaries and keywords*.
+
+### `artifacts.limits.*` (Artifacts)
+
+Not switches — numeric caps under the `artifacts` feature, every key
+editable live in `/admin/server-config` (`app.instance_config.
+artifacts_limits`). Listed here rather than in the flags table above
+because they tune an already-on feature rather than turn one on. Full
+context: [`docs/artifacts.md`](artifacts.md) → *Limits and usage*, *Live
+data*.
+
+| Key | Default |
+|---|---|
+| `max_html_bytes` | 30 MiB (`31457280`) |
+| `max_versions_per_day` | 200 |
+| `max_comments_per_hour` | 100 |
+| `max_live_versions` | 50 |
+| `max_concurrent_streams` | 32 |
+| `max_exports_per_hour` | 20 |
+| `diff_max_bytes` | 2 MiB (`2097152`) |
+| `max_webhooks_per_artifact` | 5 |
+| `max_watch_channels_per_user` | 20 |
+| `max_webhook_tests_per_hour` | 20 |
+| `max_reads_listed` | 200 |
+| `max_rows_per_query` (live data) | 5000 |
+| `query_timeout_s` (live data) | 60 |
+| `max_result_bytes` (live data) | 5 MiB (`5242880`) |
+| `max_refreshes_per_day` (live data) | 500 |
+| `min_refresh_interval_s` (live data) | 60 |
+| `default_refresh_interval_s` (live data) | 3600 |
 
 ## The `instance.experience` preset
 

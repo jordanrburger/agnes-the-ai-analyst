@@ -339,6 +339,7 @@
                          )))
                          and not (_on_marketplace or _on_data_packages or _on_memory) %}
     {% set _on_agents = _path == '/agents' %}
+    {% set _on_artifacts = _path.startswith('/artifacts') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
        New chat and Chats under the flat layout (`named_browse_destinations`),
        in the browse zone otherwise. One element, one id, whichever zone. #}
@@ -711,6 +712,17 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13 3v5h5" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Library</span>
         </a>
+        {# Artifacts — self-contained HTML/Markdown documents published at a
+           stable link on a dedicated host (plan 2026-09-15). Off by default
+           (`artifacts.enabled`); the three `/artifacts*` page routes
+           redirect to `/` on the same condition, so the row simply follows
+           that switch the same way `can_agent_profiles` gates Agents below. #}
+        {% if can_artifacts %}
+        <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Artifacts</span>
+        </a>
+        {% endif %}
         {# Marketplace, Data Packages and Memory — siblings of Library, not
            separate destinations: each opens the Library at the section that
            used to be its own page (see the `_on_marketplace` /
@@ -1340,6 +1352,7 @@
                    it, leaving /me/connections URL-only under `rail`. #}
                 <a class="app-user-menu-item {% if _path.startswith('/me/connections') %}is-active{% endif %}" role="menuitem" href="/me/connections">My connections</a>
                 <a class="app-user-menu-item {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">Activity center</a>
+                {% if can_artifacts %}<a class="app-user-menu-item {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">My watches</a>{% endif %}
                 {# News — same #1159 reasoning as the topnav dropdown: /news
                    needs a NON-admin entry point on every chrome, and the rail
                    has no other one (the /home "What's new" strip and the
