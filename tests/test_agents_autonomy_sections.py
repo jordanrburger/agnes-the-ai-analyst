@@ -448,7 +448,7 @@ class TestExecution:
         body = rendered["loaded"]["bodies"]["execution"]
         assert "tightened the bounds" in body and "max turns → 50" in body
         assert "data-aa-exec-clear" in body
-        assert rendered["loaded"]["summaries"]["execution"] == "Customised"
+        assert rendered["loaded"]["summaries"]["execution"] == "Customized"
 
 
 class TestRuns:

@@ -466,7 +466,7 @@
     }
     if (key === 'execution') {
       if (!S.exec.data) return '…';
-      return S.exec.data.profile ? 'Customised' : 'Defaults';
+      return S.exec.data.profile ? 'Customized' : 'Defaults';
     }
     if (S.runs.rows === null) return '…';
     if (!S.runs.rows.length) return 'None yet';
