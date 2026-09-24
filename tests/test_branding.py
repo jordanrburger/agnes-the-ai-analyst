@@ -187,9 +187,27 @@ def test_spa_tokens_are_kebab_case_rgb_triplets():
     assert tokens["--muted-foreground"] == "71 85 105"
     assert tokens["--primary-foreground"] == "255 255 255"
     css = branding.brand_spa_tokens_css(branding.get_brand())
-    assert css.startswith("#agnes-spa, [data-agnes-spa-portal] { ")
+    assert css.startswith(branding.SPA_TOKEN_SELECTOR + " { ")
     assert "--background: 243 246 250;" in css
     assert css.endswith(" }")
+
+
+def _specificity(compound: str) -> tuple[int, int]:
+    """``(ids, classes-and-attributes)`` — neither selector names an element type."""
+    return (compound.count("#"), compound.count(".") + compound.count("["))
+
+
+def test_spa_token_selector_outranks_the_design_systems_own_scope():
+    """Both selectors address the same two elements, and the design system's block
+    arrives in the bundle's stylesheet, which the shell loads from the body — after
+    its own ``<style>`` in the head. On a specificity tie the cascade hands the
+    tokens to whichever came last, so the operator's brand would never paint. Each
+    compound is doubled to settle it by weight, wherever the tags end up."""
+    mine = [c.strip() for c in branding.SPA_TOKEN_SELECTOR.split(",")]
+    theirs = [c.strip() for c in branding.SPA_DESIGN_TOKEN_SELECTOR.split(",")]
+    assert len(mine) == len(theirs) == 2
+    for brand_compound, design_compound in zip(mine, theirs):
+        assert _specificity(brand_compound) > _specificity(design_compound)
 
 
 def test_brand_nav_style_only_from_an_operator_brand(tmp_path, monkeypatch):
