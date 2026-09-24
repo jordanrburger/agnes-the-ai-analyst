@@ -4,9 +4,9 @@
    Recipes all render through this one macro so the look stays identical
    everywhere. Styles: static/css/catalog_card.css (.cc-* prefix).
 
-   A matching JS twin — renderCatalogCard() in catalog_unified.html —
-   emits the SAME DOM for the client-hydrated kinds (plugins, recipes).
-   Keep the two in lockstep.
+   The JS twin that emitted the same DOM for client-hydrated kinds was
+   retired with the browse shells that loaded it; kind_glyph() below is
+   still live, and its client-side transcription is static/js/kind_glyph.js.
 
    `c` contract (all keys optional unless noted):
      kind        'data'|'plugins'|'memory'|'recipes'  (required)

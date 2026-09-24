@@ -229,7 +229,12 @@ html[data-ui-layout="rail"] .rail-logo {
     position: relative;
 }
 
-html[data-ui-layout="rail"] .rail-logo svg {
+/* `img` as well as `svg`: the operator's brand knobs take pasted HTML, and an
+   `<img src="data:image/svg+xml;base64,…">` is as common a paste as an inline
+   `<svg>`. Sized only as `svg`, an `<img width="76">` rendered at its own size
+   and `.rail-logo`'s clip left a corner of it — a shard, not a logo. */
+html[data-ui-layout="rail"] .rail-logo svg,
+html[data-ui-layout="rail"] .rail-logo img {
     height: 28px;
     width: auto;
     flex-shrink: 0;
@@ -281,10 +286,13 @@ html[data-ui-layout="rail"] .rail-logo-mark {
     pointer-events: none;
 }
 
-html[data-ui-layout="rail"] .rail-logo-mark svg {
+html[data-ui-layout="rail"] .rail-logo-mark svg,
+html[data-ui-layout="rail"] .rail-logo-mark img {
     height: 26px;
     width: 26px;
     flex-shrink: 0;
+    /* A square box; a raster or non-square mark is letterboxed, not stretched. */
+    object-fit: contain;
 }
 
 /* The DERIVED mark — the brand's initial, for an operator who set a lockup but

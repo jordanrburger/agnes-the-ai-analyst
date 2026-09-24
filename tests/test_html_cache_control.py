@@ -65,3 +65,22 @@ def test_unversioned_static_asset_revalidates():
     cache_control = resp.headers.get("cache-control", "")
     assert "immutable" not in cache_control
     assert "no-cache" in cache_control
+
+
+def test_spa_assets_are_immutable_without_version_param(tmp_path):
+    from fastapi import FastAPI
+
+    from app.web.cover_files import (
+        STATIC_UNVERSIONED_CACHE_CONTROL,
+        STATIC_VERSIONED_CACHE_CONTROL,
+        VersionedStaticFiles,
+    )
+
+    (tmp_path / "spa" / "assets").mkdir(parents=True)
+    (tmp_path / "spa" / "assets" / "main-abc123.js").write_text("// hashed")
+    (tmp_path / "plain.js").write_text("// unhashed")
+    app = FastAPI()
+    app.mount("/static", VersionedStaticFiles(directory=str(tmp_path)), name="static")
+    c = TestClient(app)
+    assert c.get("/static/spa/assets/main-abc123.js").headers["cache-control"] == STATIC_VERSIONED_CACHE_CONTROL
+    assert c.get("/static/plain.js").headers["cache-control"] == STATIC_UNVERSIONED_CACHE_CONTROL

@@ -901,8 +901,12 @@
 
         <!-- ═══════════════ FOOTER LINK ═══════════════ -->
         <div class="footer-link">
-            Running in CI or a headless environment?
-            <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/HEADLESS_USAGE.md" target="_blank" rel="noopener">Read the headless usage guide →</a>
+            Running in CI or a headless environment? Skip the browser sign-in:
+            create a personal access token on <a href="/me/profile">your profile</a>,
+            then set <code>AGNES_SERVER={{ server_url }}</code> and
+            <code>AGNES_TOKEN</code> in the job's environment. On a fresh runner also
+            set <code>AGNES_LOCAL_DIR</code> so <code>agnes pull</code> has a workspace
+            to download into.
         </div>
 
     </main>

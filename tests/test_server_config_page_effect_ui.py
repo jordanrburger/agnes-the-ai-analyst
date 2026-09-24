@@ -98,3 +98,24 @@ class TestSaveToastConsumesHonestFields:
         assert "restart_required" in body
         assert "sections_effect" in body
         assert "already in effect" in body.lower()
+
+
+class TestSetupHelpIsOnTheInstance:
+    """Slack and SSO setup help used to link to docs on the private
+    repository; it is now rendered in the page with this instance's host."""
+
+    def test_slack_manifests_render_with_the_instance_host(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+        body = _load_page(seeded_app)
+        assert 'id="slack-manifest-http"' in body
+        assert 'id="slack-manifest-socket"' in body
+        assert "https://agnes.example.com/api/slack/events" in body
+        assert "YOUR-AGNES-HOST" not in body
+
+    def test_sso_checklist_names_the_callback_sso_login_sends(self, seeded_app, monkeypatch):
+        """The callback comes from the request host, as in sso_login — not
+        from SERVER_URL, which a domain alias would contradict."""
+        monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+        body = _load_page(seeded_app)
+        assert "http://testserver/auth/sso/callback" in body
+        assert "https://agnes.example.com/auth/sso/callback" not in body

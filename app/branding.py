@@ -382,7 +382,17 @@ def brand_css_overrides() -> dict[str, str]:
 # SPA mount: scoped "R G B" tokens (Plan C consumes these)
 # --------------------------------------------------------------------------
 
-SPA_TOKEN_SELECTOR: Final = "#agnes-spa, [data-agnes-spa-portal]"
+# Where the design system's own tokens land: web/src/build-plugins/scope-design-
+# tokens.ts moves them off `:root` onto these two elements at build time. Mirrored
+# here — and pinned from both sides by tests — because the operator's tokens have
+# to outrank them, which needs knowing what they are.
+SPA_DESIGN_TOKEN_SELECTOR: Final = "#agnes-spa, .tailwindcss-preflight"
+
+# The same two elements, each compound doubled: `#agnes-spa#agnes-spa` matches
+# exactly what `#agnes-spa` matches, at twice the specificity. The bundle's
+# stylesheet loads from the body and this rule from the head, so a tie would hand
+# the tokens to the design system on document order alone.
+SPA_TOKEN_SELECTOR: Final = "#agnes-spa#agnes-spa, [data-agnes-spa-portal][data-agnes-spa-portal]"
 
 
 def _kebab(name: str) -> str:
