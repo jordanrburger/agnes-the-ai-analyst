@@ -696,6 +696,28 @@ def test_get_job_status_mapping(env, monkeypatch):
     assert done_get.json()["result"]["answer"] == "done answer"
 
 
+def test_a_completed_job_whose_turn_failed_reads_as_failed(env, monkeypatch):
+    """The worker completes the job normally so the run record keeps its
+    session id and usage, but a turn that ended on an engine error with no
+    answer must not poll as a success."""
+    _patch_run_one_shot(monkeypatch)
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "later", "background": True},
+        headers=_auth(env["owner_token"]),
+    )
+    job_id = r.json()["job_id"]
+    from src.repositories import jobs_repo
+
+    claimed = jobs_repo().claim_next(kinds=["agent_response"], worker_id="w1")
+    err = {"kind": "run_budget_exhausted", "message": "budget spent"}
+    jobs_repo().complete(job_id, "w1", claimed["lease_token"], {"answer": None, "session_id": "s1", "error": err})
+    body = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"])).json()
+    assert body["status"] == "failed"
+    assert body["error"] == err
+    assert body["result"]["session_id"] == "s1"
+
+
 def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     """A job that failed via the `ConcurrencyCapHit` path
     (`app/worker/kinds.py::_run_agent_response`) surfaces a structured

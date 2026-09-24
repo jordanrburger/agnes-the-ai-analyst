@@ -55,3 +55,6 @@
 - **An external outcome reported while an agent run is still active is no
   longer erased when the run closes** with its own structured output; run
   history keeps both, as the session-feedback row already did.
+- **`GET /api/v1/jobs/{id}` reports `failed` for a background agent job
+  whose turn ended on an engine error with no answer**, with that error as
+  `error`, instead of `completed`; the run record already said `failed`.

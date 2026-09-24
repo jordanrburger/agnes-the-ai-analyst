@@ -299,11 +299,21 @@ def _serialize_job(job: dict) -> dict:
     def _iso(v: Any) -> str | None:
         return v.isoformat() if v is not None else None
 
+    status = _PUBLIC_STATUS_MAP.get(job["status"], job["status"])
+    error = _serialize_error(job.get("error"))
+    if status == "completed" and isinstance(result, dict) and result.get("error") and not result.get("answer"):
+        # The job ran to completion but its turn ended on an engine error
+        # with no answer (`_run_agent_response` returns it with `error` so
+        # the run record, session id and usage survive) — the same outcome
+        # the run record calls `failed`, so the job must not read as a
+        # success to a client that only polls its status.
+        status = "failed"
+        error = result["error"]
     return {
         "id": job["id"],
-        "status": _PUBLIC_STATUS_MAP.get(job["status"], job["status"]),
+        "status": status,
         "result": result,
-        "error": _serialize_error(job.get("error")),
+        "error": error,
         "created_at": _iso(job.get("created_at")),
         "finished_at": _iso(job.get("finished_at")),
     }

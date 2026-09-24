@@ -1152,7 +1152,8 @@
       // becomes a per-turn wall-clock allowance (value x tool-call budget).
       num('toolTimeout', 'Tool timeout', f.toolTimeout, pol.tool_timeout_s_ceiling, 'seconds',
         'Per tool call on the kai engine; a per-turn allowance on the native runner.') +
-      num('budget', 'Run budget', f.budget, pol.run_budget_usd_ceiling, 'USD') +
+      num('budget', 'Run budget', f.budget, pol.run_budget_usd_ceiling, 'USD',
+        'Per session: a scheduled or triggered run is one session; a chat shares it across its messages.') +
       effectiveHtml() +
       '<div class="ag-sch-err" data-aa-err="execution"' + (e.msg ? '' : ' hidden') + '>' + esc(e.msg) + '</div>' +
       '<div class="ag-sch-foot">' +
