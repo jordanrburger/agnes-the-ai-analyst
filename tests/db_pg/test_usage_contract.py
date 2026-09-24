@@ -2838,6 +2838,33 @@ def test_active_days_returns_no_row_for_a_user_with_no_sessions_in_window(usage_
     assert rows == []
 
 
+def test_tokens_top_sessions_since_narrows_to_the_window(usage_repo):
+    """``since`` keeps a session started at or after it and drops an older
+    one, on both backends; ``since=None`` stays the lifetime read. The
+    Activity center's Tokens view passes its period here, so a lifetime
+    heaviest-session under a 7-day label was a contradiction (Devin Review
+    on #2756)."""
+    repo, _raw, _backend = usage_repo
+    recent = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
+    old = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    _seed_summary(
+        repo, session_file="tw/recent.jsonl", username="tia", user_id="uid-tia", started_at=recent, input_tokens=10
+    )
+    _seed_summary(
+        repo, session_file="tw/old.jsonl", username="tia", user_id="uid-tia", started_at=old, input_tokens=999
+    )
+
+    lifetime = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia")]
+    assert lifetime == ["tw/old.jsonl", "tw/recent.jsonl"]
+
+    windowed = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia", since=datetime(2026, 9, 1, tzinfo=UTC))]
+    assert windowed == ["tw/recent.jsonl"]
+
+    # An exact-boundary start is inside the window (>=, not >).
+    at_boundary = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia", since=recent)]
+    assert at_boundary == ["tw/recent.jsonl"]
+
+
 class TestBothBackendsCoverTheListingVocabulary:
     """Review of #2690. Saved-view validation used to import
     `usage_pg._SESSION_SORT_KEYS` — one backend's private name — which tied

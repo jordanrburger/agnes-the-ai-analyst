@@ -42,6 +42,15 @@
 
 ### Changed
 
+- **`GET /api/me/stats/tokens` answers for one period.** Its totals, by-model
+  split and top sessions used to be lifetime figures beside a `days`-windowed
+  daily series; every block now covers the same last-`days` window (default
+  30, unchanged), so the Activity center's "Tokens & cost" summary agrees with
+  the chart under it. `GET /api/me/stats/sync` filters on the caller and the
+  sync actions in the repository (with the same keyset cursor as `/queries`)
+  instead of scanning the newest 50 workspace-wide rows, so a member's own
+  syncs no longer fall off the page behind other people's; both surfaces and
+  the strip share one calendar-day window boundary.
 - **Welcome tour follows the redesign.** The newcomer walkthrough's cards read
   the switch: under it, the Library card (a first-time reader's Library is
   empty) gives way to a Marketplace card and a Data packages card, ringing the

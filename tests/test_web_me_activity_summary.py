@@ -12,7 +12,7 @@ selector, and the real HTML shape of the leaderboard + team roll-up).
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import duckdb
 import pytest
@@ -83,6 +83,61 @@ class TestResolvePeriodDays:
         assert act.resolve_period_days("14") == 30
         assert act.resolve_period_days("not-a-number") == 30
         assert act.resolve_period_days("-5") == 30
+
+
+class TestPeriodStart:
+    """One calendar-day boundary for every read on the page: the window is
+    today plus the ``period_days - 1`` days before it, opening at 00:00 UTC —
+    exactly the dates the rhythm chart draws, so no session can be counted
+    on a day the chart has no bar for (Devin Review on #2756)."""
+
+    def test_opens_at_midnight_utc_on_the_first_charted_day(self):
+        start = act.period_start(7)
+        today = datetime.now(UTC).date()
+        assert start.tzinfo is UTC
+        assert (start.hour, start.minute, start.second, start.microsecond) == (0, 0, 0, 0)
+        assert start.date() == today - timedelta(days=6)
+
+    def test_one_day_window_is_today_alone(self):
+        assert act.period_start(1).date() == datetime.now(UTC).date()
+
+    def test_chart_dates_are_exactly_the_window(self, conn):
+        _seed_user(conn, "u1", "dev@example.com")
+        strip = act.build_activity_strip("u1", 30)
+        assert len(strip["daily"]) == 30
+        assert strip["daily"][0]["day"] == act.period_start(30).date().isoformat()
+        assert strip["daily"][-1]["day"] == datetime.now(UTC).date().isoformat()
+
+    def test_a_session_on_the_windows_first_day_is_counted_and_charted(self, conn):
+        _seed_user(conn, "u1", "dev@example.com")
+        first_day_evening = act.period_start(7) + timedelta(hours=20)
+        _seed_session(conn, session_file="fd.jsonl", username="dev", user_id="u1", started_at=first_day_evening)
+        strip = act.build_activity_strip("u1", 7)
+        assert strip["sessions"] == 1
+        assert strip["active_days"] == 1
+        assert strip["daily"][0]["sessions"] == 1
+        assert sum(d["sessions"] for d in strip["daily"]) == strip["sessions"]
+
+
+class TestDistinctTables:
+    def test_multi_table_targets_count_each_table_and_adhoc_counts_none(self):
+        from collections import Counter
+
+        by_resource = Counter({"table:orders,customers": 3, "table:orders": 1, "adhoc": 5, "events": 1})
+        assert act._distinct_tables(by_resource) == {"orders", "customers", "events"}
+
+    def test_strip_reports_tables_not_query_targets(self, conn):
+        from src.repositories import audit_repo
+
+        _seed_user(conn, "u1", "dev@example.com")
+        audit_repo().log(user_id="u1", action="query.local", resource="table:orders,customers")
+        audit_repo().log(user_id="u1", action="query.local", resource="table:orders")
+        audit_repo().log(user_id="u1", action="query.local", resource="adhoc")
+
+        strip = act.build_activity_strip("u1", 30)
+        assert strip["distinct_resources"] == 2
+        # The toolkit list still speaks per target, which is what it labels.
+        assert {r["name"] for r in strip["top_resources"]} == {"orders, customers", "orders", "Ad-hoc SQL"}
 
 
 class TestMilestones:
@@ -412,7 +467,8 @@ class TestMeActivityPageRendering:
         assert strip["tools_explored"] == 2
         assert strip["top_tools"][0] == {"name": "agnes · query", "count": 9}
         assert strip["top_resources"] == [{"name": "orders", "count": 2}, {"name": "Ad-hoc SQL", "count": 1}]
-        assert strip["distinct_resources"] == 2
+        # "Distinct tables": ad-hoc SQL is a target the list names, not a table.
+        assert strip["distinct_resources"] == 1
 
         resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
         text = resp.text

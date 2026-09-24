@@ -345,11 +345,14 @@ def daily_token_series(user_id: str, days: int) -> List[Dict[str, Any]]:
     return usage_repo().tokens_daily_series(user_id, days)
 
 
-def top_token_sessions(user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+def top_token_sessions(user_id: str, limit: int = 10, since_days: Optional[int] = None) -> List[Dict[str, Any]]:
     """The caller's heaviest sessions, priced. Cost here is per SESSION, so it
     uses the summary's ``primary_model`` — a single session's turns are not
-    broken out on this surface."""
-    rows = usage_repo().tokens_top_sessions(user_id, limit)
+    broken out on this surface. ``since_days`` narrows to the same rolling
+    window ``token_totals`` and ``daily_token_series`` use; ``None`` is all
+    time."""
+    since = None if since_days is None else datetime.now(timezone.utc) - timedelta(days=since_days)
+    rows = usage_repo().tokens_top_sessions(user_id, limit, since=since)
     out: List[Dict[str, Any]] = []
     for row in rows:
         out.append({**row, "cost_usd": price(row.get("primary_model"), _tokens(row))})

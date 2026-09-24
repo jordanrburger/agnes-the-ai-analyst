@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from src.repositories import (
@@ -82,6 +82,19 @@ _TOOLS_SCAN_LIMIT = 200
 _LEADERBOARD_TOP_N = 10
 
 
+def period_start(period_days: int) -> datetime:
+    """The UTC instant a ``period_days`` window opens: 00:00 on the first of
+    the ``period_days`` calendar days that end today. Every read on
+    ``/me/activity`` — the strip's aggregate, the leaderboard, the per-day
+    chart, the audit reads and the detail views' ``?days=`` — uses THIS
+    boundary, so a session on the window's first day is counted, charted
+    and listed alike. A rolling ``now - period_days`` cutoff left the first,
+    partial day counted but without a bar (Devin Review on #2756)."""
+    today = datetime.now(UTC).date()
+    first_day = today - timedelta(days=max(period_days, 1) - 1)
+    return datetime.combine(first_day, time.min, tzinfo=UTC)
+
+
 def resolve_period_days(raw: str | None) -> int:
     """Parse and validate ``?days=``, falling back to the default on
     anything that isn't one of :data:`PERIOD_DAYS_CHOICES`."""
@@ -117,6 +130,22 @@ def _resource_label(raw: str) -> str:
     if res.startswith("table:"):
         return res[len("table:") :].replace(",", ", ")
     return res
+
+
+def _distinct_tables(by_resource: Counter) -> set[str]:
+    """The table ids behind the audit trail's query ``resource`` values:
+    ``table:<id>[,<id>…]`` contributes each id, ``adhoc`` contributes
+    nothing, and any other value counts as one thing read."""
+    tables: set[str] = set()
+    for res in by_resource:
+        name = (res or "").strip()
+        if not name or name == "adhoc":
+            continue
+        if name.startswith("table:"):
+            tables.update(t.strip() for t in name[len("table:") :].split(",") if t.strip())
+        else:
+            tables.add(name)
+    return tables
 
 
 def _range_label(start: date, end: date) -> str:
@@ -159,7 +188,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     Best-effort like this page's existing ``last_session_upload_at``: a read
     failure degrades to the all-zero shape rather than taking the page down.
     """
-    since = datetime.now(UTC) - timedelta(days=period_days)
+    since = period_start(period_days)
 
     try:
         rows = usage_repo().summary_active_days_by_user(since, user_id=user_id)
@@ -183,7 +212,11 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             limit=_QUERY_EVENTS_SCAN_LIMIT,
         )
         by_resource = Counter(r.get("resource") for r in query_rows if r.get("resource"))
-        distinct_resources = len(by_resource)
+        # "Distinct tables": a `table:a,b` target is two tables, `adhoc` is
+        # none — counting targets called a two-table join one table and an
+        # ad-hoc statement a table (Devin Review on #2756). The toolkit list
+        # below keeps the per-target counts, which is what it labels.
+        distinct_resources = len(_distinct_tables(by_resource))
         top_resources = [
             {"name": _resource_label(res), "count": n} for res, n in by_resource.most_common(_TOOLKIT_TOP_N)
         ]
@@ -344,7 +377,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     if not switch_value("activity_leaderboard"):
         return None
 
-    since = datetime.now(UTC) - timedelta(days=period_days)
+    since = period_start(period_days)
     try:
         rows = usage_repo().summary_active_days_by_user(since)
         groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]

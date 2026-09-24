@@ -77,16 +77,19 @@ def _since(days: int | None) -> datetime | None:
     """`?days=N` → the UTC cutoff, or None for the unbounded (legacy) read.
 
     The Activity center applies ONE period to every block on the page, so its
-    four detail reads take the same `days` the strip and leaderboard use.
-    Omitted keeps the pre-period behaviour for older callers."""
+    detail reads take the same `days` the strip and leaderboard use — and the
+    same boundary: ``period_start`` is a calendar-day start (today plus the
+    N-1 days before it, UTC), so a session the strip counts on the window's
+    first day is also a row here. Omitted keeps the pre-period behaviour for
+    older callers."""
     # Tests call these handlers directly, so `days` may arrive as the unfilled
     # `Query(...)` default rather than an int — treat anything but a positive
     # int as "no window".
     if not isinstance(days, int) or days <= 0:
         return None
-    from datetime import UTC, timedelta
+    from app.services.activity_summary import period_start
 
-    return datetime.now(UTC) - timedelta(days=days)
+    return period_start(days)
 
 
 def _on_or_after(value, since: datetime | None) -> bool:
@@ -287,16 +290,18 @@ def get_tokens(
 ) -> dict:
     """Token breakdown for the Tokens tab.
 
-    Returns a daily series (last *days* days), by-model breakdown
-    (lifetime), top-10 biggest sessions (by total tokens, lifetime),
-    and the lifetime grand total. Single round-trip via three
-    sub-queries — each scans the same per-user partition of
+    Every block answers for the same window, the last *days* days: the
+    daily series, the by-model breakdown, the top-10 biggest sessions (by
+    total tokens) and the grand total. One period for the whole payload is
+    what lets the Activity center put a single 7 / 30 / 90-day picker over
+    all of it — a lifetime total under a period label contradicted the
+    chart beside it. Each read scans the same per-user partition of
     ``usage_session_summary`` (filtered on ``user_id``; no secondary
     index — see ``src/db.py::_v94_to_v95`` for why).
     """
     user_id: str = user["id"]
 
-    canonical = usage_stats.token_totals(user_id, None)
+    canonical = usage_stats.token_totals(user_id, days)
     totals = {
         key: canonical[key]
         for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd")
@@ -306,7 +311,7 @@ def get_tokens(
         "days": days,
         "daily": usage_stats.daily_token_series(user_id, days),
         "by_model": canonical["by_model"],
-        "top_sessions": usage_stats.top_token_sessions(user_id),
+        "top_sessions": usage_stats.top_token_sessions(user_id, since_days=days),
         "totals": totals,
     }
 
@@ -361,23 +366,21 @@ def list_self_sync_activity(
     """Audit-log rows where action is ``sync.*`` or ``manifest.*``
     for the caller, plus ``users.last_pull_at`` for the header card.
 
-    Two action prefixes are merged with a UNION-ish IN filter via
-    ``AuditRepository.query(action_in=[...])`` — but the repo helper
-    doesn't take both prefix and IN, so we call twice and merge.
-    Cheaper alternative is two SELECTs in the repo; for now we fetch
-    two pages and interleave because cursor merging across two
-    independent streams is fiddly without a unified ORDER. To keep
-    the code obvious, we use ``query_actions(...)`` and accept that
-    the cursor is single-stream (start over to page back; first page
-    is what matters for the dashboard).
+    One repository read, filtered server-side on the caller AND the action
+    set (``AuditRepository.query(user_id=…, action_in=[…])``), with the
+    same keyset cursor the queries endpoint uses. It used to pull the
+    newest N workspace-wide rows and filter to the caller in Python, so on
+    a busy instance a member's own syncs fell off the page before they
+    were even read (Devin Review on #2756).
     """
-    actions_seen = audit_repo().query_actions(
-        actions=_sync_action_list(),
+    cursor = (cursor_ts, cursor_id) if cursor_ts and cursor_id else None
+    rows, next_cursor = audit_repo().query(
+        user_id=user["id"],
+        action_in=_sync_action_list(),
+        since=_since(days),
+        cursor=cursor,
         limit=limit,
     )
-    # Filter to this user — query_actions doesn't take user_id.
-    since = _since(days)
-    user_rows = [r for r in actions_seen if r.get("user_id") == user["id"] and _on_or_after(r.get("timestamp"), since)]
 
     row = users_repo().get_by_id(user["id"])
     last_pull_at = row.get("last_pull_at") if row else None
@@ -386,12 +389,7 @@ def list_self_sync_activity(
         "last_pull_at": last_pull_at.isoformat()
         if last_pull_at and hasattr(last_pull_at, "isoformat")
         else last_pull_at,
-        "rows": [_audit_row_to_payload(r) for r in user_rows[:limit]],
-        # No next_cursor in this branch — fetched a single newest-window
-        # page. Pagination beyond the first page is rarely needed for
-        # personal sync history; the timeline tab in /admin/activity is
-        # the place for deeper dives.
-        "next_cursor": None,
+        **_audit_response(rows, next_cursor, limit),
     }
 
 

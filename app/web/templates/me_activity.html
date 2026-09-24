@@ -706,7 +706,7 @@
       </div>
 
       <div class="act-view{% if activity_view == 'sync' %} is-active{% endif %}" id="panel-sync" role="tabpanel" aria-labelledby="tab-sync">
-        <p class="act-view-sub"><span>Every time your workspace pulled data or pushed sessions in the last <strong>{{ period_days }} days</strong>.</span><span>Last pull <strong data-sync-last-pull>—</strong></span></p>
+        <p class="act-view-sub"><span>The newest 50 times your workspace pulled data or pushed sessions in the last <strong>{{ period_days }} days</strong>.</span><span>Last pull <strong data-sync-last-pull>—</strong></span></p>
         <div class="stats-loading" data-state="loading">Loading…</div>
         <div data-state="ready" hidden>
           <div class="act-tablewrap">
@@ -1074,7 +1074,10 @@
             const url = new URL(window.location.href);
             url.searchParams.set('view', name);
             url.searchParams.set('days', DAYS);
-            history.replaceState(null, '', url);
+            // A view the reader chose is a place Back returns to — pushState,
+            // not replaceState, and `popstate` below re-opens the view the
+            // restored URL names. Replacing the entry made Back leave the page.
+            history.pushState({ view: name }, '', url);
             // The period links keep the reader's view when the range changes.
             document.querySelectorAll('.act-period a').forEach((a) => {
                 const u = new URL(a.getAttribute('href'), window.location.origin);
@@ -1107,6 +1110,16 @@
 
     const initial = root.dataset.view;
     activate(initial && loaders[initial] ? initial : 'sessions', false);
+
+    // Back / Forward: open the view the restored URL names, without writing
+    // another history entry. The first entry carries no state, so it falls
+    // back to the URL's own `?view=` and then to the server-rendered default.
+    window.addEventListener('popstate', (ev) => {
+        const fromState = ev.state && ev.state.view;
+        const fromUrl = new URL(window.location.href).searchParams.get('view');
+        const name = fromState || fromUrl || initial;
+        activate(name && loaders[name] ? name : 'sessions', false);
+    });
     // The summary panel needs the token read whichever view is open.
     if (document.getElementById('act-tokens-summary')) ensureLoaded('tokens');
 })();

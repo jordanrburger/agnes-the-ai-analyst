@@ -1248,11 +1248,18 @@ class UsagePgRepository:
             for (m, i, o, cr, cc, s) in rows
         ]
 
-    def tokens_top_sessions(self, user_id: str, limit: int = 10) -> list[dict]:
+    def tokens_top_sessions(self, user_id: str, limit: int = 10, since: datetime | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.tokens_top_sessions`` (``since`` narrows
+        to sessions started at or after it; ``None`` is the lifetime read)."""
+        where = ["user_id = :uid"]
+        params: dict = {"uid": user_id, "lim": limit}
+        if since is not None:
+            where.append("started_at >= :since")
+            params["since"] = since
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """
+                    f"""
                     SELECT
                         session_file, session_id, started_at, primary_model,
                         input_tokens, output_tokens,
@@ -1261,12 +1268,12 @@ class UsagePgRepository:
                          + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0))
                         AS tokens_total
                     FROM usage_session_summary
-                    WHERE user_id = :uid
+                    WHERE {" AND ".join(where)}
                     ORDER BY tokens_total DESC
                     LIMIT :lim
                     """
                 ),
-                {"uid": user_id, "lim": limit},
+                params,
             ).fetchall()
         return [
             {

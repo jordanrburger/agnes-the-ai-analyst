@@ -57640,7 +57640,7 @@
     },
     "/api/me/stats/sync": {
       "get": {
-        "description": "Audit-log rows where action is ``sync.*`` or ``manifest.*``\nfor the caller, plus ``users.last_pull_at`` for the header card.\n\nTwo action prefixes are merged with a UNION-ish IN filter via\n``AuditRepository.query(action_in=[...])`` \u2014 but the repo helper\ndoesn't take both prefix and IN, so we call twice and merge.\nCheaper alternative is two SELECTs in the repo; for now we fetch\ntwo pages and interleave because cursor merging across two\nindependent streams is fiddly without a unified ORDER. To keep\nthe code obvious, we use ``query_actions(...)`` and accept that\nthe cursor is single-stream (start over to page back; first page\nis what matters for the dashboard).",
+        "description": "Audit-log rows where action is ``sync.*`` or ``manifest.*``\nfor the caller, plus ``users.last_pull_at`` for the header card.\n\nOne repository read, filtered server-side on the caller AND the action\nset (``AuditRepository.query(user_id=\u2026, action_in=[\u2026])``), with the\nsame keyset cursor the queries endpoint uses. It used to pull the\nnewest N workspace-wide rows and filter to the caller in Python, so on\na busy instance a member's own syncs fell off the page before they\nwere even read (Devin Review on #2756).",
         "operationId": "list_self_sync_activity_api_me_stats_sync_get",
         "parameters": [
           {
@@ -57763,7 +57763,7 @@
     },
     "/api/me/stats/tokens": {
       "get": {
-        "description": "Token breakdown for the Tokens tab.\n\nReturns a daily series (last *days* days), by-model breakdown\n(lifetime), top-10 biggest sessions (by total tokens, lifetime),\nand the lifetime grand total. Single round-trip via three\nsub-queries \u2014 each scans the same per-user partition of\n``usage_session_summary`` (filtered on ``user_id``; no secondary\nindex \u2014 see ``src/db.py::_v94_to_v95`` for why).",
+        "description": "Token breakdown for the Tokens tab.\n\nEvery block answers for the same window, the last *days* days: the\ndaily series, the by-model breakdown, the top-10 biggest sessions (by\ntotal tokens) and the grand total. One period for the whole payload is\nwhat lets the Activity center put a single 7 / 30 / 90-day picker over\nall of it \u2014 a lifetime total under a period label contradicted the\nchart beside it. Each read scans the same per-user partition of\n``usage_session_summary`` (filtered on ``user_id``; no secondary\nindex \u2014 see ``src/db.py::_v94_to_v95`` for why).",
         "operationId": "get_tokens_api_me_stats_tokens_get",
         "parameters": [
           {

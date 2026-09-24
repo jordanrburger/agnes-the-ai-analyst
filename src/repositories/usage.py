@@ -1170,9 +1170,18 @@ class UsageRepository:
             for (m, i, o, cr, cc, s) in rows
         ]
 
-    def tokens_top_sessions(self, user_id: str, limit: int = 10) -> list[dict]:
+    def tokens_top_sessions(self, user_id: str, limit: int = 10, since: datetime | None = None) -> list[dict]:
+        """The caller's heaviest sessions by total tokens. ``since`` narrows
+        to sessions started at or after it — the Activity center's period —
+        and ``None`` keeps the lifetime read older callers rely on."""
+        where = ["user_id = ?"]
+        params: list = [user_id]
+        if since is not None:
+            where.append("started_at >= ?")
+            params.append(since)
+        params.append(limit)
         rows = self.conn.execute(
-            """
+            f"""
             SELECT
                 session_file, session_id, started_at, primary_model,
                 input_tokens, output_tokens,
@@ -1181,11 +1190,11 @@ class UsageRepository:
                  + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0))
                 AS tokens_total
             FROM usage_session_summary
-            WHERE user_id = ?
+            WHERE {" AND ".join(where)}
             ORDER BY tokens_total DESC
             LIMIT ?
             """,
-            [user_id, limit],
+            params,
         ).fetchall()
         return [
             {
