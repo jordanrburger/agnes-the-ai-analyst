@@ -39,6 +39,20 @@ public-link reader, in either mode. If the artifact is meant to be public, eithe
 skip live data entirely or bake a static, already-audience-safe snapshot into
 the document body, and reserve the live panel for signed-in readers only.
 
+`viewer` is gated twice, because each reader's own rows reach the document's
+script. Switching to it needs the author (you, or the person your agent acts
+for) to be an **approved live-data author** — an Admin adds people to the
+"Artifact live-data authors" group; Admins always qualify — otherwise it is
+refused `403 viewer_data_author_not_approved`. And every version is
+**security-checked** before its viewer data flows: an automatic scan plus the
+server-side model look for any way the data could leave the page
+(navigation, `window.open`, a link built from the rows and clicked, an
+injected meta refresh, `postMessage`, WebRTC, generated code…). Until the
+check passes, `Agnes.data` fails with `409 code_review_pending` and the
+reader chrome says why. Render the rows on the page and never put them in a
+URL, a link, a popup or a message; plain static links are fine. Read the
+check with `artifact_code_review` / `agnes artifact code-review <id>`.
+
 `shared` needs a **service account** the admin has already created and given
 an `artifact_audience` (the groups it may serve) — ask the user which account
 to use, or use `admin_artifacts_audience`/`agnes admin artifacts audience` to
@@ -191,3 +205,6 @@ let `Agnes.onData` re-render when a real one arrives.
 6. Read it back once with `artifact_data`/`agnes artifact data <id>` to
    confirm the manifest and first snapshot look right before handing out the
    link.
+7. `viewer` mode: check `artifact_code_review` — the version's data is held
+   until the security check says `approved` (a `flagged` result lists what
+   to change; publish a fixed version rather than asking for re-runs).

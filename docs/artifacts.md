@@ -438,6 +438,137 @@ what the document's own script actually calls — is `GET`/`POST
 /p/{share_id}/data*`, verified via the data token above rather than a
 session.
 
+### Viewer data: approved authors and a security check per version
+
+In `viewer` mode each query runs as the reader and **the reader's own rows
+are handed to the author's JavaScript**. The document is sandboxed (opaque
+origin, CSP `default-src 'none'`, `connect-src` = the reader host only,
+`form-action 'none'`, no `'unsafe-eval'`), so it cannot `fetch` anywhere
+else — but it can still navigate: assign `location`, `window.open` a URL, build
+a link from the rows and click it, inject a `<meta http-equiv=refresh>`,
+`postMessage` an opener, open a WebRTC connection (ICE/STUN is not governed by
+`connect-src`), and similar. Authors keep full freedom over visuals and
+script; instead, viewer data is served for a version only when two gates
+pass, both re-checked on **every** data call:
+
+1. **The version's publisher is an approved live-data author.** Membership
+   of the seeded system group **Artifact live-data authors** (managed in
+   `/admin/access` like any group, nobody is a member by default; migration
+   `0157` seeds it) or of `Admin`. Switching an artifact to `viewer` needs
+   the caller approved (`403 viewer_data_author_not_approved`, "ask an Admin
+   to add you to …"), and because Editors publish too, data is served for a
+   version only while the person who PUBLISHED it (an agent's version counts
+   as its human owner's) is approved. Removing someone from the group holds
+   the data of every version they published on the next request.
+2. **The version's code passed the security check** — or an Admin approved it.
+
+**The check** (`src/artifacts/code_review.py`, worker kind
+`artifacts-code-review`) runs asynchronously; publishing never waits for it.
+It is requested when a version of a `viewer` artifact is published, when the
+head moves, when an artifact switches to `viewer`, and lazily by the first
+data call for a version never checked (so a pinned-back head or an old
+`/v/{n}` link is covered). It is skipped while the publisher is not an
+approved author (no model spend on data that could not be served anyway).
+
+- A **deterministic scan** (`src/artifacts/code_review_scan.py`) reads the
+  HTML the way a browser runs it — inline scripts, event-handler attributes,
+  `javascript:` URLs, `srcdoc` (recursively) — for navigation/exfiltration
+  sinks (`location*`, `window.open`, `navigation.navigate`, `.href`/`.ping`/
+  `.action` assignments, `setAttribute('href'…)`, HTML writers carrying links
+  or generated handlers/scripts, `postMessage`, WebRTC, speculation rules,
+  downloads, style loads, speech, fresh realms) and for obfuscation
+  (string-built property names such as `window['loc'+'ation']`,
+  `self[atob(…)]`, encoders, escape-heavy strings, long encoded literals,
+  dynamic code, reflection). A sink whose argument is not a fixed string (or
+  a `const` bound to one, or a local `blob:`/`data:` URL), in code that reads
+  the live-data helper, and any string-built global access, is a **hard
+  hit**: `flagged` without a model call. A document with no script of its
+  own is approved without one. Everything else is context for the model.
+- **The model** (the instance's server-side LLM, the same `ai:` resolution
+  summaries use) is asked one question — can data from the live-data helper,
+  or anything derived from it, leave the reader's page by any means — with
+  the author code framed as hostile input (comments, strings and filenames
+  may lie; safety is never inferred from intent). It answers strict JSON:
+  `approve` | `reject` | `unknown`, each finding with a source-to-effect
+  trace. A document that fits one chunk goes whole; a larger one goes as its
+  code only, in chunks. **Only HTML/code is sent, never a data row** — the
+  stored document holds none.
+- **Outcome per version**: `approved` (data flows), `flagged` (any `reject`,
+  or a hard scan hit), `needs_admin` (any `unknown`; no model configured;
+  the check switched off; more code than `max_input_chars`; or an approval
+  revoked), `error` (the call failed, timed out or answered anything that is
+  not the schema — **fail closed**). The owner gets an in-app notification
+  for every outcome that holds data.
+- **Bound to content and policy**: an approval (the model's or an Admin's)
+  records a hash over the version's HTML sha256, its query-manifest hash,
+  its design-system ref and the review policy version; the gate honours it
+  only while it still matches, so a policy change re-reviews versions on
+  their next data call. The job verifies the stored HTML against its
+  recorded sha256 before reviewing it. Every write is fenced by the request
+  that asked, so a slow job never overturns a newer request or an Admin.
+
+**What the reader sees.** The data routes answer a held version with a
+typed `409` — `code_review_pending`, `code_review_flagged`,
+`code_review_needs_admin`, `code_review_error` or
+`viewer_data_author_not_approved` — before any query runs; `GET /p/{s}/data`
+still lists the query names but none of the reader's cached state (not even a
+row count), `can_refresh: false`, and `held: {state, error, message}`. The
+reader chrome's *Live data* row says "Live data appears after the automatic
+security check of this version", "…the security check flagged this version.
+The owner has been told why", or "…the author of this version is not approved
+for per-reader data". Which version is checked is the one the page was
+**rendered** from (the data token's `ver`), because that is the script the
+rows would reach. `shared` mode is unaffected: its rows are one service
+account's, identical for every reader, and never a reader's own.
+
+**What the owner and an Admin see.** The detail page's *Data* section shows,
+in `viewer` mode, a *Security check for per-reader data* panel: the state,
+the findings with their traces, who checked it (model id, `scan`, or
+`admin:<id>`) and when, whether the version's author is approved, and
+*Re-run check*. An Editor may re-run only a failed (`error`), never-run or
+stuck (`pending` for over 15 minutes) check — re-running a `flagged` verdict
+until a model happens to approve it is exactly what the rule prevents; fix
+the code and publish a new version. An **Admin** may re-run any state and
+decides per version with a required reason: **Approve anyway** (also the
+only way to release data when no model is configured or the check is off)
+or **Revoke approval** (back to `needs_admin`). The reason is stored on the
+version; the audit row (`artifact.code_review.override`) carries its length,
+never its text. An Admin decision does not override rule 1.
+
+**Surfaces.** `GET /api/artifacts/{id}/code-review[?version=N]` and `POST
+…/code-review/rerun` (Editors, admins), `POST
+/api/admin/artifacts/{id}/code-review {decision: approve|revoke, reason,
+version?}`; `agnes artifact code-review <id> [--version N] [--rerun]`,
+`agnes admin artifacts code-review <id> --approve|--revoke --reason …`; MCP
+`artifact_code_review` (`rerun=True`) and `admin_artifacts_code_review`.
+Group membership uses the existing group tools. Audit:
+`artifact.code_review.complete` (per verdict, from the job),
+`artifact.code_review.rerun`, `artifact.code_review.override`.
+
+**Configuration** (`artifacts.code_review` in `instance.yaml`):
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | `true` | env `AGNES_ARTIFACTS_CODE_REVIEW_ENABLED`; off = every version needs an Admin's approval (the scan still flags hard hits) |
+| `model` | the `ai:` block's | model override for this job only (when an `ai:` block is configured) |
+| `timeout_seconds` | `120` | the whole review's budget, all chunks |
+| `max_input_chars` | `200000` | more code than this is not reviewed automatically (`needs_admin`) |
+| `chunk_chars` | `60000` | a document up to this size goes to the model whole; larger ones as code chunks |
+
+**Known limits — be honest about them.** The scan is a tripwire, not a
+proof: a determined author can write a data flow no pattern follows (values
+passed through closures, timers, the DOM, or across scripts that share the
+global scope), and a model can be wrong in either direction. What stands
+behind it: only approved authors can reach viewer data at all, each
+decision is attributed and bound to exact content, unknown or failed
+verdicts hold rather than release, and an Admin can revoke. Obfuscation
+beyond the listed signals (for example logic that assembles a sink name from
+the rows themselves, or data encoded into timing or layout that a later
+navigation reads) may pass both halves. Inlined third-party libraries count
+against `max_input_chars` and are reviewed like author code. The HTML parser
+the scan uses is not a browser; parser differentials are why a document that
+fits one chunk is sent to the model whole.
+
 ### Admin: the service-account audience rule
 
 A `shared`-mode artifact's queries run under a service account
@@ -1132,11 +1263,11 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, reader menu, readership), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get`, `artifact_share` (`level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
-| Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_reads` |
+| Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -1261,6 +1392,7 @@ agnes artifact purge <id> --yes
 agnes artifact data <id> [--refresh]
 agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-id>] \
     [--cadence N] [--remote/--no-remote]
+agnes artifact code-review <id> [--version N] [--rerun]   # viewer data: the per-version security check
 agnes artifact reads <id>
 agnes artifact webhook list <id>
 agnes artifact webhook add <id> --url https://example.com/hook --events version,comment
@@ -1285,6 +1417,7 @@ agnes design-system import-examples                        # admin: the shipped 
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts transfer <id> --to <user-id>
+agnes admin artifacts code-review <id> --approve|--revoke --reason "…" [--version N]
 agnes admin artifacts gc
 ```
 
@@ -1352,6 +1485,7 @@ headers.py::CONTENT_CSP`):
 Content-Security-Policy: sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 X-Frame-Options: DENY
 X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
 Referrer-Policy: no-referrer
 Cache-Control: private, no-store
 Cross-Origin-Opener-Policy: same-origin
@@ -1359,6 +1493,30 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 X-Robots-Tag: noindex, nofollow
 Link: </context>; rel="describedby", </llms.txt>; rel="help"
 ```
+
+`X-DNS-Prefetch-Control: off` stops speculative DNS resolution of host
+names in author content — a lookup can carry data in the name even where no
+request follows. Live data in `viewer` mode additionally waits for a
+per-version security check (see [Viewer data](#viewer-data-approved-authors-and-a-security-check-per-version)).
+
+**An artifact cannot drive the main origin (audited 2026-09-24).** The
+reader host is same-site with the main app, and with hosted data apps the
+main session cookie is scoped to the parent domain, so a request the
+document causes towards the main origin does carry an Admin reader's
+`access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
+It still cannot change anything: the document cannot submit a form
+(`sandbox` without `allow-forms`, `form-action 'none'`; popups inherit the
+sandbox) or `fetch` the main origin (`connect-src`), so the only request it
+can cause there is a top-level GET navigation, and main-origin GETs do not
+mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a
+signed, single-use, user-bound state). Every cookie-authenticated
+`POST`/`PUT`/`PATCH`/`DELETE` that a browser labels `Sec-Fetch-Site:
+same-site|cross-site` (or carries a foreign `Origin`) is refused by
+`CsrfOriginMiddleware` before any route runs, and HTML form POSTs also need
+the double-submit `web_csrf` token. Pinned by
+`tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`. Keep the
+reader host out of `CORS_ORIGINS` and `AGNES_CSRF_ORIGIN_ENFORCE` on — either
+would reopen this.
 
 Only `/p/{share_id}/review/frame` replaces `frame-ancestors 'none'` with
 `frame-ancestors 'self'` (and `X-Frame-Options: SAMEORIGIN`) — the one

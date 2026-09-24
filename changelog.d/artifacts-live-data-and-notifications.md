@@ -14,6 +14,27 @@
   readers. `agnes artifact data|data-settings`, MCP `artifact_data`/
   `artifact_refresh`/`artifact_data_settings`, and a built-in
   `artifact-live-data` skill. See `docs/artifacts.md` → *Live data*.
+- **Per-reader live data is gated: approved authors and a security check
+  per version.** *Each reader sees their own* hands each reader's rows to the
+  artifact's script, so it is limited to authors an Admin approved (the
+  seeded **Artifact live-data authors** group, managed in Admin → Access;
+  Admins always qualify — switching to it otherwise answers `403
+  viewer_data_author_not_approved`), and a version's data flows only while
+  its publisher is approved and its code passed an automatic security check:
+  a deterministic scan for navigation/exfiltration sinks and obfuscation plus
+  a server-side model verdict (`approve`/`reject`/`unknown`, with a
+  source-to-effect trace per finding; only HTML/code is sent, never data
+  rows). Unknown, failed, timed-out or unparsable reviews hold the data
+  (fail closed); no model or `artifacts.code_review.enabled: false` means an
+  Admin approves each version. Held versions answer a typed `409`
+  (`code_review_pending`/`_flagged`/`_needs_admin`/`_error`) before any query
+  runs, and the reader chrome says why. Approvals are bound to the version's
+  exact content and the review policy. The Data section shows the check, its
+  findings and *Re-run check*; Admins get *Approve anyway* / *Revoke
+  approval* with a required, audited reason. `agnes artifact code-review`,
+  `agnes admin artifacts code-review`, MCP `artifact_code_review` /
+  `admin_artifacts_code_review`. Shared mode is unaffected. See
+  `docs/artifacts.md` → *Viewer data*.
 - **Service-account artifact audience.** A service account backing `shared`
   data carries the groups it may serve (`GET`/`PUT
   /api/admin/service-accounts/{id}/artifact-audience`, `agnes admin artifacts
@@ -50,3 +71,7 @@
   `/api/me/artifact-watches`), `agnes artifact channel|watch …` and the
   `artifact_watch_channel_*` / `artifact_watch_*` MCP tools. Agent channels
   need agent profiles turned on. See `docs/artifacts.md` → *Watches*.
+
+### Changed
+- Artifact documents are served with `X-DNS-Prefetch-Control: off`, so host
+  names in author content are not resolved speculatively.
