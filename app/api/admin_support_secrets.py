@@ -49,11 +49,10 @@ async def list_support_secrets(user: dict = Depends(require_admin)):
     A vault row that cannot be decrypted reports ``source: vault``,
     ``usable: false``.
     """
-    repo = system_secrets_repo()
     out = []
     for name in support_config.SECRET_NAMES:
         source, usable = support_config.secret_status(name)
-        if source == "unset" and repo.has(name):
+        if source == "unset" and support_config.vault_has_row(name):
             # A row that exists but will not decrypt (a rotated or mistyped
             # AGNES_VAULT_KEY) resolves as unset. Report it as the unusable
             # vault row it is, so the card offers Clear instead of hiding it.

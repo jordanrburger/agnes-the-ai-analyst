@@ -80,6 +80,14 @@ def test_status_prints_the_source_and_flags_an_unusable_env_value():
     assert "too short" in result.output
 
 
+def test_status_names_the_vault_key_for_an_unusable_vault_row():
+    body = {"secrets": [{"name": "AGNES_SUPPORT_PUSH_SECRET", "source": "vault", "has_value": True, "usable": False}]}
+    with patch("cli.commands.admin_support.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "support-secret", "status"])
+    assert result.exit_code == 0, result.output
+    assert "AGNES_VAULT_KEY" in result.output
+
+
 def test_status_json_passes_the_body_through():
     body = {"secrets": [], "min_length": 32}
     with patch("cli.commands.admin_support.api_get", return_value=_resp(200, body)):

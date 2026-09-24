@@ -45,7 +45,13 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo(json.dumps(body, indent=2))
         return
     for row in body.get("secrets", []):
-        note = "" if row.get("usable") or row.get("source") == "unset" else "  (too short: treated as UNSET)"
+        note = ""
+        if not row.get("usable") and row.get("source") == "env":
+            note = "  (too short: treated as UNSET)"
+        elif not row.get("usable") and row.get("source") == "vault":
+            # An undecryptable row (AGNES_VAULT_KEY changed) looks the same
+            # from here as a short one; name both so the repair is findable.
+            note = "  (unreadable with the current AGNES_VAULT_KEY, or too short: treated as UNSET)"
         typer.echo(f"{row['name']}: {row['source']}{note}")
 
 

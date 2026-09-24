@@ -162,6 +162,16 @@ def _resolve_secret(env_name: str) -> tuple[str, str]:
     return "", "unset"
 
 
+def vault_has_row(name: str) -> bool:
+    """Whether the vault holds a row for ``name``, readable or not. Never raises."""
+    try:
+        from src.repositories import system_secrets_repo
+
+        return bool(system_secrets_repo().has(name))
+    except Exception:  # noqa: BLE001 - an unreadable vault reports no row
+        return False
+
+
 def secret_status(env_name: str) -> tuple[str, bool]:
     """``(source, usable)`` for a support secret, from one resolution.
 
@@ -518,6 +528,8 @@ def outbound_is_untouched() -> bool:
     secret is resolved from the environment AND the vault: an instance whose
     intake secret lives only in the vault has been configured, and reading
     the environment alone would grade it as deliberately mirroring nowhere.
+    A vault row that no longer decrypts (``AGNES_VAULT_KEY`` changed) is a
+    touched setting too: it is the "set but unusable" state, not a choice.
     """
     return not any(
         (
@@ -525,7 +537,7 @@ def outbound_is_untouched() -> bool:
             _resolve_secret(_ENV_INTAKE_SECRET)[0],
             _setting(_ENV_CUTOVER_AT, "cutover_at"),
         )
-    )
+    ) and not vault_has_row(_ENV_INTAKE_SECRET)
 
 
 def outbound_can_reach_tracker() -> bool:

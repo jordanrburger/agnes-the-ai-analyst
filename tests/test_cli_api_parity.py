@@ -358,6 +358,7 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin_marketplace",
             "cli.commands.admin_mcp",
             "cli.commands.admin_connection",
+            "cli.commands.admin_support",
             "cli.commands.mcp",
             "cli.commands.collections",
         ],
@@ -1889,6 +1890,83 @@ class TestKeboolaChatToolsParity:
         assert delta_api == delta_cli == (None, None, [])
 
 
+class TestSupportSecretParity:
+    """``PUT/DELETE /api/admin/support-secrets/{name}`` ↔
+    ``agnes admin support-secret set|clear``.
+
+    Both paths must leave the same decrypted vault value (compared through
+    the repository, since two Fernet encryptions of one value differ) and
+    the same audit line.
+    """
+
+    NAME = "AGNES_SUPPORT_PUSH_SECRET"
+    VALUE = "parity-support-secret-" + "x" * 20
+
+    @pytest.fixture(autouse=True)
+    def _stable_vault_key(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv(self.NAME, raising=False)
+        _reset_ephemeral_key_for_tests()
+        yield
+        _reset_ephemeral_key_for_tests()
+
+    def _snapshot(self) -> tuple:
+        from src.repositories import system_secrets_repo
+
+        conn = get_system_db()
+        audit = _snapshot_audit_actions(conn, prefix="support.secret.")
+        conn.close()
+        return system_secrets_repo().get(self.NAME), audit
+
+    def _reset(self):
+        from src.repositories import system_secrets_repo
+
+        system_secrets_repo().delete(self.NAME)
+        conn = get_system_db()
+        conn.execute("DELETE FROM audit_log WHERE action LIKE 'support.secret.%'")
+        conn.close()
+
+    def test_set_parity(self, parity_env):
+        self._reset()
+        r = parity_env["client"].put(
+            f"/api/admin/support-secrets/{self.NAME}",
+            json={"value": self.VALUE},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        parity_env["run_cli"](["admin", "support-secret", "set", self.NAME], input=self.VALUE + "\n")
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == self.VALUE
+
+    def test_clear_parity(self, parity_env):
+        from src.repositories import system_secrets_repo
+
+        self._reset()
+        system_secrets_repo().upsert(self.NAME, self.VALUE)
+        r = parity_env["client"].delete(
+            f"/api/admin/support-secrets/{self.NAME}", headers=_auth(parity_env["admin_token"])
+        )
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        system_secrets_repo().upsert(self.NAME, self.VALUE)
+        parity_env["run_cli"](["admin", "support-secret", "clear", self.NAME, "--yes"])
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] is None
+
+
 class TestMCPSourceBulkGrantParity:
     """``POST/DELETE /api/admin/mcp-sources/{id}/grants`` ↔
     ``agnes admin mcp source grant [--revoke]``.
@@ -2130,8 +2208,7 @@ class TestMarketplacePluginDisableParity:
         )
         audit = _snapshot_table(
             conn,
-            "SELECT action, resource, params FROM audit_log "
-            "WHERE action LIKE 'marketplace.plugin.%' ORDER BY id",
+            "SELECT action, resource, params FROM audit_log WHERE action LIKE 'marketplace.plugin.%' ORDER BY id",
         )
         return (state, grants, audit)
 
@@ -2171,8 +2248,7 @@ class TestMarketplacePluginDisableParity:
             self._seed()
             conn = get_system_db()
             conn.execute(
-                "UPDATE marketplace_plugins SET admin_disabled = TRUE "
-                "WHERE marketplace_id = ? AND name = ?",
+                "UPDATE marketplace_plugins SET admin_disabled = TRUE WHERE marketplace_id = ? AND name = ?",
                 [self.MKT, self.PLUGIN],
             )
             _reset_audit_log(conn)

@@ -31,6 +31,9 @@ from app import support_config
 #: test fails for a reason it is not about.
 LONG_SECRET = "s3cret-" + "x" * 32
 
+#: Stored in the fake vault, reads back as unset: a row the key cannot decrypt.
+UNREADABLE = object.__repr__(object())
+
 #: The real vault seam, captured before the autouse fake below replaces it.
 _REAL_VAULT_SECRET = support_config._vault_secret
 
@@ -57,9 +60,13 @@ def vault(monkeypatch):
     def fake(name: str) -> str:
         if name not in support_config.SECRET_NAMES:
             raise ValueError(name)
-        return (store.get(name) or "").strip()
+        value = store.get(name) or ""
+        return "" if value == UNREADABLE else value.strip()
 
     monkeypatch.setattr(support_config, "_vault_secret", fake)
+    # A row "exists" when the test stored one, readable or not; the sentinel
+    # UNREADABLE stands in for a row the current vault key cannot decrypt.
+    monkeypatch.setattr(support_config, "vault_has_row", lambda name: name in store)
     return store
 
 
@@ -682,6 +689,15 @@ class TestTheVaultFallback:
         """`outbound_is_untouched` used to read the raw environment only, so a
         vault-configured instance would have graded as mirroring nowhere."""
         vault["AGNES_SUPPORT_INTAKE_SECRET"] = LONG_SECRET
+        assert support_config.outbound_is_untouched() is False
+        assert support_config.outbound_status() == "warning"
+
+    def test_an_undecryptable_intake_row_is_touched_not_untouched(self, config, vault):
+        """After an AGNES_VAULT_KEY change the row reads as unset but still
+        exists. That is a broken mirror, and must grade as a warning rather
+        than as an instance that deliberately mirrors nowhere."""
+        vault["AGNES_SUPPORT_INTAKE_SECRET"] = UNREADABLE
+        assert support_config.intake_secret() == ""
         assert support_config.outbound_is_untouched() is False
         assert support_config.outbound_status() == "warning"
 
