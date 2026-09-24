@@ -6,8 +6,12 @@
   included. A brand that fails the schema is logged once and falls back to the
   bundled default — a typo in a brand file can never take an instance down — and
   that fallback deliberately does not count as an operator brand, so it emits
-  nothing. Brands are cached on `(path, mtime)`, failures included, so a broken
-  file costs one read rather than one per request.
+  nothing. Brands are cached on `(path, mtime, ctime)`, failures included, so a
+  broken file costs one read rather than one per request. `ctime` is in the
+  key because a repair need not change the content: `chmod`-ing an unreadable
+  brand back leaves mtime untouched, and on mtime alone the cached failure —
+  and with it the disabled branding — would outlive it until the next edit or
+  restart.
 - **The loader derives what each surface needs from one brand.** `--ds-*` and
   legacy `--*` overrides for the Jinja chrome (routed through the existing
   `THEME_CSS_VAR_MAP` so a brand recolors exactly the pairs an operator `theme:`

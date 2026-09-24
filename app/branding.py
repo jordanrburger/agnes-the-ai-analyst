@@ -135,12 +135,18 @@ def is_brand_configured() -> bool:
     return configured_brand_path() is not None
 
 
-#: Brands keyed on ``(path, mtime_ns)`` — and, under the same key, the
+#: Brands keyed on ``(path, mtime_ns, ctime_ns)`` — and, under the same key, the
 #: ``BrandError`` a file that failed to load produced. Caching the failure
 #: matters as much as caching the success: an operator brand that fails the
 #: schema is read and revalidated on the fallback path otherwise, once per
 #: request, for as long as the file stays broken.
-_BRAND_CACHE: dict[tuple[str, int], Brand | BrandError] = {}
+#:
+#: ``ctime_ns`` is in the key because a repair need not touch the content.
+#: ``chmod`` on an unreadable brand moves ctime and leaves mtime alone, so on
+#: mtime alone the cached "unreadable" verdict outlived the permissions that
+#: caused it and branding stayed off until the file was edited or the process
+#: restarted. It only ever invalidates more, never less.
+_BRAND_CACHE: dict[tuple[str, int, int], Brand | BrandError] = {}
 _warned_keys: set[str] = set()
 
 
@@ -158,18 +164,18 @@ def reset_brand_cache() -> None:
 
 
 def _load_cached(path: Path) -> Brand:
-    """The brand at ``path``, read and validated at most once per mtime.
+    """The brand at ``path``, read and validated at most once per file state.
 
-    Storing an entry evicts only the *other mtimes of the same path*, never the
+    Storing an entry evicts only the *other states of the same path*, never the
     whole cache: an operator brand and the bundled default are both live at
     once on the fallback path, and clearing wholesale made each eviction cost
     the other a re-read.
     """
     try:
-        mtime_ns = path.stat().st_mtime_ns
+        stat = path.stat()
     except OSError as exc:
         raise BrandError(f"brand file not found: {path}") from exc
-    key = (str(path), mtime_ns)
+    key = (str(path), stat.st_mtime_ns, stat.st_ctime_ns)
     cached = _BRAND_CACHE.get(key)
     if cached is None:
         try:
