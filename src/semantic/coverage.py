@@ -754,6 +754,54 @@ def _metrics_missing_relationships(models: list[dict[str, Any]]) -> list[dict[st
     return findings
 
 
+def _metrics_fail_to_execute(metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A metric whose stored ``sql`` — the exact text ``GET /api/metrics/{id}``
+    and the ``metric_get`` MCP tool hand an agent — does not actually run.
+
+    TEAG-218 / GitHub #2837: a Keboola importer defect composed
+    ``SELECT "TABLE"."col" ... FROM "table" AS t`` for every metric in a
+    project — runnable-*looking* SQL that DuckDB rejects with a binder error
+    on every call. None of the other checks in this module would have caught
+    it: they all read the semantic-layer DOCUMENT or a metric's metadata,
+    never the exact composed ``sql`` a caller would run. This one does the
+    one thing that catches it — ``EXPLAIN``s the stored statement, which
+    plans without executing (no query cost, no side effects) but still fails
+    on the same binder/syntax errors a caller would hit.
+
+    Scoped to ``local``/``materialized`` tables only: a ``remote`` table's
+    ``EXPLAIN`` would attach to and query the live warehouse from a passive
+    admin health-page load, the kind of uncontrolled remote call this
+    project otherwise always gates behind an explicit user action (``agnes
+    query --remote``). A metric with no ``sql``, no ``table_name``, or bound
+    to an unregistered/remote table is skipped rather than reported — this
+    check is for catching definition bugs, not for probing connectivity.
+    """
+    import duckdb
+
+    from src.db import get_analytics_db_readonly
+    from src.repositories import table_registry_repo
+
+    checkable = [m for m in metrics if (m.get("sql") or "").strip() and m.get("table_name")]
+    if not checkable:
+        return []
+
+    registry = table_registry_repo()
+    findings: list[dict[str, Any]] = []
+    conn = get_analytics_db_readonly()
+    try:
+        for metric in checkable:
+            table = registry.get_by_name(metric["table_name"])
+            if table is None or table.get("query_mode") not in ("local", "materialized"):
+                continue
+            try:
+                conn.execute(f"EXPLAIN {metric['sql']}")
+            except duckdb.Error as exc:
+                findings.append({"metric_id": metric["id"], "name": metric.get("name"), "error": str(exc)})
+    finally:
+        conn.close()
+    return findings
+
+
 def _coverage_summary(report: dict[str, Any]) -> dict[str, int]:
     missing = partial = 0
     for source in report.get("sources") or []:
@@ -807,6 +855,7 @@ def compute_semantic_layer_health() -> dict[str, Any]:
         "invalid_models": _invalid_models(models),
         "metrics_missing_description": _metrics_missing_description(metrics),
         "duplicate_metric_names": _duplicate_metric_names(metrics),
+        "metrics_fail_to_execute": _metrics_fail_to_execute(metrics),
         "metrics_missing_relationships": _metrics_missing_relationships(models),
         "coverage_summary": _coverage_summary(compute_cross_domain_coverage()),
         "mutes": mutes_repo.list_active(),
