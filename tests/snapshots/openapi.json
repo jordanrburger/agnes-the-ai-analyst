@@ -56688,7 +56688,7 @@
     },
     "/api/mcp/passthrough/tools": {
       "get": {
-        "description": "List passthrough MCP tools visible to the caller.\n\nUsed by the stdio MCP server (``agnes mcp``) at startup so analyst\nworkspaces dynamically gain access to upstream MCP tools their admin\nhas curated and granted to their groups.",
+        "description": "List passthrough MCP tools visible to the caller.\n\nUsed by the stdio MCP server (``agnes mcp``) at startup so analyst\nworkspaces dynamically gain access to upstream MCP tools their admin\nhas curated and granted to their groups. A call made for an agent (the\npassthrough agent's owner JWT with a ``chat_session_id`` claim) lists\nunder the same restricted authority the call seam gates with.",
         "operationId": "list_passthrough_tools_api_mcp_passthrough_tools_get",
         "parameters": [
           {
