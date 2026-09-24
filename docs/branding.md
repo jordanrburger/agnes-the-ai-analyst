@@ -22,7 +22,7 @@ customer's. Mount the file into the instance and point at it:
 |---|---|---|
 | 1 | `AGNES_BRAND_FILE` env var | `AGNES_BRAND_FILE=/etc/agnes/brand.json` |
 | 2 | `instance.brand_file` in `instance.yaml` | `brand_file: "brands/acme.json"` (relative to `CONFIG_DIR`, default `./config`) |
-| 3 | nothing | the bundled `config/brands/agnes-paper.json` — renders **exactly** the default look; it emits no overrides at all |
+| 3 | nothing | the bundled `app/brand_assets/agnes-paper.json` — renders **exactly** the default look; it emits no overrides at all |
 
 "Nothing" includes a setting present but **blank**: `AGNES_BRAND_FILE=` reads as
 unset and falls through to `instance.brand_file`, it does not disable it. An
@@ -44,7 +44,7 @@ once per process.
 Start from the bundled default and change values:
 
 ```bash
-cp <install-dir>/config/brands/agnes-paper.json /etc/agnes/brand.json
+cp <install-dir>/app/brand_assets/agnes-paper.json /etc/agnes/brand.json
 ```
 
 ```json
@@ -71,7 +71,7 @@ cp <install-dir>/config/brands/agnes-paper.json /etc/agnes/brand.json
 }
 ```
 
-Rules, all enforced by the schema (`config/schemas/brand.schema.json`):
+Rules, all enforced by the schema (`app/brand_assets/brand.schema.json`):
 
 - Colours are `"R G B"` triplets (`"124 58 237"`), not hex — that is the form
   the design system reads (`rgb(var(--primary))`). Nine colours are required:
@@ -131,7 +131,7 @@ The bundled default is not checked at startup; its known gap is documented in
 
 ## Regenerating the bundled default
 
-`config/brands/agnes-paper.json` is generated, never hand-edited. When a
+`app/brand_assets/agnes-paper.json` is generated, never hand-edited. When a
 plain-hex `--ds-*` token in the `paper` block of
 `app/web/static/css/design-tokens.css` changes:
 

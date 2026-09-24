@@ -1,5 +1,5 @@
 {
-  "$schema": "../schemas/brand.schema.json",
+  "$schema": "brand.schema.json",
   "id": "agnes-paper",
   "name": "Agnes (paper)",
   "theme": {

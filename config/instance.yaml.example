@@ -51,7 +51,7 @@ instance:
                                      # unrecognised value falls back to "rail". Env
                                      # override: AGNES_NAV_STYLE.
   # brand_file: "brands/acme.json"    # Optional brand file (JSON, schema:
-                                     # config/schemas/brand.schema.json). Relative
+                                     # app/brand_assets/brand.schema.json). Relative
                                      # paths resolve against CONFIG_DIR. Recolors the
                                      # chrome and sets the default nav_style from its
                                      # `shell`; explicit `theme:` keys and `nav_style`
