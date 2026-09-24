@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import contextlib
+import dataclasses
 import inspect
 import json
 import logging
@@ -4398,6 +4398,24 @@ class ChatManager:
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
                 live.turn_error_message = str(frame.get("message") or live.turn_error_kind)
+                if live.turn_error_kind == "human_input_timeout":
+                    # QuestionGate/ApprovalGate's own graceful timeout just
+                    # interrupted this turn (runner.py / kai_engine_provider.py)
+                    # — no ``assistant_message`` follows (the turn produced no
+                    # answer), so without this write the notice above is the
+                    # ONLY place it ever existed: broadcast live, replayed to a
+                    # reconnect inside the bounded window (app/chat/replay.py),
+                    # and gone for good past it. A user who actually walked
+                    # away for the timeout's whole duration — the case this
+                    # exists for — reloads onto raw tool-call JSON and no
+                    # explanation (#2834 / TEAG-215). Persisted the instant the
+                    # frame lands rather than waiting for ``done``, so a
+                    # teardown racing the very next frame still leaves the row
+                    # behind (``_partial_save`` would otherwise find no pending
+                    # card left to notice, since the resolution already ran).
+                    self._persist_interrupted_message(
+                        live, reason="human_input_timeout", content=live.turn_error_message
+                    )
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -7040,6 +7058,50 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason)
 
+    def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> None:
+        """Persist one assistant row for a turn that did not end normally:
+        ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the
+        ordered ``parts`` of whatever tool calls the turn had already made
+        (#1973), so the row still reflects real work alongside the note.
+
+        The ONE call site both ``_partial_save`` (a forced teardown — any of
+        ``kill()``'s several independent triggers) and the ``error``-frame
+        handler below (a graceful in-turn stop — QuestionGate/ApprovalGate's
+        own timeout) go through, so a turn cut short by EITHER path renders
+        through the identical marker shape on reload — ``_isInterruptedRow``
+        in chat.js is the one client-side reader of it (#2834 / TEAG-215).
+        """
+        parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
+        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
+        if parts:
+            tool_calls.extend(parts_to_tool_calls(parts) or [])
+        try:
+            self._repo.append_message(
+                session_id=live.chat_id,
+                role="assistant",
+                content=content,
+                tool_calls=tool_calls,
+                parts=parts,
+                tokens_in=None,
+                tokens_out=None,
+                model=None,
+                # #2365 review: the user row of this same turn was persisted
+                # with a turn_id (send_user_message / produce_inbound_user_
+                # message mint one before persist) -- this row must share
+                # it, or a reload can never rate it or join it to its own
+                # turn in the corpus export. None when a caller reaches here
+                # with no live turn ever delivered (turn_id defaults to
+                # None); the frozen DuckDB backend accepts and drops the
+                # value regardless (A3, same as the normal assistant write
+                # above this method).
+                turn_id=live.turn_id,
+            )
+        except Exception:
+            # Teardown/mid-turn persistence is best-effort throughout — a
+            # failed write must not abort the rest of the caller (kill's
+            # sandbox destroy / lease release, or the still-live frame pump).
+            logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
+
     def _partial_save(self, live: LiveSession, *, reason: str) -> None:
         """Persist an interrupted turn so a torn-down session never dead-ends.
 
@@ -7057,39 +7119,32 @@ class ChatManager:
         ``turn_buffer``: a turn suspended on an approval, or one killed
         between delivery and its first frame, has an empty buffer and is
         exactly the case that used to vanish.
+
+        A question or approval card still open when THIS teardown fires is a
+        second case of the same bug (#2834 / TEAG-215): QuestionGate/
+        ApprovalGate's own graceful timeout is what would normally end a
+        turn like this durably (the ``error``-frame handler below), but
+        ``live.handle.kill()`` a few lines after this call is about to
+        cancel that very sleeper before it gets there — reachable because
+        several of ``kill()``'s triggers (idle reap, an explicit session
+        delete, ws-disconnect, server_shutdown, all_participants_left) fire
+        with no regard for a pending card. Detected here as
+        ``live.pending_questions`` / ``live.pending_approvals`` still being
+        non-empty — accurate at this exact point because it is read BEFORE
+        ``live.handle.kill()`` runs — and routed through the SAME marker +
+        copy (``runner.TURN_STOPPED_NO_ANSWER``) rather than the raw kill
+        ``reason`` string ("idle_ttl", "ws_disconnect", ...), so the reload
+        path renders the ONE explanation instead of the generic "this answer
+        was interrupted" note, which names no next step.
         """
         if not live.turn_in_flight and not live.turn_buffer:
             return
-        partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
-        parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
-        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
-        if parts:
-            tool_calls.extend(parts_to_tool_calls(parts) or [])
-        try:
-            self._repo.append_message(
-                session_id=live.chat_id,
-                role="assistant",
-                content=partial,
-                tool_calls=tool_calls,
-                parts=parts,
-                tokens_in=None,
-                tokens_out=None,
-                model=None,
-                # #2365 review: the user row of this same turn was persisted
-                # with a turn_id (send_user_message / produce_inbound_user_
-                # message mint one before persist) -- the partial answer must
-                # share it, or a reload can never rate it or join it to its
-                # own turn in the corpus export. None when a caller reaches
-                # here with no live turn ever delivered (turn_id defaults to
-                # None); the frozen DuckDB backend accepts and drops the
-                # value regardless (A3, same as the normal assistant write
-                # above this method).
-                turn_id=live.turn_id,
-            )
-        except Exception:
-            # Teardown is best-effort throughout — a failed partial-save must
-            # not abort the rest of the kill (sandbox destroy, lease release).
-            logger.exception("partial-save failed for %s", live.chat_id)
+        pending_human_timeout = bool(live.pending_questions) or bool(live.pending_approvals)
+        if pending_human_timeout:
+            self._persist_interrupted_message(live, reason="human_input_timeout", content=runner.TURN_STOPPED_NO_ANSWER)
+        else:
+            partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
+            self._persist_interrupted_message(live, reason=reason, content=partial)
         self._flush_pending_tool_audits(live)
         # This path clears `turn_in_flight` outside the pump, so it owes the
         # turn span its end too — an unended span is never exported at all.
@@ -7772,22 +7827,37 @@ class ChatManager:
             # Idle TTL: last_activity recency check.
             if (now - live.last_activity).total_seconds() > idle_cutoff:
                 if self._config.on_detach != "pause":
-                    to_kill.append((chat_id, "idle_ttl"))
-                    continue
-                # #1973: pausing mid-turn discards the in-flight answer —
-                # _pause_live cancels the pump, so the assistant_message that
-                # would have been persisted never arrives. The detach path
-                # (_linger_then_pause) has always waited for the turn to finish
-                # first; the reaper must agree, or a turn whose client
-                # disconnected loses its reply on the next sweep. The
-                # max_session_seconds ceiling above still ALWAYS kills, so a
-                # turn whose in-flight flag never clears cannot leak. An
-                # in-flight turn falls THROUGH to the keepalive below rather
-                # than skipping the sweep: it is the case that most needs the
-                # sandbox kept alive.
-                if not live.turn_in_flight:
-                    to_pause.append(chat_id)
-                    continue
+                    # Same exemption as the pause branch below, extended to
+                    # kill mode (#2834 / TEAG-215): idle_ttl_seconds and
+                    # question_timeout_seconds share the same 1800s default
+                    # (coincidence, not an enforced pairing), so an idle-TTL
+                    # reap used to race a pending question/approval's own
+                    # graceful timeout and routinely win — tearing the
+                    # session down through kill() before QuestionGate/
+                    # ApprovalGate ever got to run its own stop (which used
+                    # to vanish silently; ``_partial_save`` below now renders
+                    # it durably for the triggers that still reach a turn in
+                    # flight). An in-flight turn — including one parked on a
+                    # pending card — is left alone here and falls through to
+                    # the keepalive sweep, same as the pause branch does.
+                    if not live.turn_in_flight:
+                        to_kill.append((chat_id, "idle_ttl"))
+                        continue
+                else:
+                    # #1973: pausing mid-turn discards the in-flight answer —
+                    # _pause_live cancels the pump, so the assistant_message
+                    # that would have been persisted never arrives. The
+                    # detach path (_linger_then_pause) has always waited for
+                    # the turn to finish first; the reaper must agree, or a
+                    # turn whose client disconnected loses its reply on the
+                    # next sweep. The max_session_seconds ceiling above still
+                    # ALWAYS kills, so a turn whose in-flight flag never
+                    # clears cannot leak. An in-flight turn falls THROUGH to
+                    # the keepalive below rather than skipping the sweep: it
+                    # is the case that most needs the sandbox kept alive.
+                    if not live.turn_in_flight:
+                        to_pause.append(chat_id)
+                        continue
             # Keepalive heartbeat for ACTIVE sessions with at least one sink —
             # or with a turn still running, which is the case a mid-answer
             # browser reload creates: no sink, but an answer being written that

@@ -19,6 +19,7 @@ import pytest
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
+from app.chat.runner import TURN_STOPPED_NO_ANSWER
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
@@ -126,7 +127,7 @@ def test_create_session_web_spares_an_empty_session_that_is_open(manager: ChatMa
     manager can see as live is excluded now.
     """
 
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
 
@@ -140,8 +141,8 @@ def test_create_session_web_spares_an_empty_session_that_is_open(manager: ChatMa
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=None,
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
         )
         b = await manager.create_session(user_email="u@x", surface=Surface.WEB)
 
@@ -160,7 +161,7 @@ def test_create_session_web_still_collects_an_empty_session_nobody_holds(
     gone, so its empty session is exactly the orphan this sweep was written
     for — the fix must not turn the GC off."""
 
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
 
@@ -171,8 +172,8 @@ def test_create_session_web_still_collects_an_empty_session_nobody_holds(
             user_email="u@x",
             state=SessionState.DEAD,
             handle=None,
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
         )
         await manager.create_session(user_email="u@x", surface=Surface.WEB)
 
@@ -201,15 +202,15 @@ def test_create_session_enforces_the_cap_an_admin_just_saved(manager: ChatManage
 
     def _hold(chat_id: str) -> None:
         """Make `chat_id` count against the cap, the way an attach does."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         manager._live[chat_id] = LiveSession(
             chat_id=chat_id,
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=None,
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
         )
 
     async def _run():
@@ -581,7 +582,7 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatc
     That is a real property of a fixed-window limiter and is documented on
     `_msg_window_key`; it is simply not what this test is about.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
@@ -617,8 +618,8 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatc
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         # 3 messages allowed
@@ -642,7 +643,7 @@ def test_send_user_message_restores_a_session_that_was_archived_under_it(tmp_pat
     user-message path un-archives it — the self-heal for a race that would
     otherwise cost the conversation.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
@@ -674,8 +675,8 @@ def test_send_user_message_restores_a_session_that_was_archived_under_it(tmp_pat
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         # What losing the race looks like: the row is archived while the tab
@@ -700,7 +701,7 @@ def test_send_user_message_rejects_when_session_tokens_exhausted(tmp_path):
 
     Before this knob was wired the value lived only in instance.yaml.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
@@ -743,8 +744,8 @@ def test_send_user_message_rejects_when_session_tokens_exhausted(tmp_path):
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         with pytest.raises(RuntimeError, match="max_session_tokens_exhausted"):
@@ -763,7 +764,7 @@ def test_idle_reaper_kills_sessions_older_than_max_session_seconds(tmp_path):
     Before this knob was wired the value lived only in instance.yaml — operators
     set it and nothing happened.
     """
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
@@ -795,7 +796,7 @@ def test_idle_reaper_kills_sessions_older_than_max_session_seconds(tmp_path):
 
     async def _run():
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         ws = MagicMock()
         ws.send_json = AsyncMock()
         # Inject an "old" live session — active_seconds_accum already past the cap.
@@ -915,7 +916,7 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
     same running total once a turn's tokens are recorded, not an
     independent zero.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
     from unittest.mock import patch
 
     from app.chat.manager import LiveSession
@@ -950,8 +951,8 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         with patch.object(repo, "daily_anthropic_tokens", wraps=repo.daily_anthropic_tokens) as mock_fn:
@@ -989,7 +990,7 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
     (``ChatRepository.daily_anthropic_tokens``) and still blocks an
     over-budget user instead of handing them a fresh, forgotten quota.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
@@ -1038,8 +1039,8 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         with pytest.raises(RuntimeError, match="daily_budget_exhausted"):
@@ -1189,7 +1190,7 @@ def _attach_fake_live_with_fake_handle(
     mgr: ChatManager, chat_id: str, user_email: str, sink, *, surface: str = Surface.WEB.value, extra_sinks=()
 ):
     """Insert a LiveSession with FakeHandle (has emit/readline) and one sink."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
 
@@ -1199,8 +1200,8 @@ def _attach_fake_live_with_fake_handle(
         user_email=user_email,
         state=SessionState.ACTIVE,
         handle=handle,
-        started_at=datetime.now(timezone.utc),
-        last_activity=datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
         surface=surface,
         sinks=[SinkEntry(participant_email=user_email, sink=s) for s in (sink, *extra_sinks)],
     )
@@ -1421,6 +1422,113 @@ def test_kill_midturn_persists_partial_assistant_message(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
+    """A question/approval nobody answered ends the turn on a graceful
+    `human_input_timeout` `error` frame (QuestionGate/ApprovalGate's own
+    timeout) — with no `assistant_message` to follow it, that frame is the
+    only place the notice ever exists unless it is persisted the instant it
+    lands. Without this a user who actually stepped away for the whole
+    timeout reloads onto raw tool-call JSON with no explanation (#2834 /
+    TEAG-215)."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": TURN_STOPPED_NO_ANSWER,
+                "resumable": True,
+            }
+        )
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: not live.turn_in_flight)
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert assistant_rows, "expected a persisted notice for the graceful timeout"
+        notice = assistant_rows[-1]
+        assert notice.content == TURN_STOPPED_NO_ANSWER, f"expected the durable copy, got {notice.content!r}"
+        assert notice.tool_calls is not None, "expected tool_calls metadata"
+        interrupted = [tc for tc in notice.tool_calls if isinstance(tc, dict) and tc.get("interrupted") is True]
+        assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
+        assert interrupted[0].get("reason") == "human_input_timeout"
+
+    asyncio.run(_run())
+
+
+def test_kill_midturn_with_pending_question_persists_timeout_notice(manager: ChatManager):
+    """kill() firing while a question card is still open (e.g. an idle-TTL
+    reap or an explicit session delete racing QuestionGate's own timeout)
+    must resolve it through the SAME durable notice a graceful timeout would
+    have left — not the generic "this answer was interrupted" marker, which
+    names no next step (#2834 / TEAG-215)."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+        _open_card(live, "question", "ques-1")
+
+        await manager.kill(s.id, reason="idle_ttl")
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert assistant_rows, "expected a persisted notice after kill mid-question"
+        notice = assistant_rows[-1]
+        assert notice.content == TURN_STOPPED_NO_ANSWER, f"expected the durable copy, got {notice.content!r}"
+        interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
+        assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
+        assert interrupted[0].get("reason") == "human_input_timeout", (
+            f"expected the timeout reason, not the raw kill reason — got {interrupted[0].get('reason')!r}"
+        )
+
+    asyncio.run(_run())
+
+
+def test_kill_midturn_with_pending_approval_persists_timeout_notice(manager: ChatManager):
+    """Same as the question case above, for a pending approval card — the
+    two gates share one stop signal and one user-facing notice, so the
+    persisted marker must agree (#2834 / TEAG-215)."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+        _open_card(live, "approval", "appr-1")
+
+        await manager.kill(s.id, reason="ws_disconnect")
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert assistant_rows, "expected a persisted notice after kill mid-approval"
+        notice = assistant_rows[-1]
+        assert notice.content == TURN_STOPPED_NO_ANSWER, f"expected the durable copy, got {notice.content!r}"
+        interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
+        assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
+        assert interrupted[0].get("reason") == "human_input_timeout", (
+            f"expected the timeout reason, not the raw kill reason — got {interrupted[0].get('reason')!r}"
+        )
+
+    asyncio.run(_run())
+
+
 def test_kill_between_turns_persists_nothing_extra(manager: ChatManager):
     """kill() after a completed turn must NOT add an extra interrupted row."""
 
@@ -1469,7 +1577,6 @@ def test_kill_between_turns_persists_nothing_extra(manager: ChatManager):
 # Task 8 tests: manager owns session lifecycle — detach/linger/pause/resume
 # ---------------------------------------------------------------------------
 
-from datetime import UTC
 
 from tests.chat_fakes import FakeProvider
 
@@ -1981,6 +2088,61 @@ def test_idle_ttl_pauses_instead_of_kills(tmp_path):
         live = mgr._live.get(s.id)
         assert live is None or live.state == SessionState.PAUSED
         assert provider.paused, "sandbox must be in provider.paused after idle reaper"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
+def test_idle_ttl_kill_mode_spares_in_flight_turn(tmp_path):
+    """on_detach='kill': the idle-TTL reaper must NOT kill a session with a
+    turn still in flight — including one parked on a pending question/
+    approval card. idle_ttl_seconds and question_timeout_seconds share the
+    same 1800s default (coincidence, not an enforced pairing), so without
+    this exemption an idle-TTL reap racing QuestionGate/ApprovalGate's own
+    graceful timeout wins and silently tears the session down first (#2834 /
+    TEAG-215) — the same exemption `on_detach='pause'` already has (#1973),
+    extended here to kill mode."""
+
+    async def _run():
+        mgr = _make_kill_manager(tmp_path)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: s.id in mgr._live)
+        live = mgr._live[s.id]
+
+        await mgr.send_user_message(s.id, "hello")
+        assert live.turn_in_flight, "the turn must be in flight for this exemption to matter"
+
+        # Force idle staleness.
+        from datetime import datetime as _dt
+        from datetime import timedelta
+
+        live.last_activity = _dt.now(UTC) - timedelta(seconds=1)
+
+        # Patch config to use idle_ttl=0 for fast reap, same trick as the
+        # pause-mode test above.
+        original_config = mgr._config
+
+        class _PatchedConfig:
+            def __getattr__(self, name):
+                if name == "idle_ttl_seconds":
+                    return 0
+                return getattr(original_config, name)
+
+        mgr._config = _PatchedConfig()
+        await mgr._reap_once()
+        mgr._config = original_config
+
+        live = mgr._live.get(s.id)
+        assert live is not None, "an in-flight turn must not be reaped by idle-TTL under on_detach='kill'"
+        assert live.state != SessionState.DEAD
 
         attach_task.cancel()
         try:
