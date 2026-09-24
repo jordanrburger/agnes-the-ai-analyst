@@ -159,6 +159,21 @@ SHARED = {"id": "ag2", "slug": "their-bot", "owner_user_id": "u2", "card": {"own
 
 SCENARIOS = {
     "loading": {"agent": MINE},
+    # A builder-made agent narrows its connections (connections_mode
+    # 'selected') and the builder has no editor for them: a source outside
+    # the scope would only earn a 409 source_not_in_agent_scope on save.
+    "conn_scoped": {
+        "agent": MINE,
+        "set": {
+            "sources": [{"id": "src-lin", "name": "Linear"}, {"id": "src-gh", "name": "GitHub MCP"}],
+            "connScope": {"src-lin": 1},
+            "cred.rows": [],
+        },
+    },
+    "conn_none": {
+        "agent": MINE,
+        "set": {"sources": [{"id": "src-gh", "name": "GitHub MCP"}], "connScope": {}, "cred.rows": []},
+    },
     "shared": {"agent": SHARED},
     "pg": {
         "agent": MINE,
@@ -362,6 +377,9 @@ class TestErrors:
         assert e["pg"] == "pg"
         assert e["disabled"] == "disabled"
         assert "connection scope" in e["scope"]
+        # The builder's Capabilities section holds plugins and skills only —
+        # pointing there sent the owner to a place that cannot fix it.
+        assert "Capabilities" not in e["scope"]
         assert e["template"].endswith(": line 1")
         # An unmapped code falls back to the server's own message.
         assert e["unknown"] == "max_turns 99 exceeds 50"
@@ -438,6 +456,18 @@ class TestCredentials:
         assert '<option value="src-gh">GitHub MCP</option>' in body
         # The list is derived from the passthrough tool listing — say so.
         assert "Only sources with at least one tool you can use are listed." in body
+        assert "outside this agent" not in body
+
+    def test_sources_outside_the_connection_scope_are_not_offered(self, rendered):
+        body = rendered["conn_scoped"]["bodies"]["credentials"]
+        assert '<option value="src-lin">Linear</option>' in body
+        assert "src-gh" not in body
+        assert "1 more is outside this agent’s connection scope" in body
+
+    def test_no_source_in_scope_says_why_the_picker_is_empty(self, rendered):
+        body = rendered["conn_none"]["bodies"]["credentials"]
+        assert 'data-aa-cred-field="source"' not in body
+        assert "1 more is outside this agent’s connection scope" in body
 
 
 class TestExecution:

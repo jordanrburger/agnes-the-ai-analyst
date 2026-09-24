@@ -71,6 +71,7 @@
     return {
       agent: a,
       sources: null,     // [{id, name}] MCP sources the owner can reach (null = loading)
+      connScope: null,   // null = the agent keeps every connection; else {source_id: 1} it may reach
       toolSource: {},    // passthrough tool_id -> source_id
       trig: { rows: null, err: null, form: blankTrigForm(), revealed: null, deliveries: {}, open: {} },
       appr: { data: null, err: null, working: null, busy: false, msg: '' },
@@ -143,7 +144,7 @@
     mcp_source_not_found: 'That MCP source no longer exists — reload the page.',
     oauth_source_not_supported: 'This MCP source signs in per user with OAuth; an agent credential cannot stand in for it.',
     source_auth_method_not_supported: 'This MCP source does not authenticate with a bearer or basic credential, so there is nothing to store.',
-    source_not_in_agent_scope: 'The agent’s connection scope does not include this MCP source — add it under Capabilities first.',
+    source_not_in_agent_scope: 'The agent’s connection scope does not include this MCP source — add the source to its scope first (agnes agent scope or the agent API).',
     unknown_git_host: 'That git host is not supported.',
     value_required: 'Paste the credential value.',
     value_too_long: 'That value is too long for a credential (16 KiB at most).',
@@ -319,8 +320,21 @@
      to its sources. Feeds the credential "add" select and maps an approval
      tool key to its source (the approvals payload names sources by NAME). */
   function loadSources(g) {
-    return api('/api/mcp/passthrough/tools').then(function (tools) {
+    /* The agent's own connection scope rides along: a credential is refused
+       (409 source_not_in_agent_scope) for a source outside it, so the picker
+       offers only in-scope sources. The builder has no connection-scope
+       editor, so a failed read degrades to "no filter" — the server still
+       refuses, with its own message. */
+    var scope = api(idUrl(S.agent, '')).then(function (d) {
+      if (!d || d.connections_mode === 'all') return null;
+      var ids = {};
+      (d.scope || []).forEach(function (it) { if (it.item_type === 'connection') ids[it.item_id] = 1; });
+      return ids;
+    }).catch(function () { return null; });
+    return Promise.all([api('/api/mcp/passthrough/tools'), scope]).then(function (res) {
+      var tools = res[0];
       if (!live(g)) return;
+      S.connScope = res[1];
       var seen = {}, out = [], map = {};
       (tools || []).forEach(function (t) {
         map[t.tool_id] = t.source_id;
@@ -744,10 +758,16 @@
       if (S.sources === null) {
         target = '<p class="ag-row-desc aa-loading">Loading MCP sources…</p>';
       } else {
-        var avail = S.sources.filter(function (s) { return !bound['mcp_source:' + s.id]; });
+        var inScope = function (s) { return !S.connScope || !!S.connScope[s.id]; };
+        var avail = S.sources.filter(function (s) { return inScope(s) && !bound['mcp_source:' + s.id]; });
+        var outside = S.sources.filter(function (s) { return !inScope(s); }).length;
         // Sources come from the passthrough tool listing (no non-admin source
         // listing exists), so a source with no usable tool cannot appear.
-        var srcHint = '<p class="ag-hint">Only sources with at least one tool you can use are listed.</p>';
+        var srcHint = '<p class="ag-hint">Only sources with at least one tool you can use are listed.' +
+          (outside
+            ? ' ' + outside + ' more ' + (outside === 1 ? 'is' : 'are') + ' outside this agent’s connection scope, so it cannot hold a credential for ' +
+              (outside === 1 ? 'it' : 'them') + ' — add ' + (outside === 1 ? 'it' : 'them') + ' to the agent’s scope first (<code>agnes agent scope</code> or the agent API).'
+            : '') + '</p>';
         target = (avail.length
           ? '<label class="ag-field"><span>MCP source</span><select data-aa-cred-field="source">' +
               '<option value="">Choose a source…</option>' +
