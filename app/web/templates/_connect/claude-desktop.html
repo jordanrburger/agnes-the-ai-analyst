@@ -6,11 +6,11 @@
             <h3 class="aic-sub-title">Add the connector</h3>
             <p class="aic-sub-desc">Requires the Claude Desktop app (macOS or Windows), signed in.</p>
             <ol class="aic-checklist">
-              <li>Open <strong>Settings → Connectors</strong> and click <strong>Add custom connector</strong>.</li>
-              <li>Paste the connector URL above and click <strong>Add</strong>.</li>
+              <li>Open <strong>Settings&nbsp;→&nbsp;Connectors</strong> — already there? Click {{ instance_brand }} in the list and skip to Authenticate below.</li>
+              <li>Not listed? Click <strong>Add custom connector</strong>, paste the connector URL above, and click <strong>Add</strong>.</li>
             </ol>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>Don't search the directory — {{ instance_brand }} isn't a listed app. Use <strong>Add custom connector</strong>.</span></div>
-            <div class="aic-callout">{{ ico.icon('warning', 16) }}<span>On <strong>Team or Enterprise</strong> plans, only a workspace admin can add a custom connector. If you don't see the option, ask your admin to add it once for the whole workspace.<span class="aic-admin-row"><button type="button" class="btn btn-secondary btn-sm" data-copy="#aic-admin-msg">Copy request for your admin</button></span></span></div>
+            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>Don't search the directory — {{ instance_brand }} isn't a listed app. Use <strong>Add custom connector</strong> if it isn't already in your Connectors list.</span></div>
+            <div class="aic-callout">{{ ico.icon('warning', 16) }}<span>On <strong>Team or Enterprise</strong> plans, only a workspace admin can add a custom connector — for anyone else, <strong>Add custom connector</strong> is greyed out. That's expected and isn't a permissions problem to solve: check the Connectors list first, since one admin adding it once for the whole workspace is all it takes. Still not there? Ask your admin to add it once for the whole workspace.<span class="aic-admin-row"><button type="button" class="btn btn-secondary btn-sm" data-copy="#aic-admin-msg">Copy request for your admin</button></span></span></div>
           </div>
         </div>
         <div class="aic-sub">
