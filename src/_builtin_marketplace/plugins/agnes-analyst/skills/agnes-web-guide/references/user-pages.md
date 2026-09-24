@@ -127,7 +127,7 @@ user sees there, and when to send them.
   workspace.
 - `/whats-new` — what changed in the build this instance runs, newest release
   first: each change's lead sentence with its detail one click away, a
-  release's first 20 changes with the rest behind "Show more", breaking and
+  release's first 15 changes with the rest behind "Show more", breaking and
   removed changes labelled; changes not yet in a numbered release open the
   page as "This build". Linked from the version in the page footer and from
   the account menu ("What's new"). Send anyone asking "what's new / what

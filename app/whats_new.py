@@ -38,7 +38,7 @@ BUILD_VERSION = "__build__"
 #: Sections that carry nothing a reader of the product needs. Dropped.
 HIDDEN_SECTIONS = frozenset({"internal", "test", "review", "tracker-only", "documentation"})
 #: Changes a release shows before its "Show N more" button.
-PREVIEW_ENTRIES = 20
+PREVIEW_ENTRIES = 15
 #: Display order; anything unlisted follows in file order.
 SECTION_ORDER = ("Added", "Changed", "Security", "Deprecated", "Removed", "Fixed")
 
