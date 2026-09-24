@@ -16,8 +16,14 @@ that claims a route "runs no new code" has to be true of every branch in it.
 
 from __future__ import annotations
 
+import ast
+import inspect
+from pathlib import Path
+from typing import ClassVar
+
 from fastapi.routing import APIRoute
 
+import app.api.data_apps as data_apps_module
 from app.api.data_apps import require_data_app_authoring, router
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -102,3 +108,39 @@ class TestAuthoringPostureIsDeclared:
         ):
             assert name in routes, name
             assert require_data_app_authoring in _dependency_callables(routes[name]), name
+
+
+class TestTheGateNeverRunsOnTheEventLoop:
+    """The capability check can do a network fetch — `_maybe_resync_google_groups`
+    asks Google for the caller's groups on a miss. The API process is a single
+    uvicorn worker, so running that on the event loop stalls every other
+    in-flight request until it returns. Every async caller must therefore
+    reach it through `run_in_threadpool`. (Devin Review on
+    keboola/agnes-the-ai-analyst#2791.)
+    """
+
+    #: Callables that can reach the resync. A direct call from an `async def`
+    #: is what this test is looking for.
+    BLOCKING: ClassVar[frozenset[str]] = frozenset(
+        {"_require_data_app_authoring", "_has_data_app_authoring", "_mint_git_credential"}
+    )
+
+    def _async_functions(self):
+        tree = ast.parse(Path(inspect.getfile(data_apps_module)).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef):
+                yield node
+
+    def test_no_async_handler_calls_the_gate_directly(self):
+        offenders = []
+        for fn in self._async_functions():
+            for node in ast.walk(fn):
+                # `await run_in_threadpool(f, ...)` passes f as a NAME, not a
+                # call, so only a real invocation is flagged.
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in self.BLOCKING:
+                    offenders.append(f"{fn.name} calls {node.func.id}()")
+        assert not offenders, (
+            "These async handlers invoke the authoring gate on the event loop: "
+            f"{offenders}. Wrap the call in `await run_in_threadpool(...)` — the "
+            "gate can fetch Google groups, and this process is a single worker."
+        )

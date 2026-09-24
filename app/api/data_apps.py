@@ -500,6 +500,13 @@ require_data_app_authoring = require_resource_access(ResourceType.DATA_APP_AUTHO
 def _has_data_app_authoring(user: dict) -> bool:
     """Whether *user* holds the authoring capability.
 
+    Sync on purpose, and every async caller reaches it through
+    ``run_in_threadpool``: the resync below is a network fetch to Google, and
+    the API process is a single uvicorn worker, so running it on the event
+    loop would stall every other in-flight request for its duration. The
+    dependency form is a plain ``def`` for the same reason — FastAPI offloads
+    it. (Devin Review on this PR.)
+
     Mirrors ``require_resource_access`` rather than calling ``can_access``
     directly: a restricted principal resolves through the live intersection,
     and a miss retries once behind a Google-group resync. Without that retry a
@@ -1702,7 +1709,7 @@ async def patch_data_app(
             # Ahead of the backend check below so an unauthorised caller reads
             # 403 rather than a 501 about Postgres. (Devin Review on this PR.)
             if payload.data_identity != previous_identity:
-                _require_data_app_authoring(user)
+                await run_in_threadpool(_require_data_app_authoring, user)
             _reject_linked(row)
             if row.get("is_draft"):
                 raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
@@ -1875,7 +1882,7 @@ async def create_data_app(
         raise HTTPException(status_code=400, detail="invalid_repo_mode")
     linked = payload.repo_mode == "linked"
     if not linked:
-        _require_data_app_authoring(user)
+        await run_in_threadpool(_require_data_app_authoring, user)
     if linked:
         external_url = _validate_linked_create(payload)
     elif (payload.external_url or "").strip():
@@ -2230,7 +2237,7 @@ async def mint_git_credential(
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
     try:
-        url = _mint_git_credential(row, parent_token_id=revocable_credential_id(request))
+        url = await run_in_threadpool(_mint_git_credential, row, parent_token_id=revocable_credential_id(request))
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     _audit(conn, user["id"], "data_app.git_credential", f"data_app:{slug}", {})
@@ -2327,7 +2334,7 @@ async def create_draft(
     # keeps its documented 500 `owner_not_found` — moving the check earlier
     # must not change WHICH error a caller sees, only when.
     try:
-        _require_owner_can_author(parent)
+        await run_in_threadpool(_require_owner_can_author, parent)
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     draft_slug = _draft_slug(slug, payload.branch)
@@ -2365,7 +2372,9 @@ async def create_draft(
         # own credential, exactly as `mint_git_credential` does it: this route
         # hands back the same 24-hour token and must not be the one surface
         # that forgets the binding.
-        git_url = _mint_git_credential(parent, parent_token_id=revocable_credential_id(request))
+        git_url = await run_in_threadpool(
+            _mint_git_credential, parent, parent_token_id=revocable_credential_id(request)
+        )
     except OwnerNotFoundError:
         # Same rollback contract as the two failure paths above — a failed
         # create-draft call must never leave the row or the branch behind,
