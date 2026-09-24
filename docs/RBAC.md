@@ -234,6 +234,14 @@ next push rather than waiting for the 24-hour authoring credential they already
 hold to expire. Reading, listing, stopping and deleting an app are not authoring
 and are unchanged, and so is editing a description.
 
+"Withdrawing it" means removing the grant, or removing the member from the group
+that holds it, in Agnes. Removing someone from a **Google or Entra** group is not
+the same thing: the local membership snapshot is what gets read, and it refreshes
+on sign-in or on a resync that only runs after an access check has already MISSED
+— so a stale snapshot that still grants is never re-checked. An operator who needs
+a withdrawal to bite immediately removes the Agnes grant or the Agnes membership,
+not only the upstream group.
+
 **What it does not reach: an existing `repo_mode='external'` app.** Its code
 lives in a repository Agnes does not host, and the container clones the branch
 HEAD each time it boots — `deploy` refuses an explicit `sha` with

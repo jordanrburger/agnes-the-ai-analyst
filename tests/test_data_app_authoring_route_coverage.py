@@ -98,8 +98,9 @@ class TestAuthoringPostureIsDeclared:
         assert not stale, f"NOT_AUTHORING names routes that are gone or now gated: {stale}"
 
     def test_the_code_path_routes_are_actually_gated(self):
-        """The four that carry the dependency, named so a silent removal fails
-        here rather than only in a behavioural test someone might delete."""
+        """The three that carry the dependency on the signature, named so a
+        silent removal fails here rather than only in a behavioural test
+        someone might delete."""
         routes = _write_routes()
         for name in (
             "POST /api/data-apps/{slug}/deploy",
@@ -108,6 +109,40 @@ class TestAuthoringPostureIsDeclared:
         ):
             assert name in routes, name
             assert require_data_app_authoring in _dependency_callables(routes[name]), name
+
+
+class TestTheInHandlerGatesExist:
+    """`NOT_AUTHORING` excuses `POST /api/data-apps` and `PATCH .../{slug}` by
+    saying they check inside the handler. That is a claim about code, and
+    nothing was checking it — the entry would have stayed true-looking if the
+    call were deleted.
+    """
+
+    def _names_in(self, fn_name: str) -> set[str]:
+        """Every name the function mentions — not only what it calls.
+
+        The gate is reached as `await run_in_threadpool(_require_..., user)`,
+        where it is an argument rather than the callee, so looking only at
+        call targets misses it.
+        """
+        tree = ast.parse(Path(inspect.getfile(data_apps_module)).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == fn_name:
+                return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        raise AssertionError(f"{fn_name} not found")
+
+    def test_create_checks_the_capability_in_the_handler(self):
+        assert "_require_data_app_authoring" in self._names_in("create_data_app")
+
+    def test_patch_checks_the_capability_in_the_handler(self):
+        assert "_require_data_app_authoring" in self._names_in("patch_data_app")
+
+    def test_create_only_checks_it_for_a_hosted_app(self):
+        """The linked branch is the reason the check is in the handler at all:
+        a catalogue row has no repo and no container, so gating it would take
+        away a governance action that runs nobody's code."""
+        source = Path(inspect.getfile(data_apps_module)).read_text()
+        assert "if not linked:\n        await run_in_threadpool(_require_data_app_authoring, user)" in source
 
 
 class TestTheGateNeverRunsOnTheEventLoop:
