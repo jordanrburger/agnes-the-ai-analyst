@@ -51,6 +51,17 @@ from src.db import _ensure_schema
 
 
 @pytest.fixture(autouse=True)
+def _no_profile_lookup(monkeypatch):
+    """Handles built here have no real session row behind them; the default
+    fingerprint would import the kai host wiring and read the session store
+    on the first turn, which is slow enough to break the timing-sensitive
+    teardown tests. Tests that exercise the fingerprint inject their own."""
+    import app.chat.kai_engine_provider as kep
+
+    monkeypatch.setattr(kep, "_default_profile_fingerprint", lambda session_id: "")
+
+
+@pytest.fixture(autouse=True)
 def _reset_coordination():
     reset_coordination_for_tests()
     yield

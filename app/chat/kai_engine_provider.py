@@ -506,7 +506,15 @@ class KaiEngineHandle:
         """
         now = int(time.time())
         token = self._token
-        current_fingerprint = await asyncio.to_thread(self._profile_fingerprint, self._chat_id)
+        try:
+            current_fingerprint = await asyncio.to_thread(self._profile_fingerprint, self._chat_id)
+        except Exception:
+            # The check is a freshness optimisation, not the enforcement: the
+            # mint recomputes the claim itself and the broker re-checks the
+            # spend cap on every completion. An unreadable fingerprint keeps
+            # the cached token rather than failing the turn.
+            logger.warning("kai engine: sandbox_profile fingerprint check failed for %s", self._chat_id, exc_info=True)
+            current_fingerprint = self._token_profile_fingerprint
         stale = (
             token is None
             or self._token_expires_at - now < _TOKEN_REFRESH_MARGIN_SECONDS
