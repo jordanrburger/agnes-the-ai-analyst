@@ -255,6 +255,93 @@ class TestTheAssembly:
         assert result.runs_available is False
 
 
+class TestTheToolbar:
+    """The shared `.fbar` toolbar (/chats, /library) on the schedules table:
+    search over name, agent and prompt; a Show facet on the row's states; an
+    Agent facet only when there is a second agent to tell apart; four sort
+    orders with needs-you rows pinned on top. Client-side, off the row's
+    data-* attributes, like its siblings."""
+
+    def test_the_bar_and_its_three_controls_render(self, web_client, admin_cookie):
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+
+        html = _get(web_client, admin_cookie)
+
+        for needle in (
+            'id="act-search"',
+            'id="act-filter-btn"',
+            'id="act-filter-menu"',
+            'id="act-sort"',
+            'id="act-count"',
+            'id="act-chips"',
+            'id="act-noresults"',
+            "js/filter_toolbar.js",
+        ):
+            assert needle in html, f"toolbar piece {needle} missing"
+        assert "1 schedule<" in html, "the count line does not state the total"
+
+    def test_a_row_carries_what_the_toolbar_reads(self, web_client, admin_cookie):
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+
+        html = _get(web_client, admin_cookie)
+        row = html[html.index('class="act-row') :]
+        row = row[: row.index("<td>")]
+
+        assert 'data-item-id="s1"' in row, "the row and its runs panel cannot travel together through a sort"
+        assert 'data-search="morning-check delivery health do the thing"' in row, "search must cover the prompt"
+        assert 'data-state="all|never"' in row, "every row carries `all` so the resting option matches"
+        assert 'data-agent="dh"' in row
+        assert 'data-name="morning-check"' in row
+        assert 'data-parent-id="s1"' in html, "the runs panel must follow its row"
+
+    def test_a_covered_failure_is_findable_under_both_states(self, web_client, admin_cookie, monkeypatch):
+        """A newest run that succeeded over an older unseen failure is both
+        `succeeded` and `attention` — the Show facet must find it under either."""
+        TestTheAttentionTrailEnds()._with_run(
+            monkeypatch,
+            TestEveryUnseenFailureIsFindable.LATEST_SUCCESS,
+            older=[TestEveryUnseenFailureIsFindable.OLDER_FAILURE],
+        )
+        html = _get(web_client, admin_cookie)
+        assert 'data-state="all|attention|succeeded"' in html
+        assert 'data-attn="1"' in html, "needs-you rows are the sort's pinFirst"
+
+    def test_the_agent_facet_appears_only_with_two_agents(self, web_client, admin_cookie):
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+        assert 'data-cat="agent"' not in _get(web_client, admin_cookie), "one agent is nothing to filter by"
+
+        _agent("a2", "Scout", "scout")
+        _schedule("s2", "a2", "stale-tables")
+        html = _get(web_client, admin_cookie)
+        assert 'data-cat="agent"' in html
+        assert 'data-facet="agent" value="dh"' in html and 'data-facet="agent" value="scout"' in html
+
+    def test_an_empty_state_option_is_not_offered(self, web_client, admin_cookie):
+        """An option whose only effect is to empty the list is a dead end, not a
+        filter — the same rule /chats applies to its own menu."""
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+
+        html = _get(web_client, admin_cookie)
+        menu = html[html.index('id="act-filter-menu"') : html.index("fbar-menu__foot")]
+        assert 'value="all"' in menu and 'value="never"' in menu
+        assert 'value="failed"' not in menu, "nothing has failed, so Failed must not be offered"
+
+    def test_the_engine_is_wired_the_way_the_table_needs(self):
+        from pathlib import Path
+
+        js = Path("app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        body = js[js.index("function wireToolbar") :]
+        body = body[: body.index("\n  }\n")]
+        assert 'pinFirst: "data-attn"' in body, "needs-you rows must stay on top through every sort"
+        assert 'whenEmpty: ["all"]' in body, "the Show facet must rest on the whole list"
+        assert "panel.hidden = row.hidden ||" in body, "a hidden schedule's runs panel must go with it"
+        assert 'noun: "schedule"' in body
+
+
 class TestTheClientScript:
     """Structural, in the style of the other JS guards here — these pin the two
     decisions a later edit is most likely to undo."""
@@ -509,9 +596,9 @@ class TestTheRowMenuIsUsable:
         with a zero-width icon in unthemed black."""
         from pathlib import Path
 
-        css = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "agent_schedules.css").read_text(
-            encoding="utf-8"
-        )
+        css = (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "agent_schedules.css"
+        ).read_text(encoding="utf-8")
         assert ".act-actions .chat-rowmenu-btn" in css
         assert ".act-actions .chat-rowmenu-btn svg" in css
 

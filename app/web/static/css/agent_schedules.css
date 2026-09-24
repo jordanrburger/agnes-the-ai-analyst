@@ -433,3 +433,18 @@
     color: var(--ds-accent-danger-ink);
     white-space: nowrap;
 }
+
+/* ── The toolbar and its count line ───────────────────────────────────────
+   Look and controls come from filter_toolbar.css — /chats, /library and this
+   page render ONE toolbar. Only this page's geometry is here: the bar sits
+   under the narrative sentence, and the count + chips line reads as one
+   sentence directly above the table, in the quiet uppercase voice list
+   metadata uses everywhere else. */
+.act-fbar { margin: 14px 0 0; }
+@media (max-width: 760px) {
+    .act-fbar { flex-wrap: wrap; }
+}
+.act-listhead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 9px; margin: 12px 0 6px; padding: 0 2px; min-height: 22px; }
+.act-listhead #act-chips { margin: 0; justify-content: flex-start; }
+.act-listhead .fbar-chip { height: 22px; }
+.act-count { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted); }

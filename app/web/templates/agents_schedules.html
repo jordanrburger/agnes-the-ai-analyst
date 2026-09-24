@@ -72,6 +72,10 @@
 {% block title %}Schedules — Agents{% endblock %}
 
 {% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+{# The sort control's custom dropdown (`ds.dropdown`) — without its sheet the
+   component's caret and label paint unstyled over the native <select>. #}
+<link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/agent_schedules.css') }}">
 {% endblock %}
 
@@ -152,6 +156,120 @@
     {%- if _draft %} {{ _draft | length }} {{ 'is' if _draft | length == 1 else 'are' }} waiting on {{ 'an agent that is' if _draft | length == 1 else 'agents that are' }} still {{ 'a draft' if _draft | length == 1 else 'drafts' }}.{% endif %}
   </p>
 
+  {# ── Search · Filter · Sort ─────────────────────────────────────────────
+     The shared `.fbar` toolbar (/chats, /library), driven client-side by
+     filter_toolbar.js off each row's data-* attributes — no round trips. Even
+     over six rows: the toolbar is what makes this a LIST page like its
+     siblings rather than a table with its own conventions, and a page that
+     changes shape when a seventh schedule arrives is one nobody can learn.
+
+     Facets, and why only these:
+       Show   — ONE OF: the state a reader arrives asking about. "Needs you"
+                is the one that pays for the menu; the rest are the Last run
+                column's own vocabulary. A row carries every state true of it
+                (`data-state="all|attention|succeeded"`), so a schedule whose
+                newest run succeeded over an unseen failure is found under both.
+       Agent  — the one dimension that grows without bound. Rendered only when
+                there are two agents to tell apart.
+     No scope segments, no view toggle: nothing here is an alternative to
+     anything, and a schedule is a row, not a tile. #}
+  {%- set _st_attention = schedules | selectattr('attention_count') | list -%}
+  {%- set _st_failed = schedules | selectattr('last_run') | selectattr('last_run.status', 'equalto', 'failed') | list -%}
+  {%- set _st_running = schedules | selectattr('last_run') | selectattr('last_run.status', 'in', ['running', 'queued']) | list -%}
+  {%- set _st_succeeded = schedules | selectattr('last_run') | selectattr('last_run.status', 'equalto', 'succeeded') | list -%}
+  {%- set _st_options = [
+        ('all', 'All', schedules | length),
+        ('attention', 'Needs you', _st_attention | length),
+        ('failed', 'Failed last time', _st_failed | length),
+        ('running', 'Running', _st_running | length),
+        ('succeeded', 'Succeeded', _st_succeeded | length),
+        ('paused', 'Paused', _paused | length),
+        ('draft', 'Held by a draft agent', _draft | length),
+        ('never', 'Hasn’t run yet', schedules | rejectattr('last_run') | list | length),
+      ] -%}
+  {%- set _agent_slugs = schedules | map(attribute='agent_slug') | unique | list -%}
+  <div class="fbar act-fbar fbar--ranked" role="group" aria-label="Search, filter and sort schedules">
+    <div class="fbar__search" role="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
+      <input type="search" id="act-search" placeholder="Search schedules…" autocomplete="off" aria-label="Search schedules by name, agent or prompt">
+    </div>
+    <div class="fbar-filter">
+      <button type="button" class="fbar-filter__btn" id="act-filter-btn" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
+        Filter
+        <span class="fbar-filter__n" hidden>0</span>
+      </button>
+      <div class="fbar-menu fbar-menu--cats" id="act-filter-menu" role="menu" aria-label="Filter schedules" hidden>
+        <p class="fbar-menu__title" id="act-state-label">Show</p>
+        {#- Radios: the states are alternatives to FILTER BY (one chosen at a
+            time), even though a row can carry several. `All` is the resting
+            value — every row carries it — so nothing chips until a reader
+            narrows. An option that would empty the list is not offered. -#}
+        <div class="act-viewsel" role="radiogroup" aria-labelledby="act-state-label">
+          {% for key, label, n in _st_options %}{% if key == 'all' or n %}
+          <label class="fbar-menu__opt">
+            <input type="radio" name="act-state" data-facet="state" value="{{ key }}"{% if key == 'all' %} checked{% endif %}>
+            <span class="fbar-menu__opt-text">{{ label }}</span>
+            <span class="fbar-menu__opt-n" data-opt-count="{{ key }}">{{ n }}</span>
+          </label>
+          {% endif %}{% endfor %}
+        </div>
+        {% if _agent_slugs | length > 1 %}
+        <div class="fbar-cat" data-cat="agent">
+          <button type="button" class="fbar-cat__btn" aria-haspopup="true" aria-expanded="false">
+            <span class="fbar-cat__label">Agent</span>
+            <span class="fbar-cat__end">
+              <span class="fbar-cat__n" data-cat-count="agent" hidden>0</span>
+              <svg class="fbar-cat__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </button>
+          <div class="fbar-cat__pop" hidden>
+            {% for slug in _agent_slugs %}{% set _rows = schedules | selectattr('agent_slug', 'equalto', slug) | list %}
+            <label class="fbar-menu__opt"><input type="checkbox" data-facet="agent" value="{{ slug }}"><span class="fbar-menu__opt-text">{{ _rows[0].agent_name }}</span><span class="fbar-menu__opt-n">{{ _rows | length }}</span></label>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+        <div class="fbar-menu__foot">
+          <button type="button" data-fbar-clear>Clear</button>
+          <button type="button" data-fbar-done>Done</button>
+        </div>
+      </div>
+    </div>
+    {#- Four orders the table can actually be read in. Rows that need you stay
+        on top through every one of them (`pinFirst` in agent_schedules.js):
+        that band is the table's SHAPE, the reason the badge sent anyone here,
+        not one order among several. -#}
+    <div class="fbar-select" id="act-sortwrap">
+      <select id="act-sort" class="ds-dropdown-native" aria-label="Sort schedules">
+        <option value="next_asc">Next run, soonest</option>
+        <option value="last_desc">Last run, newest</option>
+        <option value="name_asc">Name A–Z</option>
+        <option value="agent_asc">Agent A–Z</option>
+      </select>
+      {{ ds.dropdown(
+        id='act-sort-dd', target='act-sort',
+        aria_label='Sort schedules', selected='next_asc',
+        options=[
+          {'value': 'next_asc', 'label': 'Next run, soonest'},
+          {'value': 'last_desc', 'label': 'Last run, newest'},
+          {'value': 'name_asc', 'label': 'Name A–Z'},
+          {'value': 'agent_asc', 'label': 'Agent A–Z'},
+        ],
+      ) }}
+    </div>
+  </div>
+  {#- The count and the applied-filter chips are one sentence — "2 of 6,
+      because Agent is Delivery Health" — and read as one only on one line. #}
+  <div class="act-listhead">
+    <span class="act-count" id="act-count">{{ schedules | length }} schedule{{ '' if schedules | length == 1 else 's' }}</span>
+    <div class="fbar-chips" id="act-chips" hidden></div>
+  </div>
+  {{ state.panel('nothing_found', 'No schedules match',
+                 body='Try a shorter search, or take a filter off above.',
+                 cta_label='Clear search and filters', cta_attrs='data-fbar-reset',
+                 id='act-noresults', hidden=True) }}
+
   <div class="data-table-wrap act-table-wrap">
     <table class="ds-table act-table">
       <thead>
@@ -176,6 +294,22 @@
             WHY differs, and the Next run cell is where that is said. -#}
         <tr class="act-row{% if not s.enabled or s.agent_is_draft %} act-row--paused{% endif %}{% if _needs %} act-row--attn{% endif %}"
             data-schedule-id="{{ s.id }}"
+            {#- What the toolbar filters and sorts by (filter_toolbar.js).
+                `data-item-id` pairs this row with its runs panel below
+                (`data-parent-id`) so a sort moves them together; `data-state`
+                is every state true of the row, `all` included, so the resting
+                "All" option matches everything; `data-attn` is the sort's
+                pinFirst. Search covers the prompt: "the one that reconciles
+                revenue" is how people remember a schedule. -#}
+            data-item-id="{{ s.id }}"
+            data-search="{{ (s.name ~ ' ' ~ (s.agent_name or '') ~ ' ' ~ (s.prompt or '')) | lower }}"
+            data-state="all{% if _needs %}|attention{% endif %}{% if s.last_run and s.last_run.status == 'failed' %}|failed{% endif %}{% if s.last_run and s.last_run.status in ['running', 'queued'] %}|running{% endif %}{% if s.last_run and s.last_run.status == 'succeeded' %}|succeeded{% endif %}{% if not s.enabled %}|paused{% endif %}{% if s.enabled and s.agent_is_draft %}|draft{% endif %}{% if not s.last_run %}|never{% endif %}"
+            data-agent="{{ s.agent_slug }}"
+            data-agent-name="{{ (s.agent_name or '') | lower }}"
+            data-name="{{ s.name | lower }}"
+            data-next="{{ s.next_run_at or '9999' }}"
+            data-last="{{ s.last_run.started_at if s.last_run else '' }}"
+            {% if _needs %}data-attn="1"{% endif %}
             {% if _needs %}data-needs-attention="1" data-attention-count="{{ s.attention_count }}" data-attention-run-ids="{{ s.attention_run_ids | join(',') }}"{% endif %}
             data-agent-slug="{{ s.agent_slug }}"
             {#- The schedule's OWN switch, which is NOT the same question as
@@ -257,7 +391,7 @@
           <td>{{ act_last_run(s, runs_available) }}</td>
           <td class="act-actions"><span class="act-menu-slot"></span></td>
         </tr>
-        <tr class="act-runs" id="act-runs-{{ s.id }}" hidden>
+        <tr class="act-runs" id="act-runs-{{ s.id }}" data-parent-id="{{ s.id }}" hidden>
           <td colspan="5"><div class="act-runs-inner">
             {#- What the schedule DOES, first. The name is a label the owner
                 chose; the prompt is the instruction the agent is actually
@@ -278,5 +412,7 @@
 
 {% block scripts %}
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<script src="{{ static_url('js/filter_toolbar.js') }}" defer></script>
 <script src="{{ static_url('js/agent_schedules.js') }}" defer></script>
 {% endblock %}

@@ -8,6 +8,12 @@
   unjoined across three tables.
 - Pausing and resuming a schedule from that table, and a link into the run's
   own transcript.
+- The table carries the same search · Filter · sort toolbar as `/chats` and
+  `/library`: search over a schedule's name, agent and prompt; a Show filter
+  on the row's state (Needs you, Failed last time, Running, Succeeded, Paused,
+  Held by a draft agent, Hasn't run yet) and an Agent filter once there are
+  two agents to tell apart; four sort orders, with schedules that need you
+  pinned on top through all of them.
 - An opened row leads with the schedule's prompt — what the agent is actually
   asked to do, which the name alone does not say — and the agent's name on the
   row is a link to its builder, open at its schedules.

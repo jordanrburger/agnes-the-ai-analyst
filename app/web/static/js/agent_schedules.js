@@ -485,8 +485,55 @@
     });
   }
 
+  /** The shared toolbar (filter_toolbar.js), reading the attributes the
+   *  template put on each `.act-row`. Two things the engine cannot know about
+   *  this table: a schedule is TWO rows (its row and its runs panel), so a
+   *  hidden schedule's panel must go with it and a visible one's must keep
+   *  whatever open/closed state the reader left it in; and rows that need the
+   *  reader stay on top through every sort — that band is the table's shape,
+   *  the reason the badge sent anyone here, not one order among several. */
+  function wireToolbar() {
+    if (!window.FilterToolbar || !document.getElementById("act-search")) return;
+    window.FilterToolbar.init({
+      rows: ".act-table .act-row",
+      search: { el: "#act-search", attr: "data-search" },
+      facets: [
+        // One of N, resting on "all", which every row carries — so nothing
+        // chips until the reader narrows, and Clear returns to the whole list.
+        { key: "state", attr: "data-state", label: "Show", multi: true, exclusive: true, whenEmpty: ["all"] },
+        { key: "agent", attr: "data-agent", label: "Agent" },
+      ],
+      filterBtn: "#act-filter-btn",
+      menu: "#act-filter-menu",
+      chips: "#act-chips",
+      sort: {
+        el: "#act-sort",
+        keys: { next: "data-next", last: "data-last", name: "data-name", agent: "data-agent-name" },
+        pinFirst: "data-attn",
+      },
+      count: { el: "#act-count", noun: "schedule" },
+      noResults: "#act-noresults",
+      onApply: function () {
+        if (window.chatRowMenu) window.chatRowMenu.close();
+        var visible = 0;
+        Array.prototype.forEach.call(document.querySelectorAll(".act-table .act-row"), function (row) {
+          if (!row.hidden) visible++;
+          var btn = row.querySelector(".act-open");
+          var panel = btn && document.getElementById(btn.getAttribute("aria-controls"));
+          if (!panel) return;
+          panel.hidden = row.hidden || btn.getAttribute("aria-expanded") !== "true";
+        });
+        // With every row filtered out the table is a header over nothing; the
+        // engine shows the nothing-found panel, and the header goes with the rows.
+        var wrap = document.querySelector(".act-table-wrap");
+        if (wrap) wrap.hidden = visible === 0;
+      },
+    });
+  }
+
   function wire() {
     hydrateTimes(document);
+    wireToolbar();
     var rows = document.querySelectorAll(".act-row");
     Array.prototype.forEach.call(rows, function (row) {
       // The MENU first, and unconditionally. It used to be wired after the
