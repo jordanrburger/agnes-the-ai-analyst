@@ -154,6 +154,31 @@ class TestPendingSessions:
         assert "A fresh start" not in resp.text
 
 
+class TestToolkitIsAccountScoped:
+    def test_top_tools_read_never_matches_on_the_email_local_part(self, monkeypatch):
+        """Two accounts can share a local part (alice@a.example, alice@b.example);
+        a personal panel must key on the account id alone (Devin Review on #2756)."""
+        seen = {}
+
+        class _Repo:
+            def summary_active_days_by_user(self, since, user_id=None):
+                return []
+
+            def adoption_user_top_tools(self, since, user_id, username, limit=10):
+                seen["user_id"], seen["username"] = user_id, username
+                return []
+
+        class _Audit:
+            def query(self, **kw):
+                return ([], None)
+
+        monkeypatch.setattr(act, "usage_repo", lambda: _Repo())
+        monkeypatch.setattr(act, "audit_repo", lambda: _Audit())
+        act.build_activity_strip("u-alice", 30, username="alice")
+        assert seen["user_id"] == "u-alice"
+        assert seen["username"] != "alice"
+
+
 class TestResourcesSampled:
     def test_flag_set_only_when_the_bounded_read_fills_up(self, monkeypatch):
         class _Repo:

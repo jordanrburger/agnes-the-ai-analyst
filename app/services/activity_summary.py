@@ -176,10 +176,10 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     now)``: active days, sessions, the tools and data they reached for,
     milestones, prompt counts and a per-day series.
 
-    ``username`` is the email local part the usage processor stamps on
-    ``usage_events`` rows (the same convention ``app/api/me_stats.py``
-    and the admin adoption reads use); the tool list matches on either it
-    or ``user_id``, so rows written before the id column existed still count.
+    ``username`` is the email local part — used only to find this account's
+    unprocessed uploads (the legacy collector writes under it). Every
+    aggregate here keys on ``user_id`` alone; a local part can be shared by
+    two accounts, so it is never a match key for another person's rows.
 
     Best-effort like this page's existing ``last_session_upload_at``: a read
     failure degrades to the all-zero shape rather than taking the page down.
@@ -229,7 +229,14 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     # window, and its length is "tools explored".
     top_tools: list[dict[str, Any]] = []
     try:
-        tool_rows = usage_repo().adoption_user_top_tools(since, user_id, username or "", limit=_TOOLS_SCAN_LIMIT)
+        # Match on the ACCOUNT only. The repository read also accepts a
+        # username, and matching the email local part would fold in another
+        # account that shares it (alice@a.example and alice@b.example on one
+        # instance) — a personal panel must never show someone else's tools
+        # (Devin Review on #2756). Passing the id in the username slot keeps
+        # the read to rows stamped with this account either way: the upload
+        # API's layout stamps `username` with the user id itself.
+        tool_rows = usage_repo().adoption_user_top_tools(since, user_id, user_id, limit=_TOOLS_SCAN_LIMIT)
         top_tools = [{"name": _tool_label(r["tool_name"]), "count": int(r["invocations"])} for r in tool_rows]
     except Exception:
         logger.warning("could not read top tools for %s", user_id, exc_info=True)

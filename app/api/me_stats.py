@@ -377,12 +377,15 @@ def _sync_action_list() -> list[str]:
     - ``sync.trigger`` — admin manually kicks a sync.
     - ``manifest.fetch`` — added in this PR; bumped on every
       ``GET /api/sync/manifest``.
+    - ``session.upload`` — ``agnes push`` delivering a session file; the
+      "pushed sessions" half of what the Workspace syncs view promises
+      (Devin Review on #2756).
 
     Listed explicitly (vs. a prefix LIKE) so accidental future
     ``sync.*`` actions (e.g. an admin-only ``sync.config_change``)
     don't leak into the analyst-facing view without review.
     """
-    return ["sync.trigger", "manifest.fetch"]
+    return ["sync.trigger", "manifest.fetch", "session.upload"]
 
 
 # ---------------------------------------------------------------------------

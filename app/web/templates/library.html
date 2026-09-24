@@ -2380,6 +2380,11 @@
      entirely when there are none — drafts are rare and a permanently empty
      section is noise on a page that already carries five kinds. Filled by
      library.js from the builder's own storage key. #}
+  {# Browser-local skill/plugin/agent drafts belong where those are built —
+     Marketplace's "+ Build", or the unnarrowed Library — not on Data
+     packages or Memory, which hold neither (Devin Review on #2756).
+     `renderDrafts` null-guards the host, so omitting it is safe. #}
+  {% if destination is none or "build" in destination.add_menu %}
   <div class="lib-drafts" id="lib-drafts" hidden>
     <div class="lib-drafts__head">
       <h2 class="lib-drafts__title">Unfinished drafts</h2>
@@ -2387,6 +2392,7 @@
     </div>
     <div class="lib-drafts__rows" id="lib-drafts-rows"></div>
   </div>
+  {% endif %}{# /drafts host #}
 
 
   {# ── The browsing block ─────────────────────────────────────────────
@@ -3016,6 +3022,26 @@
     <h3>Your library couldn’t be loaded</h3>
     <p>Nothing could be read just now, so this list is empty — but your library may not be. Reload to try again; if it keeps happening, tell an admin.</p>
     <button type="button" class="cc-btn cc-btn--primary" onclick="window.location.reload()">Reload</button>
+    {% elif destination and destination.empty %}
+    {# A destination's own empty copy — Marketplace/Data packages/Memory,
+       none of which had a bespoke branch before they existed as pages.
+       Checked BEFORE the Library-wide ungranted branch below: that copy
+       offers "Upload a file", which lands in the Library, not on this page,
+       and the destination copy already says how its rows reach a member
+       (through a grant) and what the admin does about it (Devin Review on
+       #2756). The
+       on-state Library destination sets no `empty` (see
+       `app/web/browse_destinations.py::LIBRARY_NARROW`), so it falls
+       through to the generic branch below unchanged. #}
+    <h3>{{ destination.empty.title }}</h3>
+    <p>{{ destination.empty.body_admin if (destination.empty.body_admin and user.is_admin) else destination.empty.body }}</p>
+    {% if destination.empty.actions %}
+    <div class="lib-empty__actions">
+      {% for a in destination.empty.actions if (not a.admin_only) or user.is_admin %}
+      <a class="cc-btn{% if loop.first %} cc-btn--primary{% endif %}" href="{{ a.href }}">{{ a.label }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
     {% elif library_grantable_exists %}
     {# The same lesson one step further in. This page is grant-scoped and NOT
        admin god-mode, so "nothing is listed" has two causes that used to share
@@ -3044,21 +3070,6 @@
        do, but it is not the thing standing between them and the content they
        came for. #}
     <button type="button" class="cc-btn" data-new-upload>Upload a file</button>
-    {% endif %}
-    {% elif destination and destination.empty %}
-    {# A destination's own empty copy — Marketplace/Data packages/Memory,
-       none of which had a bespoke branch before they existed as pages. The
-       on-state Library destination sets no `empty` (see
-       `app/web/browse_destinations.py::LIBRARY_NARROW`), so it falls
-       through to the generic branch below unchanged. #}
-    <h3>{{ destination.empty.title }}</h3>
-    <p>{{ destination.empty.body_admin if (destination.empty.body_admin and user.is_admin) else destination.empty.body }}</p>
-    {% if destination.empty.actions %}
-    <div class="lib-empty__actions">
-      {% for a in destination.empty.actions if (not a.admin_only) or user.is_admin %}
-      <a class="cc-btn{% if loop.first %} cc-btn--primary{% endif %}" href="{{ a.href }}">{{ a.label }}</a>
-      {% endfor %}
-    </div>
     {% endif %}
     {% else %}
     <h3>Your library is empty</h3>

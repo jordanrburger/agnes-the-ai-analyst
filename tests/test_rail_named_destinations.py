@@ -435,6 +435,37 @@ class TestSectionsAreActuallyNarrowed:
 
 
 @pytest.mark.usefixtures("_named_on")
+class TestEmptyDestinationOutranksUngrantedLibraryCopy:
+    """A member on /memory with an ungranted collection somewhere in the
+    workspace reads Memory's own empty state, not the Library-wide "Nothing
+    has been shared with you yet" with an Upload a file button whose upload
+    would land in the Library (Devin Review on #2756)."""
+
+    def test_memory_member_sees_memory_copy_not_upload(self, seeded_app):
+        _make_domain("ungranted-dom", "Ungranted Domain")
+        page = seeded_app["client"].get("/memory", headers=_auth(seeded_app["analyst_token"])).text
+        assert "Nothing in Memory yet" in page
+        assert "Nothing has been shared with you yet" not in page
+        empty = page.split('class="lib-empty"', 1)[1].split("</div>", 1)[0]
+        assert "Upload a file" not in empty
+
+
+@pytest.mark.usefixtures("_named_on")
+class TestDraftsBelongToMarketplace:
+    def test_drafts_host_only_where_skills_are_built(self, seeded_app):
+        assert 'id="lib-drafts"' in _get(seeded_app, "/marketplace").text
+        # The on-state Library builds nothing (its "+ Add" has no Build entry),
+        # so a skill draft has no home there either.
+        assert 'id="lib-drafts"' not in _get(seeded_app, "/library").text
+        assert 'id="lib-drafts"' not in _get(seeded_app, "/data-packages").text
+        assert 'id="lib-drafts"' not in _get(seeded_app, "/memory").text
+
+    def test_off_state_library_keeps_drafts(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        assert 'id="lib-drafts"' in _get(seeded_app, "/library").text
+
+
+@pytest.mark.usefixtures("_named_on")
 class TestBuilderHandOff:
     """The skill/plugin builders redirect to `/library?new=<id>`. Under the
     switch that Library holds no skills, so the arrival is routed to the

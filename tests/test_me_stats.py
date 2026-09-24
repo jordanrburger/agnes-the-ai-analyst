@@ -302,6 +302,8 @@ def test_sync_endpoint_returns_manifest_fetch_rows(stats_conn):
     repo.log(user_id="ua", action="manifest.fetch", resource="manifest",
              result="ok", client_kind="api")
     repo.log(user_id="ua", action="sync.trigger", result="ok")
+    # `agnes push` delivering a session — the "pushed sessions" half of the view.
+    repo.log(user_id="ua", action="session.upload", resource="s1.jsonl", result="ok")
     # Other user — must not leak
     repo.log(user_id="ub", action="manifest.fetch", result="ok")
     # Unrelated action — must not surface
@@ -318,7 +320,7 @@ def test_sync_endpoint_returns_manifest_fetch_rows(stats_conn):
         user={"id": "ua", "email": "alice@example.com"}, conn=stats_conn,
     )
     actions = {r["action"] for r in res["rows"]}
-    assert actions == {"manifest.fetch", "sync.trigger"}
+    assert actions == {"manifest.fetch", "sync.trigger", "session.upload"}
     assert res["last_pull_at"] is not None
 
 
