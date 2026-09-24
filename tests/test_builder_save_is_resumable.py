@@ -143,11 +143,15 @@ function installFetch(responses) {
     else if (entry) queued = entry;
     const status = queued ? queued.status : 200;
     const body = queued ? (queued.body || {}) : {};
-    return Promise.resolve({
+    const answer = {
       ok: status >= 200 && status < 300,
       status,
       json: () => Promise.resolve(body),
-    });
+    };
+    // `delayMs` on a scripted answer makes it arrive after the ones that follow it —
+    // the ordering a real network gives and Promise.resolve never does.
+    if (queued && queued.delayMs) return new Promise((r) => setTimeout(() => r(answer), queued.delayMs));
+    return Promise.resolve(answer);
   };
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -1338,24 +1342,31 @@ def test_a_failed_tools_step_hides_the_section_and_saving_again_offers_it():
 
 
 def test_a_registration_is_recorded_as_it_succeeds():
-    """Two tools are registered together and one fails. The other has a row, so
-    the section may read through it — recording only when every registration
-    succeeded would hide a lister that exists."""
+    """Two tools are registered together and one fails at once while the other
+    succeeds a moment later. The one that succeeded has a row, so the section
+    may read through it — and it must be there when the failure is drawn, not
+    only after something else repaints the page (`Promise.all` rejects on the
+    first failure and the other registration is still in flight)."""
     res = _node(
         _create_two_listers_script(
             r"""
-  fire('click', { 'data-ag-toggle-sec': 'access' });      // a plain repaint, after everything settled
-  for (let i = 0; i < 4; i++) await flush();
+  // No repaint of our own: what is on screen is what the failure handler drew,
+  // once the slow registration has had time to land.
+  await new Promise((r) => setTimeout(r, 120));
   process.stdout.write(JSON.stringify({
     html: mount.innerHTML,
     posts: (BODIES['POST /api/admin/mcp-tools'] || []).map((b) => b.tool_id),
   }));
 """,
             before_save="  fire('click', { 'data-mcp-tool': 'list_data_apps' });\n",
-            extra_responses="  'POST /api/admin/mcp-tools': [{ status: 500, body: { detail: 'boom' } }],\n",
+            extra_responses=(
+                "  'POST /api/admin/mcp-tools': [{ status: 500, body: { detail: 'boom' } },"
+                " { status: 201, body: {}, delayMs: 40 }],\n"
+            ),
         )
     )
     assert res["posts"][:2] == ["s1__get_data_apps", "s1__list_data_apps"], res["posts"]
+    assert "Registered, but adding the tools failed" in res["html"], "the failure was never shown"
     assert "Reading with <code>list_data_apps</code>" in res["html"], (
         "the registered lister is not offered although its row exists"
     )

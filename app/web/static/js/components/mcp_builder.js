@@ -667,10 +667,18 @@
         // tools has been given nothing.
         var wanted = enabledTools();
         if (!wanted.length) return null;
+        /* Every registration is waited for before a failure is reported. Promise.all
+           rejects on the first one, and the others keep running: a success that
+           landed after the failure repaint would not be drawn until something else
+           repainted, leaving a lister that has a row hidden. So each outcome is
+           captured, and the first failure is thrown once they have all settled. */
         return Promise.all(wanted.map(function (t) {
-          return registerTool(savedId, t).then(function () { registeredNames[t.name] = true; });
-        })).catch(function (e) {
-          throw new Error('Registered, but adding the tools failed: ' + e.message);
+          return registerTool(savedId, t)
+            .then(function () { registeredNames[t.name] = true; return null; })
+            .catch(function (e) { return e || new Error('unknown error'); });
+        })).then(function (outcomes) {
+          var failure = outcomes.filter(Boolean)[0];
+          if (failure) throw new Error('Registered, but adding the tools failed: ' + failure.message);
         });
       })
       .then(function () {
