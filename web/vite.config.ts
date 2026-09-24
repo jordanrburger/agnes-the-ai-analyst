@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
+import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-tokens'
 
 // `base` matches SPA_PUBLIC_BASE in app/web/spa.py. It applies in dev too, so the
 // dev-server URLs the shell emits are `<dev>/static/spa/@vite/client` etc.
@@ -15,6 +16,7 @@ export default defineConfig({
     react(),
   ],
   base: '/static/spa/',
+  css: { postcss: { plugins: [scopeDesignTokensPostcss()] } },
   build: {
     manifest: true,
     outDir: '../app/web/static/spa',
