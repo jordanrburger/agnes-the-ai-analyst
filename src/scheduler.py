@@ -411,7 +411,7 @@ def _cron_date_matches(d: date, fields: list[set[int]]) -> bool:
     return d.day in dom_set and d.month in month_set and cron_dow in dow_set
 
 
-def _next_cron_occurrence(now: datetime, fields: list[set[int]]) -> Optional[datetime]:
+def _next_cron_occurrence(now: datetime, fields: list[set[int]]) -> datetime | None:
     """The first cron occurrence strictly after ``now``.
 
     The forward twin of :func:`_is_cron_due`'s backward walk, and deliberately
