@@ -25,6 +25,11 @@ Key responsibilities:
   does not meet the server it just stopped still holding the port — and a server
   that ignores SIGTERM is killed rather than waited on forever, with a failure
   reported rather than "stopped" when not even SIGKILL freed the port.
+- ``start`` giving up on a server that never became healthy owes the same
+  promise ``stop`` does: the process is gone, and the pidfile outlives it only
+  until it is.
+- The server runs unauthenticated, so where its state lives is pinned to the
+  disposable directory this script made, never inherited from the caller.
 - Two concurrent ``start`` calls on one port do not both reach the wipe: the
   checks are reservations, not observations, so the second is refused with the
   first session's data directory still whole.
@@ -646,19 +651,29 @@ def test_a_start_in_flight_on_another_port_keeps_its_data_directory(
     assert str(live_pid) in combined, f"the refusal must name who holds the directory:\n{combined}"
 
 
-def _uvicorn_lookalike(port: int, on_term: str) -> int:
+def _uvicorn_lookalike(port: int, on_term: str, ready: Path) -> int:
     """Start a process `is_ours` accepts — `app.main:app --port <port>` in its command line.
 
     Detached through a shell that exits immediately, so it is nobody's child: a real gates server
     is `nohup`ed and reparented, and a process still owned by this test would linger as a zombie
     that every `kill -0` — the script's own included — reports as alive. `on_term` decides how it
     answers SIGTERM: a server shutting down takes a moment, and a wedged one never answers at all.
+
+    Returning the pid is not enough to hand back: an interpreter that has not yet run
+    `signal.signal` still has the default disposition, so a `stop` that arrived in that window
+    killed the process SIGTERM was supposed to be ignored by, and the test saw a clean "stopped"
+    instead of the kill it was asserting on. The child touches `ready` once its handler is
+    installed, and this waits for that file before any signal can be sent.
     """
     code = {
         "slow": "import signal,sys,time;"
         "signal.signal(signal.SIGTERM, lambda *a: (time.sleep(3), sys.exit(0)));"
+        f"open({str(ready)!r}, 'w').close();"
         "time.sleep(120)",
-        "never": "import signal,time;signal.signal(signal.SIGTERM, signal.SIG_IGN);time.sleep(120)",
+        "never": "import signal,time;"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+        f"open({str(ready)!r}, 'w').close();"
+        "time.sleep(120)",
     }[on_term]
     argv = " ".join(
         shlex.quote(part) for part in (sys.executable, "-c", code, "app.main:app", "--port", str(port))
@@ -671,7 +686,14 @@ def _uvicorn_lookalike(port: int, on_term: str) -> int:
         text=True,
         check=True,
     )
-    return int(spawned.stdout.strip())
+    pid = int(spawned.stdout.strip())
+    deadline = time.monotonic() + 15
+    while not ready.exists():
+        if time.monotonic() > deadline:
+            _reap(pid)
+            raise AssertionError(f"lookalike pid {pid} never installed its SIGTERM handler")
+        time.sleep(0.02)
+    return pid
 
 
 def test_stop_returns_only_once_the_port_is_free(free_port, tmp_path, planted_pidfile) -> None:
@@ -683,7 +705,7 @@ def test_stop_returns_only_once_the_port_is_free(free_port, tmp_path, planted_pi
     found the server it had just stopped still listening, and refused it as someone else's:
     "port 8100 already has something listening on it". Accurate, and useless.
     """
-    pid = _uvicorn_lookalike(free_port, "slow")
+    pid = _uvicorn_lookalike(free_port, "slow", tmp_path / "lookalike-ready")
     planted_pidfile(free_port, pid)
     try:
         result = run_serve("stop", free_port, tmp_path)
@@ -698,7 +720,7 @@ def test_stop_returns_only_once_the_port_is_free(free_port, tmp_path, planted_pi
 
 def test_a_server_that_ignores_sigterm_does_not_keep_the_port(free_port, tmp_path, planted_pidfile) -> None:
     """Waiting for a wedged server forever would leave the port occupied, which is the thing `stop` is for."""
-    pid = _uvicorn_lookalike(free_port, "never")
+    pid = _uvicorn_lookalike(free_port, "never", tmp_path / "lookalike-ready")
     planted_pidfile(free_port, pid)
     try:
         result = run_serve("stop", free_port, tmp_path, extra={"AGNES_GATES_STOP_TIMEOUT": "2"})
@@ -832,3 +854,100 @@ def test_a_start_will_not_bury_a_corpse_another_start_is_already_burying(
         assert not (tmp_path / "data").exists(), "the data directory was wiped without the lock"
     finally:
         subprocess.run(["rm", "-rf", str(claim)], check=False)
+
+
+@pytest.fixture
+def wedged_venv(tmp_path) -> Path:
+    """A virtualenv whose `uvicorn` never binds the port AND never answers SIGTERM."""
+    binder = tmp_path / "wedged-venv" / "bin"
+    binder.mkdir(parents=True)
+    uvicorn = binder / "uvicorn"
+    uvicorn.write_text(
+        "#!/bin/sh\ntrap '' TERM\necho $$ > \"$AGNES_TEST_STUB_PIDFILE\"\nwhile :; do sleep 1; done\n"
+    )
+    uvicorn.chmod(0o755)
+    return binder.parent
+
+
+def test_giving_up_on_a_wedged_server_frees_the_port_before_start_returns(
+    free_port, tmp_path, wedged_venv
+) -> None:
+    """The timeout path owes the same promise `stop` does: gone means gone.
+
+    `give_up` used to `kill` and then `wait` — but the server is `nohup`ed inside a subshell, so
+    it is not this shell's child and `wait` returns immediately. SIGTERM was therefore merely
+    delivered, never awaited, and a server that ignores it kept the port while `give_up` deleted
+    the pidfile on its way out. That left the one state nothing could clear: the port occupied,
+    and `serve.sh stop` with no pidfile to act on.
+    """
+    stub_pidfile = tmp_path / "wedged.pid"
+    result = run_start(
+        free_port,
+        tmp_path,
+        venv=wedged_venv,
+        extra={
+            "AGNES_TEST_STUB_PIDFILE": str(stub_pidfile),
+            "AGNES_GATES_READY_TIMEOUT": "3",
+            "AGNES_GATES_STOP_TIMEOUT": "2",
+        },
+    )
+
+    assert result.returncode != 0, result.stdout
+    assert "ignored SIGTERM" in result.stderr, result.stdout + result.stderr
+    pid = int(stub_pidfile.read_text().strip())
+    try:
+        with pytest.raises(OSError):
+            os.kill(pid, 0)  # gone by the time `start` returned, not merely signalled
+    finally:
+        _reap(pid)
+    assert not (REPO / "web" / "gates" / "output" / f"uvicorn-{free_port}.pid").exists()
+
+
+@pytest.fixture
+def env_recording_venv(tmp_path) -> Path:
+    """A stub uvicorn that records the state-locating variables it was handed."""
+    binder = tmp_path / "env-venv" / "bin"
+    binder.mkdir(parents=True)
+    uvicorn = binder / "uvicorn"
+    uvicorn.write_text(
+        "#!/bin/sh\n"
+        'printf "DATA_DIR=%s\\nSTATE_DIR=%s\\nCONFIG_DIR=%s\\nDATABASE_URL=%s\\nAGNES_DB_URL=%s\\n" '
+        '"$DATA_DIR" "$STATE_DIR" "$CONFIG_DIR" "$DATABASE_URL" "$AGNES_DB_URL" '
+        '>"$AGNES_TEST_STUB_RECORD"\n'
+        "exit 1\n"
+    )
+    uvicorn.chmod(0o755)
+    return binder.parent
+
+
+def test_the_gate_server_never_inherits_a_real_instances_state(free_port, tmp_path, env_recording_venv) -> None:
+    """This server runs unauthenticated, so where its state lives cannot be the caller's choice.
+
+    `start` sets LOCAL_DEV_MODE=1 — no login, every request an admin — and used to pin only
+    DATA_DIR. STATE_DIR overrides ${DATA_DIR}/state, CONFIG_DIR overrides ./config, and
+    DATABASE_URL/AGNES_DB_URL move app state to Postgres wholesale, so a shell that had exported
+    any of them for a real instance handed that instance's state, secrets vault included, to a
+    server with no authentication in front of it.
+    """
+    record = tmp_path / "env.txt"
+    result = run_start(
+        free_port,
+        tmp_path,
+        venv=env_recording_venv,
+        extra={
+            "AGNES_TEST_STUB_RECORD": str(record),
+            "STATE_DIR": "/somebody/elses/state",
+            "CONFIG_DIR": "/somebody/elses/config",
+            "DATABASE_URL": "postgresql://user:pw@prod/agnes",
+            "AGNES_DB_URL": "postgresql://user:pw@prod/agnes",
+        },
+    )
+
+    assert result.returncode != 0, result.stdout
+    handed = dict(line.split("=", 1) for line in record.read_text().splitlines())
+    data = Path(handed["DATA_DIR"])
+    assert data == tmp_path / "data", handed
+    assert Path(handed["STATE_DIR"]) == data / "state", handed
+    assert Path(handed["CONFIG_DIR"]) == REPO / "config", handed
+    assert handed["DATABASE_URL"] == "", handed
+    assert handed["AGNES_DB_URL"] == "", handed

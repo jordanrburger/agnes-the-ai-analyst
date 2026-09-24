@@ -115,12 +115,51 @@ port_owner() { command -v lsof >/dev/null 2>&1 || return 1; lsof -t -i "TCP:$POR
 # a fact about whoever holds the port, not about our pid: the two can be different processes,
 # and then every green gate is a measurement of someone else's server.
 port_stolen() { local owner; owner="$(port_owner)" || return 1; [ -n "$owner" ] && [ "$owner" != "$1" ]; }
+# Take pid $1 down and return only once it is GONE — the promise both callers owe, because
+# both are followed by something that probes the port. `kill` returns when the signal is
+# delivered, not when uvicorn has released its listening socket, and `wait` is no help: the
+# server is `nohup`ed inside a subshell, so it is not this shell's child and `wait` returns
+# immediately whatever it is doing. So poll the pid, escalate to SIGKILL when SIGTERM is
+# ignored, and report failure rather than claim a port we could not free.
+kill_and_wait() {
+  local pid="$1" waited=0
+  kill "$pid" 2>/dev/null || true
+  while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$STOP_TIMEOUT" ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    # A server wedged past SIGTERM is not a reason to leave the port occupied: the point of
+    # `stop` is that the port is free afterwards.
+    echo "pid $pid ignored SIGTERM for ${STOP_TIMEOUT}s; killing it." >&2
+    kill -9 "$pid" 2>/dev/null || true
+    # SIGKILL cannot be ignored, but it is not instantaneous either, and this path owes the
+    # same promise as the one above: when `stop` says stopped, the port is free. Reporting
+    # success the moment the signal was delivered put the chained `start` back in the window
+    # this wait exists to close -- it would probe the port, find the dying server still
+    # holding its socket, and refuse. A process that outlives SIGKILL is stuck in the kernel
+    # and nothing here can free the port, so say that instead of claiming it is free.
+    waited=0
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$KILL_TIMEOUT" ]; do
+      sleep 1
+      waited=$((waited + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "pid $pid survived SIGKILL for ${KILL_TIMEOUT}s; port $PORT may still be held." >&2
+      return 1
+    fi
+  fi
+  return 0
+}
+
 # Do not leave a server we started behind: a live pid that never answers health is exactly
 # the state the `running` guard above exists for, and the next `start` would inherit it.
+# The pidfile is removed only after the process is actually gone — removing it first left
+# `serve.sh stop` with nothing to act on while the server still held the port, so the failure
+# this function reports could not be cleaned up by the one command that exists to do it.
 give_up() {
   echo "$1" >&2
-  kill "$2" 2>/dev/null || true
-  wait "$2" 2>/dev/null || true
+  kill_and_wait "$2" || true
   rm -f "$PIDFILE"
   tail -40 "$LOG" >&2 || true
   exit 1
@@ -326,12 +365,21 @@ case "${1:-}" in
     reset_data
     (
       cd "$ROOT"
+      # Every variable that decides WHERE the app state lives is pinned, not inherited.
+      # This server runs with LOCAL_DEV_MODE=1 — no authentication, every request an admin —
+      # and DATA_DIR alone does not contain it: STATE_DIR overrides ${DATA_DIR}/state,
+      # CONFIG_DIR overrides ./config, and DATABASE_URL/AGNES_DB_URL switch app state to
+      # Postgres wholesale. A shell that exported any of them for a real instance handed this
+      # unauthenticated server that instance's state, secrets vault included. Pinned to the
+      # disposable directory this script created, an exported value cannot reach it; emptying
+      # the two database URLs selects the DuckDB app-state backend inside $DATA.
       LOCAL_DEV_MODE=1 TESTING=1 \
       AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 AGNES_NEWS_ENABLED=1 AGNES_STUDIO_ENABLED=1 \
       AGNES_AGENT_PROFILES_ENABLED=1 AGNES_MCP_CONNECTOR_UI_ENABLED=1 \
       AGNES_CHAT_ENABLED=1 AGNES_CONTRIBUTE_SKILL_ENABLED=1 AGNES_STORE_MODERATION_ENABLED=1 \
       AGNES_NAMED_BROWSE_DESTINATIONS=1 \
       JWT_SECRET_KEY="${JWT_SECRET_KEY:-$(openssl rand -hex 32)}" DATA_DIR="$DATA" \
+      STATE_DIR="$DATA/state" CONFIG_DIR="$ROOT/config" DATABASE_URL= AGNES_DB_URL= \
       nohup "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
       echo $! >"$PIDFILE"
     )
@@ -362,39 +410,15 @@ case "${1:-}" in
     if running; then
       STOP_PID="$(cat "$PIDFILE")"
       if is_ours "$STOP_PID"; then
-        kill "$STOP_PID"
         # `kill` returns the moment the signal is delivered, but uvicorn holds the listening
         # socket until it has finished shutting down. Printing "stopped" into that window made
         # the obvious next command fail: `start` probes the port, finds the server it was just
         # told to stop still listening, and refuses with "port 8100 already has something
         # listening on it" — accurate, unhelpful, and indistinguishable from someone else's
         # server. Wait for the process to go, so "stopped" describes what the next command finds.
-        stop_waited=0
-        while kill -0 "$STOP_PID" 2>/dev/null && [ "$stop_waited" -lt "$STOP_TIMEOUT" ]; do
-          sleep 1
-          stop_waited=$((stop_waited + 1))
-        done
-        if kill -0 "$STOP_PID" 2>/dev/null; then
-          # A server wedged past SIGTERM is not a reason to leave the port occupied: the point of
-          # `stop` is that the port is free afterwards.
-          echo "pid $STOP_PID ignored SIGTERM for ${STOP_TIMEOUT}s; killing it." >&2
-          kill -9 "$STOP_PID" 2>/dev/null || true
-          # SIGKILL cannot be ignored, but it is not instantaneous either, and this path owes the
-          # same promise as the one above: when `stop` says stopped, the port is free. Reporting
-          # success the moment the signal was delivered put the chained `start` back in the window
-          # this wait exists to close -- it would probe the port, find the dying server still
-          # holding its socket, and refuse. A process that outlives SIGKILL is stuck in the kernel
-          # and nothing here can free the port, so say that instead of claiming it is free.
-          stop_waited=0
-          while kill -0 "$STOP_PID" 2>/dev/null && [ "$stop_waited" -lt "$KILL_TIMEOUT" ]; do
-            sleep 1
-            stop_waited=$((stop_waited + 1))
-          done
-          if kill -0 "$STOP_PID" 2>/dev/null; then
-            echo "pid $STOP_PID survived SIGKILL for ${KILL_TIMEOUT}s; port $PORT may still be held." >&2
-            rm -f "$PIDFILE"
-            exit 1
-          fi
+        if ! kill_and_wait "$STOP_PID"; then
+          rm -f "$PIDFILE"
+          exit 1
         fi
         echo "stopped"
       else
