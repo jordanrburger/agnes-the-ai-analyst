@@ -11683,6 +11683,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/git/{host}/{owner}/{repo}/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Git Broker
+         * @description Relay one git smart-HTTP call with the session agent's credential.
+         */
+        get: operations["broker_git_get"];
+        put?: never;
+        /**
+         * Git Broker
+         * @description Relay one git smart-HTTP call with the session agent's credential.
+         */
+        post: operations["broker_git_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/otlp/v1/{signal}": {
         parameters: {
             query?: never;
@@ -15917,7 +15941,9 @@ export interface paths {
          *
          *     Used by the stdio MCP server (``agnes mcp``) at startup so analyst
          *     workspaces dynamically gain access to upstream MCP tools their admin
-         *     has curated and granted to their groups.
+         *     has curated and granted to their groups. A call made for an agent (the
+         *     passthrough agent's owner JWT with a ``chat_session_id`` claim) lists
+         *     under the same restricted authority the call seam gates with.
          */
         get: operations["list_passthrough_tools_api_mcp_passthrough_tools_get"];
         put?: never;
@@ -19728,6 +19754,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Credentials
+         * @description The agent's credential bindings — metadata only, never a value.
+         *
+         *     Owner or admin; a grantee 404s like any stranger (a share conveys use of
+         *     the agent, never a view of what it authenticates with).
+         */
+        get: operations["list_agent_credentials_api_v1_agents__agent_id__credentials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/credentials/{kind}/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Agent Credential
+         * @description Store or rotate one credential. Owner only, interactive session only.
+         */
+        put: operations["set_agent_credential_api_v1_agents__agent_id__credentials__kind___ref__put"];
+        post?: never;
+        /**
+         * Delete Agent Credential
+         * @description Remove one credential. The next forward falls back to the owner's.
+         */
+        delete: operations["delete_agent_credential_api_v1_agents__agent_id__credentials__kind___ref__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/execution-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Execution Profile */
+        get: operations["get_execution_profile_api_v1_agents__agent_id__execution_profile_get"];
+        /** Put Execution Profile */
+        put: operations["put_execution_profile_api_v1_agents__agent_id__execution_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/memories": {
         parameters: {
             query?: never;
@@ -19791,6 +19882,24 @@ export interface paths {
         put?: never;
         /** Create Agent Token */
         post: operations["create_agent_token_api_v1_agents__agent_id__tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/tool-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tool Approvals */
+        get: operations["get_tool_approvals_api_v1_agents__agent_id__tool_approvals_get"];
+        /** Put Tool Approvals */
+        put: operations["put_tool_approvals_api_v1_agents__agent_id__tool_approvals_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -19930,6 +20039,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{slug}/runs/{run_id}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Agent Run Outcome
+         * @description Record what became of a run's work — its PR merged, closed, reverted.
+         *
+         *     The retrospective half of an autonomous agent (autonomous-coding-agents
+         *     design §G): the signal lands days after the run, from whoever watches the
+         *     outcome (a retrospective schedule, CI, a person). It is written twice, on
+         *     purpose:
+         *
+         *     - as a `chat_message_feedback` row on the run's own last turn,
+         *       `user_id="external:<run_id>:<kind>"`, `source="external_outcome"` — so session
+         *       analysis reconciles it on its own rung (after a human thumb, before
+         *       everything inferred) through the existing late-feedback sweep, with no
+         *       new LLM call;
+         *     - merged into `agent_runs.outcome_json` as `{"external_outcome": {kind,
+         *       result, url, recorded_at}}` — so the run itself says how it went.
+         *
+         *     Owner only: the owner's session or PAT, or this agent's own agent PAT
+         *     (the principal already refuses another agent's PAT). A grantee who may
+         *     RUN a shared agent may not rescore it. Idempotent per `(run, kind)`: a
+         *     re-report updates the same feedback row.
+         *
+         *     `409 run_has_no_session` when the run never reached a conversation turn
+         *     (queued, dispatch failed) — there is nothing for session analysis to
+         *     attach the outcome to.
+         */
+        post: operations["record_agent_run_outcome_api_v1_agents__slug__runs__run_id__outcome_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{slug}/schedules": {
         parameters: {
             query?: never;
@@ -19977,6 +20128,76 @@ export interface paths {
         put?: never;
         /** Create Agent Session */
         post: operations["create_agent_session_api_v1_agents__slug__sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Triggers */
+        get: operations["list_triggers_api_v1_agents__slug__triggers_get"];
+        put?: never;
+        /** Create Trigger */
+        post: operations["create_trigger_api_v1_agents__slug__triggers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/triggers/{trigger_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Trigger */
+        delete: operations["delete_trigger_api_v1_agents__slug__triggers__trigger_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Trigger */
+        patch: operations["update_trigger_api_v1_agents__slug__triggers__trigger_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Trigger Deliveries */
+        get: operations["list_trigger_deliveries_api_v1_agents__slug__triggers__trigger_id__deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Trigger Secret */
+        post: operations["rotate_trigger_secret_api_v1_agents__slug__triggers__trigger_id__rotate_secret_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -20296,6 +20517,27 @@ export interface paths {
          *     about to drop (Devin review round 2).
          */
         post: operations["answer_session_question_api_v1_sessions__session_id__questions__request_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/triggers/{trigger_id}/fire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fire Trigger
+         * @description Receive one signed delivery. See the module docstring for the order
+         *     of checks; the response is always a status, never the agent's answer.
+         */
+        post: operations["fire_trigger_api_v1_triggers__trigger_id__fire_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25262,6 +25504,26 @@ export interface components {
             /** Tool Id */
             tool_id?: string | null;
         };
+        /** CreateTriggerRequest */
+        CreateTriggerRequest: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Event Filter */
+            event_filter?: unknown[] | null;
+            /** Name */
+            name: string;
+            /** Prompt Template */
+            prompt_template: string;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
+            /** Secret */
+            secret?: string | null;
+            /** Verifier */
+            verifier: string;
+        };
         /** CreateUserRequest */
         CreateUserRequest: {
             /** Email */
@@ -25280,6 +25542,35 @@ export interface components {
             events?: string[] | null;
             /** Url */
             url: string;
+        };
+        /**
+         * CredentialBindingOut
+         * @description One credential binding's metadata — never its value.
+         */
+        CredentialBindingOut: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Created At */
+            created_at: string | null;
+            /** Created By */
+            created_by: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref: string;
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string;
+        };
+        /** CredentialListResponse */
+        CredentialListResponse: {
+            /** Data */
+            data: components["schemas"]["CredentialBindingOut"][];
         };
         /** CuratedPlugin */
         CuratedPlugin: {
@@ -25504,6 +25795,22 @@ export interface components {
              */
             tables: components["schemas"]["TableAccessDiagnosis"][];
         };
+        /**
+         * EffectiveExecutionProfile
+         * @description The stored profile clamped to the CURRENT policy.
+         */
+        EffectiveExecutionProfile: {
+            /** Egress Allow */
+            egress_allow?: string[];
+            /** Max Turns */
+            max_turns?: number | null;
+            /** Run Budget Usd */
+            run_budget_usd?: number | null;
+            /** Sandbox Template */
+            sandbox_template?: string | null;
+            /** Tool Timeout S */
+            tool_timeout_s?: number | null;
+        };
         /** ElevationRequest */
         ElevationRequest: {
             /** Paused */
@@ -25655,6 +25962,58 @@ export interface components {
             message: string;
             /** Type */
             type: string;
+        };
+        /** ExecutionPolicyOut */
+        ExecutionPolicyOut: {
+            /** Allowed Egress Hosts */
+            allowed_egress_hosts: string[];
+            /** Allowed Templates */
+            allowed_templates: string[];
+            /** Max Turns Ceiling */
+            max_turns_ceiling: number;
+            /** Run Budget Usd Ceiling */
+            run_budget_usd_ceiling: number;
+            /** Tool Timeout S Ceiling */
+            tool_timeout_s_ceiling: number;
+        };
+        /**
+         * ExecutionProfileBody
+         * @description PUT body. Every field optional; an omitted field is unset (PUT replaces).
+         */
+        ExecutionProfileBody: {
+            /**
+             * Egress Allow
+             * @description Extra egress hostnames (kai engine only); each must match agents.execution.allowed_egress_hosts.
+             */
+            egress_allow?: string[];
+            /**
+             * Max Turns
+             * @description Agent-loop turn cap per message.
+             */
+            max_turns?: number | null;
+            /**
+             * Run Budget Usd
+             * @description Per-run (chat session) USD cap enforced at the LLM broker.
+             */
+            run_budget_usd?: number | null;
+            /**
+             * Sandbox Template
+             * @description A name from agents.execution.allowed_templates; null = the default image.
+             */
+            sandbox_template?: string | null;
+            /**
+             * Tool Timeout S
+             * @description Per-tool-call timeout, seconds.
+             */
+            tool_timeout_s?: number | null;
+        };
+        /** ExecutionProfileResponse */
+        ExecutionProfileResponse: {
+            /** Agent Id */
+            agent_id: string;
+            effective: components["schemas"]["EffectiveExecutionProfile"] | null;
+            policy: components["schemas"]["ExecutionPolicyOut"];
+            profile: components["schemas"]["StoredExecutionProfile"] | null;
         };
         /**
          * ExtractionRunOptions
@@ -28125,12 +28484,99 @@ export interface components {
             /** Slug */
             slug?: string | null;
         };
+        /** RotateSecretRequest */
+        RotateSecretRequest: {
+            /** Secret */
+            secret?: string | null;
+        };
+        /**
+         * RunOutcomeRequest
+         * @description Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.
+         */
+        RunOutcomeRequest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pr_merged" | "pr_closed" | "reverted" | "reopened" | "custom";
+            /** Note */
+            note?: string | null;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "success" | "failure";
+            /** Url */
+            url?: string | null;
+        };
+        /**
+         * RunOutcomeResponse
+         * @description Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.
+         */
+        RunOutcomeResponse: {
+            /** Acknowledged At */
+            acknowledged_at?: string | null;
+            /** Agent Id */
+            agent_id: string;
+            /** Attention Reason */
+            attention_reason?: string | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Feedback Id */
+            feedback_id: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /** Needs Attention */
+            needs_attention: boolean;
+            /** Outcome */
+            outcome?: {
+                [key: string]: unknown;
+            } | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
+            /** Trigger Ref */
+            trigger_ref?: string | null;
+            /** Triggered By User Id */
+            triggered_by_user_id?: string | null;
+            /** Turn Id */
+            turn_id: string;
+            usage: components["schemas"]["RunUsageOut"];
+        };
         /** RunScriptRequest */
         RunScriptRequest: {
             /** Name */
             name?: string | null;
             /** Source */
             source?: string | null;
+        };
+        /** RunUsageOut */
+        RunUsageOut: {
+            /** Cache Creation */
+            cache_creation?: number | null;
+            /** Cache Read */
+            cache_read?: number | null;
+            /** Input */
+            input?: number | null;
+            /** Output */
+            output?: number | null;
         };
         /** RunnerEventPayload */
         RunnerEventPayload: {
@@ -28469,6 +28915,15 @@ export interface components {
             supported: boolean;
             /** Truncated */
             truncated: boolean;
+        };
+        /** SetCredentialBody */
+        SetCredentialBody: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Value */
+            value: string;
         };
         /** SetPasswordRequest */
         SetPasswordRequest: {
@@ -28835,6 +29290,26 @@ export interface components {
             /** Visibility Status */
             visibility_status?: string | null;
         };
+        /**
+         * StoredExecutionProfile
+         * @description What the owner saved (``agent_execution_profiles``).
+         */
+        StoredExecutionProfile: {
+            /** Egress Allow */
+            egress_allow?: string[];
+            /** Max Turns */
+            max_turns?: number | null;
+            /** Run Budget Usd */
+            run_budget_usd?: number | null;
+            /** Sandbox Template */
+            sandbox_template?: string | null;
+            /** Tool Timeout S */
+            tool_timeout_s?: number | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
+        };
         /** SubscribeRequest */
         SubscribeRequest: {
             /** Resource Id */
@@ -29081,6 +29556,142 @@ export interface components {
             token_type: string;
             /** User Id */
             user_id: string;
+        };
+        /** ToolApprovalAvailable */
+        ToolApprovalAvailable: {
+            /** Key */
+            key: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Mutating */
+            mutating: boolean;
+            /** Source */
+            source: string;
+        };
+        /** ToolApprovalsRequest */
+        ToolApprovalsRequest: {
+            /** Approvals */
+            approvals?: string[];
+        };
+        /** ToolApprovalsResponse */
+        ToolApprovalsResponse: {
+            /** Approvals */
+            approvals: string[];
+            /** Available */
+            available: components["schemas"]["ToolApprovalAvailable"][];
+        };
+        /** TriggerDeliveryListResponse */
+        TriggerDeliveryListResponse: {
+            /** Data */
+            data: components["schemas"]["TriggerDeliveryOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** TriggerDeliveryOut */
+        TriggerDeliveryOut: {
+            /** Delivery Id */
+            delivery_id: string;
+            /** Received At */
+            received_at?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** Status */
+            status: string;
+        };
+        /** TriggerFireResponse */
+        TriggerFireResponse: {
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ignored" | "duplicate" | "accepted";
+        };
+        /** TriggerListResponse */
+        TriggerListResponse: {
+            /** Data */
+            data: components["schemas"]["TriggerOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * TriggerOut
+         * @description One trigger's public shape — never ``secret_enc``.
+         */
+        TriggerOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Created At */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Event Filter */
+            event_filter: string[];
+            /** Fire Url */
+            fire_url: string;
+            /** Id */
+            id: string;
+            /** Last Fired At */
+            last_fired_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name: string;
+            /** Prompt Template */
+            prompt_template: string;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour: number;
+            /** Updated At */
+            updated_at: string;
+            /** Verifier */
+            verifier: string;
+        };
+        /**
+         * TriggerWithSecretOut
+         * @description ``TriggerOut`` plus the plaintext secret — shown exactly once, right
+         *     after ``create`` or ``rotate-secret``. Never returned by a subsequent
+         *     read (``GET``/``PATCH`` use the bare :class:`TriggerOut`).
+         */
+        TriggerWithSecretOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Created At */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Event Filter */
+            event_filter: string[];
+            /** Fire Url */
+            fire_url: string;
+            /** Id */
+            id: string;
+            /** Last Fired At */
+            last_fired_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name: string;
+            /** Prompt Template */
+            prompt_template: string;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour: number;
+            /** Secret */
+            secret: string;
+            /** Updated At */
+            updated_at: string;
+            /** Verifier */
+            verifier: string;
         };
         /** UpdateAgentRequest */
         UpdateAgentRequest: {
@@ -29431,6 +30042,19 @@ export interface components {
             source_id?: string | null;
             /** Table Id */
             table_id?: string | null;
+        };
+        /** UpdateTriggerRequest */
+        UpdateTriggerRequest: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Event Filter */
+            event_filter?: unknown[] | null;
+            /** Name */
+            name?: string | null;
+            /** Prompt Template */
+            prompt_template?: string | null;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
         };
         /** UpdateUserRequest */
         UpdateUserRequest: {
@@ -50172,6 +50796,108 @@ export interface operations {
             };
         };
     };
+    broker_git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+                owner: string;
+                repo: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description git smart-HTTP response, streamed from the upstream host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-git-receive-pack-advertisement": unknown;
+                    "application/x-git-receive-pack-result": unknown;
+                    "application/x-git-upload-pack-advertisement": unknown;
+                    "application/x-git-upload-pack-result": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    broker_git_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+                owner: string;
+                repo: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description git smart-HTTP response, streamed from the upstream host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-git-receive-pack-advertisement": unknown;
+                    "application/x-git-receive-pack-result": unknown;
+                    "application/x-git-upload-pack-advertisement": unknown;
+                    "application/x-git-upload-pack-result": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     otlp_proxy_api_broker_otlp_v1__signal__post: {
         parameters: {
             query?: never;
@@ -65046,6 +65772,249 @@ export interface operations {
             };
         };
     };
+    list_agent_credentials_api_v1_agents__agent_id__credentials_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_credential_api_v1_agents__agent_id__credentials__kind___ref__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                kind: string;
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCredentialBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_agent_credential_api_v1_agents__agent_id__credentials__kind___ref__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                kind: string;
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_execution_profile_api_v1_agents__agent_id__execution_profile_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionProfileResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_execution_profile_api_v1_agents__agent_id__execution_profile_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecutionProfileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionProfileResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_memories_api_v1_agents__agent_id__memories_get: {
         parameters: {
             query?: {
@@ -65268,6 +66237,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tool_approvals_api_v1_agents__agent_id__tool_approvals_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolApprovalsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_tool_approvals_api_v1_agents__agent_id__tool_approvals_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolApprovalsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolApprovalsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -65555,6 +66622,58 @@ export interface operations {
             };
         };
     };
+    record_agent_run_outcome_api_v1_agents__slug__runs__run_id__outcome_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOutcomeResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_schedules_api_v1_agents__slug__schedules_get: {
         parameters: {
             query?: never;
@@ -65777,6 +66896,304 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_triggers_api_v1_agents__slug__triggers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_trigger_api_v1_agents__slug__triggers_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerWithSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_trigger_api_v1_agents__slug__triggers__trigger_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_trigger_api_v1_agents__slug__triggers__trigger_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_trigger_deliveries_api_v1_agents__slug__triggers__trigger_id__deliveries_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerDeliveryListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_trigger_secret_api_v1_agents__slug__triggers__trigger_id__rotate_secret_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RotateSecretRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerWithSecretOut"];
                 };
             };
             /** @description Not authenticated */
@@ -66499,6 +67916,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fire_trigger_api_v1_triggers__trigger_id__fire_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerFireResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

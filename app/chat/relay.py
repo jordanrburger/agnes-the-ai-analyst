@@ -7,7 +7,7 @@ holds a broker ticket, and it holds it **in memory only** — never in
 disk. CLI subprocesses are pointed at this relay's loopback address with a
 dummy key; the relay attaches the real ticket as the ``Authorization``
 header on the outbound leg to the Agnes server's broker routes
-(``/api/broker/{anthropic,agnes-api,agnes-mcp,data-apps}``).
+(``/api/broker/{anthropic,agnes-api,agnes-mcp,data-apps,data-apps.git,git}``).
 
 Tickets are pushed over stdin by the runner (see ``app/chat/runner.py``)
 via ``set_tickets`` at spawn and after every resume. Until a fresh ticket
@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import AsyncIterator
 from typing import Optional
 
 import httpx
@@ -46,6 +47,13 @@ _SCOPE_FOR_PREFIX = {
     # `/anthropic` — the broker attaches the real git credential on the
     # outbound side, so the sandbox never holds one.
     "/data-apps.git": "data_apps",
+    # Git broker for agents (§D of the 2026-09-23 autonomous-coding-agents
+    # design): `https://github.com/o/r` is rewritten by the runner's
+    # `insteadOf` config to `/git/github.com/o/r`, and the broker attaches the
+    # AGENT's git credential server-side. Its own `git` ticket, minted only
+    # for sessions whose agent holds a git credential. Transparent and
+    # streamed both ways (`_forward_git`) — a clone or push is a pack stream.
+    "/git": "git",
 }
 
 # Prefixes whose broker route replays a ``{method, path, body}`` envelope
@@ -66,7 +74,6 @@ _ENVELOPE_PREFIXES = frozenset({"/agnes-api", "/agnes-mcp", "/data-apps"})
 # while keeping connect/write/pool bounded. Fast `/agnes-api` and `/agnes-mcp`
 # calls still return promptly; the long read timeout only permits slow ones.
 _OUTBOUND_TIMEOUT = httpx.Timeout(connect=15.0, read=600.0, write=60.0, pool=15.0)
-
 
 
 async def _read_request_body(reader: "asyncio.StreamReader", headers: dict[str, str]) -> bytes:
@@ -111,6 +118,71 @@ async def _read_request_body(reader: "asyncio.StreamReader", headers: dict[str, 
     return await reader.readexactly(length) if length else b""
 
 
+_BODY_READ_CHUNK = 64 * 1024
+
+#: The ``/git`` leg's own request-body cap — the same figure as the broker's
+#: ``app.api.broker_git.MAX_GIT_REQUEST_BYTES`` (pinned equal by a test), so a
+#: runaway in-sandbox client is cut off here instead of streaming unbounded
+#: bytes through this process before the broker refuses them.
+MAX_GIT_REQUEST_BYTES = 512 * 1024 * 1024
+
+
+class _GitBodyTooLarge(Exception):
+    """The ``/git`` request body passed :data:`MAX_GIT_REQUEST_BYTES`."""
+
+
+async def _iter_request_body(
+    reader: "asyncio.StreamReader", headers: dict[str, str], *, limit: int = MAX_GIT_REQUEST_BYTES
+) -> AsyncIterator[bytes]:
+    """The request body as a stream — the ``/git`` leg's twin of
+    ``_read_request_body`` (same sized/chunked framing, same trailer
+    handling), yielding as bytes arrive instead of joining them first.
+
+    Raises :class:`_GitBodyTooLarge` once more than ``limit`` bytes have been
+    read, whatever the framing claims."""
+    seen = 0
+    async for chunk in _iter_request_body_unbounded(reader, headers):
+        seen += len(chunk)
+        if seen > limit:
+            raise _GitBodyTooLarge()
+        yield chunk
+
+
+async def _iter_request_body_unbounded(reader: "asyncio.StreamReader", headers: dict[str, str]) -> AsyncIterator[bytes]:
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        while True:
+            size_line = await reader.readline()
+            if not size_line:
+                return
+            size_field = size_line.split(b";", 1)[0].strip()
+            if not size_field:
+                continue
+            try:
+                size = int(size_field, 16)
+            except ValueError:
+                return
+            if size == 0:
+                while True:  # trailers, terminated by a blank line
+                    trailer = await reader.readline()
+                    if trailer in (b"\r\n", b"\n", b""):
+                        return
+            remaining = size
+            while remaining:
+                chunk = await reader.read(min(_BODY_READ_CHUNK, remaining))
+                if not chunk:
+                    return
+                remaining -= len(chunk)
+                yield chunk
+            await reader.readexactly(2)  # the CRLF that closes each chunk
+    remaining = int(headers.get("content-length", "0") or "0")
+    while remaining > 0:
+        chunk = await reader.read(min(_BODY_READ_CHUNK, remaining))
+        if not chunk:
+            return
+        remaining -= len(chunk)
+        yield chunk
+
+
 class Relay:
     """In-sandbox HTTP forwarder that never persists real credentials.
 
@@ -124,21 +196,24 @@ class Relay:
         self._main_ticket: Optional[str] = None
         self._mcp_ticket: Optional[str] = None
         self._data_apps_ticket: Optional[str] = None
+        self._git_ticket: Optional[str] = None
         self._armed = False
         self._server: Optional[asyncio.base_events.Server] = None
         self._client: Optional[httpx.AsyncClient] = None
 
-    def set_tickets(self, main: str, mcp: str, data_apps: str = "") -> None:
+    def set_tickets(self, main: str, mcp: str, data_apps: str = "", git: str = "") -> None:
         """Store fresh tickets in memory only.
 
         Never writes to ``os.environ`` or disk — the only copies of the
-        ticket values live in these instance attributes. ``data_apps``
-        defaults to ``""`` so a caller on the old (pre-wave-3B) two-ticket
-        ``ticket_push`` frame shape still works unchanged.
+        ticket values live in these instance attributes. ``data_apps`` and
+        ``git`` default to ``""`` so a caller on an older ``ticket_push``
+        frame shape still works unchanged; an empty ``git`` means the ``/git``
+        leg refuses (no agent git credential for this session).
         """
         self._main_ticket = main
         self._mcp_ticket = mcp
         self._data_apps_ticket = data_apps
+        self._git_ticket = git
         self._armed = True
 
     def disarm(self) -> None:
@@ -159,6 +234,8 @@ class Relay:
             return self._mcp_ticket
         if scope == "data_apps":
             return self._data_apps_ticket
+        if scope == "git":
+            return self._git_ticket
         return None
 
     # Headers never forwarded upstream: hop-by-hop framing (recomputed by
@@ -293,9 +370,13 @@ class Relay:
             name, _, value = line.decode("latin-1").partition(":")
             headers[name.strip().lower()] = value.strip()
 
+        prefix = "/" + path.lstrip("/").split("/", 1)[0]
+        if prefix == "/git" and self._client is not None:
+            await self._forward_git(reader, writer, method, path, headers)
+            return
+
         body = await _read_request_body(reader, headers)
 
-        prefix = "/" + path.lstrip("/").split("/", 1)[0]
         try:
             if prefix == "/anthropic" and self._client is not None:
                 # Streaming-capable transparent leg: the model's completion
@@ -342,6 +423,66 @@ class Relay:
             writer.write(f"Content-Type: {ctype}\r\n".encode())
         writer.write(f"Content-Length: {len(content)}\r\n\r\n".encode())
         writer.write(content)
+        await writer.drain()
+
+    async def _forward_git(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        method: str,
+        path: str,
+        headers: dict[str, str],
+    ) -> None:
+        """The ``/git`` leg: streamed request body up, streamed response down.
+
+        A clone's pack and a push's pack are both unbounded, so neither side
+        is buffered here — the body is read off the socket as the broker
+        consumes it (``_iter_request_body``) and the response is written in
+        chunks as it arrives. The request body is capped here too
+        (:data:`MAX_GIT_REQUEST_BYTES`, the broker's own figure) — a declared
+        oversize length is refused before dialing, a stream that runs past it
+        is cut off mid-send — both as ``413``.
+        """
+        try:
+            url, out_headers = self._transparent_request(path, headers)
+        except RuntimeError as exc:
+            payload = str(exc).encode()
+            writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+            writer.write(payload)
+            await writer.drain()
+            return
+        assert self._client is not None
+        verb = method.upper()
+        declared = headers.get("content-length", "")
+        if declared.strip().isdigit() and int(declared) > MAX_GIT_REQUEST_BYTES:
+            await self._write_git_too_large(writer)
+            return
+        content = _iter_request_body(reader, headers) if verb == "POST" else None
+        req = self._client.build_request(verb, url, content=content, headers=out_headers)
+        try:
+            resp = await self._client.send(req, stream=True)
+        except _GitBodyTooLarge:
+            await self._write_git_too_large(writer)
+            return
+        except httpx.HTTPError as exc:
+            payload = f"git broker unreachable: {type(exc).__name__}".encode()
+            writer.write(f"HTTP/1.1 502 Bad Gateway\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+            writer.write(payload)
+            await writer.drain()
+            return
+        try:
+            ctype = resp.headers.get("content-type", "application/octet-stream")
+            await self._stream_response(writer, resp, ctype)
+        finally:
+            await resp.aclose()
+
+    @staticmethod
+    async def _write_git_too_large(writer: asyncio.StreamWriter) -> None:
+        payload = f"git request body exceeds {MAX_GIT_REQUEST_BYTES} bytes".encode()
+        writer.write(
+            f"HTTP/1.1 413 Payload Too Large\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+        )
+        writer.write(payload)
         await writer.drain()
 
     async def _stream_response(

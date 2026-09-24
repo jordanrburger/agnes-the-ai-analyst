@@ -1,5 +1,3 @@
-
-
 class TestChunkedRequestBodies:
     """Devin Review on #1252: git pushes arrive chunked.
 
@@ -51,9 +49,7 @@ def test_the_relay_origin_the_data_apps_skill_uses_is_actually_set():
     import pathlib
     import re
 
-    runner = (pathlib.Path(__file__).resolve().parents[1] / "app" / "chat" / "runner.py").read_text(
-        encoding="utf-8"
-    )
+    runner = (pathlib.Path(__file__).resolve().parents[1] / "app" / "chat" / "runner.py").read_text(encoding="utf-8")
     assert 'os.environ["AGNES_SERVER_BASE"]' in runner, "the skill's clone command has no base to expand"
     # It must be the origin, NOT the /agnes-api base.
     m = re.search(r'os\.environ\["AGNES_SERVER_BASE"\] = f"([^"]+)"', runner)
@@ -95,3 +91,44 @@ def test_the_skill_re_points_the_remote_before_pushing():
     assert "port changes every time the runner starts" in skill, "the reason is not stated"
     # The instruction must come with the clone, not further down the document.
     assert skill.index("remote set-url origin") < skill.index("## 1. Scaffold-first")
+
+
+def test_git_relay_body_cap_matches_the_broker():
+    from app.api.broker_git import MAX_GIT_REQUEST_BYTES as broker_cap
+    from app.chat.relay import MAX_GIT_REQUEST_BYTES as relay_cap
+
+    assert relay_cap == broker_cap
+
+
+def test_git_relay_body_stream_is_cut_off_past_the_cap():
+    import asyncio as _asyncio
+
+    import pytest as _pytest
+
+    from app.chat.relay import _GitBodyTooLarge, _iter_request_body
+
+    async def _run():
+        reader = _asyncio.StreamReader()
+        reader.feed_data(b"x" * 100)
+        reader.feed_eof()
+        got = []
+        with _pytest.raises(_GitBodyTooLarge):
+            async for chunk in _iter_request_body(reader, {"content-length": "100"}, limit=64):
+                got.append(chunk)
+        return got
+
+    _asyncio.run(_run())
+
+
+def test_git_relay_body_under_the_cap_streams_whole():
+    import asyncio as _asyncio
+
+    from app.chat.relay import _iter_request_body
+
+    async def _run():
+        reader = _asyncio.StreamReader()
+        reader.feed_data(b"5\r\nhello\r\n0\r\n\r\n")
+        reader.feed_eof()
+        return b"".join([c async for c in _iter_request_body(reader, {"transfer-encoding": "chunked"}, limit=64)])
+
+    assert _asyncio.run(_run()) == b"hello"

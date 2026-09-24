@@ -755,6 +755,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "catalog": "List Available Tables",
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
+    "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "fact_type_map": "List Fact Types With Counts",
     "fact_facets": "List Filterable Entity Values",
     "schema": "Get Table Schema",

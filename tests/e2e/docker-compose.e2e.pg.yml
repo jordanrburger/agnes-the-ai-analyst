@@ -1,0 +1,80 @@
+# docker-compose.e2e.pg.yml — Postgres app-state + mock MCP overlay for the
+# autonomous-agent E2E (tests/e2e/test_autonomous_agent_flow.py, §I of
+# docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md).
+#
+# An OVERRIDE of docker-compose.e2e.yml, never used alone:
+#
+#   docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
+#   AGNES_E2E_FAKE_AGENT=1 ANTHROPIC_API_KEY=dummy \
+#     docker compose -f tests/e2e/docker-compose.e2e.yml \
+#                    -f tests/e2e/docker-compose.e2e.pg.yml up -d --build --wait
+#
+# (the conftest fixture does exactly this when AGNES_E2E_PG=1). Adds:
+#
+# - `postgres` + a one-shot `migrate` (alembic upgrade head) the app waits on
+#   — same shape as the root docker-compose.postgres.yml. Every table the
+#   autonomous-agent features need (agent_credentials, agent_tool_approvals,
+#   agent_triggers, …) is Postgres-only under the A3 ratchet, so the default
+#   DuckDB e2e stack cannot run this flow at all.
+# - `mock-mcp` — tests/e2e/mock_github_mcp.py, a FastMCP streamable-HTTP
+#   server that records the Authorization header of every call.
+# - the switches: agent profiles + inbound triggers on, a fixed test-only
+#   vault key (agent credentials and trigger secrets are Fernet-encrypted).
+#
+# Every value here is a throwaway for this test stack — none is a credential
+# anywhere else.
+
+services:
+  agnes:
+    environment:
+      DATABASE_URL: "postgresql+psycopg://agnes:e2e-postgres-password@postgres:5432/agnes"
+      # Test-only Fernet key (32 url-safe base64 bytes). Never reuse.
+      AGNES_VAULT_KEY: "N8vxga3qOXBQGMMPknoPpoQsR9ipPxISA5_YgWlcFLk="
+      AGNES_AGENT_PROFILES_ENABLED: "1"
+      AGNES_AGENT_INBOUND_TRIGGERS_ENABLED: "1"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mock-mcp:
+        condition: service_healthy
+
+  postgres:
+    image: "${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}"
+    environment:
+      POSTGRES_USER: agnes
+      POSTGRES_PASSWORD: e2e-postgres-password
+      POSTGRES_DB: agnes
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agnes -d agnes"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.e2e
+    command: ["/opt/venv/bin/alembic", "upgrade", "head"]
+    working_dir: /app
+    environment:
+      DATABASE_URL: "postgresql+psycopg://agnes:e2e-postgres-password@postgres:5432/agnes"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  mock-mcp:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.e2e
+    command: ["/opt/venv/bin/python", "/app/tests/e2e/mock_github_mcp.py"]
+    environment:
+      MOCK_MCP_PORT: "8765"
+    ports:
+      # Loopback publish so the host-side test can read/reset the call log.
+      - "127.0.0.1:${AGNES_E2E_MOCK_MCP_PORT:-8765}:8765"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8765/_health"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

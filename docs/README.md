@@ -63,7 +63,11 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
 - [`admin/collections-vs-data-packages.md`](admin/collections-vs-data-packages.md) — uploading files vs. registering a live source
+- [`agents.md`](agents.md) — running agents unattended: inbound webhook triggers (GitHub, Linear, signed scripts)
 - [`agent-recipes/announcement-drafting-agent.md`](agent-recipes/announcement-drafting-agent.md) — recipe: a Slack-routed, CMS-drafting autonomous agent from Agnes primitives
+- [`agent-recipes/autonomous-coding-agent.md`](agent-recipes/autonomous-coding-agent.md) — recipe: a ticket-to-pull-request coding agent with its own credentials, signed tracker triggers, unattended approvals and an execution profile
+- [`agent-recipes/retrospective-loop.md`](agent-recipes/retrospective-loop.md) — recipe: report what became of an autonomous agent's pull requests, score its sessions on it, and have it propose (human-approved) memories
+- [`agent-credentials.md`](agent-credentials.md) — credentials an agent holds in its own right: binding kinds, who may manage them, and what changes at the MCP forward
 - [`agent-setup-prompt.md`](agent-setup-prompt.md) — customize the `/setup` page banner
 - [`agent-workspace-prompt.md`](agent-workspace-prompt.md) — customize the generated analyst `CLAUDE.md`
 - [`initial-workspace-override.md`](initial-workspace-override.md) — per-instance analyst-workspace skeleton override
