@@ -338,9 +338,11 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   head "diverged" rather than "ahead" — been analysed by Devin without a new
   issue posted at it (Devin's own "Devin Review" commit status on the head is the
   witness — only a status the Devin app itself created counts, never one merely
-  named like it). A head Devin never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval; so does the cut
-  PR (its commits are `github-actions[bot]`'s own, which the bridge cannot
-  self-approve). A blocked PR names that approver.
+  named like it). A head Devin never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
+  approved by `release-cut-approve.yml` instead (its commits are
+  `github-actions[bot]`'s own, which the bridge cannot self-approve), and by
+  a person only while that workflow has no token. A blocked PR names that
+  approver.
 - **The cut PR rides the same queue.** Queue it after the feature PRs you
   want in that version have landed. A fragment merged after the cut PR opened
   is a new file under `changelog.d/` and does not collide with the cut branch;
@@ -355,8 +357,7 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   the "bypass rules" checkbox), which skips the queue and the review rule;
   classic branch protection still requires `test` and `docker-build` green,
   so a bypass merge is "not re-tested against current `main`", never
-  "untested". Legitimate reasons: a hotfix, the cut PR (its bot commits can
-  never get the bridge's approval), or a PR Devin never ANALYSED after its
+  "untested". Legitimate reasons: a hotfix, or a PR Devin never ANALYSED after its
   last push (no "Devin Review" status on the head) and so has no approval.
   A rebased PR whose head Devin did analyse is not such a case — the bridge
   approves it once every thread is resolved. Put the
@@ -477,8 +478,10 @@ writes that field, there is no drift to reconcile and no need to cross-check
   added in #2339): fix what Devin flagged, push, wait for the re-review. The
   approval persists across later pushes and falls only to a later Devin
   review that lists issues. An outside
-  collaborator's PR and the cut PR need a person other than the author to
-  approve (`gh pr review <N> --approve`).
+  collaborator's PR needs a person other than the author to approve
+  (`gh pr review <N> --approve`); the cut PR is approved by
+  `release-cut-approve.yml`, and needs that person only while the workflow
+  has no token.
 - **Other people's PRs you're taking over**: dismiss any prior
   CHANGES_REQUESTED reviews (yours or someone else's) before the queue will
   take the PR; after pushing your fixes, wait for Devin's verdict (member PR)

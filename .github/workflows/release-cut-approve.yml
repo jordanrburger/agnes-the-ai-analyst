@@ -312,8 +312,10 @@ jobs:
             #
             # Queueing the cut stays with a person: this identity is
             # deliberately not granted the Contents write a queue entry needs.
-            if ! parked=$(gh api "repos/$REPO/actions/runs?head_sha=$head_sha&per_page=100" \
-                            --jq '.workflow_runs[] | select(.conclusion == "action_required") | .id'); then
+            # Only this PR's own runs: same event, branch and repository, never
+            # another run that merely shares the commit.
+            if ! parked=$(gh api "repos/$REPO/actions/runs?head_sha=$head_sha&event=pull_request&branch=$head_ref&per_page=100" \
+                            --jq ".workflow_runs[] | select(.conclusion == \"action_required\" and .head_repository.full_name == \"$REPO\") | .id"); then
               echo "#$n: could not list workflow runs at $head_sha — will retry next poll"
               parked=""
             fi

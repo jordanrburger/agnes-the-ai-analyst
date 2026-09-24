@@ -213,11 +213,11 @@ jobs:
           # dismiss reviews on push — so a force-push to this branch after it
           # was approved would inherit both the approval and the instruction,
           # and land content nothing checked (CWE-863). `release-cut-approve.yml`
-          # queues the PR itself, in the same run that verified it, against the
-          # exact commit it verified. A queue entry is pinned to that commit,
-          # so a branch that moves is dropped from the queue rather than
-          # riding a check it never had.
+          # approves the exact commit it verified, and a person queues the PR.
+          # A queue entry is pinned to the commit it was made at, so a branch
+          # that moves is dropped from the queue rather than riding a check it
+          # never had.
           #
-          # Where that workflow has no credential and does nothing, this PR
-          # waits for a human — who is then the one deciding to merge it, with
-          # the diff in front of them.
+          # Where that workflow has no credential and does nothing, the person
+          # also approves it — deciding to merge it with the diff in front of
+          # them.
