@@ -313,4 +313,3 @@ def test_a_default_is_what_the_runtime_uses_and_never_fails_the_save(seeded_app,
         assert fields[key]["default"] == value
     posted = {key: fields[key]["default"] for key in ("intake_url", "cutover_at", "retry_interval")}
     assert _post(seeded_app, posted).status_code == 200
-
