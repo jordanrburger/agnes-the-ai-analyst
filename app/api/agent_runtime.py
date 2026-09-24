@@ -1075,10 +1075,9 @@ async def list_owner_schedules(
     return {
         "data": result.rows,
         "runs_available": result.runs_available,
-        # The badge's number and the runs it counts that no schedule row can
-        # carry — so a client can always show the reader what the number is.
+        # The badge's number — the sum of the rows' `attention_count`, by
+        # construction (the badge counts only runs a row here can carry).
         "attention_total": result.attention_total,
-        "unscheduled_attention": result.unscheduled_attention,
     }
 
 

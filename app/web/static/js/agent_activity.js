@@ -425,30 +425,6 @@
     }, Promise.resolve(true));
   }
 
-  /** Runs with no schedule row (the block above the table): Dismiss removes
-   *  the line, and the block once it is empty, and the counts follow. */
-  function wireUnscheduled() {
-    var section = document.querySelector("[data-act-unscheduled]");
-    if (!section) return;
-    Array.prototype.forEach.call(section.querySelectorAll("[data-attn-dismiss]"), function (btn) {
-      btn.addEventListener("click", function () {
-        var line = btn.closest("[data-attn-run]");
-        if (!line) return;
-        btn.disabled = true;
-        acknowledgeRun(line.dataset.agentSlug, line.dataset.runId).then(function (ok) {
-          if (!ok) {
-            btn.disabled = false;
-            btn.textContent = "Couldn’t dismiss";
-            return;
-          }
-          line.remove();
-          if (!section.querySelector("[data-attn-run]")) section.remove();
-          setAttentionTotal(attentionTotal() - 1);
-        });
-      });
-    });
-  }
-
   function menuFor(row) {
     if (!window.chatRowMenu) return null;
     var name = (row.querySelector(".act-name") || {}).textContent || "this schedule";
@@ -511,7 +487,6 @@
 
   function wire() {
     hydrateTimes(document);
-    wireUnscheduled();
     var rows = document.querySelectorAll(".act-row");
     Array.prototype.forEach.call(rows, function (row) {
       // The MENU first, and unconditionally. It used to be wired after the

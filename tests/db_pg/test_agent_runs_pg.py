@@ -55,6 +55,16 @@ def _open(repo, run_id="run_1", *, agent="ag_1", owner="u_owner", kind="schedule
     return run_id
 
 
+def _live_schedule(pg_engine, sid="sch_1", *, agent="ag_1"):
+    """A schedule row for attention runs to hang off: the badge counts only
+    runs whose schedule still exists (there is nothing else to open, pause or
+    edit), so every attention test needs one."""
+    from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
+
+    AgentSchedulesPgRepository(pg_engine).create(id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p")
+    return sid
+
+
 class TestOpeningARun:
     def test_a_run_exists_from_dispatch_not_from_completion(self, repo):
         # The whole point of opening at dispatch: a queued run is a VISIBLE
@@ -181,10 +191,11 @@ class TestClosingARun:
 
 
 class TestAttention:
-    def test_a_question_and_a_failure_both_ask_for_the_owner(self, repo):
-        _open(repo, "run_ask")
-        _open(repo, "run_bad")
-        _open(repo, "run_ok")
+    def test_a_question_and_a_failure_both_ask_for_the_owner(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_ask", trigger_ref=sid)
+        _open(repo, "run_bad", trigger_ref=sid)
+        _open(repo, "run_ok", trigger_ref=sid)
         repo.close_run("run_ask", "needs_input", attention_reason="Open revisions for all three?")
         repo.close_run("run_bad", "failed", error_code="budget_exhausted")
         repo.close_run("run_ok", "succeeded")
@@ -193,32 +204,51 @@ class TestAttention:
         assert ids == {"run_ask", "run_bad"}
         assert repo.count_attention_for_owner("u_owner") == 2
 
-    def test_a_failure_somebody_watched_does_not_ask_for_the_owner(self, repo):
-        """The badge is for runs NOBODY was watching. A chat turn that failed
-        did so in front of the person typing it, and an API caller got its
-        error back; counting either lit the rail with a run the activity page
-        had no row to show. Per-row `needs_attention` stays true — the run is
-        still failed and unacknowledged — it is the OWNER-level set that is
-        narrowed."""
-        from src.agent_runs import UNATTENDED_TRIGGER_KINDS, needs_attention
+    def test_only_a_run_the_activity_page_can_show_asks_for_the_owner(self, repo, pg_engine):
+        """The badge counts runs a reader can act on from /agents/activity —
+        a schedule's, while that schedule exists. A chat turn that failed did
+        so in front of the person typing it; an API caller got its error
+        back; a webhook or delegation records no run yet and has no row; a
+        deleted schedule's run has nothing left to pause, edit or open.
+        Counting any of them lit the rail with a number the page could not
+        show. Per-row `needs_attention` stays true — the run is still failed
+        and unacknowledged — it is the OWNER-level set that is narrowed."""
+        from src.agent_runs import ATTENTION_TRIGGER_KINDS, needs_attention
 
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_live", trigger_ref=sid)
+        _open(repo, "run_orphan", trigger_ref="sch_deleted")
         _open(repo, "run_chat", kind="chat")
         _open(repo, "run_api", kind="api")
         _open(repo, "run_manual", kind="manual")
         _open(repo, "run_hook", kind="webhook")
         _open(repo, "run_deleg", kind="delegation")
-        for rid in ("run_chat", "run_api", "run_manual", "run_hook", "run_deleg"):
+        for rid in ("run_live", "run_orphan", "run_chat", "run_api", "run_manual", "run_hook", "run_deleg"):
             repo.close_run(rid, "failed", error_code="boom")
 
-        assert {r["id"] for r in repo.list_attention_for_owner("u_owner")} == {"run_hook", "run_deleg"}
-        assert repo.count_attention_for_owner("u_owner") == 2
+        assert [r["id"] for r in repo.list_attention_for_owner("u_owner")] == ["run_live"]
+        assert repo.count_attention_for_owner("u_owner") == 1
         assert needs_attention(repo.get("run_chat")) is True, "the row itself still says so"
-        assert {"schedule", "webhook", "delegation"} == set(UNATTENDED_TRIGGER_KINDS)
+        assert needs_attention(repo.get("run_orphan")) is True
+        assert set(ATTENTION_TRIGGER_KINDS) == {"schedule"}
 
-    def test_acknowledging_clears_it_without_changing_the_outcome(self, repo):
+    def test_deleting_the_schedule_stops_its_old_failures_asking(self, repo, pg_engine):
+        from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
+
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_bad", trigger_ref=sid)
+        repo.close_run("run_bad", "failed", error_code="boom")
+        assert repo.count_attention_for_owner("u_owner") == 1
+
+        AgentSchedulesPgRepository(pg_engine).delete(sid)
+
+        assert repo.count_attention_for_owner("u_owner") == 0
+
+    def test_acknowledging_clears_it_without_changing_the_outcome(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
         from src.agent_runs import needs_attention
 
-        _open(repo, "run_ask")
+        _open(repo, "run_ask", trigger_ref=sid)
         repo.close_run("run_ask", "needs_input", attention_reason="Which two?")
         assert needs_attention(repo.get("run_ask")) is True
 
@@ -235,9 +265,10 @@ class TestAttention:
         assert repo.acknowledge("run_ask", "u_someone_else") is False
         assert repo.get("run_ask")["acknowledged_by"] == "u_owner"
 
-    def test_attention_is_scoped_to_one_owner(self, repo):
-        _open(repo, "run_mine", owner="u_owner")
-        _open(repo, "run_theirs", owner="u_other")
+    def test_attention_is_scoped_to_one_owner(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_mine", owner="u_owner", trigger_ref=sid)
+        _open(repo, "run_theirs", owner="u_other", trigger_ref=sid)
         repo.close_run("run_mine", "failed")
         repo.close_run("run_theirs", "failed")
         assert [r["id"] for r in repo.list_attention_for_owner("u_owner")] == ["run_mine"]

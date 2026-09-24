@@ -152,30 +152,6 @@
     {%- if _draft %} {{ _draft | length }} {{ 'is' if _draft | length == 1 else 'are' }} waiting on {{ 'an agent that is' if _draft | length == 1 else 'agents that are' }} still {{ 'a draft' if _draft | length == 1 else 'drafts' }}.{% endif %}
   </p>
 
-  {% if unscheduled_attention %}
-  {#- The remainder of the badge's number: runs asking for the reader that no
-      row below can carry — a webhook or a delegation fired, or the schedule
-      that caused the run has since been deleted. Without this the badge could
-      say "1" over a table with nothing to click, which is the one thing a
-      badge must never do. Same line shape as an opened row's history, so a
-      run looks the same wherever it is listed. -#}
-  <section class="act-unscheduled" data-act-unscheduled aria-labelledby="act-unscheduled-h">
-    <h2 id="act-unscheduled-h" class="act-runs-cap">Runs that need you, outside any schedule</h2>
-    {% for r in unscheduled_attention %}
-    <div class="act-run act-run--attn" data-attn-run data-agent-slug="{{ r.agent_slug or '' }}" data-run-id="{{ r.id }}">
-      <span><span class="badge badge--{{ 'danger' if r.status == 'failed' else 'warn' }}">{{ (r.status or '') | replace('_', ' ') | capitalize }}</span></span>
-      <span class="act-when">{% if r.started_at %}<time datetime="{{ r.started_at }}" data-hydrated="1" data-act-when>{{ r.started_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}</span>
-      <span class="act-run-who">{{ r.agent_name or 'An agent that has since been removed' }} · {{ {'webhook': 'webhook', 'delegation': 'delegated by another agent', 'schedule': 'a schedule since deleted'}.get(r.trigger_kind, r.trigger_kind) }}</span>
-      <span class="act-run-sum{% if r.status == 'failed' %} act-run-sum--error{% endif %}">{{ r.attention_reason or r.error_message or r.summary or ('Failed with no message' if r.status == 'failed' else '') }}</span>
-      <span class="act-run-tail">
-        {% if r.agent_slug %}<button type="button" class="act-run-ack" data-attn-dismiss title="Stop this run asking for attention. It stays {{ r.status | replace('_', ' ') }}.">Dismiss</button>{% endif %}
-        {% if r.session_id %}<a class="act-run-link" href="/chat?session={{ r.session_id }}">Open transcript →</a>{% else %}<span class="act-run-nolink">No transcript</span>{% endif %}
-      </span>
-    </div>
-    {% endfor %}
-  </section>
-  {% endif %}
-
   <div class="data-table-wrap act-table-wrap">
     <table class="ds-table act-table">
       <thead>

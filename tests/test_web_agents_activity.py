@@ -838,7 +838,7 @@ class TestEveryUnseenFailureIsFindable:
     the table to click — the remaining failure's schedule had succeeded since,
     so its row read "Succeeded" with no mark on it. These pin the four places
     that failure has to surface: the row, its Last run cell, the opening
-    sentence, and (for a run with no schedule row at all) its own block.
+    sentence, and the opened history.
     """
 
     OLDER_FAILURE = {
@@ -886,7 +886,6 @@ class TestEveryUnseenFailureIsFindable:
         assert row["attention_count"] == 1
         assert row["attention_run_ids"] == ["run_old"]
         assert result.attention_total == 1
-        assert result.unscheduled_attention == []
 
     def test_such_a_row_is_marked_and_says_what_is_hidden_behind_succeeded(self, web_client, admin_cookie, monkeypatch):
         TestTheAttentionTrailEnds()._with_run(monkeypatch, self.LATEST_SUCCESS, older=[self.OLDER_FAILURE])
@@ -917,47 +916,7 @@ class TestEveryUnseenFailureIsFindable:
 
         assert [r["id"] for r in sorted([healthy, covered], key=svc._order)] == ["covered", "healthy"]
 
-    def test_a_run_with_no_schedule_row_gets_its_own_block(self, web_client, admin_cookie, monkeypatch):
-        """A webhook fired and failed. The badge counts it; no row in the table
-        can carry it. Without its own block the number would point at nothing,
-        which is the one thing a badge must never do."""
-        import app.services.agent_activity as svc
-
-        webhook = {
-            "id": "run_hook",
-            "status": "failed",
-            "acknowledged_at": None,
-            "trigger_kind": "webhook",
-            "trigger_ref": None,
-            "agent_id": "a1",
-            "error_message": "The webhook body had no question in it.",
-            "started_at": datetime(2026, 3, 15, 8, 0, tzinfo=UTC),
-        }
-
-        class FakeRuns:
-            def latest_for_trigger(self, kind, ref):
-                return None
-
-            def list_attention_for_owner(self, owner, *, limit=50):
-                return [dict(webhook)]
-
-        monkeypatch.setattr(svc, "agent_runs_repo", lambda: FakeRuns())
-        _agent("a1", "Delivery Health", "dh")
-        _schedule("s1", "a1", "revenue-reconciliation")
-
-        result = svc.owner_schedules("admin1", now=NOW)
-        assert result.attention_total == 1
-        assert result.rows[0]["attention_count"] == 0
-        assert [r["id"] for r in result.unscheduled_attention] == ["run_hook"]
-        assert result.unscheduled_attention[0]["agent_slug"] == "dh", "the page needs the slug to dismiss it"
-
-        html = _get(web_client, admin_cookie)
-        assert "Runs that need you, outside any schedule" in html
-        assert 'data-run-id="run_hook"' in html
-        assert "Delivery Health · webhook" in html
-        assert "data-attn-dismiss" in html
-
-    def test_the_api_carries_the_same_two_fields(self, web_client, admin_cookie, monkeypatch):
+    def test_the_api_carries_the_badges_number(self, web_client, admin_cookie, monkeypatch):
         import app.services.agent_activity as svc
 
         monkeypatch.setattr(
@@ -970,7 +929,6 @@ class TestEveryUnseenFailureIsFindable:
         )
         assert r.status_code == 200, r.text
         assert r.json()["attention_total"] == 0
-        assert r.json()["unscheduled_attention"] == []
 
 
 class TestDismissMovesEveryCount:
@@ -994,12 +952,14 @@ class TestDismissMovesEveryCount:
         for needle in (".rail-i-attn", ".tab-strip__count", "[data-attn-lede]", "nav-agents"):
             assert needle in body, f"setAttentionTotal no longer moves {needle}"
 
-    def test_both_dismiss_paths_go_through_it(self):
+    def test_every_dismiss_goes_through_it(self):
+        """Both doors — the row menu and the opened history — settle a run
+        through `noteRowDismissed`, which is the only caller of the setter."""
         js = self._js()
-        for fn in ("function noteRowDismissed", "function wireUnscheduled"):
-            body = js[js.index(fn) :]
-            body = body[: body.index("\n  }\n")]
-            assert "setAttentionTotal(attentionTotal() - 1)" in body, f"{fn} moves the counts by hand"
+        body = js[js.index("function noteRowDismissed") :]
+        body = body[: body.index("\n  }\n")]
+        assert "setAttentionTotal(attentionTotal() - 1)" in body
+        assert js.count("setAttentionTotal(attentionTotal() - 1)") == 1, "a second caller moves the counts by hand"
 
     def test_the_row_menu_dismisses_every_run_the_row_counts(self):
         """One of two cleared and the dot left on is a control that looks like

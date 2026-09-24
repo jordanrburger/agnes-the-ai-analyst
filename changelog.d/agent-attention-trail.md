@@ -29,20 +29,17 @@
   row now carries the mark, sorts first, says `· 1 earlier needs you` beside
   its `Succeeded`, and its opened history lists the older failure under its
   own heading even when it has scrolled off the recent runs.
-- **A failed run with no schedule row gets its own list.** A webhook or
-  delegation that failed — or a run of a schedule since deleted — counted in
-  the badge and appeared nowhere. `/agents/activity` now lists these above the
-  table, each with a Dismiss.
-- **A chat turn that fails in front of you no longer lights the badge.** The
-  badge counts runs nobody was watching (`schedule`, `webhook`, `delegation`);
-  a `chat`, `manual` or `api` failure happened in front of whoever asked, and
-  counting it sent people to a page with no row for it.
+- **The badge counts only what the Activity page can show.** A chat turn that
+  failed in front of you, and a run of a schedule you have since deleted, both
+  used to light it — and both sent you to a page with no row to click. Now it
+  counts a schedule's runs while that schedule exists; deleting a schedule
+  stops its old failures asking.
 
 ### Internal
 
 - `GET /api/v1/agent-schedules` rows carry `attention_count` /
-  `attention_run_ids`, and the envelope carries `attention_total` and
-  `unscheduled_attention`; `agnes agent schedule list` prints `needs_you`.
+  `attention_run_ids` and the envelope carries `attention_total`;
+  `agnes agent schedule list` prints `needs_you`.
 
 - `ds.tabs` items accept an optional `count` (with `count_label` for screen
   readers), and the shared row menu accepts `actions` as a function so a

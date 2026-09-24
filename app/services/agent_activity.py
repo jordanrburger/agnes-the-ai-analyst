@@ -29,7 +29,7 @@ and the honest one is the alarming one.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,7 +39,6 @@ from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
-    agents_repo,
 )
 from src.scheduler import next_due_at
 
@@ -54,14 +53,11 @@ class OwnerSchedules:
     #: False when this instance cannot record run outcomes at all.
     runs_available: bool
     #: Every run of this owner's that is still asking for them — the number
-    #: the rail badge shows. Each row's `attention_count` is its share; the
-    #: remainder is `unscheduled_attention`.
+    #: the rail badge shows, and the sum of the rows' `attention_count`. The
+    #: two agree by construction: the badge counts only runs a row here can
+    #: carry (`src.agent_runs.ATTENTION_TRIGGER_KINDS`, schedules that still
+    #: exist), so the number never points at nothing.
     attention_total: int = 0
-    #: Runs asking for the owner that no row in `rows` can carry: a webhook or
-    #: delegation fired, or the schedule that caused the run has since been
-    #: deleted. Without these the badge could name a number the page had
-    #: nothing to show for, which is the one thing a badge must never do.
-    unscheduled_attention: list[dict[str, Any]] = field(default_factory=list)
 
 
 def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime) -> datetime | None:
@@ -99,7 +95,6 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
     # find: the failure had been followed by a success, so its row read
     # "Succeeded" with nothing on it to click. One read, grouped by cause.
     asking: dict[str, list[dict[str, Any]]] = {}
-    unscheduled: list[dict[str, Any]] = []
     runs_available = True
     try:
         repo = agent_runs_repo()
@@ -107,13 +102,13 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
             found = repo.latest_for_trigger("schedule", row["id"])
             if found is not None:
                 latest[row["id"]] = found
-        known = {row["id"] for row in rows}
         for run in repo.list_attention_for_owner(owner_user_id, limit=_ATTENTION_LIMIT):
-            ref = run.get("trigger_ref")
-            if run.get("trigger_kind") == "schedule" and ref in known:
-                asking.setdefault(ref, []).append(run)
-            else:
-                unscheduled.append(run)
+            # The repository already narrows to runs a row here can carry; the
+            # membership check only guards against a schedule deleted between
+            # the two reads.
+            asking.setdefault(run.get("trigger_ref"), []).append(run)
+        known = {row["id"] for row in rows}
+        asking = {ref: runs for ref, runs in asking.items() if ref in known}
     except RequiresPostgresBackend:
         runs_available = False
     except Exception:
@@ -123,12 +118,10 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
         logger.exception("agent activity: reading run outcomes for %s failed", owner_user_id)
         runs_available = False
 
-    agents = {r["agent_id"]: (r.get("agent_name"), r.get("agent_slug")) for r in rows}
     return OwnerSchedules(
         rows=sorted((_row(r, latest.get(r["id"]), asking.get(r["id"], ()), now=now) for r in rows), key=_order),
         runs_available=runs_available,
-        attention_total=sum(len(v) for v in asking.values()) + len(unscheduled),
-        unscheduled_attention=[_unscheduled(run, agents) for run in unscheduled],
+        attention_total=sum(len(v) for v in asking.values()),
     )
 
 
@@ -136,26 +129,6 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
 #: An owner with more than this many unseen failures has a bigger problem than
 #: pagination, and the badge still shows "9+".
 _ATTENTION_LIMIT = 200
-
-
-def _unscheduled(run: dict[str, Any], agents: dict[str, tuple[Any, Any]]) -> dict[str, Any]:
-    """One attention run with no schedule row to sit under, plus WHOSE it is —
-    the page needs the agent's name to say so and its slug to dismiss it."""
-    agent_id = run.get("agent_id")
-    name, slug = agents.get(agent_id, (None, None))
-    if slug is None and agent_id:
-        try:
-            row = agents_repo().get_by_id(agent_id)
-        except Exception:  # noqa: BLE001 - a missing name degrades the label, never the page
-            row = None
-        if row:
-            name, slug = row.get("name"), row.get("slug")
-    out = _run(run) or {}
-    out["trigger_kind"] = run.get("trigger_kind")
-    out["agent_id"] = agent_id
-    out["agent_name"] = name
-    out["agent_slug"] = slug
-    return out
 
 
 def _order(row: dict[str, Any]) -> tuple:
