@@ -51,20 +51,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/me/stats", tags=["me"])
 
 
-def _session_data_dir() -> Path:
-    """Like ``app.api.admin_user_sessions._session_data_dir`` but also
-    honoring the legacy ``AGNES_SESSION_DATA_DIR`` env var. The fallback
-    default matches the admin resolver (and the upload API's actual write
-    location, ``${DATA_DIR}/user_sessions``) — the old ``/data/sessions``
-    default pointed at a directory nothing writes to (#640 review)."""
-    return Path(os.environ.get("SESSION_DATA_DIR") or os.environ.get("AGNES_SESSION_DATA_DIR") or "/data/user_sessions")
-
-
-# ---------------------------------------------------------------------------
-# Sessions tab
-# ---------------------------------------------------------------------------
-
-
 def _uploaded_sessions_dir(user_id: str) -> Path:
     """``${DATA_DIR}/user_sessions/<user_id>`` — where ``agnes push``
     deposits JSONL files.  Mirrors ``app.web.router.profile_sessions_page``.
@@ -131,12 +117,11 @@ def list_self_sessions(
     # Both ingestion layouts, same as the admin endpoints (#640): the legacy
     # collector writes under the email LOCAL-PART, the upload API under
     # users.id — scanning one of them hid the other's sessions from the
-    # self-service list until the usage processor indexed them. The base
-    # comes from THIS module's ``_session_data_dir`` (it honors
-    # ``AGNES_SESSION_DATA_DIR`` + this endpoint's historical default).
+    # self-service list until the usage processor indexed them. The scan
+    # itself is `usage_stats.pending_session_files` (honours
+    # ``SESSION_DATA_DIR`` / ``AGNES_SESSION_DATA_DIR``), shared with the
+    # Activity center's strip.
     email_local = (user.get("email") or "").split("@")[0]
-    base = _session_data_dir()
-    user_dirs = [base / name for name in dict.fromkeys([email_local, user_id]) if name]
 
     try:
         rows_db = usage_stats.sessions_for_user(user_id)
@@ -165,39 +150,31 @@ def list_self_sessions(
         processed[Path(d["session_file"]).name] = d
 
     all_rows: list[dict] = list(processed.values())
-    seen_fs: set[str] = set()
-    for user_dir in user_dirs:
-        if not user_dir.is_dir():
-            continue
-        for p in sorted(
-            user_dir.glob("*.jsonl"),
-            key=lambda x: x.stat().st_mtime,
-            reverse=True,
-        ):
-            if p.name in processed or p.name in seen_fs:
-                continue
-            seen_fs.add(p.name)
-            mtime = datetime.fromtimestamp(p.stat().st_mtime).isoformat()
-            all_rows.append(
-                {
-                    "session_file": p.name,
-                    "session_id": p.stem,
-                    "started_at": mtime,
-                    "ended_at": None,
-                    "active_seconds": 0,
-                    "wall_seconds": 0,
-                    "user_messages": 0,
-                    "tool_calls": 0,
-                    "tool_errors": 0,
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "cache_read_tokens": 0,
-                    "cache_creation_tokens": 0,
-                    "tokens_total": 0,
-                    "primary_model": None,
-                    "processed": False,
-                }
-            )
+    # Unprocessed uploads, from the ONE scanner the Activity center's strip
+    # also reads (`usage_stats.pending_session_files`): aware-UTC mtimes, so
+    # the `days` window below places them on the same instant the processed
+    # row will carry once the usage processor indexes them.
+    for pending in usage_stats.pending_session_files(user_id, email_local, set(processed)):
+        all_rows.append(
+            {
+                "session_file": pending["session_file"],
+                "session_id": pending["session_id"],
+                "started_at": pending["started_at"].isoformat(),
+                "ended_at": None,
+                "active_seconds": 0,
+                "wall_seconds": 0,
+                "user_messages": 0,
+                "tool_calls": 0,
+                "tool_errors": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+                "tokens_total": 0,
+                "primary_model": None,
+                "processed": False,
+            }
+        )
 
     # --- Enrich with verification-pipeline status ---
     # State table keys rows by ``<dir>/<filename>`` (the pipeline runner's

@@ -119,6 +119,64 @@ class TestPeriodStart:
         assert sum(d["sessions"] for d in strip["daily"]) == strip["sessions"]
 
 
+class TestPendingSessions:
+    """An uploaded session the usage processor has not indexed yet is in the
+    Sessions view already, so the strip reports it as waiting instead of
+    calling the period empty (Devin Review on #2756)."""
+
+    def _drop_upload(self, tmp_path, monkeypatch, user_id, name="pend.jsonl"):
+        base = tmp_path / "sessions"
+        (base / user_id).mkdir(parents=True, exist_ok=True)
+        (base / user_id / name).write_text("{}\n")
+        monkeypatch.setenv("AGNES_SESSION_DATA_DIR", str(base))
+        return base
+
+    def test_pending_uploads_are_counted_separately(self, conn, tmp_path, monkeypatch):
+        _seed_user(conn, "u1", "dev@example.com")
+        self._drop_upload(tmp_path, monkeypatch, "u1")
+        strip = act.build_activity_strip("u1", 30, username="dev")
+        assert strip["sessions"] == 0
+        assert strip["pending_sessions"] == 1
+
+    def test_a_processed_upload_is_not_pending(self, conn, tmp_path, monkeypatch):
+        _seed_user(conn, "u1", "dev@example.com")
+        self._drop_upload(tmp_path, monkeypatch, "u1", name="done.jsonl")
+        _seed_session(conn, session_file="u1/done.jsonl", username="dev", user_id="u1", started_at=datetime.now(UTC))
+        strip = act.build_activity_strip("u1", 30, username="dev")
+        assert strip["sessions"] == 1
+        assert strip["pending_sessions"] == 0
+
+    def test_page_says_sessions_are_waiting_not_fresh_start(self, seeded_app, tmp_path, monkeypatch):
+        self._drop_upload(tmp_path, monkeypatch, "analyst1")
+        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        assert "waiting to be processed" in resp.text
+        assert "A fresh start" not in resp.text
+
+
+class TestResourcesSampled:
+    def test_flag_set_only_when_the_bounded_read_fills_up(self, monkeypatch):
+        class _Repo:
+            def summary_active_days_by_user(self, since, user_id=None):
+                return []
+
+            def adoption_user_top_tools(self, since, user_id, username, limit=10):
+                return []
+
+        class _Audit:
+            def __init__(self, n):
+                self.n = n
+
+            def query(self, **kw):
+                return ([{"resource": f"table:t{i}"} for i in range(self.n)], None)
+
+        monkeypatch.setattr(act, "usage_repo", lambda: _Repo())
+        monkeypatch.setattr(act, "audit_repo", lambda: _Audit(act._QUERY_EVENTS_SCAN_LIMIT))
+        assert act.build_activity_strip("u1", 30)["resources_sampled"] is True
+        monkeypatch.setattr(act, "audit_repo", lambda: _Audit(3))
+        assert act.build_activity_strip("u1", 30)["resources_sampled"] is False
+
+
 class TestDistinctTables:
     def test_multi_table_targets_count_each_table_and_adhoc_counts_none(self):
         from collections import Counter

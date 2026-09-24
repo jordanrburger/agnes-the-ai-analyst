@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
 from typing import Any
 
 from src.repositories import (
@@ -203,6 +204,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     tools_used = int(mine.get("tools_used", 0) or 0)
 
     distinct_resources = 0
+    resources_sampled = False
     top_resources: list[dict[str, Any]] = []
     try:
         query_rows, _next_cursor = audit_repo().query(
@@ -211,6 +213,9 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             since=since,
             limit=_QUERY_EVENTS_SCAN_LIMIT,
         )
+        # The read is bounded (`_QUERY_EVENTS_SCAN_LIMIT`); when it fills up,
+        # the count is a sample of the newest queries and the card says so.
+        resources_sampled = len(query_rows) >= _QUERY_EVENTS_SCAN_LIMIT
         by_resource = Counter(r.get("resource") for r in query_rows if r.get("resource"))
         # "Distinct tables": a `table:a,b` target is two tables, `adhoc` is
         # none — counting targets called a two-table join one table and an
@@ -240,11 +245,25 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     # rows the Sessions view lists) so the picture and the table agree; every
     # day in the range is present, zero or not, so gaps read as gaps.
     daily: list[dict[str, Any]] = []
+    # Uploaded sessions the usage processor has not indexed yet. They are in
+    # the Sessions view already (`processed=False`), so the strip must not
+    # call the period empty while the record below lists one; it reports them
+    # as waiting rather than folding them into the processed counts, which
+    # would double-count the moment the processor catches up (Devin Review on
+    # #2756). Same scanner as the Sessions view, same UTC instants.
+    pending_sessions = 0
     try:
         from app.services import usage_stats
 
         by_day: dict[str, dict[str, int]] = {}
-        for row in usage_stats.sessions_for_user(user_id):
+        processed_rows = usage_stats.sessions_for_user(user_id)
+        processed_names = {Path(str(r.get("session_file") or "")).name for r in processed_rows}
+        pending_sessions = sum(
+            1
+            for pend in usage_stats.pending_session_files(user_id, username or "", processed_names)
+            if pend["started_at"] >= since
+        )
+        for row in processed_rows:
             started = row.get("started_at")
             if started is None:
                 continue
@@ -288,6 +307,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         "range_label": _range_label(start_date, end_date),
         "active_days": active_days,
         "sessions": sessions,
+        "pending_sessions": pending_sessions,
         "daily": daily,
         "tools_explored": tools_explored,
         "top_tools": top_tools[:_TOOLKIT_TOP_N],
@@ -298,6 +318,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         # summed column does support honestly.
         "tools_per_session": round(tools_used / sessions, 1) if sessions else None,
         "distinct_resources": distinct_resources,
+        "resources_sampled": resources_sampled,
         "milestones": _milestone_rows(active_days, period_days),
         "prompts": {
             "total": prompts,

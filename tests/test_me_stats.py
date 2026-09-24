@@ -132,6 +132,46 @@ def test_sessions_endpoint_pagination(stats_conn, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+def test_pending_upload_started_at_is_utc_aware(stats_conn, monkeypatch, tmp_path):
+    """An unprocessed upload's ``started_at`` is its mtime as an aware UTC
+    instant, not a naive local time: the ``days`` window compares against a
+    UTC boundary, and a naive value read back as UTC shifted the instant by
+    the server's offset (Devin Review on #2756)."""
+    import os
+    from datetime import UTC, datetime as _dt
+
+    _seed_user(stats_conn, uid="ua", email="alice@example.com")
+    base = tmp_path / "sessions"
+    (base / "ua").mkdir(parents=True)
+    f = base / "ua" / "pending.jsonl"
+    f.write_text("{}\n")
+    stamp = _dt(2026, 9, 20, 22, 30, tzinfo=UTC).timestamp()
+    os.utime(f, (stamp, stamp))
+    monkeypatch.setenv("AGNES_SESSION_DATA_DIR", str(base))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+
+    from app.api.me_stats import list_self_sessions
+    res = list_self_sessions(
+        limit=50, offset=0,
+        user={"id": "ua", "email": "alice@example.com"}, conn=stats_conn,
+    )
+    (row,) = [r for r in res["rows"] if r["session_file"] == "pending.jsonl"]
+    assert row["processed"] is False
+    parsed = _dt.fromisoformat(row["started_at"])
+    assert parsed.tzinfo is not None
+    assert parsed == _dt(2026, 9, 20, 22, 30, tzinfo=UTC)
+
+    # A window that opens AFTER the file's UTC instant excludes it; one that
+    # opens before includes it — on any server timezone.
+    from app.services import activity_summary
+    monkeypatch.setattr(activity_summary, "period_start", lambda d: _dt(2026, 9, 21, tzinfo=UTC))
+    res_after = list_self_sessions(
+        limit=50, offset=0, days=7,
+        user={"id": "ua", "email": "alice@example.com"}, conn=stats_conn,
+    )
+    assert all(r["session_file"] != "pending.jsonl" for r in res_after["rows"])
+
+
 def test_tokens_endpoint_empty_user(stats_conn):
     _seed_user(stats_conn, uid="ua", email="alice@example.com")
     from app.api.me_stats import get_tokens

@@ -364,7 +364,7 @@
     <div class="stat-card act-metric">
       <div class="act-metric__top"><span class="stat-card__label">Sessions</span><span class="act-metric__ico act-metric__ico--info">{{ ico.icon('chat', 15) }}</span></div>
       <div class="stat-card__value">{{ activity_strip.sessions }}</div>
-      <p class="act-metric__note">Each one a chance to make progress</p>
+      <p class="act-metric__note">{% if activity_strip.pending_sessions %}{{ activity_strip.pending_sessions }} more waiting to be processed{% else %}Each one a chance to make progress{% endif %}</p>
     </div>
     <div class="stat-card act-metric">
       <div class="act-metric__top"><span class="stat-card__label">Tools explored</span><span class="act-metric__ico">{{ ico.icon('puzzle', 15) }}</span></div>
@@ -374,7 +374,7 @@
     <div class="stat-card act-metric">
       <div class="act-metric__top"><span class="stat-card__label">Data you read</span><span class="act-metric__ico act-metric__ico--good">{{ ico.icon('database', 15) }}</span></div>
       <div class="stat-card__value">{{ activity_strip.distinct_resources }}</div>
-      <p class="act-metric__note">Distinct tables your queries touched</p>
+      <p class="act-metric__note">{% if activity_strip.resources_sampled %}Distinct tables in your newest 500 queries{% else %}Distinct tables your queries touched{% endif %}</p>
     </div>
   </div>
 
@@ -475,8 +475,13 @@
   {% else %}
   <section class="dsec">
     <div class="dsec-body" style="padding-top: 18px;">
+      {% if activity_strip.pending_sessions %}
+      <div class="dsec-empty"><strong>Your sessions are on their way</strong>
+        {{ activity_strip.pending_sessions }} session{{ 's' if activity_strip.pending_sessions != 1 else '' }} from the last {{ period_days }} days {{ 'are' if activity_strip.pending_sessions != 1 else 'is' }} uploaded and waiting to be processed — the Sessions view below already lists {{ 'them' if activity_strip.pending_sessions != 1 else 'it' }}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.</div>
+      {% else %}
       <div class="dsec-empty"><strong>A fresh start</strong>
         There is no activity in the last {{ period_days }} days yet. Open your workspace and start a session — your rhythm, your favourite tools and what your sessions cost appear here as you go.{% if period_days < 90 %} Or choose a longer range above.{% endif %}</div>
+      {% endif %}
     </div>
   </section>
   {% endif %}
@@ -706,7 +711,7 @@
       </div>
 
       <div class="act-view{% if activity_view == 'sync' %} is-active{% endif %}" id="panel-sync" role="tabpanel" aria-labelledby="tab-sync">
-        <p class="act-view-sub"><span>The newest 50 times your workspace pulled data or pushed sessions in the last <strong>{{ period_days }} days</strong>.</span><span>Last pull <strong data-sync-last-pull>—</strong></span></p>
+        <p class="act-view-sub"><span>Every time your workspace pulled data or pushed sessions in the last <strong>{{ period_days }} days</strong>, newest first — 50 at a time.</span><span>Last pull <strong data-sync-last-pull>—</strong></span></p>
         <div class="stats-loading" data-state="loading">Loading…</div>
         <div data-state="ready" hidden>
           <div class="act-tablewrap">
@@ -717,6 +722,9 @@
               </tr></thead>
               <tbody data-rows></tbody>
             </table>
+          </div>
+          <div class="stats-paginate">
+            {{ ds.button('Older ›', variant='secondary', size='sm', type='button', attrs='data-action="next"') }}
           </div>
         </div>
       </div>
@@ -1025,14 +1033,22 @@
     });
 
     // ── Workspace syncs ─────────────────────────────────────────────────
-    async function loadSync() {
+    // Same keyset cursor the data-reads view uses: the API pages, so the
+    // record does too — "Older ›" appends the next 50.
+    const syncState = { cursor: null };
+    async function loadSync(append) {
         const panel = document.getElementById('panel-sync');
         try {
-            const data = await fetchJSON(`/api/me/stats/sync?limit=50&days=${DAYS}`);
+            const params = new URLSearchParams({ limit: '50', days: DAYS });
+            if (append && syncState.cursor) {
+                params.set('cursor_ts', syncState.cursor.timestamp);
+                params.set('cursor_id', syncState.cursor.id);
+            }
+            const data = await fetchJSON(`/api/me/stats/sync?${params}`);
             panel.querySelector('[data-sync-last-pull]').textContent = fmtRelative(data.last_pull_at);
             const tbody = panel.querySelector('[data-rows]');
-            tbody.innerHTML = '';
-            if (data.rows.length === 0) {
+            if (!append) tbody.innerHTML = '';
+            if (data.rows.length === 0 && !append) {
                 tbody.innerHTML = '<tr><td colspan="4" class="stats-empty">No syncs in this period.</td></tr>';
             }
             for (const r of data.rows) {
@@ -1045,11 +1061,16 @@
                 `;
                 tbody.appendChild(tr);
             }
+            syncState.cursor = data.next_cursor;
+            panel.querySelector('[data-action="next"]').disabled = !syncState.cursor;
             setReady(panel);
         } catch (e) {
             setError(panel, 'Could not load sync activity: ' + e.message);
         }
     }
+    document.querySelector('#panel-sync [data-action="next"]').addEventListener('click', () => {
+        if (syncState.cursor) loadSync(true);
+    });
 
     // ── One view at a time, URL kept in step ───────────────────────────
     const loaded = new Set();

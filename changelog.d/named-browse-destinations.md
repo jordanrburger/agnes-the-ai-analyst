@@ -49,8 +49,12 @@
   the chart under it. `GET /api/me/stats/sync` filters on the caller and the
   sync actions in the repository (with the same keyset cursor as `/queries`)
   instead of scanning the newest 50 workspace-wide rows, so a member's own
-  syncs no longer fall off the page behind other people's; both surfaces and
-  the strip share one calendar-day window boundary.
+  syncs no longer fall off the page behind other people's, and the record
+  view pages through them 50 at a time; both surfaces and the strip share
+  one calendar-day window boundary. An uploaded session the usage processor
+  has not indexed yet carries its upload time as a UTC instant on every
+  server timezone, and the strip reports it as waiting rather than calling
+  the period empty.
 - **Welcome tour follows the redesign.** The newcomer walkthrough's cards read
   the switch: under it, the Library card (a first-time reader's Library is
   empty) gives way to a Marketplace card and a Data packages card, ringing the

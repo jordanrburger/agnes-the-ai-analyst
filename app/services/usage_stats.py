@@ -41,6 +41,8 @@ must keep rendering.
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -343,6 +345,46 @@ def _assemble(rows: List[Dict[str, Any]], totals: Dict[str, int], *, sessions: i
 def daily_token_series(user_id: str, days: int) -> List[Dict[str, Any]]:
     """Per-day token totals for the caller's chart."""
     return usage_repo().tokens_daily_series(user_id, days)
+
+
+def session_upload_dirs(user_id: str, email_local: str) -> List[Path]:
+    """Both ingestion layouts (#640): the legacy collector writes under the
+    email LOCAL-PART, the upload API under ``users.id``. ``SESSION_DATA_DIR``
+    / ``AGNES_SESSION_DATA_DIR`` override the base, whose default matches the
+    upload API's write location."""
+    base = Path(os.environ.get("SESSION_DATA_DIR") or os.environ.get("AGNES_SESSION_DATA_DIR") or "/data/user_sessions")
+    return [base / name for name in dict.fromkeys([email_local, user_id]) if name]
+
+
+def pending_session_files(user_id: str, email_local: str, processed_basenames: set) -> List[Dict[str, Any]]:
+    """Uploaded ``.jsonl`` sessions the usage processor has not indexed yet,
+    newest first, deduplicated by basename against ``processed_basenames``
+    (the ``session_file`` basenames already in ``usage_session_summary``).
+
+    ``started_at`` is the file's mtime as an AWARE UTC datetime — a naive
+    local-time value, read back as UTC by a period filter, shifted the
+    instant by the server's offset and let a pending session land in the
+    wrong period (Devin Review on #2756). This is the one scanner both the
+    self-service Sessions view and the Activity center's strip use, so they
+    cannot disagree on what is pending.
+    """
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for user_dir in session_upload_dirs(user_id, email_local):
+        if not user_dir.is_dir():
+            continue
+        for p in sorted(user_dir.glob("*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True):
+            if p.name in processed_basenames or p.name in seen:
+                continue
+            seen.add(p.name)
+            out.append(
+                {
+                    "session_file": p.name,
+                    "session_id": p.stem,
+                    "started_at": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc),
+                }
+            )
+    return out
 
 
 def top_token_sessions(user_id: str, limit: int = 10, since_days: Optional[int] = None) -> List[Dict[str, Any]]:
