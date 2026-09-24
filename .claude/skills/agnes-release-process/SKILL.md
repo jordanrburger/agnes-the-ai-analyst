@@ -52,15 +52,16 @@ The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 `server.json`, deletes the shipped fragments, and opens a PR
 labeled `release-cut`. It does not arm auto-merge — `release-cut-approve.yml`
-approves the PR once its content verifies and queues it in the same run, so
-the queue entry is pinned to the verified commit. A human touches it only when
-that workflow is not configured (no `RELEASE_CUT_APPROVE_TOKEN`). It cuts one at a time, but an open cut older
+approves the PR once its content verifies and starts its parked CI run; a
+human then queues it (`gh pr merge <N> --merge`), which pins the queue entry
+to that commit. Without `RELEASE_CUT_APPROVE_TOKEN` the human also approves
+it and starts the run. It cuts one at a time, but an open cut older
 than three days is closed by the next run and re-cut on current `main`: a
 bot-authored PR can never clear `main`'s approval rule on its own, and one
 unnoticed cut used to freeze every following one (#2330).
 
-**The whole release is automatic.** `release-cut-approve.yml` approves the cut
-and queues it (only when its diff touches nothing
+**The release is automatic except for queueing the cut.** `release-cut-approve.yml` approves the cut
+and starts its CI (only when its diff touches nothing
 outside `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and
 `changelog.d/`), and `tag-release.yml` triggers on the version bump landing on
 `main` — tag, GitHub Release, MCP-registry publish, no dispatch. The approval
@@ -117,10 +118,10 @@ review comments and CI failures wake the session, and arm auto-merge. Draft is
 for work that is actually unfinished or that you deliberately do not want
 merged. **The release-cut PR is the exception:** `daily-cut.yml` does not arm
 auto-merge; `release-cut-approve.yml` approves the cut once its content
-verifies and queues it in the same run (see above). `agnes-releaser` still
-never runs `gh pr merge` on it — not because the cut must be merged by hand,
-but because queueing and approving are that workflow's job (or, without its
-token, a human's); the agent has neither role.
+verifies and starts its CI (see above), and a human queues it.
+`agnes-releaser` never runs `gh pr merge` on it — queueing the cut is a
+human's step and approving it the workflow's (or, without its token, a
+human's); the agent has neither role.
 
 Since 2026-09-07 a GitHub merge queue on `main` lands ready PRs — the
 hand-driven merge trains are retired. Queue a PR with

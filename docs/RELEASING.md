@@ -147,14 +147,16 @@ free here — PyPI would reject one.
 
 ### What is automatic, and the one step that is not
 
-The release runs itself end to end. Nothing below needs a person once the
-bot credential in *The approval is automatic too* is configured:
+Every step but one runs itself once the bot credential in *The approval is
+automatic too* is configured. The one left to a person is putting the cut in
+the merge queue:
 
 | Step | Who |
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
-| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
-| Merge it | the merge queue, as soon as the approval lands |
+| Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
+| Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
+| Merge it | the merge queue, once the required checks pass on `main` + the cut |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
 
 `tag-release.yml` used to be dispatch-only, and at this repo's throughput
@@ -220,9 +222,11 @@ things close it together:
   `commit_id`, so it *records* which commit was verified;
 - every poll compares that commit against the current head and **withdraws**
   the approval the moment they differ, rather than re-deriving anything;
-- the cut is **queued in the same run that verified it**, and a merge-queue
-  entry is pinned to its commit — so a branch that moves is dropped from the
-  queue instead of riding a check it never had.
+- the cut is **queued by a person, never by the approver**, and a
+  merge-queue entry is pinned to the commit it was made at — so a branch
+  that moves afterwards is dropped from the queue instead of riding a check
+  it never had. What the person closes is the gap before the next poll:
+  queue only when the approval names the current head commit.
 
 That last point is why `daily-cut.yml` deliberately does **not** arm
 auto-merge. Auto-merge is a standing instruction to merge whenever the gates
@@ -252,8 +256,13 @@ To enable it:
    access to this repository. A human's PAT works but ties the release to one
    person's account; a machine user is the point.
 2. As that user, create a fine-grained PAT scoped to this repository with
-   **Pull requests: read and write**. Nothing else is needed — the token
-   approves, it never pushes.
+   **Pull requests: read and write** and **Actions: read and write**. The
+   token never pushes; it approves the PR with the first permission and
+   starts the parked `pull_request` run with the second (§ A cut PR's CI
+   arrives parked). A token carrying only the first still approves, and the
+   cut then waits on the click instead of the review. Do not add
+   **Contents**: it is what a merge-queue entry needs, and queueing the cut
+   is deliberately left to a person.
 3. Add it as `RELEASE_CUT_APPROVE_TOKEN` under *Settings → Environments →
    `devin-bridge` → Environment secrets*, and set that environment's
    deployment-branch policy to **main only**. The policy is what stops a
@@ -505,8 +514,8 @@ writes that field, there is no drift to reconcile and no need to cross-check
   checkbox — see § Landing PRs through the merge queue for when that is
   legitimate); for everyone else the flag does nothing, so fix the underlying
   block instead.
-- **A cut PR's CI needs one click before it can merge.** See § A cut PR
-  arrives with its CI unapproved below.
+- **A cut PR's CI arrives parked, not missing.** `release-cut-approve.yml`
+  starts it; see § A cut PR's CI arrives parked below.
 - **`lint-workflows.yml` is advisory.** Triggered on changes to
   `.github/workflows/**` or `scripts/ops/**.sh`. Runs `actionlint` on
   workflow YAMLs + `shellcheck --severity=warning` on freestanding ops
@@ -516,34 +525,46 @@ writes that field, there is no drift to reconcile and no need to cross-check
   warning+ severity — info/style findings ride through, real bugs break
   CI.
 
-### A cut PR arrives with its CI unapproved
+### A cut PR's CI arrives parked
 
 `daily-cut.yml` opens the cut PR as `github-actions[bot]`, and GitHub queues
-the `pull_request` workflow run for a bot-opened PR in **`action_required`**
-— created, but not started. Until someone clicks **Approve and run
-workflows** on it, `test` and `docker-build` never report, so `gh pr merge`
-answers:
+the `pull_request` workflow run of a bot-opened PR in **`action_required`**
+— created, but not started. While it sits there `test` and `docker-build`
+never report, so `gh pr merge` answers:
 
     405  Repository rule violations found
          2 of 2 required status checks are expected
 
-That is the whole thing: one click, then merge normally. Nothing is broken
-and no special privilege is involved — the run exists and is waiting.
+Nothing is broken and no special privilege is involved: the run exists and
+is waiting for **Approve and run workflows**.
 
-**If you are not a human, you cannot give that click.** The REST equivalent,
+**`release-cut-approve.yml` gives that click**, in the same poll in which it
+verifies the cut's content and on the same commit — the diff it just
+accepted is a version bump plus `changelog.d/` deletions, so the workflows
+it starts cannot be anything but `main`'s own. On a healthy cut nobody sees
+this state for longer than one poll. Seeing it persist means the approver is
+unconfigured or failing, not that the PR is wrong; read its log.
+
+**Which identity gives the click matters.** The REST form,
 `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`, answers
 
     403  Resource not accessible by integration
 
-to an integration token — the `actions: write` permission an app can be
-granted does not cover approving a queued-for-approval run. There is no
-token scope to add and no retry that helps. So a non-human release driver
-should not open a cut through `daily-cut.yml` at all and then get stuck one
-click short of merging; take the § Emergency path when Actions dispatch
-isn't available above instead. Cutting by hand with `scripts/release_cut.py`
-and opening the PR under your own identity produces the *same* diff, and its
-`pull_request` run starts immediately — the queue-for-approval rule keys on
-who opened the PR, not on what the branch contains. 0.97.0 shipped this way.
+to an *integration* token — the `actions: write` permission an app can be
+granted does not cover starting a parked run, and there is no scope to add.
+A **user** PAT with write access answers `200`, which is why the approver
+spends `RELEASE_CUT_APPROVE_TOKEN` on this and never `github.token`. That
+PAT needs **Actions: read and write** as well as pull-request write; without
+it the approver logs `could not start parked run` every poll and the cut
+waits for a person after all. By hand, that person's command is:
+
+    gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/approve
+
+Cutting by hand with `scripts/release_cut.py` and opening the PR under your
+own identity side-steps the parking entirely — the rule keys on who opened
+the PR, not on what the branch contains, so that run starts immediately.
+0.97.0 shipped this way, and § Emergency path when Actions dispatch isn't
+available above is the same route.
 
 **Until 2026-09-07 the same 405 had a second, unrelated cause: a branch that
 was behind.** Branch protection's "require branches to be up to date" rule
@@ -552,7 +573,7 @@ and `docker-build` were green — but whose head predated the latest `main` —
 was refused with that identical message, and the fix was to update the branch.
 That rule is off now and the merge queue tests the merged result itself, so a
 PR reading `mergeable_state: behind` is not refused: queue it. If you still
-see the 405 on a behind PR, the cause is the unapproved-run one above (check
+see the 405 on a behind PR, the cause is the parked-run one above (check
 `blocked` and the never-reported checks), never the staleness. Worth stating
 because the message names neither cause, so the one that comes to mind is
 whichever you debugged last — and this one no longer exists.
