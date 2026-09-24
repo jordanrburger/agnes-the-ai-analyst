@@ -249,11 +249,12 @@
     refreshWindowed();
   });
 
-  // Hydrate the avatar circle from the shared helper. Runs on
-  // DOMContentLoaded so the deferred identity.js has executed by then.
+  // Hydrate the avatar circle from the shared helper. identity.js is loaded
+  // blocking (see _app_scripts.html), so AgnesIdentity exists by the time this
+  // file is parsed; the wait is for the element, not for the script.
   document.addEventListener('DOMContentLoaded', function(){
     const a = document.getElementById('adopt-id-avatar');
-    if (!a || !window.AgnesIdentity) return;
+    if (!a) return;
     const name = a.dataset.name, email = a.dataset.email, id = a.dataset.id;
     a.textContent = AgnesIdentity.initials(name || email);
     a.style.background = AgnesIdentity.avatarColor(email || id || name || '');

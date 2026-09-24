@@ -3335,10 +3335,11 @@
     return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
+  // One render: datetime.js is loaded blocking, so AgnesTime is already there
+  // and "edited 5 min ago" is right the first time. This used to render twice
+  // — again on `load` — because a deferred AgnesTime left the first pass
+  // showing the "recently" fallback.
   document.addEventListener('DOMContentLoaded', renderDrafts);
-  // AgnesTime lands after DOMContentLoaded; re-render so "edited 5 min ago"
-  // replaces the "recently" fallback rather than sticking.
-  window.addEventListener('load', renderDrafts);
 
   /* ── Discard a draft — hover control on the row, confirmed in a dialog ──
      Delegated, because the rows are re-rendered on every AgnesTime tick and
@@ -3404,9 +3405,9 @@
     if (kind) discardDraft(kind);
   });
 
-  // ── Relative "Added" labels (AgnesTime loads deferred, so wait for it).
+  // ── Relative "Added" labels. Waits for the DOM, not for the script:
+  // datetime.js is loaded blocking (see _app_scripts.html).
   function relativizeTimes() {
-    if (!window.AgnesTime) return;
     document.querySelectorAll('[data-lib-sec] time[data-relative]').forEach(el => {
       const label = window.AgnesTime.formatRelative(el.getAttribute('datetime'));
       if (label) { el.textContent = label; el.setAttribute('data-hydrated', '1'); }
