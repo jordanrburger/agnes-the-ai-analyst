@@ -1541,6 +1541,11 @@ class TestSinkValueValidation:
             '" visibility:hidden',
             "a &amp; b",
             "'Inter', system-ui, sans-serif",
+            # Only a `;` that ends the value is dropped: a leading one, a second declaration behind it, or a
+            # zero-width character after it (not whitespace, so the `;` is not trailing) is still refused.
+            ";#0073D1",
+            "#0073D1;;a",
+            "#0073D1;\u200b",
         ],
     )
     def test_a_theme_value_that_can_end_its_declaration_is_refused(self, value, seeded_app, tmp_path, monkeypatch):
@@ -1553,6 +1558,9 @@ class TestSinkValueValidation:
         [
             "#0073D1",
             "#0073D1;",
+            "#0073D1 ;",
+            "#0073D1;;",
+            "#0073D1;\n",
             "rgba(0, 115, 209, 0.1)",
             "Inter, system-ui, sans-serif",
             "calc(1px + 2px)",

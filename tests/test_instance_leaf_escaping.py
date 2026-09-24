@@ -355,6 +355,54 @@ def test_a_theme_value_is_rendered_as_the_declaration_it_is(seeded_app, tmp_path
     assert "--font-primary: Inter, system-ui, sans-serif;" in html
 
 
+#: The trailing `;` is dropped BEFORE the value is checked, so whatever is left either stays inside its declaration
+#: or is refused: no spelling of "a `;` at the end" ends the declaration early. A zero-width character is not
+#: whitespace, so in the `​` and `﻿` rows the `;` is not trailing and is still refused.
+TRAILING_SEMICOLON_VARIANTS = [
+    ("#0073D1;", "#0073D1"),
+    ("#0073D1 ;", "#0073D1"),
+    ("#0073D1;;", "#0073D1"),
+    ("#0073D1; ;", "#0073D1"),
+    ("#0073D1;\n", "#0073D1"),
+    ("#0073D1;\r\n\t ", "#0073D1"),
+    ("#0073D1; ", "#0073D1"),
+    ("#0073D1; ", "#0073D1"),
+    ("#0073D1;\u200b", None),
+    ("#0073D1;﻿", None),
+    ("#0073D1;;a", None),
+    (";#0073D1", None),
+    ("#0073D1;/**/", None),
+    ("#0073D1;}", None),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), TRAILING_SEMICOLON_VARIANTS)
+def test_a_trailing_semicolon_is_dropped_before_the_value_is_checked(raw, expected):
+    import app.instance_config as ic
+
+    assert ic.clean_css_value(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [variant for variant in TRAILING_SEMICOLON_VARIANTS if variant[1] is not None]
+)
+def test_a_theme_value_with_a_trailing_semicolon_renders_as_one_declaration_per_variable(
+    raw, expected, seeded_app, tmp_path, monkeypatch
+):
+    """What the page emits, not only what the resolver returns: `--primary` and `--ds-primary` are two
+    declarations, so the rule holds exactly two `;` however the value was spelled."""
+    _write_overlay(tmp_path, monkeypatch, {}, extra={"theme": {"primary": raw}})
+    html = _get(seeded_app, "/login", None)
+
+    block = html.split("Operator `theme:` colour override", 1)[1].split("</style>", 1)[0]
+    body = block.rsplit("{", 1)[1].split("}", 1)[0]
+    assert body.count(";") == 2, body
+    assert [declaration.strip() for declaration in body.split(";") if declaration.strip()] == [
+        f"--primary: {expected}",
+        f"--ds-primary: {expected}",
+    ]
+
+
 #: Names the resolver must never honour: the guide prints the folder UNQUOTED in `mkdir -p ~/<name>`, `cd ~/<name>`
 #: and a `yolo()` function appended to ~/.zshrc, where a space splits the word and shell syntax runs.
 HOSTILE_WORKSPACE_DIRS = [
