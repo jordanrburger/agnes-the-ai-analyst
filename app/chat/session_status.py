@@ -119,14 +119,18 @@ def session_counts_toward_cap(chat_id: str, live: Any | None) -> bool:
     For a foreign session, the answer comes from the cross-replica status
     snapshot (`read_session_status`) that every state change already
     publishes for the sidebar badge — not a second channel invented for this.
-    A session with no snapshot yet (never published, expired past its TTL, or
-    an unreadable coordination read) does not count: matching the cap's
-    existing posture, any uncertainty here favors letting a user through over
-    wrongly refusing them. The one known gap this leaves — a foreign session
-    that has never had a turn has no snapshot to read either, so it is not
-    counted here the way its local equivalent always is — is the same shape
-    of approximation `_open_session_ids` already documents for a foreign
-    PAUSED session, and errs the same safe direction.
+    A session with NO snapshot (never published, expired past its 7-day TTL,
+    or an unreadable coordination read) counts, matching the local branch's
+    own "never turned" rule above: a session that has had a turn publishes at
+    least one snapshot and keeps it for a week, easily outliving any lease
+    that is still actively held, so "nothing published" is in practice the
+    SAME case as `turn_id is None` — not a distinct kind of uncertainty to
+    resolve differently. Undercounting a lease-derived foreign session is not
+    the safe default here: `test_concurrency_cap_counts_sessions_across_gateways`
+    (`tests/test_chat_inbound.py`) pins that a gateway with no local sessions
+    at all must still see, and enforce the cap on, sessions live on another
+    one — treating "no snapshot" as "does not count" silently broke that for
+    every never-turned session, not just a rare coordination hiccup.
     """
     if live is not None:
         if live.turn_id is None:
@@ -134,9 +138,9 @@ def session_counts_toward_cap(chat_id: str, live: Any | None) -> bool:
         return counts_toward_cap(derive_state(live))
     status = read_session_status(chat_id)
     if not status:
-        return False
+        return True
     state = status.get("state")
-    return isinstance(state, str) and counts_toward_cap(state)
+    return counts_toward_cap(state) if isinstance(state, str) else True
 
 
 def build_status(live: Any, *, outcome: str | None, state: str | None = None) -> dict:

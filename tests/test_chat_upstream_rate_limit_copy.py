@@ -439,8 +439,8 @@ def test_the_cap_says_which_maximum_when_the_server_sent_it():
     (copy,) = _run_cap([[3, 3]])
     assert "3 conversations" in copy, copy
     assert "allows 3" in copy, copy
-    assert "delete" in copy.lower(), copy
-    assert "sidebar" in copy.lower(), copy
+    assert "wait" in copy.lower(), copy
+    assert "delete" not in copy.lower(), copy
 
 
 def test_a_cap_of_one_is_not_written_as_one_conversations():

@@ -100,7 +100,10 @@ def test_session_counts_toward_cap_never_turned_session_still_counts():
 
 
 def test_session_counts_toward_cap_foreign_session_reads_the_status_snapshot():
-    assert session_counts_toward_cap("chat-a", None) is False, "no published status: fails toward not counting"
+    # No snapshot yet is, in practice, a never-turned session (any turn
+    # publishes one and it outlives any live lease) — same rule as the local
+    # turn_id-is-None branch: it counts.
+    assert session_counts_toward_cap("chat-a", None) is True
 
     publish_session_status(
         "u@x", {"chat_id": "chat-a", "state": "running", "outcome": None, "turn_id": "t-1", "at": "x"}

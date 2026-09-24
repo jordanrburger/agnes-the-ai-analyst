@@ -358,20 +358,27 @@ def test_a_conversation_that_never_started_a_turn_still_counts_toward_the_cap(ma
     asyncio.run(_run())
 
 
-def test_a_foreign_session_with_no_published_status_does_not_count(manager: ChatManager, monkeypatch):
+def test_a_foreign_session_with_no_published_status_still_counts(manager: ChatManager, monkeypatch):
     """A session live on another gateway with no cross-replica status
     snapshot (never published, expired, or an unreadable coordination read)
-    fails toward NOT counting — the same direction the cap already takes on
-    every other kind of cross-gateway uncertainty."""
+    still counts — in practice indistinguishable from a never-turned local
+    session (any turn publishes a snapshot that outlives any live lease), so
+    it takes the same "never turned, always counts" rule rather than the
+    cap's usual fail-open-on-uncertainty direction. Pinned by
+    `test_concurrency_cap_counts_sessions_across_gateways`
+    (`tests/test_chat_inbound.py`): a gateway with no local sessions must
+    still enforce the cap from leases alone."""
     import app.chat.manager as manager_mod
+    from app.chat.manager import ConcurrencyCapHit
 
     monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", lambda *_a, **_kw: {"foreign-1", "foreign-2"})
 
     async def _run():
         # Cap is 2 and both slots are, per the (mocked) foreign-lease term,
-        # held elsewhere — but neither has a published status, so neither
-        # counts and this create must succeed.
-        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        # held elsewhere. Neither has a published status, but that must not
+        # be read as "neither counts" — this create is still refused.
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
 
     asyncio.run(_run())
 
