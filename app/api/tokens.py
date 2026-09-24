@@ -19,20 +19,22 @@ from src.repositories import (
     audit_repo,
 )
 
+_MAX_PAT_TTL_DAYS = 365
+_MAX_PAT_TTL_SECONDS = _MAX_PAT_TTL_DAYS * 86400
+
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
 admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
 
 
 class CreateTokenRequest(BaseModel):
     name: str
-    expires_in_days: Optional[int] = 90  # null = no expiry
+    expires_in_days: Optional[int] = 90
     # Informational tag carried in the JWT (`scope` claim) and the audit log.
     # The special value "bootstrap-analyst" force-clamps the resolved TTL to
     # at most 1 hour regardless of the requested lifetime, so the bootstrap
     # PAT can't be repurposed as a long-lived credential.
     scope: str = "general"
-    # If set, wins over expires_in_days. Mirrors the same 10-year cap as
-    # expires_in_days (3650 days * 86400 = 315_360_000 seconds).
+    # If set, wins over expires_in_days. Same one-year cap.
     ttl_seconds: Optional[int] = None
     # v106: credential data-read surface — 'all' (default here: self-service
     # PATs back CI/automation, so no silent narrowing on upgrade) or 'stack'
@@ -121,44 +123,34 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         raise HTTPException(status_code=400, detail="name is required")
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
+    if payload.expires_in_days is None and payload.ttl_seconds is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"A token must expire: set expires_in_days (at most {_MAX_PAT_TTL_DAYS})",
+        )
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise HTTPException(status_code=400, detail="expires_in_days must be a positive integer")
-    # Cap at 10 years — larger values overflow datetime.max during the
-    # `datetime.now(utc) + timedelta(days=...)` addition and surface as an
-    # unhandled OverflowError → 500. 10y is well past any legitimate PAT
-    # lifetime (the no-expiry path below uses ~100y and doesn't compute
-    # expires_at on the datetime object).
-    if payload.expires_in_days is not None and payload.expires_in_days > 3650:
-        raise HTTPException(status_code=400, detail="expires_in_days must not exceed 3650 (10 years)")
+    if payload.expires_in_days is not None and payload.expires_in_days > _MAX_PAT_TTL_DAYS:
+        raise HTTPException(status_code=400, detail=f"expires_in_days must not exceed {_MAX_PAT_TTL_DAYS} (1 year)")
     if payload.ttl_seconds is not None and payload.ttl_seconds <= 0:
         raise HTTPException(status_code=400, detail="ttl_seconds must be a positive integer")
-    # Mirror the 10-year cap: 3650 days * 86400 s/day = 315_360_000 seconds.
-    if payload.ttl_seconds is not None and payload.ttl_seconds > 315_360_000:
-        raise HTTPException(status_code=400, detail="ttl_seconds must not exceed 315360000 (10 years)")
+    if payload.ttl_seconds is not None and payload.ttl_seconds > _MAX_PAT_TTL_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"ttl_seconds must not exceed {_MAX_PAT_TTL_SECONDS} ({_MAX_PAT_TTL_DAYS} days)",
+        )
 
-    # Resolve TTL: ttl_seconds wins; fall back to expires_in_days; else "no expiry".
-    expires_delta: Optional[timedelta] = None
-    omit_exp = False
     if payload.ttl_seconds is not None:
         expires_delta = timedelta(seconds=payload.ttl_seconds)
-    elif payload.expires_in_days is not None:
-        expires_delta = timedelta(days=payload.expires_in_days)
     else:
-        omit_exp = True  # "no expiry" — DB stores expires_at=NULL and the JWT
-        # carries no `exp` claim. The authoritative expiry check lives in
-        # app/auth/dependencies.py (via the DB row).
+        expires_delta = timedelta(days=payload.expires_in_days)
 
     # Force-clamp bootstrap-analyst PATs to <= 1 h regardless of request, so
     # an init-time PAT can't be repurposed as a long-lived credential.
     if payload.scope == "bootstrap-analyst":
-        ONE_HOUR = timedelta(hours=1)
-        if expires_delta is None or expires_delta > ONE_HOUR:
-            expires_delta = ONE_HOUR
-        omit_exp = False
+        expires_delta = min(expires_delta, timedelta(hours=1))
 
-    expires_at: Optional[datetime] = None
-    if expires_delta is not None:
-        expires_at = datetime.now(timezone.utc) + expires_delta
+    expires_at = datetime.now(timezone.utc) + expires_delta
 
     repo = access_token_repo()
     token_id = str(uuid.uuid4())
@@ -169,7 +161,6 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         token_id=token_id,
         typ="pat",
         expires_delta=expires_delta,
-        omit_exp=omit_exp,
         extra_claims={"scope": payload.scope},
     )
     # Prefix: first 8 chars of the jti (UUID) — uniquely identifies the token in UI
@@ -192,7 +183,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         name=payload.name.strip(),
         prefix=prefix,
         token=jwt_token,  # returned EXACTLY ONCE; never retrievable again
-        expires_at=str(expires_at) if expires_at else None,
+        expires_at=str(expires_at),
         created_at=str(datetime.now(timezone.utc)),
     )
 
