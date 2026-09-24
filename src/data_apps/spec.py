@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from src.data_apps.identity import data_identity_of
 
@@ -30,8 +30,27 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
 # app's git history with it.
 RESERVED_SLUGS = frozenset({"detail", "git"})
 LIVE_BRANCH = "agnes-live"
-NETWORK = "agnes-apps"
+#: The bridge a hosted app's container joins. It is `internal: true`, so the
+#: container has NO default route: what it can reach is what is attached to
+#: this bridge, and everything else goes through the egress proxy or nowhere.
+#:
+#: It used to be `agnes-apps`, shared with `apps-runner` — the one process
+#: holding the Docker socket — and with every other app's container. An app
+#: runs code its author wrote, so that adjacency was reachable by design
+#: (AGN-001 / TEAG-138).
+#:
+#: `app` is attached too, deliberately: the ingress proxy addresses the
+#: container by name, and the app's own data calls go to `AGNES_INTERNAL_URL`.
+#: What the app may ASK for there is bounded at the token layer by
+#: `app.auth.pat_resolver`'s path allowlist, not by the network.
+NETWORK = "agnes-dataapps-internal"
 AGNES_INTERNAL_URL = "http://app:8000"
+
+#: Where a container's outbound internet traffic goes. Mirrors what chat
+#: sandboxes already do (`app/chat/docker_provider.py::_egress_env`): the env
+#: vars are cooperative, the network is the enforcement — a tool that ignores
+#: them finds no route rather than open egress.
+EGRESS_PROXY_URL = "http://agnes-dataapps-egress:3128"
 
 #: Anti-fork-bomb ceiling applied to every data-app container unless an
 #: operator overrides ``data_apps.container_pids_limit`` in instance.yaml.
@@ -133,6 +152,37 @@ def build_config_json(
     return {"dataApp": {"git": git, "secrets": out_secrets}}
 
 
+def egress_env(defaults: dict) -> dict[str, str]:
+    """Proxy variables for a container on the no-route-out bridge.
+
+    `NO_PROXY` keeps loopback and the Agnes server off the proxy: `app` is on
+    the same bridge, so that call is a direct hop the proxy never sees, and
+    routing it through a proxy that denies private addresses would break the
+    app's own data access. Everything else — PyPI and npm at boot, and
+    whatever external API the app calls — goes to the proxy, which applies
+    its own `EGRESS_ALLOW_HOSTS` (any host by default). `data_apps.
+    egress_allow_hosts` in instance.yaml is the readable copy of that, not
+    what the proxy reads.
+    """
+    if not defaults.get("egress_proxy_url"):
+        return {}
+    host = urlparse(AGNES_INTERNAL_URL).hostname or ""
+    no_proxy = ",".join(x for x in ("127.0.0.1", "localhost", host) if x)
+    proxy = str(defaults["egress_proxy_url"])
+    return {
+        "HTTP_PROXY": proxy,
+        "HTTPS_PROXY": proxy,
+        "http_proxy": proxy,
+        "https_proxy": proxy,
+        "NO_PROXY": no_proxy,
+        "no_proxy": no_proxy,
+        # Node's built-in `fetch` ignores the variables above unless told to
+        # honour them, so a Node app would try a direct connection and find no
+        # route. pip, npm, curl and the Python HTTP clients need nothing extra.
+        "NODE_USE_ENV_PROXY": "1",
+    }
+
+
 def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dict:
     slug = app_row["slug"]
     try:
@@ -150,6 +200,7 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
     # Which mode the app runs in — `viewer` means the proxy also sends
     # `X-Agnes-Viewer-Token` and the app should query with it.
     env["AGNES_DATA_IDENTITY"] = data_identity_of(app_row)
+    env.update(egress_env(defaults))
     image = defaults["runtime_image"]
     if app_row.get("runtime_tag"):
         image = image.rsplit(":", 1)[0] + ":" + app_row["runtime_tag"]
@@ -164,6 +215,24 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
         "image": image,
         "labels": {"agnes.data-app": app_row["id"]},
         "network": NETWORK,
+        "internal_network": True,
+        # The container answers for itself, on loopback, so the runner can ask
+        # Docker whether it is serving instead of opening a socket to it --
+        # which is what let the runner come off the apps' network. Python is
+        # the runtime image's own interpreter (data-app-python-js), so this
+        # needs nothing installed that is not already there.
+        "healthcheck": {
+            "test": [
+                "CMD",
+                "python3",
+                "-c",
+                "import socket,sys;s=socket.create_connection(('127.0.0.1',8888),timeout=3);s.close()",
+            ],
+            "interval": 10_000_000_000,
+            "timeout": 5_000_000_000,
+            "retries": 3,
+            "start_period": 30_000_000_000,
+        },
         "config_dir": f"{data_dir}/apps/{slug}",
         "cache_volume": f"agnes-dataapp-cache-{slug}",
         "mem_limit": app_row.get("mem_limit") or defaults["default_mem_limit"],

@@ -23,6 +23,7 @@ from services.apps_runner.audit_report import report_event
 
 logger = logging.getLogger(__name__)
 
+
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
     """Run the kai-sandbox gateway's reconcile + deadline reaper for the life of
@@ -273,8 +274,26 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
     # for `agnes-apps` also matches `agnes-apps-internal` and the network the
     # app actually needs would never be created — every run then fails on an
     # unknown network. Same hazard the sandbox path hit (Devin Review on #1148).
-    if not [n for n in client.networks.list(names=[spec["network"]]) if getattr(n, "name", n) == spec["network"]]:
-        client.networks.create(spec["network"], driver="bridge")
+    existing_nets = [
+        n for n in client.networks.list(names=[spec["network"]]) if getattr(n, "name", n) == spec["network"]
+    ]
+    internal = bool(spec.get("internal_network"))
+    if not existing_nets:
+        net_kwargs: dict = {"driver": "bridge"}
+        if internal:
+            # No route off the host. Creating it as a plain bridge would hand
+            # the container open egress, which is the opposite of what the
+            # spec asked for -- and compose is not always what creates it.
+            net_kwargs["internal"] = True
+        client.networks.create(spec["network"], **net_kwargs)
+    elif internal:
+        # The isolation has to hold for a network that already exists too: a
+        # same-named non-internal bridge, pre-created by an operator or left
+        # by an older version, would silently restore full egress. Fail
+        # closed, the same way the sandbox path does.
+        attrs = getattr(existing_nets[0], "attrs", None) or {}
+        if not attrs.get("Internal"):
+            raise HTTPException(status_code=400, detail="network_not_internal")
     _ensure_cache_volume(client, spec)
     old = _container(spec["name"])
     if old is not None:
@@ -298,6 +317,10 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
         cap_drop=spec.get("cap_drop") or ["ALL"],
         security_opt=spec.get("security_opt") or ["no-new-privileges:true"],
         pids_limit=int(spec.get("pids_limit") or 512),
+        # Absent on a spec from before the readiness move; `_ready` treats a
+        # container with no health block as ready-once-running, so an older
+        # spec keeps working rather than hanging in `deploying`.
+        healthcheck=spec.get("healthcheck") or None,
         # A read-only rootfs is opt-in and OFF by default — its tmpfs list is
         # unverified against the shipped nginx+supervisord image (see
         # `_READ_ONLY_TMPFS` in the spec builder), so it is the operator's
@@ -363,6 +386,44 @@ def resume(slug: str, x_runner_token: str | None = Header(default=None)):
     return {"status": "running"}
 
 
+#: The readiness check, as a container healthcheck runs it and as `_ready`
+#: re-runs it inside a container that predates the healthcheck.
+_READY_PROBE = [
+    "python3",
+    "-c",
+    "import socket,sys;s=socket.create_connection(('127.0.0.1',8888),timeout=3);s.close()",
+]
+
+
+def _ready(container) -> bool:
+    """Is the app inside ``container`` actually serving?
+
+    Read from the container's OWN healthcheck, through the Docker socket.
+    This used to be a TCP connect to ``agnes-dataapp-<slug>:8888`` from here,
+    which needed the runner to share a network with every app it starts --
+    and sharing that network is what let a hosted app reach the one process
+    holding the Docker socket. The probe moved inside the container so the
+    runner could be taken off that network (TEAG-138).
+
+    A container started before this change reports no ``Health`` block at all.
+    Probe it by running the same check INSIDE it, over the socket — calling it
+    ready just because it is running would flip ``deploying`` to ``running``
+    while the app is still booting, and the waking page reloads the moment
+    that happens. A probe that cannot run at all is the only case that falls
+    back to "running means ready", so an unexpected container shape still
+    converges instead of hanging until the stale reaper fails it.
+    """
+    attrs = getattr(container, "attrs", None) or {}
+    health = (attrs.get("State") or {}).get("Health")
+    if health:
+        return health.get("Status") == "healthy"
+    try:
+        rc = container.exec_run(_READY_PROBE)
+        return int(getattr(rc, "exit_code", rc[0] if isinstance(rc, tuple) else 1)) == 0
+    except Exception:  # noqa: BLE001 — status must not 500 because a probe misbehaved
+        return True
+
+
 @app.get("/apps/{slug}/status")
 @_docker_errors
 def status(slug: str, x_runner_token: str | None = Header(default=None)):
@@ -384,14 +445,7 @@ def status(slug: str, x_runner_token: str | None = Header(default=None)):
         state = "running"
     else:
         state = "stopped"
-    ready = False
-    if state == "running":
-        try:
-            with socket.create_connection((f"agnes-dataapp-{slug}", 8888), timeout=2):
-                ready = True
-        except OSError:
-            ready = False
-    return {"container": state, "ready": ready}
+    return {"container": state, "ready": _ready(c) if state == "running" else False}
 
 
 @app.get("/apps/{slug}/logs")

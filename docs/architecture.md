@@ -942,9 +942,20 @@ an unscannable app from the operator's own policy. No findings are
 persisted and there is no admin UI for them in v1 — each one lives for
 exactly the one deploy request's response and audit row.
 
-**Network egress** (GCP metadata): a data-app container sits on the `agnes-apps`
-bridge with normal egress (its runtime image installs dependencies from PyPI/npm
-at boot). On a cloud VM that reach includes the instance **metadata server**
+**Network egress**: a data-app container sits on the `agnes-dataapps-internal`
+bridge, which is `internal` — no default route. Its only way out is the
+`dataapps-egress-proxy` sidecar, which applies a host allowlist
+(`DATA_APPS_EGRESS_ALLOW_HOSTS`, any host by default, since the runtime image
+installs dependencies from PyPI/npm at boot) and denies the cloud metadata
+endpoints and the private ranges outright. `apps-runner`, which holds the Docker
+socket, is on neither bridge; `app` is, because ingress addresses the container
+by name. An app created before this change stays on `agnes-apps` until its next
+deploy recreates it — an upgrade recreates compose services, not the dynamic
+per-app containers (AGN-001 / TEAG-138).
+
+The host firewall below predates that and still applies to `agnes-apps`, where
+those older containers live. On a cloud VM their reach includes the instance
+**metadata server**
 (`169.254.169.254`), from which a compromised app could read the VM's
 service-account token and pivot to the whole cloud project. The
 `customer-instance` Terraform module blocks this at the host firewall — an
