@@ -123,19 +123,26 @@ export async function gotoPage(page: Page, path: string): Promise<void> {
     response!.status(),
     `${path}: server answered ${response!.status()} — the gate would otherwise check the error page under this route's name`,
   ).toBeLessThan(400)
-  // Same failure shape one layer in, and the reason the status check alone is not
-  // enough. Two things answer 200 on the right path while standing in for the
-  // application: with no built bundle the shell substitutes a notice
-  // (app/web/spa.py::asset_tags), and a path the server lists as a SPA route
-  // that the bundle has no screen for renders the router's own handoff notice
-  // (web/src/routes/__root.tsx). Either one would be screenshotted and
-  // axe-audited under the React route's name — a green gate over a page the
-  // reader never gets. A Jinja page carries no such element, so this costs it
-  // nothing. The notice's own text goes into the failure so it says which.
+  await assertNotANotice(page, path)
+}
+
+/** Fail loudly when the page is a notice standing in for the application. Two produce one: with no
+ *  built bundle the shell substitutes its own (app/web/spa.py::asset_tags), and a path the server
+ *  lists as a SPA route that the bundle has no screen for gets the router's handoff notice
+ *  (web/src/routes/__root.tsx). Both answer 200 on the requested path, so neither the status check
+ *  nor `assertLanded` sees anything wrong, and either would be screenshotted and axe-audited under
+ *  the React route's name — a green gate over a page the reader never gets. A Jinja page carries no
+ *  such element, so this costs it nothing. The notice's own text goes into the failure so it says
+ *  which one fired. */
+export async function assertNotANotice(
+  page: Page,
+  requested: string,
+  phase: LandingPhase = 'on load',
+): Promise<void> {
   expect(
     await page.locator('.spa-missing').allInnerTexts(),
-    `${path}: rendered a notice in place of the application — if it names the bundle, run ` +
-      '`pnpm --dir web build` (or set AGNES_SPA_DEV_SERVER for the Vite dev server) before the gates',
+    `${requested}: rendered a notice in place of the application ${phase} — if it names the bundle, ` +
+      'run `pnpm --dir web build` (or set AGNES_SPA_DEV_SERVER for the Vite dev server) before the gates',
   ).toEqual([])
 }
 
@@ -154,6 +161,11 @@ export async function gotoSettled(page: Page, path: string, entry: PageEntry): P
   await gotoPage(page, path)
   await settle(page, entry)
   await assertLanded(page, path, 'after settling')
+  // Repeated here for the same reason as the landing check, and it is the check that MATTERS for a
+  // React route: the shell's own notice is in the HTML `gotoPage` sees, but the router's mounts
+  // asynchronously and typically renders AFTER the load event — so on load there is nothing to find
+  // yet. Every measurement happens after `settle`, which is where a notice has to be absent.
+  await assertNotANotice(page, path, 'after settling')
 }
 
 export async function renderOnce(
