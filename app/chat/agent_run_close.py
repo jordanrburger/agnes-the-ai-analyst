@@ -153,6 +153,17 @@ def close_agent_run_for_job(
                 "the turn may have continued server-side — open the session to check"
             )
 
+        # A turn that ended on an `error` frame with no answer (the engine
+        # refused it, the runner crashed, a budget cap) still COMPLETES its
+        # job — the wait itself ended normally — but nothing succeeded: an
+        # unattended run's owner reads this row, not the transcript, so an
+        # empty `succeeded` would hide the failure entirely.
+        turn_error = result.get("error")
+        if run_status == "succeeded" and isinstance(turn_error, dict) and not result.get("answer"):
+            run_status = "failed"
+            error_code = str(turn_error.get("kind") or "turn_failed")
+            error_message = str(turn_error.get("message") or error_code)
+
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
         repo.close_by_job_id(
             job["id"],

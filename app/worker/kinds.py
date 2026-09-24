@@ -1238,12 +1238,18 @@ def _run_agent_response(payload: dict) -> dict:
     # another continue leg. Failing the job here would misreport a
     # healthy long-running turn as an error (and with retries disabled
     # on this kind, would dead-end it).
-    return {
+    out = {
         "answer": run_result["answer"],
         "session_id": run_result["chat_id"],
         "usage": usage,
         "timed_out": run_result["timed_out"],
     }
+    # A turn that ended on an `error` frame (engine refused it, runner
+    # crashed, a budget cap) with no answer: carried so the run row can
+    # say `failed` instead of an empty `succeeded` (app/chat/agent_run_close.py).
+    if run_result.get("error") and not run_result["answer"]:
+        out["error"] = run_result["error"]
+    return out
 
 
 def _flush_usage_accumulator() -> None:
