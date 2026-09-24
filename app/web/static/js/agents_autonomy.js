@@ -1178,7 +1178,7 @@
   }
 
   /* ── Runs ── */
-  var RUN_TONE = { succeeded: 'ok', failed: 'bad', needs_input: 'warn', running: 'info', queued: 'info', cancelled: 'muted', expired: 'muted' };
+  var RUN_TONE = { succeeded: 'ok', failed: 'bad', needs_input: 'warn', needs_attention: 'warn', running: 'info', queued: 'info', cancelled: 'muted', expired: 'muted' };
 
   function runsBody() {
     var r = S.runs;
