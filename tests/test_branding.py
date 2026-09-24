@@ -276,3 +276,24 @@ def test_css_overrides_and_nav_style_resolve_the_brand_once(tmp_path, monkeypatc
     calls.clear()
     assert branding.brand_nav_style() == "topbar"
     assert len(calls) == 1
+
+
+def test_a_permission_repair_is_picked_up(tmp_path, monkeypatch):
+    """`chmod` moves ctime, not mtime. Keying the cache on mtime alone meant an
+    unreadable brand stayed unreadable — branding disabled until the file's
+    content changed or the process restarted — long after the permissions were
+    fixed."""
+    path = _write(tmp_path, VALID)
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    path.chmod(0o000)
+    try:
+        path.read_text(encoding="utf-8")
+    except OSError:
+        pass
+    else:
+        pytest.skip("this user can read a 0o000 file; the unreadable state is unreachable")
+
+    assert branding.get_brand().id == "agnes-paper", "an unreadable brand falls back"
+
+    path.chmod(0o644)
+    assert branding.get_brand().id == "example-brand"
