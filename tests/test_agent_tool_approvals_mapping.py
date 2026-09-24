@@ -168,3 +168,40 @@ class TestGrantKeyGrammar:
     @pytest.mark.parametrize("key", ["", "tool:", "grant:x", "tool", "source: x", "x" * 300, 5, None])
     def test_invalid_keys_are_refused(self, key):
         assert ta.parse_grant_key(key) is None
+
+
+class TestApprovableSetIsPerRuntime:
+    """Each runtime exposes a different Agnes surface, so only a tool that can
+    actually ask on that runtime is approvable there — anything else would be
+    a stored approval that means nothing."""
+
+    def test_native_is_exactly_the_stdio_servers_write_tools(self):
+        from app.chat.runner import _READ_ONLY_AGNES_MCP_TOOLS
+        from cli.mcp import server as stdio_server
+
+        stdio = {t.name for t in stdio_server.mcp._tool_manager.list_tools()}
+        assert ta.approvable_agnes_tool_names(False) == frozenset(stdio - _READ_ONLY_AGNES_MCP_TOOLS)
+
+    def test_engine_is_exactly_the_foundation_tools_without_a_read_only_hint(self):
+        from app.api import mcp_http
+
+        tools = mcp_http.mcp._tool_manager.list_tools()
+        write = {t.name for t in tools if not (t.annotations and t.annotations.readOnlyHint)}
+        assert ta.approvable_agnes_tool_names(True) <= write
+        assert "whoami" not in ta.approvable_agnes_tool_names(True)  # read-only on that surface
+
+    def test_a_tool_only_the_http_surface_has_is_not_approvable_on_the_native_runner(self):
+        # `store_rate` is a write tool of the HTTP foundation surface; the
+        # native sandbox's closed stdio server has no such tool.
+        assert "store_rate" in ta.approvable_agnes_tool_names(True)
+        assert "store_rate" not in ta.approvable_agnes_tool_names(False)
+        assert ta.tool_approval_keys_for_frame("mcp__agnes__store_rate", "ag_1") == []
+        assert ta.tool_approval_keys_for_frame("mcp__host__store_rate", "ag_1", engine=True) == ["agnes:store_rate"]
+
+    def test_an_unenumerable_surface_approves_nothing(self, monkeypatch):
+        ta.approvable_agnes_tool_names.cache_clear()
+        monkeypatch.setattr(ta, "_write_tool_names", lambda server: (_ for _ in ()).throw(RuntimeError("boom")))
+        try:
+            assert ta.approvable_agnes_tool_names(True) == frozenset()
+        finally:
+            ta.approvable_agnes_tool_names.cache_clear()

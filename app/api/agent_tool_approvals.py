@@ -91,16 +91,30 @@ def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
     return _visible_passthrough_tools(caller)
 
 
-def _approvable_foundation_names() -> list[str]:
-    """Foundation tools worth offering: not read-only, not admin-only (an
-    agent never holds the admin short-circuit), not hidden on this instance."""
+def _instance_uses_engine(request: Request) -> bool:
+    """Whether this instance's chat runs on the kai engine — which decides
+    which Agnes MCP surface an agent's tool calls go through."""
+    from app.api.chat import _chat_config_for_delivery
+
+    try:
+        return _chat_config_for_delivery(request).provider == "kai-agent"
+    except Exception:
+        logger.warning("tool approvals: could not resolve the chat provider; assuming the kai engine", exc_info=True)
+        return True
+
+
+def _approvable_foundation_names(engine: bool) -> list[str]:
+    """Agnes tools worth offering: ones that can actually ask on this
+    runtime (see ``tool_approvals.approvable_agnes_tool_names``), not
+    admin-only (an agent never holds the admin short-circuit), not hidden on
+    this instance."""
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
 
     hidden = feature_hidden_tool_names()
-    return sorted(n for n in ta.approvable_agnes_tool_names() if n not in ADMIN_TOOL_NAMES and n not in hidden)
+    return sorted(n for n in ta.approvable_agnes_tool_names(engine) if n not in ADMIN_TOOL_NAMES and n not in hidden)
 
 
-def _available(agent: dict[str, Any]) -> list[dict[str, Any]]:
+def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
     source_names = {s["id"]: s.get("name") or s["id"] for s in mcp_sources_repo().list_all(enabled_only=True)}
     out: list[dict[str, Any]] = []
     for tool in _reachable_passthrough_tools(agent):
@@ -117,7 +131,7 @@ def _available(agent: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     out.sort(key=lambda item: (item["source"], item["label"]))
-    for name in _approvable_foundation_names():
+    for name in _approvable_foundation_names(engine):
         # Not read-only by the runner's own classification, so it can change
         # state. `check_mutating` does not apply to foundation tools — the
         # `kind` field lets a client tell the two caveats apart.
@@ -125,7 +139,7 @@ def _available(agent: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] | None) -> str | None:
+def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] | None, engine: bool) -> str | None:
     """``None`` when ``key`` may be added, else the refusal reason."""
     parsed = ta.parse_grant_key(key)
     if parsed is None:
@@ -148,13 +162,13 @@ def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] |
     # one hidden on this instance right now — otherwise a stored grant would
     # auto-allow a tool the moment an operator enables it, without the owner
     # ever having been offered it.
-    if ref not in _approvable_foundation_names():
+    if ref not in _approvable_foundation_names(engine):
         return "not an approvable Agnes tool (unknown, read-only, admin-only, or not enabled on this instance)"
     return None
 
 
-def _payload(agent: dict[str, Any], keys: list[str]) -> dict[str, Any]:
-    return {"approvals": keys, "available": _available(agent)}
+def _payload(agent: dict[str, Any], keys: list[str], engine: bool) -> dict[str, Any]:
+    return {"approvals": keys, "available": _available(agent, engine)}
 
 
 @router.get("/{agent_id}/tool-approvals")
@@ -170,7 +184,7 @@ async def get_tool_approvals(
     repo = agent_tool_approvals_repo()
     agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
     keys = repo.list_keys(agent_id)
-    return _payload(agent, keys)
+    return _payload(agent, keys, _instance_uses_engine(request))
 
 
 @router.put("/{agent_id}/tool-approvals")
@@ -199,8 +213,9 @@ async def put_tool_approvals(
     reachable_ids: set[str] | None = None
     if any(k.startswith("tool:") for k in added):
         reachable_ids = {t["tool_id"] for t in _reachable_passthrough_tools(agent)}
+    engine = _instance_uses_engine(request)
     for key in added:
-        reason = _validate_new_key(key, agent, reachable_ids)
+        reason = _validate_new_key(key, agent, reachable_ids, engine)
         if reason is not None:
             raise _err(400, "invalid_grant_key", f"{key!r}: {reason}")
     stored = repo.replace(agent_id, wanted, actor_id=user["id"])
@@ -211,4 +226,4 @@ async def put_tool_approvals(
         resource=f"agent:{agent_id}",
         params={"agent_id": agent_id, "added": sorted(added), "removed": removed, "count": len(stored)},
     )
-    return _payload(agent, stored)
+    return _payload(agent, stored, engine)

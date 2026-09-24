@@ -79,14 +79,46 @@ def parse_grant_key(key: Any) -> tuple[str, str] | None:
     return m.group(1), m.group(2)
 
 
-@functools.lru_cache(maxsize=1)
-def approvable_agnes_tool_names() -> frozenset[str]:
-    """Foundation MCP tools that raise an approval card — every foundation
-    tool the runner's gate does not already treat as read-only."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-    from app.chat.runner import _READ_ONLY_AGNES_MCP_TOOLS
+def _write_tool_names(server: Any) -> frozenset[str]:
+    """Tools registered on a FastMCP ``server`` that do not declare
+    ``readOnlyHint=True`` — the ones a gate keyed on that hint asks about."""
+    tools = server._tool_manager.list_tools()
+    return frozenset(t.name for t in tools if not (t.annotations and t.annotations.readOnlyHint))
 
-    return frozenset(FOUNDATION_TOOL_NAMES) - _READ_ONLY_AGNES_MCP_TOOLS
+
+@functools.lru_cache(maxsize=2)
+def approvable_agnes_tool_names(engine: bool = False) -> frozenset[str]:
+    """Agnes MCP tools that can raise an approval card on this runtime.
+
+    The two runtimes expose different Agnes surfaces, so the set is per
+    runtime — offering a tool that can never ask would store an approval that
+    means nothing:
+
+    - native runner: the sandbox's ``agnes`` server is the stdio
+      ``cli/mcp/server.py`` (a deliberately closed tool set), and the gate
+      asks for every tool outside ``_READ_ONLY_AGNES_MCP_TOOLS`` (pinned equal
+      to that server's ``readOnlyHint`` annotations by
+      ``tests/test_chat_approval_gate.py``);
+    - kai engine: ``/api/kai/mcp`` serves the HTTP foundation surface, and the
+      engine asks only for a tool whose ``readOnlyHint`` is not true.
+
+    Any failure to enumerate a surface is the empty set — nothing is
+    approvable, so every card falls through to the unattended deny.
+    """
+    try:
+        if engine:
+            from app.api import mcp_http
+            from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+            return _write_tool_names(mcp_http.mcp) & frozenset(FOUNDATION_TOOL_NAMES)
+        from app.chat.runner import _READ_ONLY_AGNES_MCP_TOOLS
+        from cli.mcp import server as stdio_server
+
+        names = frozenset(t.name for t in stdio_server.mcp._tool_manager.list_tools())
+        return names - _READ_ONLY_AGNES_MCP_TOOLS
+    except Exception:
+        logger.warning("tool approval: could not enumerate the Agnes MCP surface (engine=%s)", engine, exc_info=True)
+        return frozenset()
 
 
 def _passthrough_index() -> list[dict[str, Any]]:
@@ -137,7 +169,7 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     if len(parts) != 3 or parts[0] != "mcp" or not parts[1] or not parts[2]:
         return []
     server, rest = parts[1], parts[2]
-    approvable = approvable_agnes_tool_names()
+    approvable = approvable_agnes_tool_names(engine)
 
     passthrough: dict[str, dict[str, Any]] = {}
     foundation: str | None = None
