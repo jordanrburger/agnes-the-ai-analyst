@@ -312,20 +312,13 @@ async def await_completion(
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
     if live is not None and not live.turn_in_flight and not sink.frames:
         answer = _last_assistant_message(manager, chat_id)
-        if answer is not None:
-            # The turn already finished before this sink attached (no "done"
-            # frame is coming for it to see) — harvest here since
-            # _wait_for_sink's own harvest hook is never reached on this
-            # early-return path.
-            await _harvest_after_turn(manager, chat_id, agent_id, owner_user_id)
-            await manager.detach_sink(chat_id, sink)
-            return {"chat_id": chat_id, "answer": answer, "timed_out": False}
         error_kind = getattr(live, "turn_error_kind", None)
-        if isinstance(error_kind, str) and error_kind:
-            # The turn already ended on an error with no answer: its `done`
-            # went out before this sink attached, so waiting would only run
-            # out the job timeout and report `wait_exhausted` instead of the
-            # real cause.
+        if isinstance(error_kind, str) and error_kind and not answer:
+            # The turn already ended on an error with no answer (or only an
+            # empty assistant message persisted after a tool call): its
+            # `done` went out before this sink attached, so waiting would
+            # only run out the job timeout and report `wait_exhausted`, and
+            # accepting the empty message would report a success.
             await manager.detach_sink(chat_id, sink)
             message = getattr(live, "turn_error_message", None) or error_kind
             return {
@@ -334,6 +327,14 @@ async def await_completion(
                 "timed_out": False,
                 "error": {"kind": error_kind, "message": str(message)},
             }
+        if answer is not None:
+            # The turn already finished before this sink attached (no "done"
+            # frame is coming for it to see) — harvest here since
+            # _wait_for_sink's own harvest hook is never reached on this
+            # early-return path.
+            await _harvest_after_turn(manager, chat_id, agent_id, owner_user_id)
+            await manager.detach_sink(chat_id, sink)
+            return {"chat_id": chat_id, "answer": answer, "timed_out": False}
 
     timed_out = await _wait_for_sink(
         manager,

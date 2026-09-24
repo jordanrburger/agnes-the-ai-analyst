@@ -884,6 +884,23 @@ class TestRepository:
         # Another delivery still counts against the single slot.
         assert repo.claim_accepted_within_limit(t["id"], "d", run_id="r3", **kw) == "rate_limited"
 
+    def test_a_non_dispatching_record_never_clobbers_a_dispatching_claim(self, trig_env):
+        """A filtered / rate-limited / unrenderable redelivery of an id whose
+        dispatch is in flight must leave that claim — and its run id — alone;
+        otherwise a later retry answers `duplicate` with no run."""
+        from src.repositories import agent_triggers_repo
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        since = datetime.now(UTC) - timedelta(hours=1)
+        assert repo.claim_accepted_within_limit(t["id"], "D", run_id="R", limit=5, since=since) == "dispatching"
+        for status in ("ignored", "rate_limited", "render_failed", "failed"):
+            assert repo.claim_delivery(t["id"], "D", status=status) is False
+        row = repo.get_delivery(t["id"], "D")
+        assert (row["status"], row["run_id"]) == ("dispatching", "R")
+        repo.set_delivery_status(t["id"], "D", "accepted")
+        assert repo.get_delivery(t["id"], "D")["run_id"] == "R"
+
     def test_a_fresh_dispatching_claim_is_not_taken_over(self, trig_env):
         from src.repositories import agent_triggers_repo
 

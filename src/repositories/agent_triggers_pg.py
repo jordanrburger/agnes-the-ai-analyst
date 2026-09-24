@@ -319,9 +319,16 @@ class AgentTriggersPgRepository:
         """Record a delivery. Returns ``False`` iff an ``accepted`` row for
         the same ``(trigger_id, delivery_id)`` already exists — that is the
         dedupe decision, made atomically by the primary key, so two
-        concurrent redeliveries cannot both win. A row in any other status is
-        overwritten (its sender may legitimately retry)."""
+        concurrent redeliveries cannot both win. A ``dispatching`` claim is
+        never overwritten either (also ``False``): only
+        :meth:`claim_accepted_within_limit` may take one over, so a filtered,
+        rate-limited or unrenderable redelivery of an id whose dispatch is in
+        flight cannot clear the run id that dispatch is about to publish. A
+        row in any other status is overwritten (its sender may legitimately
+        retry). Serialized with :meth:`claim_accepted_within_limit` under the
+        same per-trigger lock."""
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:t))"), {"t": f"agent_trigger:{trigger_id}"})
             r = conn.execute(
                 sa.text(
                     """
@@ -341,7 +348,7 @@ class AgentTriggersPgRepository:
                     "at": received_at or _now(),
                     "st": status,
                     "run": run_id,
-                    "terminal": list(_TERMINAL_DELIVERY_STATUSES),
+                    "terminal": [*_TERMINAL_DELIVERY_STATUSES, _DISPATCHING_STATUS],
                 },
             ).first()
         return r is not None

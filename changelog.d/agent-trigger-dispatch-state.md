@@ -32,3 +32,8 @@
 - **An agent with its own credential for an MCP source that was switched to
   OAuth uses that credential, never its owner's OAuth token**; an
   unreadable one fails the call.
+- **A filtered, rate-limited or unrenderable redelivery can no longer clear
+  an in-flight dispatch's run id**, so a later retry of that delivery still
+  answers `duplicate` with the run it created. A resumed background run
+  whose errored turn persisted only an empty assistant message now reports
+  the error instead of an empty success.

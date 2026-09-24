@@ -56,3 +56,33 @@ def test_ended_turn_without_error_or_answer_still_waits(monkeypatch):
     monkeypatch.setattr(headless, "_wait_for_sink", _wait)
     asyncio.run(headless.await_completion(mgr, chat_id="c1", timeout_s=1, agent_id="a", owner_user_id="u"))
     assert called == {"yes": True}
+
+
+def test_an_empty_assistant_message_after_an_error_is_the_error_not_a_success(monkeypatch):
+    live = SimpleNamespace(
+        chat_id="c1", turn_in_flight=False, turn_error_kind="engine_error", turn_error_message="boom"
+    )
+    mgr = _Manager(live)
+    monkeypatch.setattr(headless, "_last_assistant_message", lambda m, c: "")
+
+    async def _harvest(*a, **k):
+        raise AssertionError("an errored turn is not harvested as a completed one")
+
+    monkeypatch.setattr(headless, "_harvest_after_turn", _harvest)
+    out = asyncio.run(headless.await_completion(mgr, chat_id="c1", timeout_s=30, agent_id="a", owner_user_id="u"))
+    assert out["error"] == {"kind": "engine_error", "message": "boom"}
+    assert out["answer"] is None
+
+
+def test_a_real_answer_despite_an_error_frame_still_answers(monkeypatch):
+    live = SimpleNamespace(chat_id="c1", turn_in_flight=False, turn_error_kind="tool_error", turn_error_message="x")
+    mgr = _Manager(live)
+    monkeypatch.setattr(headless, "_last_assistant_message", lambda m, c: "done it")
+
+    async def _harvest(*a, **k):
+        return None
+
+    monkeypatch.setattr(headless, "_harvest_after_turn", _harvest)
+    out = asyncio.run(headless.await_completion(mgr, chat_id="c1", timeout_s=30, agent_id="a", owner_user_id="u"))
+    assert out["answer"] == "done it"
+    assert "error" not in out or not out.get("error")
