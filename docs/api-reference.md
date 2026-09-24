@@ -753,7 +753,18 @@ rejected with 400.
 
 Sections `auth` and `server` are "danger zones" — mutating them requires sending
 `confirm_danger: true` in the request body, since incorrect values can lock
-administrators out of the instance.
+administrators out of the instance. So does changing one of the `instance` leaves
+that are raw markup by design — `logo_svg`, `logo_mark_svg`, `support`, `overview`
+(HTML) and `custom_scripts` (HTML/JS) — because whatever they hold is rendered
+unescaped for everyone, the pre-auth login page included. Only an actual change to
+a non-empty value counts: resending the stored value, resending a blank default or
+clearing the field needs no confirmation. `GET /api/admin/server-config` lists these
+as `danger_fields`. Two leaves that are not markup but reach a page anyway are
+validated instead of confirmed: `instance.privacy_policy_url` (a link on the login
+page and in every footer) must be an `http(s)` URL or a site-relative path, and a
+`theme.*` colour, font or radius value (written into a `<style>` declaration) may not
+contain `;`, braces, `<`, `>`, `@`, a backslash, a comment, `url(` or `expression(` —
+both answer 422. The retired `theme.font_url` reaches no declaration and is not checked.
 
 An env-var reference (`${VAR}`) is accepted only in a credential field (a key
 such as `api_key`, `client_secret` or `password`) outside `connectors`, and only

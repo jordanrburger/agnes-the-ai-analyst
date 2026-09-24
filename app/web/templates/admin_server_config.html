@@ -2139,7 +2139,7 @@ async function loadConfig() {
       DANGER_SECTIONS = new Set(original.danger_sections);
     }
     // Same override, field-level — an older API without `danger_fields`
-    // leaves the hardcoded instance.{logo_svg,custom_scripts,support} map.
+    // leaves the hardcoded DANGER_FIELDS map above.
     if (original.danger_fields && typeof original.danger_fields === "object"
         && Object.keys(original.danger_fields).length) {
       DANGER_FIELDS = Object.fromEntries(

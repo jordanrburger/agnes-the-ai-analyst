@@ -17704,7 +17704,7 @@
         "type": "object"
       },
       "ServerConfigUpdateRequest": {
-        "description": "Patch payload for POST /api/admin/server-config.\n\nOnly the sections listed in `_EDITABLE_SECTIONS` are accepted; anything\nelse is rejected with 400. `confirm_danger` must be true if the patch\ntouches any danger-zone section (auth.*, server.*), and\n`confirm_connection_change` must be true to repoint a data source that\nalready has registrations.",
+        "description": "Patch payload for POST /api/admin/server-config.\n\nOnly the sections listed in `_EDITABLE_SECTIONS` are accepted; anything\nelse is rejected with 400. `confirm_danger` must be true if the patch\ntouches a danger-zone section (auth.*, server.*) or changes one of the\nraw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,\nsupport, overview, custom_scripts), and `confirm_connection_change` must\nbe true to repoint a data source that already has registrations.",
         "properties": {
           "confirm_connection_change": {
             "default": false,
@@ -17714,7 +17714,7 @@
           },
           "confirm_danger": {
             "default": false,
-            "description": "Must be true to apply changes touching auth.* or server.*",
+            "description": "Must be true to apply changes touching auth.* or server.*, or changing one of the raw-markup instance fields listed as danger_fields on GET",
             "title": "Confirm Danger",
             "type": "boolean"
           },

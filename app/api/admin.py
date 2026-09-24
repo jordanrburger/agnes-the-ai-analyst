@@ -239,6 +239,69 @@ def _normalize_primary_key(v):
     return v
 
 
+# Leaves rendered as a clickable `href` on pages other people open — the
+# pre-auth /login page and every footer (`base_login.html`, `_footer.html`).
+# Jinja autoescape keeps a quote from breaking out of the attribute; it does
+# nothing about the SCHEME, so `javascript:` / `data:` would run on click.
+# Held to an http(s) URL or a site-relative path at write time (the resolver
+# holds the same line for env and static config), the same store-time scheme
+# check the auth.keboola.* URLs get below. Not a danger field: an ordinary URL
+# is nothing to confirm, a bad scheme is something to refuse.
+_LINK_HREF_FIELDS: tuple[tuple[str, str], ...] = (("instance", "privacy_policy_url"),)
+
+
+def _validate_link_schemes_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse a non-http(s), non-site-relative value for a leaf in ``_LINK_HREF_FIELDS``.
+
+    Absent, ``null`` and empty are allowed (unset / clear). A leading ``//`` is not a
+    site-relative path, so it is refused with the other schemes.
+    """
+    from app.instance_config import is_safe_link_href
+
+    for section, field in _LINK_HREF_FIELDS:
+        patch = sections.get(section)
+        if not isinstance(patch, dict) or field not in patch:
+            continue
+        value = patch[field]
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"{section}.{field} must be a string")
+        if value.strip() and not is_safe_link_href(value):
+            raise HTTPException(
+                status_code=422,
+                detail=f"{section}.{field} must be an http(s) URL or a site-relative path",
+            )
+
+
+def _validate_theme_values_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse a ``theme.*`` value that can end its own CSS declaration.
+
+    ``_theme.html`` writes each override as ``--x: <value>;`` inside a ``<style>``
+    element: autoescape stops a ``</style>`` breakout but not a value that closes the
+    declaration and opens rules of its own. Every documented value (hex, ``rgba(…)``,
+    a font stack, ``6px``) passes; see ``app.instance_config.is_safe_css_value``.
+
+    Only the keys in ``THEME_CSS_VAR_MAP`` reach a declaration. Any other key is never
+    rendered and is left alone — notably the retired ``font_url``, a stylesheet URL whose
+    ``;`` and ``@`` are legitimate and which the editor resends with every theme save.
+    """
+    from app.instance_config import THEME_CSS_VAR_MAP, is_safe_css_value
+
+    theme = sections.get("theme")
+    if not isinstance(theme, dict):
+        return
+    for key, value in theme.items():
+        if key not in THEME_CSS_VAR_MAP or value is None or value == "":
+            continue
+        if not is_safe_css_value(value):
+            raise HTTPException(
+                status_code=422,
+                detail=f"theme.{key} holds characters that could end its CSS declaration "
+                "(a semicolon, brace, angle bracket, @, backslash, comment, url( or expression()",
+            )
+
+
 # Patches to these section paths must pass _validate_url_not_private. The
 # tuple is `(section, *intermediate_keys, leaf_key)` — same SSRF gate the
 # /configure wizard applies to keboola_url, so an admin can't sneak
@@ -1356,30 +1419,36 @@ _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
 _DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
 
 # Field-level danger: a section that is mostly harmless branding/config but
-# carries a few leaves whose blast radius rivals auth/server. These five
-# `instance` leaves all render with Jinja's `| safe` — raw, unescaped HTML/JS
-# — into pages other people see:
+# carries a few leaves that are raw markup BY DESIGN — trusted-operator HTML/JS
+# rendered unescaped (`| safe`) into pages other people see:
 #   logo_svg / logo_mark_svg  the brand slot (`_app_rail.html`, `login.html`,
 #                             `chat.html`); logo_svg is on the pre-auth /login
 #   support / overview        the /home welcome hero (`_home_hero_intro.html`);
 #                             support is also on the /privacy page
 #   custom_scripts            `base.html`'s head/body injection points
 # All of them apply live, with no restart — the least-friction, widest-reach
-# write surface in this whole editor. The rest of `instance` (name,
-# subtitle, theme, favicon, ...) is plain text an admin edits routinely, so
-# gating the WHOLE section the way auth/server are gated would put a
-# confirmation dialog in front of a harmless rename. Keyed off the specific
-# leaves instead, and enforced by VALUE CHANGE (see
-# `_danger_fields_touched`), not mere presence in the patch — the editor
-# always resends every leaf of the section it's saving, so a presence check
-# alone would trip on every future save of an instance that has ever had a
-# custom logo.
+# write surface in this whole editor. The rest of `instance` (name, subtitle,
+# theme, favicon, ...) is plain text an admin edits routinely, so gating the
+# WHOLE section the way auth/server are gated would put a confirmation dialog
+# in front of a harmless rename. Keyed off the specific leaves instead, and
+# enforced by VALUE CHANGE (see `_danger_fields_touched`), not mere presence
+# in the patch — the editor always resends every leaf of the section it's
+# saving, so a presence check alone would trip on every future save of an
+# instance that has ever had a custom logo.
 #
-# A new `| safe` sink fed by an `instance` leaf belongs in this list.
-# `tests/test_admin_server_config.py::TestDangerFields::
-# test_every_documented_raw_instance_leaf_is_gated` fails when a resolver in
-# `app/instance_config.py` documents its leaf as rendered raw and the leaf is
-# missing here — a heuristic tripwire on that docstring convention, not proof.
+# A leaf that is NOT meant to be markup but reaches a page unescaped is a bug
+# in its SINK, not something to confirm: `instance.brand` (it was spliced into
+# a hero subtitle) is escaped in the templates, `instance.privacy_policy_url`
+# (an `href`) is held to http(s) or a site-relative path, and `theme.*` values
+# (a CSS declaration) are refused when they can end it — see
+# `_validate_link_schemes_in_patch` and `_validate_theme_values_in_patch`.
+# `instance.custom_preamble` (text prepended to the install prompt) is
+# deliberately outside this gate: it is not markup, and the welcome-template,
+# prompts and workspace-prompt endpoints replace the whole prompt with no
+# confirmation, so gating one leaf would leave the class open.
+#
+# `tests/test_instance_leaf_escaping.py` renders every text leaf as a markup
+# canary and fails when one that is not listed here comes out unescaped.
 _DANGER_FIELDS: dict[str, tuple[str, ...]] = {
     "instance": ("logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"),
 }
@@ -4036,9 +4105,10 @@ class ServerConfigUpdateRequest(BaseModel):
 
     Only the sections listed in `_EDITABLE_SECTIONS` are accepted; anything
     else is rejected with 400. `confirm_danger` must be true if the patch
-    touches any danger-zone section (auth.*, server.*), and
-    `confirm_connection_change` must be true to repoint a data source that
-    already has registrations.
+    touches a danger-zone section (auth.*, server.*) or changes one of the
+    raw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,
+    support, overview, custom_scripts), and `confirm_connection_change` must
+    be true to repoint a data source that already has registrations.
     """
 
     sections: dict[str, dict[str, Any]] = Field(
@@ -4047,7 +4117,10 @@ class ServerConfigUpdateRequest(BaseModel):
     )
     confirm_danger: bool = Field(
         default=False,
-        description="Must be true to apply changes touching auth.* or server.*",
+        description=(
+            "Must be true to apply changes touching auth.* or server.*, or changing one "
+            "of the raw-markup instance fields listed as danger_fields on GET"
+        ),
     )
     confirm_connection_change: bool = Field(
         default=False,
@@ -4566,23 +4639,10 @@ async def update_server_config(
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
     # explicitly so they can't fat-finger a hostname change.
     danger_touched = sorted(set(request.sections.keys()) & set(_DANGER_SECTIONS))
-    # Field-level companion check — only reads the current overlay when the
-    # patch actually names a section that HAS a danger field, so a save
-    # that never touches `instance` pays no extra cost.
-    danger_fields = (
-        _danger_fields_touched(_load_current_instance_yaml(), request.sections)
-        if set(request.sections.keys()) & set(_DANGER_FIELDS)
-        else []
-    )
-    if (danger_touched or danger_fields) and not request.confirm_danger:
-        parts = []
-        if danger_touched:
-            parts.append(f"section(s) {', '.join(danger_touched)}")
-        if danger_fields:
-            parts.append(f"field(s) {', '.join(danger_fields)}")
+    if danger_touched and not request.confirm_danger:
         raise HTTPException(
             status_code=400,
-            detail=f"{' and '.join(parts)} require confirm_danger=true",
+            detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
@@ -4603,6 +4663,8 @@ async def update_server_config(
     # keboola_url, but here it covers any URL-bearing field reachable via
     # the per-section patch (e.g. data_source.keboola.stack_url).
     _validate_urls_in_patch(request.sections)
+    _validate_link_schemes_in_patch(request.sections)
+    _validate_theme_values_in_patch(request.sections)
 
     # Field-level constraints for sections whose values have documented ranges.
     _validate_materialize_section(request.sections)
@@ -4665,6 +4727,17 @@ async def update_server_config(
         # we acquired the lock.
         reset_cache()
         before = _load_current_instance_yaml()
+
+        # Field-level danger gate, INSIDE the lock and before any write, on the
+        # SAME snapshot the merge below and the audit diff are computed from — a
+        # pre-lock read could disagree with them under a concurrent save, and the
+        # audit row's `danger_fields` would then contradict its own `diff`.
+        danger_fields = _danger_fields_touched(before, request.sections)
+        if danger_fields and not request.confirm_danger:
+            raise HTTPException(
+                status_code=400,
+                detail=f"field(s) {', '.join(danger_fields)} require confirm_danger=true",
+            )
 
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the

@@ -3,6 +3,7 @@
 import logging
 import math
 import os
+import re
 from typing import Any
 
 from src.scheduler import parse_duration_minutes
@@ -1712,6 +1713,20 @@ def get_instance_brand() -> str:
     return value or "Agnes"
 
 
+def is_safe_link_href(value: str) -> bool:
+    """True for an ``http(s)`` URL or a site-relative path (one ``/``, never ``//``).
+
+    The privacy policy link is an ``<a href>`` on the pre-auth /login page and in every
+    footer. Jinja autoescape keeps a quote from leaving the attribute but does nothing
+    about the scheme, so ``javascript:`` / ``data:`` would run on click. Mirrors the
+    ``/``-not-``//`` rule :func:`get_home_route` applies.
+    """
+    candidate = (value or "").strip()
+    if candidate.lower().startswith(("http://", "https://")):
+        return True
+    return candidate.startswith("/") and not candidate.startswith("//")
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 
@@ -1728,11 +1743,17 @@ def get_privacy_policy_url() -> str:
 
     Resolution: ``AGNES_PRIVACY_POLICY_URL`` env > ``instance.privacy_policy_url``
     YAML > ``""`` (render the built-in page).
+
+    Only an ``http(s)`` URL or a site-relative path is honoured (see
+    :func:`is_safe_link_href`); anything else resolves to ``""`` so the built-in page
+    renders instead of a link a browser should not follow. ``str()`` because YAML can hand
+    back a scalar that is not a string.
     """
     raw = os.environ.get("AGNES_PRIVACY_POLICY_URL")
     if raw is None:
         raw = get_value("instance", "privacy_policy_url", default="")
-    return (raw or "").strip()
+    value = str(raw or "").strip()
+    return value if is_safe_link_href(value) else ""
 
 
 def get_instance_brand_short() -> str:
@@ -2198,6 +2219,28 @@ THEME_CSS_VAR_MAP: dict[str, tuple[str, ...]] = {
 }
 
 
+# What can end a CSS declaration or start a new construct: `;` `{` `}`, tag/at-rule/escape
+# starters (`<` `>` `@` `\`), comments, and the two functions that fetch or run something.
+_UNSAFE_CSS_VALUE_RE = re.compile(r"[;{}<>@\\]|/\*|\burl\s*\(|\bexpression\s*\(|javascript:", re.IGNORECASE)
+
+
+def is_safe_css_value(value: object) -> bool:
+    """True when ``value`` can sit in a ``--custom-property: <value>;`` declaration without
+    ending it.
+
+    ``_theme.html`` writes each theme override as ``{{ var }}: {{ val }};`` inside a
+    ``<style>`` element. Autoescape stops a ``</style>`` breakout but not a value that closes
+    the declaration and opens rules of its own (``red;}body{background:url(…)}``), so such a
+    value is refused when saved and skipped when rendered. Every documented value passes: a
+    hex colour, ``rgba(…)``, a font stack, ``6px``.
+    """
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    return isinstance(value, str) and not _UNSAFE_CSS_VALUE_RE.search(value)
+
+
 def get_theme_css_overrides() -> dict[str, str]:
     """CSS custom-property overrides for ``_theme.html``.
 
@@ -2227,7 +2270,14 @@ def get_theme_css_overrides() -> dict[str, str]:
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
-        for css_var in THEME_CSS_VAR_MAP.get(key, ()):
+        css_vars = THEME_CSS_VAR_MAP.get(key, ())
+        if not css_vars:
+            continue
+        if not is_safe_css_value(value):
+            # Already stored (before the write-time check existed) or set outside the editor.
+            logger.warning("theme.%s ignored: it holds characters that could end its CSS declaration", key)
+            continue
+        for css_var in css_vars:
             overrides[css_var] = value
     return overrides
 

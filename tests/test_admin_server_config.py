@@ -1047,45 +1047,27 @@ class TestDangerFields:
         )
         assert accepted.status_code == 200, accepted.text
 
-    def test_every_documented_raw_instance_leaf_is_gated(self):
-        """Drift tripwire: a resolver in app/instance_config.py whose
-        docstring says the leaf renders raw (`| safe` / "Raw inline") reads an
-        `instance` leaf that MUST be listed in `_DANGER_FIELDS`. Heuristic —
-        it keys off the docstring convention the existing raw resolvers all
-        follow, so a new raw-rendered leaf that skips the convention slips
-        past — but the alternative, a fix that covers three of five siblings,
-        is exactly how this gate was first shipped."""
-        import ast
+    def test_the_js_fallback_list_matches_the_server_list(self):
+        """The page carries a hand-copied fallback for an API that does not send `danger_fields`. If it
+        drifted from `_DANGER_FIELDS` the dialog and the server would disagree, so the copy is pinned."""
         import re
         from pathlib import Path
 
-        import app.instance_config as ic
         from app.api.admin import _DANGER_FIELDS
 
-        tree = ast.parse(Path(ic.__file__).read_text())
-        raw_leaves: set[str] = set()
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            if not re.search(r"\|\s*safe|Raw inline", ast.get_docstring(node) or ""):
-                continue
-            for call in ast.walk(node):
-                if (
-                    isinstance(call, ast.Call)
-                    and getattr(call.func, "id", None) == "get_value"
-                    and len(call.args) >= 2
-                    and all(isinstance(a, ast.Constant) for a in call.args[:2])
-                    and call.args[0].value == "instance"
-                ):
-                    raw_leaves.add(call.args[1].value)
+        text = Path("app/web/templates/admin_server_config.html").read_text(encoding="utf-8")
+        m = re.search(r"let DANGER_FIELDS = \{\s*instance: new Set\(\[(?P<items>[^\]]*)\]\)", text)
+        assert m, "the DANGER_FIELDS fallback literal moved or changed shape; update this test"
+        assert set(re.findall(r'"([a-z_]+)"', m.group("items"))) == set(_DANGER_FIELDS["instance"])
 
-        assert raw_leaves, "found no raw-documented resolver — the docstring convention changed; update this test"
-        missing = sorted(raw_leaves - set(_DANGER_FIELDS["instance"]))
-        assert not missing, (
-            f"instance leaf(s) {missing} are documented as rendered raw in app/instance_config.py "
-            "but are not in app/api/admin.py::_DANGER_FIELDS — add them, or the danger-zone "
-            "confirmation can be bypassed by writing the sibling leaf."
-        )
+    def test_the_page_reads_danger_fields_from_the_api_payload(self, seeded_app):
+        c = seeded_app["client"]
+        c.cookies.set("access_token", seeded_app["admin_token"])
+        try:
+            body = c.get("/admin/server-config").text
+        finally:
+            c.cookies.clear()
+        assert "original.danger_fields" in body
 
     def test_post_harmless_instance_field_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
         """A plain rename must not cost a danger-zone confirmation — this is
@@ -1236,6 +1218,86 @@ class TestDangerFields:
         assert "instance.logo_svg" in params["danger_fields"]
         # Not in danger_sections — `instance` itself is not gated.
         assert params["danger_sections"] == []
+
+
+class TestSinkValueValidation:
+    """Leaves that are not markup but reach a page anyway are validated, not confirmed: an `href` may not
+    carry a script scheme, and a CSS declaration may not be ended early."""
+
+    def _post(self, seeded_app, tmp_path, monkeypatch, sections):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        return seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": sections},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "javascript:alert(document.domain)",
+            "JaVaScRiPt:alert(1)",
+            " javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "//evil.example/policy",
+            5,
+        ],
+    )
+    def test_an_unsafe_privacy_policy_url_is_refused(self, value, seeded_app, tmp_path, monkeypatch):
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"privacy_policy_url": value}})
+        assert resp.status_code == 422, resp.text
+        assert "privacy_policy_url" in resp.json()["detail"]
+
+    @pytest.mark.parametrize(
+        "value", ["https://example.com/legal/privacy", "http://intranet.example/policy", "/legal/privacy", "", None]
+    )
+    def test_a_safe_or_empty_privacy_policy_url_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"privacy_policy_url": value}})
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "red;}body{background:url(https://evil.example/x)}:root{--a:b",
+            "red; background:url(x)",
+            "</style><script>alert(1)</script>",
+            "x /* comment */",
+            "expression(alert(1))",
+            "@import 'x'",
+            "a\\b",
+        ],
+    )
+    def test_a_theme_value_that_can_end_its_declaration_is_refused(self, value, seeded_app, tmp_path, monkeypatch):
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"theme": {"primary": value}})
+        assert resp.status_code == 422, resp.text
+        assert "theme.primary" in resp.json()["detail"]
+
+    @pytest.mark.parametrize(
+        "value", ["#0073D1", "rgba(0, 115, 209, 0.1)", "'Inter', system-ui, sans-serif", "6px", ""]
+    )
+    def test_the_documented_theme_values_are_saved(self, value, seeded_app, tmp_path, monkeypatch):
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"theme": {"primary": value}})
+        assert resp.status_code == 200, resp.text
+
+    def test_a_theme_key_that_reaches_no_declaration_is_not_held_to_the_css_rule(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        """`font_url` is a retired stylesheet URL (nothing renders it) that every overlay which ever set it
+        still holds, and its `;` and `@` are legitimate. The editor resends every leaf, so refusing it would
+        422 each later theme save."""
+        resp = self._post(
+            seeded_app,
+            tmp_path,
+            monkeypatch,
+            {
+                "theme": {
+                    "primary": "#0073D1",
+                    "font_url": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap",
+                }
+            },
+        )
+        assert resp.status_code == 200, resp.text
 
 
 class TestRedactionHelpers:

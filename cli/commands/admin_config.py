@@ -170,7 +170,7 @@ def apply_config(
     confirm_danger: bool = typer.Option(
         False,
         "--confirm-danger",
-        help="Required to apply changes touching the auth or server sections",
+        help="Required to apply changes touching the auth or server sections, or changing a raw-markup instance field (logo_svg, support, custom_scripts, ...)",
     ),
     confirm_connection_change: bool = typer.Option(
         False,
