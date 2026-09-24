@@ -672,10 +672,21 @@ def test_validate_refuses_the_non_standard_json_constants(answer, schema):
     assert "not valid JSON" in err
 
 
-def test_validate_survives_an_answer_nested_past_the_recursion_limit():
-    ok, parsed, err = validate("[" * 5000 + "]" * 5000, {"type": "json_schema", "schema": {}})
+@pytest.mark.parametrize("depth", [101, 5000, 100_000])
+def test_validate_refuses_an_answer_nested_too_deeply_to_store(depth):
+    """Whether a deeply nested answer parses depends on the interpreter's C
+    recursion limit (3.12 raises RecursionError at a few thousand levels, 3.13
+    goes further), and `json.dumps` — which the response and the run's outcome
+    both go through — has a limit of its own. It is refused outright, the same
+    way on every interpreter."""
+    ok, parsed, err = validate("[" * depth + "]" * depth, {"type": "json_schema", "schema": {}})
     assert ok is False and parsed is None
     assert "not valid JSON" in err
+
+
+def test_validate_accepts_an_answer_nested_up_to_the_limit():
+    ok, parsed, err = validate("[" * 100 + "]" * 100, {"type": "json_schema", "schema": {}})
+    assert ok and err is None
 
 
 @pytest.mark.parametrize("answer", ["1e999", "-1e999", "1E999", '{"n": 1e999}', "[1, 2e400]", "```json\n1e999\n```"])

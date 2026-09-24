@@ -51,6 +51,32 @@ def _strip_fence(text: str) -> str:
     return (text or "").strip()
 
 
+#: An answer nested deeper than this is refused. Real structured answers are a
+#: handful of levels deep. A deeper one parses on some interpreters and raises
+#: RecursionError on others (3.12 gives up at a few thousand levels, 3.13 goes
+#: further), and either way ``json.dumps`` — which the response and the run's
+#: outcome both go through — has a recursion limit of its own.
+_MAX_ANSWER_DEPTH = 100
+
+
+def _too_deep(value: Any) -> bool:
+    """Whether ``value`` nests containers deeper than :data:`_MAX_ANSWER_DEPTH`.
+    Iterative on purpose: the point is to not recurse on hostile input."""
+    stack = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth > _MAX_ANSWER_DEPTH:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def _loads(text: str) -> Any:
     """``json.loads`` that refuses ``NaN`` / ``Infinity`` / ``-Infinity`` and numbers
     that overflow to them (``1e999``). Python
@@ -119,6 +145,9 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
             parsed = _loads(candidate)
         except (ValueError, RecursionError) as exc:
             return False, None, f"answer is not valid JSON: {exc}"
+
+    if _too_deep(parsed):
+        return False, None, f"answer is not valid JSON: nested deeper than {_MAX_ANSWER_DEPTH} levels"
 
     try:
         jsonschema.validate(parsed, schema)
