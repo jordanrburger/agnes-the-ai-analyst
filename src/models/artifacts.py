@@ -119,6 +119,11 @@ class Artifact(Base):
     # refuses a stale one, which is what makes revocation immediate instead
     # of "within 15 minutes".
     share_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: Moves only when what PRODUCES the live data changes (data mode,
+    #: backing account, ``remote_allowed``); stored snapshots are bound to it.
+    #: Sharing and link changes move ``share_generation`` instead and leave
+    #: the snapshots servable — the audience rule guards who may read them.
+    data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     public_snapshot_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
@@ -326,11 +331,11 @@ class ArtifactDataSnapshot(Base):
     truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     #: When a refresh last tried this query, successful or not.
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    #: The artifact's ``share_generation`` this row was produced under. A
+    #: The artifact's ``data_generation`` this row was produced under. A
     #: snapshot is served only while it equals the artifact's current value
     #: and ``refreshed_by`` equals its current backing account, so a change
-    #: of account, data settings or reach retires it in the same write.
-    share_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: of what produces the data retires it in the same write.
+    data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
 
 class ArtifactRead(Base):

@@ -35,8 +35,15 @@ _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
-    "remote_allowed, readership_enabled, share_generation, public_snapshot_allowed, created_at, updated_at"
+    "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, "
+    "created_at, updated_at"
 )
+
+#: The data settings that decide WHICH authority produces an artifact's live
+#: rows. A write that changes any of them moves ``data_generation``, which
+#: retires every stored snapshot (``src.artifacts.live_data``); the other
+#: data settings (cadence, readership, public snapshot) do not.
+_DATA_PRODUCER_FIELDS = ("data_mode", "data_identity_user_id", "remote_allowed")
 
 #: Wave 2 live-data/readership settings. Kept SEPARATE from
 #: ``_SETTINGS_WHITELIST`` rather than folded into it: these are written by a
@@ -575,13 +582,20 @@ class ArtifactsPgRepository:
         if not fields:
             return self.get(artifact_id)  # type: ignore[return-value]
         assignments = ", ".join(f"{name} = :{name}" for name in fields)
+        # SET expressions read the OLD row, so this compares the stored value
+        # with the new one: only an actual change of producer moves it.
+        # (A separate parameter per comparison: reusing ``:name`` in both the
+        # assignment and the comparison makes Postgres deduce two types.)
+        compared = {f"__was_{name}": fields[name] for name in _DATA_PRODUCER_FIELDS if name in fields}
+        changed = " OR ".join(f"{key[len('__was_') :]} IS DISTINCT FROM :{key}" for key in compared)
+        data_bump = f", data_generation = data_generation + CASE WHEN {changed} THEN 1 ELSE 0 END" if changed else ""
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    f"UPDATE artifacts SET {assignments}, share_generation = share_generation + 1, "
+                    f"UPDATE artifacts SET {assignments}, share_generation = share_generation + 1{data_bump}, "
                     "updated_at = current_timestamp WHERE id = :__id"
                 ),
-                {**fields, "__id": artifact_id},
+                {**fields, **compared, "__id": artifact_id},
             )
         return self.get(artifact_id)  # type: ignore[return-value]
 

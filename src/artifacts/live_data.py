@@ -73,10 +73,12 @@ def _iso(value: datetime | None) -> str | None:
 def _settings_fingerprint(artifact: dict) -> tuple:
     """What a shared refresh ran under: a change to any of it between the
     run's start and its commit fences the run (see ``refresh_shared``).
-    ``share_generation`` moves on every data-settings write; the explicit
-    fields keep the fence honest even if a writer forgot to bump it."""
+    ``data_generation`` moves whenever the producer (mode, account,
+    ``remote_allowed``) changes; the explicit fields keep the fence honest
+    even if a writer forgot to bump it. A sharing change does not fence the
+    run: it changes who may read, not what the run produces."""
     return (
-        int(artifact.get("share_generation") or 0),
+        int(artifact.get("data_generation") or 0),
         artifact.get("data_mode") or "none",
         artifact.get("data_identity_user_id"),
         bool(artifact.get("remote_allowed")),
@@ -478,7 +480,7 @@ class LiveDataService:
                         refreshed_by=artifact.get("data_identity_user_id"),
                         # The authority this run answers for; the fence above
                         # proved it is still the artifact's current one.
-                        share_generation=settings_at_start[0],
+                        data_generation=settings_at_start[0],
                         **write,
                     )
         if superseded:
@@ -833,13 +835,13 @@ class LiveDataService:
 
         A row written under another ``queries_hash`` ran different SQL (or a
         query the head no longer has), and one written under another backing
-        account or ``share_generation`` answers for an authority the artifact
+        account or ``data_generation`` answers for an authority the artifact
         no longer has; neither is served nor counted for the cadence.
         """
         if manifest is None:
             manifest = self.manifest(artifact)
         names = set(manifest.names)
-        generation = int(artifact.get("share_generation") or 0)
+        generation = int(artifact.get("data_generation") or 0)
         identity = artifact.get("data_identity_user_id")
         return {
             r["query_name"]: r
@@ -847,12 +849,14 @@ class LiveDataService:
             if r["query_name"] in names
             and r.get("queries_hash") == manifest.hash
             # Bound to the authority that produced it: the backing account
-            # and the settings/reach generation it ran under. Anything that
-            # bumps share_generation (a data-settings, sharing or reach
-            # change) retires the row in that same write -- no delete to
-            # forget or race -- so the previous account's rows never reach
-            # the audience the NEW settings allow.
-            and int(r.get("share_generation") or 0) == generation
+            # and the data generation it ran under. A change of producer
+            # (mode, account, remote_allowed) moves data_generation and
+            # retires the row in that same write -- no delete to forget or
+            # race -- so the previous account's rows never reach the audience
+            # the NEW settings allow. Sharing, link rotation and trash do NOT
+            # move it: they change who may read, which the audience rule
+            # checks on every serve, and must not blank a dashboard.
+            and int(r.get("data_generation") or 0) == generation
             and identity is not None
             and r.get("refreshed_by") == identity
         }

@@ -325,11 +325,15 @@ rows are dropped, not carried forward, and only the reason is kept. Cached
 `viewer` rows are also re-checked against the reader's CURRENT table access
 on every serve, so a revoked grant stops the rows at once rather than when
 the cache expires. A `shared` snapshot answers for the authority that
-produced it: it is served only while its backing account and
-`share_generation` still equal the artifact's, so any data-settings, sharing
-or reach change retires it in the same write, and the snapshot commit
-row-locks the artifact so no such change can land between its fence and its
-write. `refreshed_at`
+produced it: it is served only while its backing account and the artifact's
+`data_generation` still match what it was produced under. `data_generation`
+moves only when what PRODUCES the rows changes — the data mode, the backing
+account, `remote_allowed` (a new query set is covered by the query hash) —
+so such a change retires the snapshot in the same write, while sharing, link
+rotation and trash/restore (which change who may READ, checked by the
+audience rule on every serve) leave the dashboard in place. The snapshot
+commit row-locks the artifact, so no settings change can land between its
+fence and its write. `refreshed_at`
 is the last SUCCESSFUL refresh: a failed attempt only moves
 `last_attempt_at`, so stale data is never relabelled fresh, and the cadence
 counts from the last success, so a retry after a warehouse outage is not

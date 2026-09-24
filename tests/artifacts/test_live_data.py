@@ -1096,12 +1096,48 @@ def test_switching_back_to_the_first_account_does_not_resurrect_its_old_snapshot
     assert live.snapshot(repos["pub"].get(pub["id"]), "revenue") is None
 
 
-def test_a_sharing_change_retires_the_snapshot_like_a_settings_change(svc, repos, live):
+def test_sharing_a_link_rotation_or_trash_keep_the_dashboard(svc, repos, live, runner):
+    """Who may READ is the audience rule's business, checked on every serve;
+    a sharing change, a link rotation or trash + restore does not change what
+    produces the rows, so the snapshot stays servable and nothing re-runs."""
     pub = _artifact(svc, repos, mode="shared")
     live.refresh_shared(pub, actor_user_id="u1")
+    ran = len(runner.calls)
     with repos["pub"].engine.begin() as conn:
-        repos["pub"].bump_share_generation(conn, pub["id"])
-    assert live.snapshot(repos["pub"].get(pub["id"]), "revenue") is None
+        repos["pub"].bump_share_generation(conn, pub["id"])  # a sharing change
+    repos["pub"].rotate_share_id(pub["id"])
+    svc.trash(actor={"id": "u1"}, artifact_id=pub["id"])
+    svc.restore(actor={"id": "u1"}, artifact_id=pub["id"])
+
+    current = repos["pub"].get(pub["id"])
+    assert current["share_generation"] > pub["share_generation"]
+    assert current["data_generation"] == pub["data_generation"]
+    assert live.snapshot(current, "revenue")["rows"] == [[1]]
+    assert live.can_refresh(current) is False  # still fresh: no re-run forced
+    assert len(runner.calls) == ran
+
+
+@pytest.mark.parametrize(
+    ("change", "retires"),
+    [
+        ({"data_identity_user_id": "u2"}, True),
+        ({"remote_allowed": True}, True),
+        ({"data_mode": "viewer", "data_identity_user_id": None}, True),
+        ({"data_identity_user_id": "svc"}, False),  # re-saving the same account
+        ({"refresh_min_interval_s": 7200}, False),
+        ({"readership_enabled": True}, False),
+        ({"public_snapshot_allowed": True}, False),
+    ],
+)
+def test_only_a_change_of_producer_moves_the_data_generation(svc, repos, live, change, retires):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    repos["pub"].set_data_settings(pub["id"], **change)
+    current = repos["pub"].get(pub["id"])
+    assert (current["data_generation"] > pub["data_generation"]) is retires
+    if current["data_mode"] == "shared":
+        served = live.snapshot(current, "revenue")
+        assert (served is None) is retires
 
 
 def test_a_failed_run_under_a_new_account_does_not_carry_the_old_accounts_rows(svc, repos, live, runner):

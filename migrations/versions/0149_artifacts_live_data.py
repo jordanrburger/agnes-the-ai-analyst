@@ -19,11 +19,16 @@ Two notes worth keeping next to the DDL:
   sharing change — bumps it, and a token minted under an older generation is
   refused, which is what makes revocation immediate rather than "within the
   token's 15 minutes".
-- ``artifact_data_snapshots.share_generation`` binds a stored result to the
-  authority that produced it: a snapshot is served only while it equals the
-  artifact's current ``share_generation`` (and ``refreshed_by`` its current
-  backing account). Without it, changing the backing account and then
-  widening the sharing handed the wider audience the previous account's rows.
+- ``artifacts.data_generation`` moves only when what PRODUCES the live data
+  changes — the data mode, the backing account, ``remote_allowed`` — and
+  ``artifact_data_snapshots.data_generation`` records the value a stored
+  result was produced under. A snapshot is served only while the two are
+  equal (and ``refreshed_by`` is the current backing account). Without it,
+  changing the backing account and then widening the sharing handed the
+  wider audience the previous account's rows. It is deliberately NOT
+  ``share_generation``: sharing, link rotation and trash/restore change who
+  may READ, which the audience rule checks at serve time, and must not blank
+  a dashboard.
 - ``artifact_reads`` has NO unique constraint expressing "one row per reader
   per 15 minutes". The window slides, so no fixed key can state it; the
   repository's ``record`` enforces it with a guarded INSERT and returns
@@ -59,6 +64,7 @@ _ADDED_COLUMNS: tuple[tuple[str, str, object, dict], ...] = (
     ("artifacts", "remote_allowed", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
     ("artifacts", "readership_enabled", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
     ("artifacts", "share_generation", sa.Integer(), {"nullable": False, "server_default": sa.text("0")}),
+    ("artifacts", "data_generation", sa.Integer(), {"nullable": False, "server_default": sa.text("0")}),
     ("artifacts", "public_snapshot_allowed", sa.Boolean(), {"nullable": False, "server_default": sa.text("false")}),
     ("artifact_versions", "queries_key", sa.Text(), {"nullable": True}),
     ("artifact_versions", "queries_hash", sa.String(), {"nullable": True}),
@@ -111,11 +117,11 @@ def upgrade() -> None:
             sa.Column("refreshed_by", sa.String(), nullable=True),
             sa.Column("last_error", sa.Text(), nullable=True),
             sa.Column("truncated", sa.Boolean(), nullable=False, server_default=sa.text("false")),
-            # The artifact's ``share_generation`` the row was produced under.
+            # The artifact's ``data_generation`` the row was produced under.
             # Served only while it still equals the artifact's, so a change
-            # of backing account, data settings or reach retires every
+            # of backing account, data mode or remote_allowed retires every
             # snapshot the old authority produced, atomically with the write.
-            sa.Column("share_generation", sa.Integer(), nullable=False, server_default=sa.text("0")),
+            sa.Column("data_generation", sa.Integer(), nullable=False, server_default=sa.text("0")),
         )
 
     if "artifact_reads" not in tables:
