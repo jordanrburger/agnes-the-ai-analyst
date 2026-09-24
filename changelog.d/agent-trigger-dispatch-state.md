@@ -61,3 +61,6 @@
   engine's kind, `message`, `session_id`, `usage`), the `job.failed`
   webhook fires rather than `job.completed`, and `agnes agent ask` names the
   kind. The run record keeps the session and the tokens spent.
+- **A retry of an already accepted webhook delivery answers `duplicate` with
+  its run** even after the owner narrowed the trigger's event filter; it
+  used to answer `ignored`, contradicting the run it had started.

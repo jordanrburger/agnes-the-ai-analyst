@@ -632,11 +632,16 @@ async def fire_trigger(trigger_id: str, request: Request):
     now = datetime.now(UTC)
     _prune_old_deliveries(now)
 
-    if not core.event_matches(delivery.event, trigger["event_filter"]):
+    existing = repo.get_delivery(trigger_id, delivery.delivery_id)
+    # The filter decides what a NEW delivery does; a retry of one already
+    # accepted answers with its existing run even if the owner has narrowed
+    # the filter since — "ignored" would contradict the run it started.
+    if not core.event_matches(delivery.event, trigger["event_filter"]) and not (
+        existing is not None and existing["status"] == "accepted"
+    ):
         repo.claim_delivery(trigger_id, delivery.delivery_id, status="ignored", received_at=now)
         return JSONResponse({"status": "ignored"}, status_code=202)
 
-    existing = repo.get_delivery(trigger_id, delivery.delivery_id)
     if existing is not None and existing["status"] == _DISPATCHING_STATUS:
         claimed_at = existing.get("received_at")
         if claimed_at is not None and (now - claimed_at).total_seconds() < _DISPATCH_LEASE_SECONDS:

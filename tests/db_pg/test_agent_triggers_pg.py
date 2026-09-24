@@ -569,6 +569,18 @@ class TestFire:
 
         assert agent_runs_repo().get(retry.json()["run_id"])["job_id"] == job_id
 
+    def test_a_retry_of_an_accepted_delivery_after_a_filter_change_is_a_duplicate(self, trig_env):
+        env = trig_env
+        t = _created(env, event_filter=["ticket.created"])
+        first = _agnes_fire(env, t, delivery="d-filter", event="ticket.created")
+        assert first.status_code == 202 and first.json()["status"] == "accepted"
+        from src.repositories import agent_triggers_repo
+
+        agent_triggers_repo().update(t["id"], event_filter=["ticket.closed"])
+        retry = _agnes_fire(env, t, delivery="d-filter", event="ticket.created")
+        assert retry.status_code == 202
+        assert retry.json() == {"status": "duplicate", "run_id": first.json()["run_id"]}
+
     def test_a_delivery_stuck_dispatching_inside_the_lease_is_retryable_not_stuck(self, trig_env):
         env = trig_env
         t = _created(env)
