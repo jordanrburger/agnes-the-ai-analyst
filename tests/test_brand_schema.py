@@ -94,3 +94,25 @@ def test_logo_paths_are_static_or_https(validator):
     assert _errors(validator, doc) == []
     doc["logo"] = {"light": "javascript:alert(1)"}
     assert _errors(validator, doc) != []
+
+
+def test_dark_overrides_share_the_light_vocabulary_and_reject_anything_else(validator):
+    """A typo in `colorsDark` must not validate: nothing reads the misspelled
+    name, so the dark value would silently stay at the light one."""
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    doc["theme"]["colorsDark"] = {"primary": "56 189 248", "chart": {"1": "56 189 248"}}
+    assert _errors(validator, doc) == [], "a partial dark palette is the point of colorsDark"
+
+    doc["theme"]["colorsDark"] = {"primray": "56 189 248"}
+    assert _errors(validator, doc) != []
+
+    doc["theme"]["colorsDark"] = {"primary": "#38bdf8"}
+    assert _errors(validator, doc) != [], "dark values are RGB triplets like the light ones"
+
+
+def test_the_two_palettes_cannot_drift_apart(validator):
+    """colorSet is colorSetPartial plus `required`, so the names stay in sync."""
+    defs = validator.schema["$defs"]
+    assert defs["colorSet"]["allOf"] == [{"$ref": "#/$defs/colorSetPartial"}]
+    assert "properties" not in defs["colorSet"], "one property list, in colorSetPartial"
+    assert defs["colorSetPartial"]["additionalProperties"] is False
