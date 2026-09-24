@@ -35,8 +35,14 @@ def mod():
         ({"type": "object"}, True),
         ({"type": "object", "title": "Response Foo"}, True),
         ({"type": "object", "additionalProperties": True}, True),
+        ({"type": "object", "additionalProperties": {}}, True),  # "any JSON value", spelled quietly
+        ({"type": "object", "additionalProperties": {"type": "object"}}, True),  # a dict of untyped dicts
+        ({"type": "object", "properties": {}}, True),  # present, says nothing
         ({"type": "object", "properties": {"items": {"type": "array"}}}, False),
         ({"type": "object", "additionalProperties": {"$ref": "#/components/schemas/X"}}, False),
+        ({"type": "object", "additionalProperties": {"type": "string"}}, False),
+        ({"enum": []}, True),
+        ({"anyOf": []}, True),
         ({"$ref": "#/components/schemas/ConfigSurfaceResponse"}, False),
         ({"type": "array", "items": {}}, True),
         ({"type": "array", "items": {"type": "object"}}, True),

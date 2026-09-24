@@ -25,9 +25,12 @@ Design constraints:
   typing gap — it is not an API payload. That is also why the widening needs
   no bodyless-status exclusion list: such a response declares no
   ``application/json`` content, so it contributes nothing to the census.
-- ``$ref``, ``properties``, ``anyOf``/``oneOf``/``allOf``, ``enum`` and any
-  scalar ``type`` count as typed; the ratchet is about "says nothing", not
-  about how good the type is.
+- ``$ref``, a NON-EMPTY ``properties``, ``anyOf``/``oneOf``/``allOf``,
+  ``enum`` and any scalar ``type`` count as typed; the ratchet is about "says
+  nothing", not about how good the type is. Emptiness is the whole point:
+  ``properties: {}`` and ``additionalProperties: {}`` are present but
+  constrain nothing, and reading presence alone let a route that returns an
+  arbitrary JSON object pass as typed.
 """
 
 from __future__ import annotations
@@ -53,14 +56,21 @@ def is_untyped_schema(schema: dict | None) -> bool:
     """True when ``schema`` describes a JSON body but constrains it to nothing."""
     if schema is None:
         return False
-    if any(key in schema for key in _TYPED_KEYS):
+    # Presence is not enough: `properties: {}`, `enum: []` and an empty
+    # `anyOf` are all present and all say nothing, so they must not buy a
+    # route out of the census.
+    if any(schema.get(key) for key in _TYPED_KEYS):
         return False
     kind = schema.get("type")
     if kind is None:
         return True  # {} or only title/description
     if kind == "object":
         extra = schema.get("additionalProperties")
-        return not isinstance(extra, dict)
+        if not isinstance(extra, dict):
+            return True  # absent, or the bare `true` that permits anything
+        # A dict-of-X is typed only when X is. `additionalProperties: {}`
+        # is the same "any JSON value" the bare `true` spells out loud.
+        return is_untyped_schema(extra)
     if kind == "array":
         return is_untyped_schema(schema.get("items", {}))
     return False  # a scalar type is a type
