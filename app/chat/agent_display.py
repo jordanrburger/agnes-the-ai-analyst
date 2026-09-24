@@ -40,6 +40,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from src.agent_runs import UNATTENDED_TRIGGER_KINDS
 from src.repositories import RequiresPostgresBackend, agent_runs_repo, agents_repo
 
 logger = logging.getLogger(__name__)
@@ -242,7 +243,7 @@ def resolve_agent_display(owner_user_id: str, agent_ids: Iterable[str | None]) -
 #: are deliberately absent: both are a person asking, and `agnes chat <slug>`
 #: produces `Surface.API` sessions exactly like a schedule does — which is why
 #: the transport cannot answer this question and the run's own trigger must.
-UNATTENDED_TRIGGERS = ("schedule", "delegation", "webhook")
+UNATTENDED_TRIGGERS = tuple(sorted(UNATTENDED_TRIGGER_KINDS))
 
 
 def unattended_session_ids(session_ids: Iterable[str]) -> set[str]:

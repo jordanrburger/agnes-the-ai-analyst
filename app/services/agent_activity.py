@@ -29,7 +29,7 @@ and the honest one is the alarming one.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,6 +39,7 @@ from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
+    agents_repo,
 )
 from src.scheduler import next_due_at
 
@@ -52,6 +53,15 @@ class OwnerSchedules:
     rows: list[dict[str, Any]]
     #: False when this instance cannot record run outcomes at all.
     runs_available: bool
+    #: Every run of this owner's that is still asking for them — the number
+    #: the rail badge shows. Each row's `attention_count` is its share; the
+    #: remainder is `unscheduled_attention`.
+    attention_total: int = 0
+    #: Runs asking for the owner that no row in `rows` can carry: a webhook or
+    #: delegation fired, or the schedule that caused the run has since been
+    #: deleted. Without these the badge could name a number the page had
+    #: nothing to show for, which is the one thing a badge must never do.
+    unscheduled_attention: list[dict[str, Any]] = field(default_factory=list)
 
 
 def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime) -> datetime | None:
@@ -83,6 +93,13 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
     rows = agent_schedules_repo().list_for_owner(owner_user_id)
 
     latest: dict[str, dict[str, Any]] = {}
+    # EVERY run still asking for this owner, not only each schedule's newest.
+    # The rail badge counts all of them, and a page that marked only rows
+    # whose LAST run failed sent the reader here for a "1" they could not
+    # find: the failure had been followed by a success, so its row read
+    # "Succeeded" with nothing on it to click. One read, grouped by cause.
+    asking: dict[str, list[dict[str, Any]]] = {}
+    unscheduled: list[dict[str, Any]] = []
     runs_available = True
     try:
         repo = agent_runs_repo()
@@ -90,6 +107,13 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
             found = repo.latest_for_trigger("schedule", row["id"])
             if found is not None:
                 latest[row["id"]] = found
+        known = {row["id"] for row in rows}
+        for run in repo.list_attention_for_owner(owner_user_id, limit=_ATTENTION_LIMIT):
+            ref = run.get("trigger_ref")
+            if run.get("trigger_kind") == "schedule" and ref in known:
+                asking.setdefault(ref, []).append(run)
+            else:
+                unscheduled.append(run)
     except RequiresPostgresBackend:
         runs_available = False
     except Exception:
@@ -99,10 +123,39 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
         logger.exception("agent activity: reading run outcomes for %s failed", owner_user_id)
         runs_available = False
 
+    agents = {r["agent_id"]: (r.get("agent_name"), r.get("agent_slug")) for r in rows}
     return OwnerSchedules(
-        rows=sorted((_row(r, latest.get(r["id"]), now=now) for r in rows), key=_order),
+        rows=sorted((_row(r, latest.get(r["id"]), asking.get(r["id"], ()), now=now) for r in rows), key=_order),
         runs_available=runs_available,
+        attention_total=sum(len(v) for v in asking.values()) + len(unscheduled),
+        unscheduled_attention=[_unscheduled(run, agents) for run in unscheduled],
     )
+
+
+#: The most attention runs one read fetches — the repository's own page cap.
+#: An owner with more than this many unseen failures has a bigger problem than
+#: pagination, and the badge still shows "9+".
+_ATTENTION_LIMIT = 200
+
+
+def _unscheduled(run: dict[str, Any], agents: dict[str, tuple[Any, Any]]) -> dict[str, Any]:
+    """One attention run with no schedule row to sit under, plus WHOSE it is —
+    the page needs the agent's name to say so and its slug to dismiss it."""
+    agent_id = run.get("agent_id")
+    name, slug = agents.get(agent_id, (None, None))
+    if slug is None and agent_id:
+        try:
+            row = agents_repo().get_by_id(agent_id)
+        except Exception:  # noqa: BLE001 - a missing name degrades the label, never the page
+            row = None
+        if row:
+            name, slug = row.get("name"), row.get("slug")
+    out = _run(run) or {}
+    out["trigger_kind"] = run.get("trigger_kind")
+    out["agent_id"] = agent_id
+    out["agent_name"] = name
+    out["agent_slug"] = slug
+    return out
 
 
 def _order(row: dict[str, Any]) -> tuple:
@@ -131,7 +184,12 @@ def _order(row: dict[str, Any]) -> tuple:
     would have done.
     """
     last_run = row.get("last_run") or {}
-    asking = bool(last_run.get("needs_attention"))
+    # ANY unseen failure lifts the row, not only one on its newest run — the
+    # badge counts all of them, and the page has to put every one of those
+    # where the reader looks first.
+    # The newest run asking is normally IN that set; the fallback keeps the
+    # order right for a caller that built the row without the set.
+    asking = bool(row.get("attention_count")) or bool(last_run.get("needs_attention"))
     not_failed = last_run.get("status") != "failed"
     dormant = not row["enabled"] or row["agent_is_draft"]
     return (not asking, dormant, not_failed, row.get("next_run_at") or "9999")
@@ -208,7 +266,13 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
-def _row(row: dict[str, Any], last_run: dict[str, Any] | None, *, now: datetime) -> dict[str, Any]:
+def _row(
+    row: dict[str, Any],
+    last_run: dict[str, Any] | None,
+    asking: Any = (),
+    *,
+    now: datetime,
+) -> dict[str, Any]:
     last_run_at = row.get("last_run_at")
     enabled = bool(row.get("enabled"))
     # The sweep refuses to dispatch a draft agent's schedules
@@ -254,4 +318,11 @@ def _row(row: dict[str, Any], last_run: dict[str, Any] | None, *, now: datetime)
         "last_run_at": _iso(last_run_at),
         "last_job_id": row.get("last_job_id"),
         "last_run": _run(last_run),
+        # Runs of THIS schedule still asking for the owner — however old. The
+        # newest run above may well have succeeded since; that is exactly the
+        # case in which the reader could not otherwise find what the badge
+        # counted. The ids let a client dismiss them and fetch them even when
+        # they have scrolled off the bottom of the run history.
+        "attention_count": len(asking),
+        "attention_run_ids": [r["id"] for r in asking],
     }

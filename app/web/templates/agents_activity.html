@@ -40,6 +40,15 @@
   {%- if s.last_run.started_at %}
   <time class="act-when" datetime="{{ s.last_run.started_at }}" data-hydrated="1" data-act-when>{{ s.last_run.started_at[:16] | replace('T', ' ') }} UTC</time>
   {%- endif -%}
+  {#- Unseen failures OLDER than this run. The newest run succeeding is the
+      exact case in which the reader arrived from a badge saying "1" and found
+      a row saying "Succeeded" with nothing on it to click: the failure had
+      happened, nobody had seen it, and a later run had covered it. Named
+      here, in the cell that made the claim, and the row's dot marks it. -#}
+  {%- set _older = s.attention_count - (1 if s.last_run.needs_attention else 0) -%}
+  {%- if _older > 0 %}
+  <span class="act-attn-note" data-attn-note title="{{ _older }} earlier run{{ 's' if _older != 1 }} of this schedule failed and nobody has dismissed {{ 'it' if _older == 1 else 'them' }} yet — open the row to see {{ 'it' if _older == 1 else 'them' }}.">· {{ _older }} earlier need{{ 's' if _older == 1 }} you</span>
+  {%- endif -%}
 {%- elif s.last_dispatch_status -%}
   {#- No outcome to show, so the DISPATCH status is all this instance knows.
       Said in words rather than raw: "Queued: enqueued" is the database's
@@ -121,9 +130,18 @@
       agent, and pointing at the wrong one wastes the reader's next click. -#}
   {% set _draft = schedules | selectattr('enabled') | selectattr('agent_is_draft') | list %}
   {% set _never = schedules | rejectattr('last_run') | selectattr('enabled') | list %}
-  <p class="act-narrative">
+  <p class="act-narrative" data-attention-total="{{ attention_total or 0 }}">
+    {#- The badge's own sentence, first: this number is why the reader is
+        here, and the failed-last-time count below is a DIFFERENT number (a
+        schedule can fail last night and be dismissed; another can succeed
+        today over a failure nobody saw). JS keeps this in step with Dismiss
+        (`data-attn-lede`), so the page never says "1 run needs you" beside a
+        list with nothing left to dismiss. -#}
+    {%- if attention_total %}
+      <strong data-attn-lede>{{ attention_total }} run{{ 's' if attention_total != 1 }} need{{ 's' if attention_total == 1 }} you.</strong>
+    {%- endif %}
     {%- if _failed %}
-      <strong>{{ _failed | length }} of the {{ _ran | length }} schedule{{ 's' if _ran | length != 1 }} that {{ 'has' if _ran | length == 1 else 'have' }} run failed last time.</strong>
+      {{ _failed | length }} of the {{ _ran | length }} schedule{{ 's' if _ran | length != 1 }} that {{ 'has' if _ran | length == 1 else 'have' }} run failed last time.
     {%- elif _ran %}
       All {{ _ran | length }} schedule{{ 's' if _ran | length != 1 }} that {{ 'has' if _ran | length == 1 else 'have' }} run succeeded last time.
     {%- else %}
@@ -133,6 +151,30 @@
     {%- if _paused %} {{ _paused | length }} {{ 'is' if _paused | length == 1 else 'are' }} paused.{% endif %}
     {%- if _draft %} {{ _draft | length }} {{ 'is' if _draft | length == 1 else 'are' }} waiting on {{ 'an agent that is' if _draft | length == 1 else 'agents that are' }} still {{ 'a draft' if _draft | length == 1 else 'drafts' }}.{% endif %}
   </p>
+
+  {% if unscheduled_attention %}
+  {#- The remainder of the badge's number: runs asking for the reader that no
+      row below can carry — a webhook or a delegation fired, or the schedule
+      that caused the run has since been deleted. Without this the badge could
+      say "1" over a table with nothing to click, which is the one thing a
+      badge must never do. Same line shape as an opened row's history, so a
+      run looks the same wherever it is listed. -#}
+  <section class="act-unscheduled" data-act-unscheduled aria-labelledby="act-unscheduled-h">
+    <h2 id="act-unscheduled-h" class="act-runs-cap">Runs that need you, outside any schedule</h2>
+    {% for r in unscheduled_attention %}
+    <div class="act-run act-run--attn" data-attn-run data-agent-slug="{{ r.agent_slug or '' }}" data-run-id="{{ r.id }}">
+      <span><span class="badge badge--{{ 'danger' if r.status == 'failed' else 'warn' }}">{{ (r.status or '') | replace('_', ' ') | capitalize }}</span></span>
+      <span class="act-when">{% if r.started_at %}<time datetime="{{ r.started_at }}" data-hydrated="1" data-act-when>{{ r.started_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}</span>
+      <span class="act-run-who">{{ r.agent_name or 'An agent that has since been removed' }} · {{ {'webhook': 'webhook', 'delegation': 'delegated by another agent', 'schedule': 'a schedule since deleted'}.get(r.trigger_kind, r.trigger_kind) }}</span>
+      <span class="act-run-sum{% if r.status == 'failed' %} act-run-sum--error{% endif %}">{{ r.attention_reason or r.error_message or r.summary or ('Failed with no message' if r.status == 'failed' else '') }}</span>
+      <span class="act-run-tail">
+        {% if r.agent_slug %}<button type="button" class="act-run-ack" data-attn-dismiss title="Stop this run asking for attention. It stays {{ r.status | replace('_', ' ') }}.">Dismiss</button>{% endif %}
+        {% if r.session_id %}<a class="act-run-link" href="/chat?session={{ r.session_id }}">Open transcript →</a>{% else %}<span class="act-run-nolink">No transcript</span>{% endif %}
+      </span>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
 
   <div class="data-table-wrap act-table-wrap">
     <table class="ds-table act-table">
@@ -151,12 +193,14 @@
             acknowledged), so it clears when someone dismisses the run while
             the run itself stays failed. That is the distinction the count
             depends on: the tab's number and these dots are the same set. -#}
-        {% set _needs = s.last_run and s.last_run.needs_attention %}
+        {#- ANY unseen failure of this schedule, not only its newest run — see
+            the note in `act_last_run`. -#}
+        {% set _needs = s.attention_count > 0 %}
         {#- Dimmed for the same reason a paused row is: it is not going to run.
             WHY differs, and the Next run cell is where that is said. -#}
         <tr class="act-row{% if not s.enabled or s.agent_is_draft %} act-row--paused{% endif %}{% if _needs %} act-row--attn{% endif %}"
             data-schedule-id="{{ s.id }}"
-            {% if _needs %}data-needs-attention="1" data-run-id="{{ s.last_run.id }}"{% endif %}
+            {% if _needs %}data-needs-attention="1" data-attention-count="{{ s.attention_count }}" data-attention-run-ids="{{ s.attention_run_ids | join(',') }}"{% endif %}
             data-agent-slug="{{ s.agent_slug }}"
             {#- The schedule's OWN switch, which is NOT the same question as
                 whether the row is dimmed: a row held back because its agent is
@@ -169,7 +213,7 @@
                 each other: an empty list under a row that just said
                 "Succeeded 4d ago" is a failure to READ the history, not
                 evidence the schedule never ran. -#}
-            {% if s.last_run %}data-has-run="1"{% endif %}
+            {% if s.last_run %}data-has-run="1" data-last-run-id="{{ s.last_run.id }}"{% endif %}
             data-agent-id="{{ s.agent_id }}">
           <td>
             <button type="button" class="act-open" aria-expanded="false"

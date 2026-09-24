@@ -193,6 +193,28 @@ class TestAttention:
         assert ids == {"run_ask", "run_bad"}
         assert repo.count_attention_for_owner("u_owner") == 2
 
+    def test_a_failure_somebody_watched_does_not_ask_for_the_owner(self, repo):
+        """The badge is for runs NOBODY was watching. A chat turn that failed
+        did so in front of the person typing it, and an API caller got its
+        error back; counting either lit the rail with a run the activity page
+        had no row to show. Per-row `needs_attention` stays true — the run is
+        still failed and unacknowledged — it is the OWNER-level set that is
+        narrowed."""
+        from src.agent_runs import UNATTENDED_TRIGGER_KINDS, needs_attention
+
+        _open(repo, "run_chat", kind="chat")
+        _open(repo, "run_api", kind="api")
+        _open(repo, "run_manual", kind="manual")
+        _open(repo, "run_hook", kind="webhook")
+        _open(repo, "run_deleg", kind="delegation")
+        for rid in ("run_chat", "run_api", "run_manual", "run_hook", "run_deleg"):
+            repo.close_run(rid, "failed", error_code="boom")
+
+        assert {r["id"] for r in repo.list_attention_for_owner("u_owner")} == {"run_hook", "run_deleg"}
+        assert repo.count_attention_for_owner("u_owner") == 2
+        assert needs_attention(repo.get("run_chat")) is True, "the row itself still says so"
+        assert {"schedule", "webhook", "delegation"} == set(UNATTENDED_TRIGGER_KINDS)
+
     def test_acknowledging_clears_it_without_changing_the_outcome(self, repo):
         from src.agent_runs import needs_attention
 
@@ -332,7 +354,7 @@ class TestListing:
 
 
 def test_list_for_agent_filters_to_one_trigger_ref(repo):
-    """"How has THIS schedule been doing" — the activity view's expanded row.
+    """ "How has THIS schedule been doing" — the activity view's expanded row.
 
     Paired with `trigger_kind` by callers because the ref's namespace is the
     kind: a schedule id for `schedule`, a session id for `delegation`.

@@ -48,7 +48,6 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -167,13 +166,11 @@ def _print_policy_disclosure(row: dict) -> None:
         return
     typer.echo("")
     plural = "s" if len(ids) != 1 else ""
-    typer.echo(f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy.")
     typer.echo(
-        "  A Slack channel bound to this agent, or a scheduled run, answers everyone with the"
+        f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy."
     )
-    typer.echo(
-        "  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,"
-    )
+    typer.echo("  A Slack channel bound to this agent, or a scheduled run, answers everyone with the")
+    typer.echo("  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,")
     typer.echo("  chat, or a delegated turn) sees its own slice instead.")
     for t in row.get("policied_tables") or []:
         p = t.get("policy") or {}
@@ -213,13 +210,11 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
 def create_agent(
     name: str = typer.Argument(..., help="Display name"),
     slug: str = typer.Option(..., "--slug", help="Lowercase kebab-case unique id (immutable after creation)"),
-    prompt_file: Optional[str] = typer.Option(
-        None, "--prompt-file", help="Path to a file containing the system prompt"
-    ),
-    model: Optional[str] = typer.Option(
+    prompt_file: str | None = typer.Option(None, "--prompt-file", help="Path to a file containing the system prompt"),
+    model: str | None = typer.Option(
         None, "--model", help="Model override (omit for server default — no model policy)"
     ),
-    budget: Optional[int] = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -408,9 +403,7 @@ def create_token(
 @agent_app.command("usage")
 def agent_usage(
     slug: str = typer.Argument(..., help="Agent slug"),
-    period: Optional[str] = typer.Option(
-        None, "--period", help="Month to report, YYYY-MM (default: current UTC month)"
-    ),
+    period: str | None = typer.Option(None, "--period", help="Month to report, YYYY-MM (default: current UTC month)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show one agent's monthly token usage against its budget.
@@ -477,7 +470,7 @@ def _print_run_row(row: dict) -> None:
     trigger = f"{trigger}:{ref}" if ref else trigger
     started = (row.get("started_at") or "")[:19].replace("T", " ")
     typer.echo(
-        f"{marker} {started:<19}  {row.get('status',''):<12} {trigger:<28} "
+        f"{marker} {started:<19}  {row.get('status', ''):<12} {trigger:<28} "
         f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
         f"{row.get('summary') or row.get('attention_reason') or ''}"
     )
@@ -486,11 +479,9 @@ def _print_run_row(row: dict) -> None:
 @agent_app.command("runs")
 def agent_runs(
     slug: str = typer.Argument("", help="Agent slug (omit with --attention to span every agent)"),
-    attention: bool = typer.Option(
-        False, "--attention", help="Only runs waiting on you, across every agent you own"
-    ),
-    status: Optional[str] = typer.Option(None, "--status", help="Filter by run status"),
-    trigger: Optional[str] = typer.Option(None, "--trigger", help="Filter by trigger kind"),
+    attention: bool = typer.Option(False, "--attention", help="Only runs waiting on you, across every agent you own"),
+    status: str | None = typer.Option(None, "--status", help="Filter by run status"),
+    trigger: str | None = typer.Option(None, "--trigger", help="Filter by trigger kind"),
     limit: int = typer.Option(20, "--limit", help="Max runs to show"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -565,7 +556,9 @@ def agent_run_show(
     typer.echo("[scope] server — run history is server-side only", err=True)
     typer.echo(f"id:          {body.get('id')}")
     typer.echo(f"status:      {body.get('status')}")
-    typer.echo(f"trigger:     {body.get('trigger_kind')}{' ' + (body.get('trigger_ref') or '') if body.get('trigger_ref') else ''}")
+    typer.echo(
+        f"trigger:     {body.get('trigger_kind')}{' ' + (body.get('trigger_ref') or '') if body.get('trigger_ref') else ''}"
+    )
     typer.echo(f"started:     {body.get('started_at')}")
     typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
     typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
@@ -654,7 +647,7 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
 def ask(
     slug: str = typer.Argument(..., help="Agent slug"),
     prompt: str = typer.Argument(..., help="Prompt to send"),
-    timeout: Optional[int] = typer.Option(
+    timeout: int | None = typer.Option(
         None,
         "--timeout",
         help=(
@@ -823,7 +816,7 @@ def _print_memory(row: dict) -> None:
 @memory_app.command("list")
 def memory_list(
     slug: str = typer.Argument(..., help="Agent slug"),
-    status: Optional[str] = typer.Option(
+    status: str | None = typer.Option(
         None, "--status", help=f"Filter by status: {'|'.join(_MEMORY_STATUS_VALUES)} (default: all)"
     ),
     as_json: bool = typer.Option(False, "--json"),
@@ -952,6 +945,12 @@ def _print_schedule(row: dict) -> None:
         typer.echo(f"last_run:    {last_run.get('status')}{(' — ' + summary) if summary else ''}")
     elif "last_run" in row:
         typer.echo("last_run:    (no run recorded)")
+    # Unseen failures, HOWEVER old — the newest run above may well have
+    # succeeded since, which is exactly when a reader could not otherwise
+    # tell this schedule is what the rail badge is counting.
+    if row.get("attention_count"):
+        n = row["attention_count"]
+        typer.echo(f"needs_you:   {n} run{'s' if n != 1 else ''} not yet dismissed")
     typer.echo(f"last_job_id: {row.get('last_job_id') or '-'}")
 
 
@@ -1069,8 +1068,8 @@ def schedule_add(
         "--schedule",
         help="'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
     ),
-    prompt: Optional[str] = typer.Option(None, "--prompt", help="Prompt sent to the agent on each fire"),
-    skill: Optional[str] = typer.Option(
+    prompt: str | None = typer.Option(None, "--prompt", help="Prompt sent to the agent on each fire"),
+    skill: str | None = typer.Option(
         None,
         "--skill",
         help="Template the prompt from a marketplace skill ('<name>' or '<plugin>:<skill>'); "

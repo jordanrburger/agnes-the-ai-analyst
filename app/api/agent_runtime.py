@@ -1072,7 +1072,14 @@ async def list_owner_schedules(
     # not always, and the page — which consumes the same rows and does NOT run
     # them through a serializer — raised a 500 the moment a schedule had a
     # recorded run. One shape, produced once.
-    return {"data": result.rows, "runs_available": result.runs_available}
+    return {
+        "data": result.rows,
+        "runs_available": result.runs_available,
+        # The badge's number and the runs it counts that no schedule row can
+        # carry — so a client can always show the reader what the number is.
+        "attention_total": result.attention_total,
+        "unscheduled_attention": result.unscheduled_attention,
+    }
 
 
 @router.get("/agent-runs/attention")

@@ -35,7 +35,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import TERMINAL_STATUSES
+from src.agent_runs import TERMINAL_STATUSES, UNATTENDED_TRIGGER_KINDS
 
 _COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
@@ -47,6 +47,11 @@ _COLS = (
 
 #: Bound on one PAGE of runs a caller may ask for.
 MAX_LIMIT = 200
+
+#: Owner-level attention (the rail badge, `/agent-runs/attention`) counts only
+#: runs nobody was watching. Rendered once as a SQL list from the one
+#: definition, so the count and the list can never filter differently.
+_UNATTENDED_SQL = ", ".join(f"'{k}'" for k in sorted(UNATTENDED_TRIGGER_KINDS))
 
 #: Bound on what this repo will actually fetch. Deliberately one more than
 #: `MAX_LIMIT`: the endpoint proves `has_more` by asking for one row beyond
@@ -353,9 +358,7 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
-    def session_ids_for_trigger_kinds(
-        self, session_ids: list[str], trigger_kinds: tuple[str, ...]
-    ) -> set[str]:
+    def session_ids_for_trigger_kinds(self, session_ids: list[str], trigger_kinds: tuple[str, ...]) -> set[str]:
         """Which of these conversations were produced by an UNATTENDED run.
 
         The conversation list needs to tell "a schedule did this while you
@@ -373,8 +376,7 @@ class AgentRunsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT DISTINCT session_id FROM agent_runs "
-                    "WHERE session_id IN :ids AND trigger_kind IN :kinds"
+                    "SELECT DISTINCT session_id FROM agent_runs WHERE session_id IN :ids AND trigger_kind IN :kinds"
                 ).bindparams(
                     sa.bindparam("ids", expanding=True),
                     sa.bindparam("kinds", expanding=True),
@@ -413,12 +415,16 @@ class AgentRunsPgRepository:
         return _decode(row) if row else None
 
     def list_attention_for_owner(self, owner_user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
-        """Unacknowledged questions and failures across one owner's agents.
+        """Unacknowledged questions and failures across one owner's agents —
+        from runs nobody was watching.
 
         The status filter mirrors ``src.agent_runs.ATTENTION_STATUSES``; the
         ``acknowledged_at IS NULL`` half is the same predicate
         ``needs_attention`` applies per row, pushed into SQL so the badge is
-        one query rather than a scan.
+        one query rather than a scan. The trigger filter is
+        ``UNATTENDED_TRIGGER_KINDS``: a chat turn that failed in front of the
+        person typing it is not news to them, and counting it lit the badge
+        with a run the activity page had no row to show.
         """
         with self._engine.connect() as conn:
             rows = (
@@ -427,6 +433,7 @@ class AgentRunsPgRepository:
                         f"SELECT {_COLS} FROM agent_runs "
                         "WHERE owner_user_id = :o AND status IN ('needs_input', 'failed') "
                         "AND acknowledged_at IS NULL "
+                        f"AND trigger_kind IN ({_UNATTENDED_SQL}) "
                         "ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
                     {"o": owner_user_id, "limit": max(1, min(int(limit), MAX_LIMIT))},
@@ -441,7 +448,8 @@ class AgentRunsPgRepository:
             val = conn.execute(
                 sa.text(
                     "SELECT COUNT(*) FROM agent_runs WHERE owner_user_id = :o "
-                    "AND status IN ('needs_input', 'failed') AND acknowledged_at IS NULL"
+                    "AND status IN ('needs_input', 'failed') AND acknowledged_at IS NULL "
+                    f"AND trigger_kind IN ({_UNATTENDED_SQL})"
                 ),
                 {"o": owner_user_id},
             ).scalar()

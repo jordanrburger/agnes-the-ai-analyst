@@ -55,6 +55,17 @@ TRIGGER_KINDS = frozenset(
     }
 )
 
+#: The kinds where NOBODY was watching the answer arrive — a schedule came
+#: due, a webhook fired, another agent delegated. A failure of one of these is
+#: what the rail's attention badge exists to carry: it happened at 3am and
+#: nothing else on any screen will ever mention it. The other kinds — `manual`,
+#: `chat`, `api` — all had a person (or a caller) in front of the result, and
+#: counting their failures in the same badge sent the reader to /agents/
+#: activity to find a run that has no schedule row to be found under.
+#: `app.chat.agent_display` labels conversations from these same kinds
+#: "Automated"; one definition, two uses.
+UNATTENDED_TRIGGER_KINDS = frozenset({"schedule", "webhook", "delegation"})
+
 #: Lifecycle of one run.
 #:
 #: ``queued``      opened at dispatch, no worker has claimed it yet

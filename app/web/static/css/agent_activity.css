@@ -382,3 +382,40 @@
 .act-row--attn .act-name {
     font-weight: 700;
 }
+
+/* ── "· 1 earlier needs you" beside a Succeeded badge ─────────────────────
+   The newest run succeeded, an older one failed and nobody has seen it. The
+   dot on the row says SOMETHING is unseen; this says what, in the cell that
+   would otherwise be claiming all is well. Danger ink, small, because it is a
+   qualification of the badge beside it rather than a second badge. */
+.act-attn-note {
+    margin-left: 6px;
+    font-size: 12px;
+    color: var(--ds-accent-danger-ink);
+    white-space: nowrap;
+}
+
+/* ── Runs with no schedule row to sit under ──────────────────────────────
+   The same line shape as an opened row's history (`.act-run`), boxed so it
+   reads as its own short list rather than as a table row that lost its
+   columns. The grid gains one column for WHOSE run it is, which a history
+   under a named row never needs to say. */
+.act-unscheduled {
+    margin: 0 0 14px;
+    padding: 10px 14px 4px;
+    border: 1px solid var(--ds-border);
+    border-radius: 10px;
+    background: var(--ds-surface);
+}
+.act-unscheduled .act-runs-cap {
+    margin-top: 0;
+}
+.act-unscheduled .act-run {
+    grid-template-columns: 108px 128px minmax(0, 220px) minmax(0, 1fr) auto;
+}
+.act-run-who {
+    color: var(--ds-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

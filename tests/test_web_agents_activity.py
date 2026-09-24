@@ -17,7 +17,7 @@ Three contracts:
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -304,7 +304,7 @@ def test_the_route_is_registered(shared_app):
 
 
 class TestTheRailBadge:
-    """"A failure has to find you."
+    """ "A failure has to find you."
 
     Nobody was watching when a nightly run failed, and nothing else on the
     screen would ever mention it. The badge is the only thing that does.
@@ -317,7 +317,7 @@ class TestTheRailBadge:
         assert "rail-i-attn" not in self._rail(web_client, admin_cookie)
 
     def test_the_count_is_shown_not_a_dot(self, web_client, admin_cookie, monkeypatch):
-        """"Three things broke" and "one thing broke" are different mornings,
+        """ "Three things broke" and "one thing broke" are different mornings,
         and a dot makes them look the same."""
         import app.web.router as wr
 
@@ -461,7 +461,7 @@ class TestWhatTheQaPassFound:
         assert 'class="data-table-wrap' in self._html(web_client, admin_cookie)
 
     def test_the_dispatch_status_is_said_in_words(self, web_client, admin_cookie):
-        """"Queued: enqueued" is the database's vocabulary talking to itself,
+        """ "Queued: enqueued" is the database's vocabulary talking to itself,
         and `failed_enqueue` names a mechanism no reader has reason to know."""
         from src.repositories import agent_schedules_repo
 
@@ -485,9 +485,9 @@ class TestTheRowMenuIsUsable:
     def _js() -> str:
         from pathlib import Path
 
-        return (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
-        ).read_text(encoding="utf-8")
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+            encoding="utf-8"
+        )
 
     def test_the_menu_is_wired_before_the_expand_guard(self):
         """It used to sit after `if (!btn || btn.disabled) return;`, so on an
@@ -509,9 +509,9 @@ class TestTheRowMenuIsUsable:
         with a zero-width icon in unthemed black."""
         from pathlib import Path
 
-        css = (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "agent_activity.css"
-        ).read_text(encoding="utf-8")
+        css = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "agent_activity.css").read_text(
+            encoding="utf-8"
+        )
         assert ".act-actions .chat-rowmenu-btn" in css
         assert ".act-actions .chat-rowmenu-btn svg" in css
 
@@ -603,8 +603,19 @@ class TestTheServiceHandsBackOneShape:
         import app.services.agent_activity as svc
 
         run = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC)}
-        row = svc._row({"id": "s", "agent_id": "a", "name": "n", "schedule": "daily 06:00",
-                        "prompt": "p", "enabled": True, "last_run_at": None}, run, now=NOW)
+        row = svc._row(
+            {
+                "id": "s",
+                "agent_id": "a",
+                "name": "n",
+                "schedule": "daily 06:00",
+                "prompt": "p",
+                "enabled": True,
+                "last_run_at": None,
+            },
+            run,
+            now=NOW,
+        )
 
         assert isinstance(row["last_run"]["started_at"], str)
         assert row["last_run"]["started_at"].startswith("2026-03-15T06:00")
@@ -614,10 +625,26 @@ class TestTheServiceHandsBackOneShape:
         carried every run's prompt would be both wide and expensive."""
         import app.services.agent_activity as svc
 
-        run = {"id": "r", "status": "succeeded", "prompt": "secret", "outcome_json": {"a": 1},
-               "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC)}
-        row = svc._row({"id": "s", "agent_id": "a", "name": "n", "schedule": "daily 06:00",
-                        "prompt": "p", "enabled": True, "last_run_at": None}, run, now=NOW)
+        run = {
+            "id": "r",
+            "status": "succeeded",
+            "prompt": "secret",
+            "outcome_json": {"a": 1},
+            "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+        }
+        row = svc._row(
+            {
+                "id": "s",
+                "agent_id": "a",
+                "name": "n",
+                "schedule": "daily 06:00",
+                "prompt": "p",
+                "enabled": True,
+                "last_run_at": None,
+            },
+            run,
+            now=NOW,
+        )
 
         assert "prompt" not in row["last_run"]
         assert "outcome_json" not in row["last_run"]
@@ -625,13 +652,30 @@ class TestTheServiceHandsBackOneShape:
     def test_needs_attention_is_derived_not_copied(self, web_client, admin_cookie):
         import app.services.agent_activity as svc
 
-        base = {"id": "s", "agent_id": "a", "name": "n", "schedule": "daily 06:00",
-                "prompt": "p", "enabled": True, "last_run_at": None}
-        failed = svc._row(base, {"id": "r", "status": "failed", "acknowledged_at": None,
-                                 "started_at": datetime(2026, 3, 15, tzinfo=UTC)}, now=NOW)
-        seen = svc._row(base, {"id": "r", "status": "failed",
-                               "acknowledged_at": datetime(2026, 3, 15, tzinfo=UTC),
-                               "started_at": datetime(2026, 3, 15, tzinfo=UTC)}, now=NOW)
+        base = {
+            "id": "s",
+            "agent_id": "a",
+            "name": "n",
+            "schedule": "daily 06:00",
+            "prompt": "p",
+            "enabled": True,
+            "last_run_at": None,
+        }
+        failed = svc._row(
+            base,
+            {"id": "r", "status": "failed", "acknowledged_at": None, "started_at": datetime(2026, 3, 15, tzinfo=UTC)},
+            now=NOW,
+        )
+        seen = svc._row(
+            base,
+            {
+                "id": "r",
+                "status": "failed",
+                "acknowledged_at": datetime(2026, 3, 15, tzinfo=UTC),
+                "started_at": datetime(2026, 3, 15, tzinfo=UTC),
+            },
+            now=NOW,
+        )
 
         assert failed["last_run"]["needs_attention"] is True
         assert seen["last_run"]["needs_attention"] is False
@@ -648,9 +692,15 @@ class TestTheOrderTheRowsArriveIn:
         out = []
         for i, (name, run, enabled, nxt) in enumerate(runs["spec"]):
             base = {
-                "id": f"s{i}", "agent_id": "a1", "agent_name": "Delivery Health",
-                "agent_slug": "dh", "agent_is_default": False, "name": name,
-                "schedule": "daily 06:00", "prompt": "p", "enabled": enabled,
+                "id": f"s{i}",
+                "agent_id": "a1",
+                "agent_name": "Delivery Health",
+                "agent_slug": "dh",
+                "agent_is_default": False,
+                "name": name,
+                "schedule": "daily 06:00",
+                "prompt": "p",
+                "enabled": enabled,
                 "last_run_at": None,
             }
             row = svc._row(base, run, now=NOW)
@@ -662,12 +712,17 @@ class TestTheOrderTheRowsArriveIn:
         ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
         bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
         seen = {**bad, "acknowledged_at": datetime(2026, 3, 15, 1, tzinfo=UTC)}
-        order = [r["name"] for r in self._rows(spec=[
-            ("healthy", ok, True, "2026-03-15T13:00"),
-            ("paused-and-seen", seen, False, None),
-            ("broken", bad, True, "2026-03-15T20:00"),
-            ("never-run", None, True, "2026-03-15T12:30"),
-        ])]
+        order = [
+            r["name"]
+            for r in self._rows(
+                spec=[
+                    ("healthy", ok, True, "2026-03-15T13:00"),
+                    ("paused-and-seen", seen, False, None),
+                    ("broken", bad, True, "2026-03-15T20:00"),
+                    ("never-run", None, True, "2026-03-15T12:30"),
+                ]
+            )
+        ]
 
         assert order[0] == "broken", "the failure is not first"
         assert order[-1] == "paused-and-seen", "a paused schedule outranks a live one"
@@ -679,19 +734,29 @@ class TestTheOrderTheRowsArriveIn:
         BECAUSE it broke is the likeliest order of events."""
         ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
         bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
-        order = [r["name"] for r in self._rows(spec=[
-            ("healthy", ok, True, "2026-03-15T13:00"),
-            ("paused-and-asking", bad, False, None),
-        ])]
+        order = [
+            r["name"]
+            for r in self._rows(
+                spec=[
+                    ("healthy", ok, True, "2026-03-15T13:00"),
+                    ("paused-and-asking", bad, False, None),
+                ]
+            )
+        ]
 
         assert order[0] == "paused-and-asking"
 
     def test_within_a_band_the_soonest_runs_first(self):
-        order = [r["name"] for r in self._rows(spec=[
-            ("later", None, True, "2026-03-16T09:00"),
-            ("sooner", None, True, "2026-03-15T13:00"),
-            ("no-estimate", None, True, None),
-        ])]
+        order = [
+            r["name"]
+            for r in self._rows(
+                spec=[
+                    ("later", None, True, "2026-03-16T09:00"),
+                    ("sooner", None, True, "2026-03-15T13:00"),
+                    ("no-estimate", None, True, None),
+                ]
+            )
+        ]
 
         assert order == ["sooner", "later", "no-estimate"], (
             "a schedule with no estimate must sort last of its band, not first"
@@ -701,40 +766,64 @@ class TestTheOrderTheRowsArriveIn:
 class TestTheAttentionTrailEnds:
     """…on the row, which is the only place the count can mean anything."""
 
-    def _with_run(self, monkeypatch, run):
+    def _with_run(self, monkeypatch, run, *, older=()):
+        """One schedule with `run` as its newest run, plus `older` unseen
+        failures — the set `list_attention_for_owner` would hand the assembly,
+        which is what the row's mark and the badge are both built from."""
         import app.services.agent_activity as svc
+        from src.agent_runs import needs_attention
 
         def fake(owner_user_id, *, now=None):
             base = {
-                "id": "s1", "agent_id": "a1", "agent_name": "Delivery Health",
-                "agent_slug": "dh", "agent_is_default": False,
-                "name": "revenue-reconciliation", "schedule": "daily 06:00",
-                "prompt": "p", "enabled": True, "last_run_at": None,
+                "id": "s1",
+                "agent_id": "a1",
+                "agent_name": "Delivery Health",
+                "agent_slug": "dh",
+                "agent_is_default": False,
+                "name": "revenue-reconciliation",
+                "schedule": "daily 06:00",
+                "prompt": "p",
+                "enabled": True,
+                "last_run_at": None,
             }
-            return svc.OwnerSchedules(rows=[svc._row(base, run, now=NOW)], runs_available=True)
+            asking = [r for r in [run, *older] if r and needs_attention(r)]
+            return svc.OwnerSchedules(
+                rows=[svc._row(base, run, asking, now=NOW)],
+                runs_available=True,
+                attention_total=len(asking),
+            )
 
         monkeypatch.setattr(svc, "owner_schedules", fake)
 
     def test_an_unacknowledged_failure_marks_its_row(self, web_client, admin_cookie, monkeypatch):
-        self._with_run(monkeypatch, {
-            "id": "run_1", "status": "failed", "acknowledged_at": None,
-            "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
-        })
+        self._with_run(
+            monkeypatch,
+            {
+                "id": "run_1",
+                "status": "failed",
+                "acknowledged_at": None,
+                "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+            },
+        )
 
         html = _get(web_client, admin_cookie)
 
         assert "act-row--attn" in html, "the count points at no row"
         assert 'data-needs-attention="1"' in html
-        assert 'data-run-id="run_1"' in html, "the row cannot be dismissed without its run id"
+        assert 'data-attention-run-ids="run_1"' in html, "the row cannot be dismissed without its run ids"
 
     def test_an_acknowledged_failure_stays_failed_but_stops_asking(self, web_client, admin_cookie, monkeypatch):
         """Acknowledging is about the reader, not about rewriting what the run
         did — so the status is untouched and only the mark clears."""
-        self._with_run(monkeypatch, {
-            "id": "run_1", "status": "failed",
-            "acknowledged_at": datetime(2026, 3, 15, 9, 0, tzinfo=UTC),
-            "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
-        })
+        self._with_run(
+            monkeypatch,
+            {
+                "id": "run_1",
+                "status": "failed",
+                "acknowledged_at": datetime(2026, 3, 15, 9, 0, tzinfo=UTC),
+                "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+            },
+        )
 
         html = _get(web_client, admin_cookie)
 
@@ -742,14 +831,200 @@ class TestTheAttentionTrailEnds:
         assert "act-row--attn" not in html
 
 
+class TestEveryUnseenFailureIsFindable:
+    """The badge counts EVERY unacknowledged failure; the page used to mark
+    only a schedule's newest run. The first person to use it dismissed one
+    failure, watched the sidebar keep saying "1", and could find nothing in
+    the table to click — the remaining failure's schedule had succeeded since,
+    so its row read "Succeeded" with no mark on it. These pin the four places
+    that failure has to surface: the row, its Last run cell, the opening
+    sentence, and (for a run with no schedule row at all) its own block.
+    """
+
+    OLDER_FAILURE = {
+        "id": "run_old",
+        "status": "failed",
+        "acknowledged_at": None,
+        "trigger_kind": "schedule",
+        "trigger_ref": "s1",
+        "agent_id": "a1",
+        "error_message": "warehouse unreachable",
+        "started_at": datetime(2026, 3, 12, 6, 0, tzinfo=UTC),
+    }
+    LATEST_SUCCESS = {
+        "id": "run_new",
+        "status": "succeeded",
+        "acknowledged_at": None,
+        "trigger_kind": "schedule",
+        "trigger_ref": "s1",
+        "agent_id": "a1",
+        "summary": "All good.",
+        "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+    }
+
+    def test_the_assembly_counts_a_failure_the_newest_run_has_covered(self, web_client, admin_cookie, monkeypatch):
+        """`owner_schedules` groups the owner's whole attention set by the
+        schedule that caused each run — the same read the badge is built from,
+        so the two cannot disagree about what needs the reader."""
+        import app.services.agent_activity as svc
+
+        class FakeRuns:
+            def latest_for_trigger(self, kind, ref):
+                return dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS)
+
+            def list_attention_for_owner(self, owner, *, limit=50):
+                return [dict(TestEveryUnseenFailureIsFindable.OLDER_FAILURE)]
+
+        monkeypatch.setattr(svc, "agent_runs_repo", lambda: FakeRuns())
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "revenue-reconciliation")
+
+        result = svc.owner_schedules("admin1", now=NOW)
+        row = result.rows[0]
+
+        assert row["last_run"]["status"] == "succeeded"
+        assert row["attention_count"] == 1
+        assert row["attention_run_ids"] == ["run_old"]
+        assert result.attention_total == 1
+        assert result.unscheduled_attention == []
+
+    def test_such_a_row_is_marked_and_says_what_is_hidden_behind_succeeded(self, web_client, admin_cookie, monkeypatch):
+        TestTheAttentionTrailEnds()._with_run(monkeypatch, self.LATEST_SUCCESS, older=[self.OLDER_FAILURE])
+
+        html = _get(web_client, admin_cookie)
+
+        assert "act-row--attn" in html, "a Succeeded row hiding an unseen failure carried no mark"
+        assert 'data-attention-run-ids="run_old"' in html
+        assert "1 earlier needs you" in html, "the Last run cell claimed all was well"
+        assert "1 run needs you." in html, "the opening sentence did not lead with what the badge counted"
+
+    def test_such_a_row_sorts_first(self, web_client, admin_cookie):
+        import app.services.agent_activity as svc
+
+        base = {
+            "id": "x",
+            "agent_id": "a1",
+            "agent_name": "A",
+            "agent_slug": "a",
+            "name": "n",
+            "schedule": "daily 06:00",
+            "prompt": "p",
+            "enabled": True,
+            "last_run_at": None,
+        }
+        healthy = svc._row({**base, "id": "healthy"}, self.LATEST_SUCCESS, (), now=NOW)
+        covered = svc._row({**base, "id": "covered"}, self.LATEST_SUCCESS, [self.OLDER_FAILURE], now=NOW)
+
+        assert [r["id"] for r in sorted([healthy, covered], key=svc._order)] == ["covered", "healthy"]
+
+    def test_a_run_with_no_schedule_row_gets_its_own_block(self, web_client, admin_cookie, monkeypatch):
+        """A webhook fired and failed. The badge counts it; no row in the table
+        can carry it. Without its own block the number would point at nothing,
+        which is the one thing a badge must never do."""
+        import app.services.agent_activity as svc
+
+        webhook = {
+            "id": "run_hook",
+            "status": "failed",
+            "acknowledged_at": None,
+            "trigger_kind": "webhook",
+            "trigger_ref": None,
+            "agent_id": "a1",
+            "error_message": "The webhook body had no question in it.",
+            "started_at": datetime(2026, 3, 15, 8, 0, tzinfo=UTC),
+        }
+
+        class FakeRuns:
+            def latest_for_trigger(self, kind, ref):
+                return None
+
+            def list_attention_for_owner(self, owner, *, limit=50):
+                return [dict(webhook)]
+
+        monkeypatch.setattr(svc, "agent_runs_repo", lambda: FakeRuns())
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "revenue-reconciliation")
+
+        result = svc.owner_schedules("admin1", now=NOW)
+        assert result.attention_total == 1
+        assert result.rows[0]["attention_count"] == 0
+        assert [r["id"] for r in result.unscheduled_attention] == ["run_hook"]
+        assert result.unscheduled_attention[0]["agent_slug"] == "dh", "the page needs the slug to dismiss it"
+
+        html = _get(web_client, admin_cookie)
+        assert "Runs that need you, outside any schedule" in html
+        assert 'data-run-id="run_hook"' in html
+        assert "Delivery Health · webhook" in html
+        assert "data-attn-dismiss" in html
+
+    def test_the_api_carries_the_same_two_fields(self, web_client, admin_cookie, monkeypatch):
+        import app.services.agent_activity as svc
+
+        monkeypatch.setattr(
+            svc,
+            "owner_schedules",
+            lambda owner, *, now=None: svc.OwnerSchedules(rows=[], runs_available=True, attention_total=0),
+        )
+        r = web_client.get(
+            "/api/v1/agent-schedules", headers={"Authorization": f"Bearer {admin_cookie['access_token']}"}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["attention_total"] == 0
+        assert r.json()["unscheduled_attention"] == []
+
+
+class TestDismissMovesEveryCount:
+    """The rail badge, the tab count and the opening sentence are three
+    statements of one number. The first user to Dismiss watched the tab
+    change and the sidebar not — a number pointing at nothing until the next
+    page load."""
+
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+            encoding="utf-8"
+        )
+
+    def test_one_setter_moves_the_rail_the_tab_and_the_sentence(self):
+        js = self._js()
+        body = js[js.index("function setAttentionTotal") :]
+        body = body[: body.index("\n  }\n")]
+        for needle in (".rail-i-attn", ".tab-strip__count", "[data-attn-lede]", "nav-agents"):
+            assert needle in body, f"setAttentionTotal no longer moves {needle}"
+
+    def test_both_dismiss_paths_go_through_it(self):
+        js = self._js()
+        for fn in ("function noteRowDismissed", "function wireUnscheduled"):
+            body = js[js.index(fn) :]
+            body = body[: body.index("\n  }\n")]
+            assert "setAttentionTotal(attentionTotal() - 1)" in body, f"{fn} moves the counts by hand"
+
+    def test_the_row_menu_dismisses_every_run_the_row_counts(self):
+        """One of two cleared and the dot left on is a control that looks like
+        it worked."""
+        js = self._js()
+        body = js[js.index("function dismissRow") :]
+        body = body[: body.index("\n  }\n")]
+        assert "askingIds(row)" in body and "reduce(" in body
+
+    def test_older_unseen_failures_are_fetched_by_id(self):
+        """A failure six successes ago is off the recent-runs page and still
+        counted; it has to be reachable from the row that counts it."""
+        js = self._js()
+        assert "function loadOlderAsking" in js
+        assert "older than the runs below" in js
+
+
 class TestTheRowMenuFollowsTheRow:
     @staticmethod
     def _js() -> str:
         from pathlib import Path
 
-        return (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
-        ).read_text(encoding="utf-8")
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+            encoding="utf-8"
+        )
 
     def test_actions_are_read_at_open_time_not_build_time(self):
         """Both of them follow the row's live state — Dismiss disappears once
@@ -870,9 +1145,9 @@ class TestTheOpenedRowAgreesWithTheRowAboveIt:
     def _js() -> str:
         from pathlib import Path
 
-        return (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
-        ).read_text(encoding="utf-8")
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+            encoding="utf-8"
+        )
 
     def test_the_row_carries_whether_it_has_a_run(self, web_client, admin_cookie, monkeypatch):
         import app.services.agent_activity as svc
@@ -912,9 +1187,9 @@ class TestPauseAndResumeFollowTheSwitch:
     def _js() -> str:
         from pathlib import Path
 
-        return (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
-        ).read_text(encoding="utf-8")
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+            encoding="utf-8"
+        )
 
     def test_the_row_states_its_own_switch(self, web_client, admin_cookie):
         _agent("draft", "Pipeline Watch", "pipeline-watch", status="draft")
@@ -955,17 +1230,17 @@ class TestEditScheduleLandsOnSchedules:
     def _page() -> str:
         from pathlib import Path
 
-        return (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html"
-        ).read_text(encoding="utf-8")
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
+            encoding="utf-8"
+        )
 
     @staticmethod
     def _js() -> str:
         from pathlib import Path
 
-        return (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
-        ).read_text(encoding="utf-8")
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+            encoding="utf-8"
+        )
 
     def test_the_menu_still_asks_for_the_section(self):
         assert "&section=schedules" in self._js()

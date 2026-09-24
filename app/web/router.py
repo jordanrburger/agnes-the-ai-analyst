@@ -3110,18 +3110,29 @@ async def agents_activity_page(
     try:
         activity = owner_schedules(user["id"])
         rows, runs_available, failed = activity.rows, activity.runs_available, False
+        unscheduled = activity.unscheduled_attention
+        attention_total = activity.attention_total
     except Exception:
         # The page still renders — as the `failed` state, never as an empty
         # one. Collapsing a failed read into "you have nothing scheduled" is
         # the exact confusion `macros/_state.html` exists to prevent.
         logger.exception("/agents/activity: assembling the schedule list failed")
         rows, runs_available, failed = [], False, True
+        unscheduled, attention_total = [], 0
 
     ctx = _build_context(
         request,
         user=user,
         schedules=rows,
         runs_available=runs_available,
+        # Runs asking for the reader that have no schedule row here — a
+        # webhook or delegation, or a schedule since deleted. Rendered above
+        # the table so the badge's number never points at nothing.
+        unscheduled_attention=unscheduled,
+        # The page's own count of what it lists — the same predicate the rail
+        # badge reads, taken from the same assembly as the rows, so the
+        # sentence and the table cannot disagree.
+        attention_total=attention_total,
         load_failed=failed,
         active_tab="activity",
     )

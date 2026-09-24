@@ -86,6 +86,7 @@
   function runRow(run) {
     var row = document.createElement("div");
     row.className = "act-run";
+    row.dataset.runId = run.id || "";
 
     var status = document.createElement("span");
     status.appendChild(badge(run.status));
@@ -121,7 +122,7 @@
         ack.disabled = true;
         acknowledge(run).then(function (ok) {
           if (ok) {
-            ack.replaceWith(cell("act-run-nolink", "Dismissed"));
+            settleDismissed(ack);
           } else {
             ack.disabled = false;
             ack.textContent = "Couldn’t dismiss";
@@ -165,11 +166,21 @@
     var row = document.querySelector('[data-schedule-id="' + run.trigger_ref + '"][data-agent-slug]');
     if (!row) return Promise.resolve(false);
     return acknowledgeRun(row.dataset.agentSlug, run.id).then(function (ok) {
-      // Keep the row's own mark and the tab's count in step — the DOM half
-      // only, since the call above is the same acknowledgement.
-      if (ok && row.dataset.needsAttention === "1") clearRowAttention(row);
+      // Keep the row's own mark and every count in step — the DOM half only,
+      // since the call above is the same acknowledgement.
+      if (ok) noteRowDismissed(row, run.id);
       return ok;
     });
+  }
+
+  /** A Dismiss button that has done its job. */
+  function settleDismissed(button) {
+    button.replaceWith(cell("act-run-nolink", "Dismissed"));
+  }
+
+  /** The ids of this schedule's runs still asking for the reader. */
+  function askingIds(row) {
+    return (row.dataset.attentionRunIds || "").split(",").filter(Boolean);
   }
 
   /** `hadRun` is what the collapsed row already told the reader, from
@@ -177,14 +188,31 @@
    *  and only one of them is "nothing happened" — saying that over a row whose
    *  own Last run column reads "Succeeded 4d ago" makes the page argue with
    *  itself, and the reader has no way to tell which half to believe. */
-  function render(body, runs, hadRun) {
+  function render(body, runs, hadRun, older) {
     body.textContent = "";
-    if (!runs.length) {
+    if (!runs.length && !(older && older.length)) {
       body.appendChild(cell(null, hadRun
         ? "Couldn’t find this schedule’s run history, though it has run. Reload to try again."
         : "This schedule hasn’t run yet. Its first run is the next cadence tick."));
       return;
     }
+    // Unseen failures OLDER than the recent runs, first. Without this a run
+    // that failed six successes ago was counted by the badge and reachable
+    // from nowhere: the row said "Succeeded", the history showed five green
+    // lines, and the number stayed. Its own heading, so it cannot be misread
+    // as one of the recent runs.
+    if (older && older.length) {
+      var ocap = document.createElement("p");
+      ocap.className = "act-runs-cap";
+      ocap.textContent = older.length === 1
+        ? "Still asking for you — older than the runs below"
+        : older.length + " still asking for you — older than the runs below";
+      body.appendChild(ocap);
+      older.forEach(function (r) {
+        body.appendChild(runRow(r));
+      });
+    }
+    if (!runs.length) return;
     var cap = document.createElement("p");
     cap.className = "act-runs-cap";
     cap.textContent = runs.length === 1 ? "Last run" : "Last " + runs.length + " runs";
@@ -194,10 +222,41 @@
     });
   }
 
+  /** Runs still asking for the reader that the recent-runs page did not
+   *  include, each fetched by id — the row already knows which ids those are
+   *  (`data-attention-run-ids`), so this is bounded by how many are unseen,
+   *  not by how far back the history goes. A fetch that fails drops that run
+   *  from the list rather than the whole history. */
+  function loadOlderAsking(row, recent) {
+    var have = {};
+    recent.forEach(function (r) {
+      have[r.id] = true;
+    });
+    var missing = askingIds(row).filter(function (id) {
+      return !have[id];
+    });
+    var slug = encodeURIComponent(row.dataset.agentSlug);
+    return Promise.all(
+      missing.map(function (id) {
+        return fetch("/api/v1/agents/" + slug + "/runs/" + encodeURIComponent(id), { credentials: "same-origin" })
+          .then(function (r) {
+            return r.ok ? r.json() : null;
+          })
+          .catch(function () {
+            return null;
+          });
+      })
+    ).then(function (rs) {
+      return rs.filter(Boolean);
+    });
+  }
+
   /** Fetch a schedule's runs. Failure is stated, never rendered as "no runs" —
    *  an empty history and an unreachable one are different facts, and the
    *  quiet one is the misleading one. */
-  function load(body, slug, scheduleId, hadRun) {
+  function load(body, row, hadRun) {
+    var slug = row.dataset.agentSlug;
+    var scheduleId = row.dataset.scheduleId;
     var url =
       "/api/v1/agents/" +
       encodeURIComponent(slug) +
@@ -211,7 +270,10 @@
         return r.json();
       })
       .then(function (d) {
-        render(body, (d && d.data) || [], hadRun);
+        var recent = (d && d.data) || [];
+        return loadOlderAsking(row, recent).then(function (older) {
+          render(body, recent, hadRun, older);
+        });
       })
       .catch(function () {
         body.textContent = "";
@@ -267,26 +329,123 @@
   /** The DOM half, with no request of its own — the history list's Dismiss has
    *  already made the call by the time it needs this, and calling again would
    *  POST the same acknowledgement twice. */
-  function clearRowAttention(row) {
-    row.classList.remove("act-row--attn");
-    row.removeAttribute("data-needs-attention");
-    // The tab's count is the same set as these dots, so it has to follow —
-    // otherwise the number outlives the thing it counted and sends the reader
-    // back to a page with nothing left to find.
+  function noteRowDismissed(row, runId) {
+    var before = askingIds(row);
+    var left = before.filter(function (id) {
+      return id !== runId;
+    });
+    if (left.length === before.length) return; // not one this row was counting
+    row.dataset.attentionRunIds = left.join(",");
+    row.dataset.attentionCount = String(left.length);
+    // The Last run cell's "· N earlier need you" counts the unseen runs OTHER
+    // than the newest one, which the badge beside it already describes.
+    var note = row.querySelector("[data-attn-note]");
+    if (note) {
+      var older = left.filter(function (id) {
+        return id !== row.dataset.lastRunId;
+      }).length;
+      if (older > 0) {
+        note.textContent = "· " + older + " earlier need" + (older === 1 ? "s" : "") + " you";
+      } else {
+        note.remove();
+      }
+    }
+    if (!left.length) {
+      row.classList.remove("act-row--attn");
+      row.removeAttribute("data-needs-attention");
+    }
+    setAttentionTotal(attentionTotal() - 1);
+  }
+
+  /** The page's number, kept in ONE place (`data-attention-total`) and
+   *  restated in three: the rail badge, the Activity tab's count and the
+   *  opening sentence. They are the same fact — the rail's "2" is the reason
+   *  the reader is here — so a Dismiss that moved one and not the others
+   *  left a number pointing at nothing until the next page load, which is
+   *  exactly what the first user to try it saw. */
+  function attentionTotal() {
+    var p = document.querySelector("[data-attention-total]");
+    return p ? parseInt(p.getAttribute("data-attention-total"), 10) || 0 : 0;
+  }
+
+  function setAttentionTotal(n) {
+    n = Math.max(0, n);
+    var p = document.querySelector("[data-attention-total]");
+    if (p) p.setAttribute("data-attention-total", String(n));
+    var shown = n < 10 ? String(n) : "9+";
+    var label = n === 1 ? "1 run needs you" : n + " runs need you";
+
     var count = document.querySelector(".tab-strip__count");
-    if (!count) return;
-    var left = document.querySelectorAll(".act-row--attn").length;
-    if (left) {
-      count.textContent = left < 10 ? String(left) : "9+";
-    } else {
-      count.remove();
+    if (count) {
+      if (n) {
+        count.textContent = shown;
+        count.setAttribute("aria-label", label);
+      } else {
+        count.remove();
+      }
+    }
+    // The rail: the same badge on every page, so the reader who dismissed
+    // here does not carry a stale number to the next page.
+    var rail = document.querySelector(".rail-i-attn");
+    if (rail) {
+      if (n) rail.textContent = shown;
+      else rail.remove();
+    }
+    var link = document.getElementById("nav-agents");
+    if (link) {
+      if (n) link.setAttribute("aria-label", "Agents — " + label);
+      else link.removeAttribute("aria-label");
+    }
+    var lede = document.querySelector("[data-attn-lede]");
+    if (lede) {
+      if (n) lede.textContent = label + ".";
+      else lede.remove();
     }
   }
 
+  /** The row menu's Dismiss: every run of this schedule still asking, not
+   *  only the newest — a menu that cleared one of two and left the dot on
+   *  would be a control that looks like it worked. */
   function dismissRow(row) {
-    return acknowledgeRun(row.dataset.agentSlug, row.dataset.runId).then(function (ok) {
-      if (ok) clearRowAttention(row);
-      return ok;
+    var ids = askingIds(row);
+    return ids.reduce(function (chain, id) {
+      return chain.then(function (okAll) {
+        return acknowledgeRun(row.dataset.agentSlug, id).then(function (ok) {
+          if (ok) {
+            noteRowDismissed(row, id);
+            // An open history may be showing this very run with its own
+            // Dismiss; settle it rather than leave a button that would POST
+            // the same acknowledgement again.
+            var shown = row.parentNode && row.parentNode.querySelector('.act-run[data-run-id="' + id + '"] .act-run-ack');
+            if (shown) settleDismissed(shown);
+          }
+          return okAll && ok;
+        });
+      });
+    }, Promise.resolve(true));
+  }
+
+  /** Runs with no schedule row (the block above the table): Dismiss removes
+   *  the line, and the block once it is empty, and the counts follow. */
+  function wireUnscheduled() {
+    var section = document.querySelector("[data-act-unscheduled]");
+    if (!section) return;
+    Array.prototype.forEach.call(section.querySelectorAll("[data-attn-dismiss]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var line = btn.closest("[data-attn-run]");
+        if (!line) return;
+        btn.disabled = true;
+        acknowledgeRun(line.dataset.agentSlug, line.dataset.runId).then(function (ok) {
+          if (!ok) {
+            btn.disabled = false;
+            btn.textContent = "Couldn’t dismiss";
+            return;
+          }
+          line.remove();
+          if (!section.querySelector("[data-attn-run]")) section.remove();
+          setAttentionTotal(attentionTotal() - 1);
+        });
+      });
     });
   }
 
@@ -352,6 +511,7 @@
 
   function wire() {
     hydrateTimes(document);
+    wireUnscheduled();
     var rows = document.querySelectorAll(".act-row");
     Array.prototype.forEach.call(rows, function (row) {
       // The MENU first, and unconditionally. It used to be wired after the
@@ -380,7 +540,7 @@
         // — and a reload is one keystroke away when they do want that.
         if (!open && !loaded) {
           loaded = true;
-          load(body, row.dataset.agentSlug, row.dataset.scheduleId, row.dataset.hasRun === "1");
+          load(body, row, row.dataset.hasRun === "1");
         }
       });
     });
