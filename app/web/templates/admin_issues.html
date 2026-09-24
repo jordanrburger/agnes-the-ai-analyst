@@ -55,10 +55,11 @@
       <li><code>{{ name }}</code> &mdash; {{ why }}</li>
       {% endfor %}
     </ul>
-    <p>These are read from this server's environment.
-    <code>AGNES_SUPPORT_INTAKE_URL</code> and <code>AGNES_SUPPORT_CUTOVER_AT</code> can live under
-    <code>support:</code> in <code>instance.yaml</code> instead; the secret is environment-only and
-    is not settable from this admin interface.</p>
+    <p>Each is read from this server's environment first.
+    <code>AGNES_SUPPORT_INTAKE_URL</code> and <code>AGNES_SUPPORT_CUTOVER_AT</code> can instead be set
+    in the <em>Support mirror</em> section of <a href="/admin/server-config">Server config</a>, and the
+    secret in its <em>Support mirror secrets</em> card (stored in the vault, never shown again). A
+    save there takes effect without a restart.</p>
   {% endcall %}
   {% endif %}
   <div id="iss-loading" class="iss-loading">Loading…</div>

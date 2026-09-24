@@ -2934,6 +2934,33 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 - /api/admin/slack-secrets
 - /api/admin/slack-secrets/{name}
 
+### `/api/admin/support-secrets` - support mirror secret management
+
+Admin-only, write-only vault for the support mirror's two shared secrets,
+`AGNES_SUPPORT_INTAKE_SECRET` (this instance to the tracker) and
+`AGNES_SUPPORT_PUSH_SECRET` (the tracker to this instance). Same contract as
+`/api/admin/slack-secrets`: `GET` returns
+`{"secrets": [{name, source, has_value, usable}], "min_length": 32}`, where
+`source` is `env` / `vault` / `unset` and `usable` says whether the resolved
+value clears the 32-character floor (never a value; a vault row the current
+`AGNES_VAULT_KEY` cannot decrypt reads `vault`, `usable: false`, here and in the
+support bundle alike); `PUT {name}` with
+`{"value": "..."}` stores or rotates it (400 `unknown_support_secret`, 400 for
+an empty value or one shorter than 32 characters, 409
+`vault_key_not_configured` without `AGNES_VAULT_KEY`) and answers
+`{name, active, source, detail}`: while the server environment sets that
+variable the value is stored staged, `active: false`, `source: env`, and takes
+effect once the variable is removed; `DELETE {name}` clears
+it. `{name}` is the variable name; the vault rows themselves are
+`support/intake_secret` and `support/push_secret`. An environment variable of
+the same name always wins over the vault. Read on every request, so a write takes effect without a restart. Audit actions
+`support.secret.set|clear|read`, params always empty. CLI:
+`agnes admin support-secret status|set|clear` (the value comes from a hidden
+prompt). Deliberately not MCP-exposed.
+
+- /api/admin/support-secrets
+- /api/admin/support-secrets/{name}
+
 ### `/api/admin/sso` — External SSO login (runtime-configured Entra ID OIDC)
 
 Singleton runtime config for the optional external-identity login (`sso`
@@ -3535,8 +3562,14 @@ requires_postgres_backend` on a DuckDB-backed instance, though only once a
 caller has authenticated.
 
 Config: `support.intake_url`, `support.cutover_at`,
-`support.retry_interval` in `instance.yaml`; `AGNES_SUPPORT_INTAKE_SECRET`
-and `AGNES_SUPPORT_PUSH_SECRET` in the environment only.
+`support.retry_interval` in `instance.yaml`, editable in `/admin/server-config`
+(each overridden by its `AGNES_SUPPORT_*` variable, which renders the field
+read-only; the editor refuses a `retry_interval` that is not a multiple of 60,
+since the scheduler runs on whole minutes). `AGNES_SUPPORT_INTAKE_SECRET` and
+`AGNES_SUPPORT_PUSH_SECRET` resolve from the environment, then the vault (`/api/admin/support-secrets`
+below), and never from `instance.yaml`. All five are read per call, so a
+change needs no restart, with one exception: the scheduler registers the
+`support-sync` retry row, and its cadence, when it starts.
 
 ### `/api/artifacts` — Artifacts (spec 2026-09-15)
 
