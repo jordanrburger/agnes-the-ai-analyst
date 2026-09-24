@@ -9,10 +9,10 @@
     },
     "agUiEvent": {
       "description": "AG-UI event `type` values emitted by app/api/agent_sse.py on /api/v1 agent session streams.",
-      "enum": ["RUN_STARTED", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_END", "RUN_FINISHED", "RUN_ERROR"]
+      "enum": ["RUN_STARTED", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_END", "RUN_FINISHED", "RUN_ERROR", "APPROVAL_REQUEST", "APPROVAL_RESOLVED", "QUESTION_REQUEST", "QUESTION_RESOLVED", "CONFIRMATION_REQUIRED"]
     },
     "navStyle": {
-      "description": "Values of the `nav_style` switch (app/switches.py) — `<html data-ui-layout>` chrome variant.",
+      "description": "Values of the `nav_style` switch (app/switches.py). It selects the presentation of the ONE nav DOM in app/web/templates/_app_rail.html: `topbar` adds the `.rail-topbar` class to `<nav class=\"rail\">`, `rail` leaves it off. Not `<html data-ui-layout>` — that attribute is a separate, hard-wired `rail`.",
       "enum": ["rail", "topbar"]
     },
     "themeValue": {

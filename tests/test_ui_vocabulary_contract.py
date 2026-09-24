@@ -66,8 +66,15 @@ def test_theme_values_match_the_accepted_server_themes(vocab):
         "config/schemas/ui-vocabulary.json (and the design spec) together with get_instance_theme()"
     )
 
+    # Both directions, not just one: `in_css <= themeValue` catches a stray CSS
+    # palette but would wave through a theme added to get_instance_theme() and
+    # the enum with no palette behind it — which renders as navy and looks like
+    # a CSS bug rather than a missing block. `auto` (follows the OS) and `navy`
+    # (the unscoped :root palette) own no scoped block by construction.
     css = (REPO / "app/web/static/css/design-tokens.css").read_text(encoding="utf-8")
     in_css = set(re.findall(r':root\[data-theme="([a-z]+)"\]', css))
-    assert in_css <= _enum(vocab, "themeValue"), (
-        "design-tokens.css defines a :root[data-theme=…] palette that themeValue does not list"
+    scoped = _enum(vocab, "themeValue") - {"auto", "navy"}
+    assert in_css == scoped, (
+        f"themes with a :root[data-theme=…] palette in design-tokens.css {sorted(in_css)} != themes that need one "
+        f"{sorted(scoped)}; a listed theme with no palette silently renders as navy"
     )
