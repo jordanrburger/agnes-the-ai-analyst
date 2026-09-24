@@ -721,7 +721,13 @@
     // and an agent shared with you have no menu rather than a menu of nothing
     // — the meta line under the name already says why.
     var card = cardOf(a);
-    var menu = card.ownership.kind === 'mine'
+    // Read off `cardOf(a).ownership.kind` — the server's own precedence — never
+    // re-derived from `a.mine`/`a.is_default`, which can disagree with it for
+    // a shared row. The seeded default ('default') refuses deletion with 400;
+    // a shared agent ('shared') is its owner's to delete.
+    var kind = cardOf(a).ownership.kind;
+    var deletable = kind !== 'default' && kind !== 'shared';
+    var menu = deletable
       ? '<span class="ag-card-menu" data-ag-menu="' + esc(a.id) + '" data-ag-menu-name="' + esc(agentName(a)) + '"></span>'
       : '';
     // STATE sits top right, where a status pill conventionally lives, and only

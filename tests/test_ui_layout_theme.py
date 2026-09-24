@@ -630,7 +630,9 @@ class TestRailOptIn:
         (Mark ready / Back to draft), reuses the list's `data-ag-del` hook and
         its DELETE /api/v1/agents/{id} handler, and — unlike the list card —
         confirms first, because here it is one button away from a primary
-        action on the config the caller is looking at."""
+        action on the config the caller is looking at. The list card's Delete
+        has since moved behind its row menu and confirms too; both doors go
+        through one `deleteAgent`."""
         resp = web_client.get("/agents", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
@@ -643,9 +645,10 @@ class TestRailOptIn:
         assert fn, "headActionsHtml not found"
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
         assert existing.index('class="cc-btn ag-del-btn"') < existing.index("data-ag-status")
-        # Confirms only for the builder button; the list card is unchanged.
+        # Confirms, through the shared delete — the handler hands off rather
+        # than deleting by itself.
         assert "window.confirm(" in text
-        assert "t.classList.contains('ag-del-btn')" in text
+        assert "deleteAgent(t.getAttribute('data-ag-del'), { confirm: true })" in text
         # Delete is for an agent that EXISTS. A never-saved placeholder shows
         # "Save as draft" instead and is discarded by leaving — offering both
         # would be two buttons for one outcome.
@@ -662,7 +665,10 @@ class TestRailOptIn:
         assert resp.status_code == 200
         text = resp.text
         assert "ag-card--default" not in text
-        assert "Default agent" not in text
+        # "Default agent" survives in the page ONCE: the card renderer's meta
+        # line for the seeded default row (`metaLineHtml`), a JS string
+        # literal — never a rendered stack-derived card.
+        assert text.count("Default agent") == 1
         assert "ag-badge--system" not in text
         # With no agents yet the grid falls back to the build-your-first empty
         # state rather than a stack-derived card.
