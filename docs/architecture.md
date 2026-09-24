@@ -1345,7 +1345,8 @@ every `/api/scripts*` route.
   because an admin is a trusted operator. What changed instead is that no non-admin path
   mints a credential that reaches it.
 - Scripts run with a timeout (`SCRIPT_TIMEOUT`, default 300 s) and capped output
-  (`SCRIPT_MAX_OUTPUT`, default 64 KB). Only the exit status of a scheduled run is stored.
+  (`SCRIPT_MAX_OUTPUT`, default 64 KB). A scheduled run stores only its outcome (`success` or
+  `failure`) and when it ran, never its output.
 
 ### Identifier Validation (`src/orchestrator.py`, `src/db.py`)
 
