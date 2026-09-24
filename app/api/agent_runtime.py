@@ -1075,10 +1075,6 @@ class RunOutcomeRequest(BaseModel):
         return value.strip()
 
 
-#: How far back in a session `_outcome_turn_id` looks for the run's turns.
-_OUTCOME_TURN_SCAN = 500
-
-
 def _outcome_turn_id(run: dict[str, Any], feedback_user_id: str) -> str | None:
     """The turn an external outcome is filed against: the run's LAST turn.
 
@@ -1096,26 +1092,23 @@ def _outcome_turn_id(run: dict[str, Any], feedback_user_id: str) -> str | None:
     session_id = run.get("session_id")
     if not session_id:
         return None
-    started_at = run.get("started_at")
-    finished_at = run.get("finished_at")
-    turns: list[str] = []
-    for message in chat_message_repo().list_recent_messages(session_id, limit=_OUTCOME_TURN_SCAN):
-        created = message.created_at
-        if isinstance(created, datetime) and created.tzinfo is None:
-            created = created.replace(tzinfo=UTC)
-        if started_at is not None and isinstance(created, datetime) and created < started_at:
-            continue
-        if finished_at is not None and isinstance(created, datetime) and created > finished_at:
-            continue
-        if message.turn_id and message.turn_id not in turns:
-            turns.append(message.turn_id)
-    if not turns:
-        return None
+    window = {"since": _aware(run.get("started_at")), "until": _aware(run.get("finished_at"))}
+    messages = chat_message_repo()
+    # Each lookup is one indexed query for the newest matching turn — never a
+    # page of the session's tail, which a long-lived session outgrows.
     existing = chat_message_feedback_repo().list_for_sessions([session_id]).get(session_id) or []
-    for row in existing:
-        if row.get("user_id") == feedback_user_id and row.get("turn_id") in turns:
-            return row.get("turn_id")
-    return turns[0]
+    reported = [str(r["turn_id"]) for r in existing if r.get("user_id") == feedback_user_id and r.get("turn_id")]
+    if reported:
+        reused = messages.latest_turn_id(session_id, among=reported, **window)
+        if reused:
+            return reused
+    return messages.latest_turn_id(session_id, **window)
+
+
+def _aware(value: Any) -> datetime | None:
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value if isinstance(value, datetime) else None
 
 
 @router.post("/agents/{slug}/runs/{run_id}/outcome")
