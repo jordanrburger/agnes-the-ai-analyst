@@ -12,8 +12,8 @@
 
 ## Global Constraints
 
-- **Users notice nothing.** The gates compare, they never restyle. A parity finding is fixed in the page, never by raising `maxDiffRatio` without a `reason` string in `web/gates/pages.json`.
-- **Shrink-only allowlists.** Every entry in `web/gates/a11y-allowlist.json` must still match a live violation, or the gate fails and names the stale entry. A `skip` or `masks` entry in `pages.json` carries a `reason`.
+- **Users notice nothing.** The gates compare, they never restyle. A parity finding is fixed in the page, never by raising `maxDiffRatio` without a `reason` string in `web/gates/pages.json`. `maxDiffRatio` governs only the legacy (React-vs-Jinja) comparison; the selftest tolerates **zero** unmasked pixels — two renders of one page must be identical, and a live element is masked, never tolerated.
+- **Shrink-only allowlists.** Every entry in `web/gates/a11y-allowlist.json` must still match a live violation, or the gate fails and names the stale entry. A page that gains `skip` sheds its allowlist entries in the same change — a skipped page is never audited, so nothing can prove them live; they are re-recorded when the skip is lifted. A `skip` or `masks` entry in `pages.json` carries a `reason`.
 - **Deterministic rendering contract:** viewport 1280×800, `deviceScaleFactor: 1`, `reducedMotion: 'reduce'`, `colorScheme: 'light'`, `locale: 'en-US'`, `timezoneId: 'UTC'`, page clock installed at `2026-01-01T12:00:00Z`, screenshots with `animations: 'disabled'`, `caret: 'hide'`.
 - **Authentication is `LOCAL_DEV_MODE=1`.** The dev user is seeded as an admin at startup (`app/main.py`, `SEED_ADMIN_EMAIL` or the dev email); no cookie minting, no `gcloud`, no Docker. The server runs from `.venv/bin/uvicorn` locally and from the CI-installed `uvicorn` on PATH.
 - **Vendor-agnostic repo:** no customer names, hostnames, brand hex values, or private repo links in any file this plan creates. Tracker IDs (`TCRD-…`) are allowed.
@@ -38,7 +38,7 @@
 | `web/gates/serve.sh` | Create. `start`/`stop`/`url` for the dev-mode `uvicorn` the gates run against; waits on `/api/health`. |
 | `web/gates/lib/manifest.ts` | Create. Loads `pages.json` and (optionally) `spa-routes.json`; typed accessors. |
 | `web/gates/lib/render.ts` | Create. `installClock` (once per page — Playwright installs a clock only once), `applyMasks` (parity only: hidden regions leave the accessibility tree), `preparePage` (both), `settle`, `capture` (full-page PNG buffer), `assertLanded`. |
-| `web/gates/lib/compare.ts` | Create. `comparePng` with size padding; returns `diffRatio` and the diff PNG. |
+| `web/gates/lib/compare.ts` | Create. `comparePng` with size padding and two modes — `'exact'` (every RGBA delta counts; selftest) and `'perceptual'` (pixelmatch's anti-alias filter and colour threshold; legacy); returns `diffRatio` and the diff PNG. |
 | `web/gates/parity.spec.ts` | Create. Selftest mode (every page vs itself) and legacy mode (`<path>` vs `/_legacy<path>` for `spa: true` routes). |
 | `web/gates/lib/allowlist.ts` | Create. Allowlist load/save, key derivation, stale-entry detection, record mode. |
 | `web/gates/a11y.spec.ts` | Create. axe-core WCAG 2.1 AA per page + allowlist scope test. |
@@ -60,7 +60,7 @@
 
 **Interfaces:**
 - Consumes: `app.main.create_app()`; FastAPI `APIRoute.response_class` (an `HTMLResponse` subclass or a `DefaultPlaceholder` wrapping one), `APIRoute.endpoint.__module__`.
-- Produces: `html_page_paths(app) -> list[str]` (sorted), `merged_manifest(current: dict | None, paths: list[str]) -> dict`, `drift(current: dict, paths: list[str]) -> tuple[list[str], list[str]]` (`added`, `removed`), constants `PAGES_JSON: Path`, `DEFAULT_MAX_DIFF_RATIO = 0.001`, `EXCLUDED_PREFIXES = ("/_legacy/",)`; CLI `python scripts/list_web_routes.py [--write]`. Manifest shape consumed by Tasks 3–4: `{"viewport": {"width": 1280, "height": 800}, "globalMasks": [str], "pages": [{"path": str, "maxDiffRatio": float, "masks": [str], "skip"?: str, "reason"?: str, "settleMs"?: int, "waitFor"?: str, "seed"?: str}]}`.
+- Produces: `html_page_paths(app) -> list[str]` (sorted), `merged_manifest(current: dict | None, paths: list[str]) -> dict`, `drift(current: dict, paths: list[str]) -> tuple[list[str], list[str]]` (`added`, `removed`), constants `PAGES_JSON: Path`, `DEFAULT_MAX_DIFF_RATIO = 0.001`, `EXCLUDED_PREFIXES = ("/_legacy/",)`, `REDIRECT_ONLY_PATHS = frozenset({"/"})`; CLI `python scripts/list_web_routes.py [--write]`. Manifest shape consumed by Tasks 3–4: `{"viewport": {"width": 1280, "height": 800}, "globalMasks": [str], "pages": [{"path": str, "maxDiffRatio": float, "masks": [str], "skip"?: str, "reason"?: str, "settleMs"?: int, "waitFor"?: str, "legacyWaitFor"?: str, "legacySettleMs"?: int, "seed"?: str}]}`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -97,6 +97,9 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "list_web_routes.py"
 FIX = "run: .venv/bin/python scripts/list_web_routes.py --write  (then review and commit web/gates/pages.json)"
+# 308 aliases kept for old bookmarks. They have no response_class and render
+# nothing; their targets are gated under their own names.
+REDIRECT_ONLY_ROUTES = ("/", "/activity-center", "/admin/usage")
 
 
 @pytest.fixture(scope="module")
@@ -144,6 +147,28 @@ def test_excluded_prefixes_never_listed(routes_mod, shared_app) -> None:
         assert not path.startswith(routes_mod.EXCLUDED_PREFIXES), path
 
 
+def test_redirect_only_aliases_are_routes_but_not_pages(routes_mod, shared_app) -> None:
+    declared = {getattr(route, "path", None) for route in shared_app.routes}
+    pages = set(routes_mod.html_page_paths(shared_app))
+    for path in REDIRECT_ONLY_ROUTES:
+        assert path in declared, f"{path} no longer exists — drop it from REDIRECT_ONLY_ROUTES"
+        assert path not in pages, f"{path} is a redirect-only route; screenshot its target, not the redirect"
+
+
+def test_root_is_still_a_pure_redirect(shared_app) -> None:
+    """``GET /`` is on REDIRECT_ONLY_PATHS because it always answers 302
+    (``/login`` or the post-login page) despite ``response_class=HTMLResponse``.
+    The day it renders HTML, the allowlist entry must go, or the gate would
+    silently stop covering the front door."""
+    from fastapi.testclient import TestClient
+
+    response = TestClient(shared_app).get("/", follow_redirects=False)
+    assert response.status_code in (302, 303, 307, 308), (
+        f"GET / answered {response.status_code}; it is no longer redirect-only — remove '/' from "
+        "REDIRECT_ONLY_PATHS in scripts/list_web_routes.py and from REDIRECT_ONLY_ROUTES here"
+    )
+
+
 def test_merge_keeps_tuning_and_drops_dead_pages(routes_mod) -> None:
     current = {
         "viewport": {"width": 1280, "height": 800},
@@ -181,10 +206,17 @@ Key responsibilities:
 - ``html_page_paths(app)``: every ``APIRoute`` under an ``app.web.*`` module
   that answers GET with an ``HTMLResponse`` and has no path parameter — the
   pages a browser can open by URL alone, which is what a screenshot gate can
-  visit without fixtures.
+  visit without fixtures. Redirect-only compatibility routes — a
+  ``@router.get`` with no ``response_class`` that returns a 308
+  ``RedirectResponse`` to a renamed page (``/activity-center`` →
+  ``/admin/activity``, ``/admin/usage`` → ``/admin/telemetry``) — fall out
+  of that filter on purpose: they render nothing to compare, their targets
+  are in the manifest under their own names, and ``assertLanded`` in
+  ``web/gates/lib/render.ts`` would fail them for landing elsewhere anyway.
 - ``--write``: merge those paths into ``web/gates/pages.json``, keeping each
   surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``reason``,
-  ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
+  ``settleMs``, ``waitFor``, ``legacyWaitFor``, ``legacySettleMs``, ``seed``)
+  and dropping pages that no longer exist.
 - Default mode: report drift and exit 1 so a stale manifest is a visible
   failure, never a silently un-gated page.
 
@@ -194,6 +226,19 @@ Design constraints:
   ``app.web.*`` too and must be gated the same way.
 - ``/_legacy/`` mirrors are excluded — they are the *reference* side of the
   legacy comparison, not pages of their own.
+- The ``HTMLResponse`` check keeps the *undeclared* redirect aliases out. A
+  route declared ``response_class=HTMLResponse`` that redirects at runtime
+  (a feature switch off, no session) IS listed, and the gate's
+  ``assertLanded`` is what catches that case — so do not "fix" a redirecting
+  page by dropping its ``response_class``.
+- ``REDIRECT_ONLY_PATHS`` is the one exception to that rule: ``GET /``
+  (``app/web/router.py`` ``index``) is declared ``HTMLResponse`` but *always*
+  answers a 302 — ``/login`` without a session, the post-login page with one
+  — so it can never land and would fail ``assertLanded`` on every run. It is
+  excluded by an explicit allowlist, not by metadata sniffing, and
+  ``tests/test_web_pages_manifest.py`` proves it still redirects so the entry
+  cannot outlive the behaviour. Add to the allowlist only a route the test
+  can prove redirect-only the same way.
 - A ``DefaultPlaceholder`` wraps ``response_class`` when the route did not set
   one; unwrap via ``.value`` before the ``issubclass`` check.
 - Same env bootstrap as ``scripts/generate_openapi.py`` so the app builds
@@ -220,6 +265,10 @@ DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
 DEFAULT_GLOBAL_MASKS = ["#toast-stack"]
 WEB_MODULE_PREFIX = "app.web."
 EXCLUDED_PREFIXES = ("/_legacy/",)
+# Declared ``HTMLResponse`` but never renders — see the module docstring.
+REDIRECT_ONLY_PATHS = frozenset({"/"})
+# Per-page tuning kept across ``--write`` runs (everything but ``path``).
+TUNING_KEYS = ("maxDiffRatio", "masks", "skip", "reason", "settleMs", "waitFor", "legacyWaitFor", "legacySettleMs", "seed")
 
 
 def html_page_paths(app: Any) -> list[str]:
@@ -231,7 +280,7 @@ def html_page_paths(app: Any) -> list[str]:
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
-        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES) or route.path in REDIRECT_ONLY_PATHS:
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -251,8 +300,8 @@ def merged_manifest(current: dict[str, Any] | None, paths: list[str]) -> dict[st
     existing = {entry["path"]: entry for entry in current.get("pages", [])}
     pages = []
     for path in paths:
-        entry = dict(existing.get(path, {}))
-        entry = {**_default_entry(path), **entry, "path": path}
+        kept = {k: v for k, v in existing.get(path, {}).items() if k in TUNING_KEYS}
+        entry = {**_default_entry(path), **kept, "path": path}
         pages.append(entry)
     return {
         "viewport": current.get("viewport", DEFAULT_VIEWPORT),
@@ -310,7 +359,7 @@ Expected: `wrote N pages to web/gates/pages.json` with N in the tens (the web ro
 - [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_web_pages_manifest.py -q -p no:randomly`
-Expected: 5 passed.
+Expected: 7 passed.
 
 - [ ] **Step 6: Commit**
 
@@ -534,7 +583,7 @@ git commit -m "chore(web): frontend gate package, Playwright rendering contract,
 
 **Interfaces:**
 - Consumes: `web/gates/pages.json` (Task 1 shape); `web/spa-routes.json` **if present** — `{ "routes": [ { "path": string, "spa": boolean, … } ] }`; only `path` and `spa` are read here. The SPA plan creates the file and the `/_legacy<path>` mirror.
-- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `installClock(page, entry, manifest)` (idempotent per page: Playwright installs a clock only once), `applyMasks(page, entry, manifest)` (idempotent; parity only — never before axe), `preparePage(page, entry, manifest)` (both), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertLanded(page)`, `comparePng(a: Buffer, b: Buffer): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }`, `runSeed(page, entry, manifest)` (calls `installClock` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
+- Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `installClock(page, entry, manifest)` (idempotent per page: Playwright installs a clock only once), `applyMasks(page, entry, manifest)` (idempotent; parity only — never before axe), `preparePage(page, entry, manifest)` (both), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertLanded(page)`, `comparePng(a: Buffer, b: Buffer, mode: CompareMode = 'perceptual'): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }` with `type CompareMode = 'exact' | 'perceptual'`, `runSeed(page, entry, manifest)` (calls `installClock` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
 
 - [ ] **Step 1: Write the manifest loader**
 
@@ -552,13 +601,26 @@ export const OUTPUT_DIR = resolve(WEB_DIR, 'gates', 'output');
 
 export interface PageEntry {
   path: string;
+  /** Tolerance for the LEGACY comparison only. The selftest uses SELFTEST_MAX_DIFF_RATIO (0). */
   maxDiffRatio: number;
   masks: string[];
   skip?: string;
   reason?: string;
   settleMs?: number;
   waitFor?: string;
+  /** Overrides for the /_legacy twin when its "filled" selector differs from the React one. */
+  legacyWaitFor?: string;
+  legacySettleMs?: number;
   seed?: string;
+}
+
+/** The entry to render the Jinja twin with: same tuning, legacy wait overrides applied. */
+export function legacyEntryOf(entry: PageEntry): PageEntry {
+  return {
+    ...entry,
+    waitFor: entry.legacyWaitFor ?? entry.waitFor,
+    settleMs: entry.legacySettleMs ?? entry.settleMs,
+  };
 }
 
 export interface Manifest {
@@ -706,6 +768,21 @@ export interface CompareResult {
   sizeMismatch: boolean;
 }
 
+/**
+ * `'exact'` counts every pixel whose RGBA differs at all (`threshold: 0`, anti-aliased
+ * pixels included) — the selftest's mode, because two renders of one page must be
+ * byte-identical and pixelmatch's perceptual filters would otherwise hide a one-pixel
+ * text-edge change behind a diffRatio of 0. `'perceptual'` keeps pixelmatch's defaults
+ * (`threshold: 0.1`, anti-aliasing ignored) for the React-vs-Jinja comparison, where
+ * sub-pixel rendering noise between two different DOMs is tolerated by `maxDiffRatio`.
+ */
+export type CompareMode = 'exact' | 'perceptual';
+
+const PIXELMATCH_OPTIONS: Record<CompareMode, { threshold: number; includeAA: boolean }> = {
+  exact: { threshold: 0, includeAA: true },
+  perceptual: { threshold: 0.1, includeAA: false },
+};
+
 const PAD = { r: 255, g: 0, b: 255, a: 255 }; // magenta: "this side had no pixels here"
 
 function padTo(src: PNG, width: number, height: number): PNG {
@@ -729,7 +806,7 @@ function padTo(src: PNG, width: number, height: number): PNG {
 }
 
 /** Pixel diff of two PNG buffers. Different sizes are padded so the delta is visible, never hidden. */
-export function comparePng(a: Buffer, b: Buffer): CompareResult {
+export function comparePng(a: Buffer, b: Buffer, mode: CompareMode = 'perceptual'): CompareResult {
   const pa = PNG.sync.read(a);
   const pb = PNG.sync.read(b);
   const width = Math.max(pa.width, pb.width);
@@ -738,7 +815,7 @@ export function comparePng(a: Buffer, b: Buffer): CompareResult {
   const A = padTo(pa, width, height);
   const B = padTo(pb, width, height);
   const diff = new PNG({ width, height });
-  const differing = pixelmatch(A.data, B.data, diff.data, width, height, { threshold: 0.1, includeAA: false });
+  const differing = pixelmatch(A.data, B.data, diff.data, width, height, PIXELMATCH_OPTIONS[mode]);
   return { diffRatio: differing / (width * height), diff: PNG.sync.write(diff), width, height, sizeMismatch };
 }
 ```
@@ -750,8 +827,9 @@ export function comparePng(a: Buffer, b: Buffer): CompareResult {
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
+import { PNG } from 'pngjs';
 import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest';
-import { renderOnce, runSeed } from './lib/render';
+import { legacyEntryOf, renderOnce, runSeed } from './lib/render';
 import { comparePng } from './lib/compare';
 
 const manifest = loadManifest();
@@ -775,7 +853,32 @@ test.describe('parity: compare pipeline', () => {
     const result = comparePng(a, b);
     expect(result.diffRatio).toBeGreaterThan(0.005);
   });
+
+  test('exact mode counts a one-pixel colour change that perceptual mode filters', () => {
+    // A 4×4 opaque grey square; one pixel nudged by a delta below pixelmatch's 0.1 threshold.
+    const make = (nudge: number): Buffer => {
+      const png = new PNG({ width: 4, height: 4 });
+      png.data.fill(128);
+      for (let i = 3; i < png.data.length; i += 4) png.data[i] = 255;
+      png.data[0] = 128 + nudge;
+      return PNG.sync.write(png);
+    };
+    const a = make(0);
+    const b = make(2);
+    expect(comparePng(a, b, 'perceptual').diffRatio).toBe(0);
+    expect(comparePng(a, b, 'exact').diffRatio).toBe(1 / 16);
+    expect(comparePng(a, a, 'exact').diffRatio).toBe(0);
+  });
 });
+
+/**
+ * The selftest never reads `maxDiffRatio`: 0.001 of a 1280×800 capture is ~1,024
+ * pixels, enough for a timestamp to slip through and make the legacy comparison
+ * flaky later. Two renders of one page are identical or a live element is masked.
+ * It also compares in `'exact'` mode — a zero limit on pixelmatch's perceptual count
+ * would still let a one-pixel text-edge change through as ratio 0.
+ */
+const SELFTEST_MAX_DIFF_RATIO = 0;
 
 test.describe('parity: selftest (each page against itself)', () => {
   for (const entry of manifest.pages) {
@@ -784,12 +887,12 @@ test.describe('parity: selftest (each page against itself)', () => {
       await runSeed(page, entry, manifest);
       const first = await renderOnce(page, entry.path, entry, manifest);
       const second = await renderOnce(page, entry.path, entry, manifest);
-      const result = comparePng(first, second);
+      const result = comparePng(first, second, 'exact');
       const slug = `selftest-${slugForPath(entry.path)}`;
-      if (result.diffRatio > entry.maxDiffRatio || result.sizeMismatch) {
+      if (result.diffRatio > SELFTEST_MAX_DIFF_RATIO || result.sizeMismatch) {
         const where = saveTriplet(slug, first, second, result.diff);
         expect(result.sizeMismatch, `${entry.path}: page size differs between two renders — see ${where}`).toBe(false);
-        expect(result.diffRatio, `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${entry.maxDiffRatio}) — see ${where}; add a 'masks' entry with a 'reason' for a live element, never a blanket tolerance`).toBeLessThanOrEqual(entry.maxDiffRatio);
+        expect(result.diffRatio, `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${SELFTEST_MAX_DIFF_RATIO}) — see ${where}; add a 'masks' entry with a 'reason' for the live element; maxDiffRatio applies only to the legacy comparison`).toBeLessThanOrEqual(SELFTEST_MAX_DIFF_RATIO);
       }
     });
   }
@@ -805,7 +908,7 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
       test.skip(Boolean(entry!.skip), entry!.skip);
       await runSeed(page, entry!, manifest);
       const react = await renderOnce(page, route.path, entry!, manifest);
-      const legacy = await renderOnce(page, `/_legacy${route.path}`, entry!, manifest);
+      const legacy = await renderOnce(page, `/_legacy${route.path}`, legacyEntryOf(entry!), manifest);
       const result = comparePng(react, legacy);
       const slug = `legacy-${slugForPath(route.path)}`;
       const where = saveTriplet(slug, react, legacy, result.diff);
@@ -822,16 +925,18 @@ Run:
 ```bash
 source .venv/bin/activate && pnpm --dir web typecheck && web/gates/serve.sh start && (cd web && pnpm gates:parity; echo "exit=$?") ; web/gates/serve.sh stop
 ```
-Expected on the first run: the compare-pipeline test passes; most selftests pass with ratio 0; a handful fail. For each failure open `web/gates/output/diffs/selftest-<slug>.diff.png` and classify:
+Expected on the first run: the compare-pipeline tests pass; most selftests pass with ratio 0; a handful fail (the selftest compares in `'exact'` mode and tolerates no unmasked pixel — `maxDiffRatio` is not consulted). For each failure open `web/gates/output/diffs/selftest-<slug>.diff.png` and classify:
 
 | What differs | Fix in `web/gates/pages.json` |
 |---|---|
 | A relative timestamp, a live counter, a randomly ordered list | `"masks": ["<selector>"], "reason": "<what it is>"` — the narrowest selector that covers it |
 | A table that is filled by `fetch` after load and was not there yet | `"waitFor": "<selector of the filled state>"` or `"settleMs": 1000`, with `"reason"` |
+| The legacy parity test times out waiting for `waitFor`, or the Jinja twin is captured half-loaded | the React page and its Jinja twin fill different selectors: add `"legacyWaitFor": "<selector on the Jinja page>"` (and `"legacySettleMs"` if needed) — `legacyEntryOf` applies them to the `/_legacy` render only; a `waitFor` that exists in both twins needs no override |
 | A page that redirects (`assertLanded` names the target, usually `/`) | a feature switch is off: add its `AGNES_*_ENABLED=1` to `web/gates/serve.sh`; or the page cannot render on this server (Postgres-only, needs an external service): `"skip": "<why, and what would unblock it>"`. Never let the gate audit the redirect target under this route's name |
 | A page that cannot render without data or an external service in dev mode | `"skip": "<why, and what would unblock it>"` |
+| A legacy alias such as `/activity-center` or `/admin/usage` is not in the manifest | expected — a redirect-only route (no `response_class`, 308 to the renamed page) is not a page; its target is gated under its own name. Never add the alias by hand |
 
-Never raise `maxDiffRatio` to make a selftest pass: two renders of the same page are supposed to be identical; a residual difference is a live element, and the mask names it.
+`maxDiffRatio` cannot make a selftest pass — the selftest's tolerance is a fixed `SELFTEST_MAX_DIFF_RATIO = 0` and the field is read only by the legacy comparison. Two renders of the same page are supposed to be identical; a residual difference is a live element, and the mask names it.
 
 Re-run until green. Then run the manifest test again — it enforces that each mask/skip carries a reason:
 ```bash
@@ -966,10 +1071,15 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
   }
 });
 
-test('a11y: allowlist only names pages in the manifest', () => {
-  const known = new Set(manifest.pages.map((p) => p.path));
+test('a11y: allowlist only names audited pages in the manifest', () => {
+  const known = new Map(manifest.pages.map((p) => [p.path, p]));
   const orphans = Object.keys(allowlist.pages).filter((p) => !known.has(p));
   expect(orphans, 'allowlist pages with no manifest entry — remove them').toEqual([]);
+  // A skipped page never reaches the per-page test above, so its entries are never checked
+  // against a live violation and would outlive the fix. Drop them with the skip; re-record
+  // (`AGNES_A11Y_RECORD=1`) when the skip is lifted.
+  const skipped = Object.keys(allowlist.pages).filter((p) => Boolean(known.get(p)?.skip));
+  expect(skipped, 'allowlist pages whose manifest entry is skipped — remove them until the skip is lifted').toEqual([]);
 });
 
 test.afterAll(() => {
@@ -1228,7 +1338,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Gate | File | What it proves |
 |---|---|---|
 | Page manifest | `scripts/list_web_routes.py`, `tests/test_web_pages_manifest.py` | `web/gates/pages.json` lists every parameter-free GET HTML route under `app/web`. A new page is gated the day it lands or the test fails. |
-| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
+| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport — `'exact'` compare mode, zero unmasked pixels, `maxDiffRatio` is not consulted. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
 | Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json`, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. |
@@ -1265,10 +1375,11 @@ regeneration, dead pages are dropped.
 
 | Field | Meaning |
 |---|---|
-| `maxDiffRatio` | Fraction of differing pixels tolerated (default `0.001`). Raising it needs a `reason`. Never raise it to make the *selftest* pass — two renders of one page are supposed to be identical. |
+| `maxDiffRatio` | Fraction of differing pixels tolerated by the *legacy* comparison only (default `0.001`, perceptual compare: pixelmatch `threshold: 0.1`, anti-aliasing ignored). Raising it needs a `reason`. The selftest ignores it, compares in `'exact'` mode and tolerates zero unmasked pixels — two renders of one page are supposed to be identical. |
 | `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
+| `legacySettleMs`, `legacyWaitFor` | The same two, applied only when the `/_legacy` twin is rendered in the legacy parity test — for a Jinja page whose "filled" selector is not the React one. Fall back to `settleMs` / `waitFor`. |
 | `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. `runSeed` prepares the page first, so the seed runs in the dev-mode session on a deterministic page — use `page.request` for API seeding or `page.goto` for UI-driven seeding. |
 | `globalMasks` | Applied to every page (`#toast-stack` by default). |
 
@@ -1306,6 +1417,17 @@ Mark the route `spa: true` in `web/spa-routes.json`. The legacy mode then
 compares it to `/_legacy<path>`. The per-page `maxDiffRatio` is measured on
 the first green run and committed with a `reason` naming what differs
 (sub-pixel table rounding, say). It is never raised afterwards.
+
+Then register the mirror: an entry in `web/mirrors.json` naming both heads and
+every CSS/JS file the two share (SPA plan, Task 8). The gate proves the two
+renderings match *today*; the registry is what tells the next agent — the one
+editing one of those shared files a month from now — that a second head exists.
+Both ends come off together in Phase 6, when the Jinja template is deleted.
+
+A page that was BUILT in React has no twin: `"legacy": false` in
+`web/spa-routes.json`, no `/_legacy` entry in this manifest, and parity mode
+does not apply to it. It is still gated — a11y and its own tests — just not
+against a prior rendering that never existed.
 ```
 
 - [ ] **Step 2: Index line, sync-map rows, changelog**
@@ -1353,6 +1475,6 @@ git commit -m "docs: frontend gates reference, sync-map rows, changelog fragment
 
 **Placeholder scan:** no "TBD"/"similar to Task N". The one intentionally generated text (`RECORDED_REASON`) is data in the allowlist with an explicit removal rule, not a plan step. `maxDiffRatio` values for flipped routes are measured in Plan C, stated as such.
 
-**Type consistency:** `PageEntry` fields (`path`, `maxDiffRatio`, `masks`, `skip`, `reason`, `settleMs`, `waitFor`, `seed`) match the Python `merged_manifest` defaults and the shape test in Task 1; `loadSpaRoutes` reads `{routes:[{path,spa}]}` — Plan C must write exactly that. `keyOf` is `"<id>::<target>"` in both `allowlist.ts` and the spec. `serve.sh start|stop|url` is used verbatim in Task 5 and the docs. Action SHAs match the Global Constraints list.
+**Type consistency:** `PageEntry` fields (`path`, `maxDiffRatio`, `masks`, `skip`, `reason`, `settleMs`, `waitFor`, `legacyWaitFor`, `legacySettleMs`, `seed`) match the Python `TUNING_KEYS` that `merged_manifest` preserves and the shape test in Task 1; `REDIRECT_ONLY_PATHS` (`scripts/list_web_routes.py`) and `REDIRECT_ONLY_ROUTES` (the test) agree on `/`; `loadSpaRoutes` reads `{routes:[{path,spa}]}` — Plan C must write exactly that. `keyOf` is `"<id>::<target>"` in both `allowlist.ts` and the spec. `serve.sh start|stop|url` is used verbatim in Task 5 and the docs. Action SHAs match the Global Constraints list.
 
 **Known limits stated, not hidden:** the workflow is not a required check until an admin adds it; Chromium only (WebKit/Firefox parity is not a goal — users' browsers see the same DOM and CSS either way, and the diff of interest is React-vs-Jinja, not browser-vs-browser); the selftest cannot see differences that only appear with data, which is what the `seed` hook is for.

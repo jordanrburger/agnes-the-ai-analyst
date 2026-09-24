@@ -1,0 +1,96 @@
+"""The brand file schema is a valid Draft 2020-12 schema and accepts/rejects
+the shapes app/branding.py relies on. See docs/branding.md."""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+
+SCHEMA_PATH = Path(__file__).parent.parent / "config" / "schemas" / "brand.schema.json"
+
+MINIMAL_BRAND = {
+    "id": "example-brand",
+    "name": "Example brand",
+    "theme": {
+        "colors": {
+            "foreground": "15 23 42",
+            "background": "243 246 250",
+            "muted": "245 247 251",
+            "mutedForeground": "71 85 105",
+            "border": "226 232 240",
+            "primary": "2 132 199",
+            "primaryForeground": "255 255 255",
+            "destructive": "220 38 38",
+            "destructiveForeground": "255 255 255",
+        }
+    },
+}
+
+
+@pytest.fixture(scope="module")
+def validator() -> Draft202012Validator:
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+def _errors(validator: Draft202012Validator, doc: dict) -> list[str]:
+    return [e.message for e in validator.iter_errors(doc)]
+
+
+def test_schema_file_is_valid_2020_12(validator):
+    assert validator.schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+
+
+def test_minimal_brand_is_valid(validator):
+    assert _errors(validator, MINIMAL_BRAND) == []
+
+
+def test_shell_defaults_to_sidebar_and_accepts_only_two_values(validator):
+    assert validator.schema["properties"]["shell"]["default"] == "sidebar"
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    doc["shell"] = "topnav"
+    assert _errors(validator, doc) == []
+    doc["shell"] = "rail"
+    assert _errors(validator, doc) != []
+
+
+def test_missing_required_colour_is_rejected(validator):
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    del doc["theme"]["colors"]["primaryForeground"]
+    assert any("primaryForeground" in m for m in _errors(validator, doc))
+
+
+@pytest.mark.parametrize("bad", ["#0284c7", "2,132,199", "2 132", "256 0 0", "2  132 199", "rgb(2 132 199)"])
+def test_colour_must_be_a_space_separated_rgb_triplet(validator, bad):
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    doc["theme"]["colors"]["primary"] = bad
+    assert _errors(validator, doc) != []
+
+
+def test_unknown_top_level_key_is_rejected(validator):
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    doc["colours"] = {}
+    assert _errors(validator, doc) != []
+
+
+def test_agnes_extension_tokens_must_be_ds_variables_with_safe_values(validator):
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    doc["extensions"] = {"agnes": {"tokens": {"--ds-hero-bg": "#1f1e1c", "--ds-font": "'Inter', -apple-system, sans-serif"}}}
+    assert _errors(validator, doc) == []
+    doc["extensions"]["agnes"]["tokens"] = {"--primary": "#fff"}
+    assert _errors(validator, doc) != [], "legacy --* names are not brand tokens"
+    doc["extensions"]["agnes"]["tokens"] = {"--ds-hero-bg": "red; } body { display: none"}
+    assert _errors(validator, doc) != [], "a value must not be able to close the declaration block"
+
+
+def test_logo_paths_are_static_or_https(validator):
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    doc["logo"] = {"light": "/static/img/logo-light.svg", "dark": "https://example.com/logo-dark.svg", "alt": "Example"}
+    assert _errors(validator, doc) == []
+    doc["logo"] = {"light": "javascript:alert(1)"}
+    assert _errors(validator, doc) != []

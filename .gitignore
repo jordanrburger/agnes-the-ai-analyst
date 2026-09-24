@@ -130,6 +130,9 @@ yarn-error.log*
 # Frontend gate run artifacts (screenshots, diffs, the dev-mode server's data dir)
 web/gates/output/
 
+# Vite build output — built in CI and in the Docker image, never committed
+app/web/static/spa/
+
 # Logs
 logs/
 *.log

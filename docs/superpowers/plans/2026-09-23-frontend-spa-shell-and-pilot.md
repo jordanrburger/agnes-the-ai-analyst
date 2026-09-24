@@ -24,7 +24,7 @@
 - **Design system.** The compiled `@keboola/design` stylesheet is imported only to prove it does not bleed into the legacy chrome; `.tailwindcss-preflight` goes **only** on the Radix portal div; no `ThemeProvider` is mounted. Brand tokens reach the SPA through `brand_spa_tokens_css(get_brand())` scoped to `#agnes-spa, [data-agnes-spa-portal]` — emitted only when an operator brand is active or the instance theme is `paper`; the bundled default is generated from paper and must not repaint an explicit `blue`/`navy`/`dark`.
 - **Generated vs built.** The Vite bundle (`app/web/static/spa/`) is never committed (built in CI and in the image). The generated TypeScript files `web/src/api/schema.d.ts` and `web/src/routeTree.gen.ts` **are** committed and guarded by a CI drift check.
 - **`/_legacy<path>` is permanent.** Every flipped page keeps its Jinja twin reachable there for the parity gates and for rollback (`spa: false` in the route list restores the old page without a deploy of the bundle).
-- **Security posture unchanged.** No CSP change (`app/middleware/security_headers.py` has no `script-src`). The bootstrap JSON escapes `<` as `<`. The SPA sends `X-CSRF-Token` from the bootstrap on every same-origin mutating call — never on GET, never to another origin — with `credentials: 'same-origin'`. Every new GET route declares its audit posture in `src/audit_posture.py`.
+- **Security posture tightened, never relaxed.** No CSP change (`app/middleware/security_headers.py` has no `script-src`). The bootstrap JSON escapes `<` as `<`. Cookie-authenticated mutations on `/api/**` are already refused on positive cross-origin evidence by `app/middleware/csrf_origin.py` (`CsrfOriginMiddleware`, `Sec-Fetch-Site` / `Origin`); the SPA adds the double-submit layer on top: it sends `X-CSRF-Token` from the bootstrap on every same-origin mutating call — never on GET, never to another origin — with `credentials: 'same-origin'`, and Task 2 makes the digest API **validate** that header against the `web_csrf` cookie for cookie-authenticated callers (`require_web_csrf`), so the header is a check, not decoration. Every new GET route declares its audit posture in `src/audit_posture.py`.
 - **Desktop client is out of scope.** `clients/macos/` is not touched by Plans A–C — this is web only, by owner decision. Census §4 stays as a factual record.
 - **Repo conventions.** ruff line length 120; run pytest from an activated `.venv`; tests use `shared_app` / `seeded_app`, never `create_app()` per test; every user-visible change ships a `changelog.d/<slug>.md` fragment.
 - **Value per task and a stop rule.** Every task ends with something a user or a developer can see (fewer dead files + a guard, typed responses, a brandable shell, a flipped page with gates). If a task's parity fixes exceed about one day of agent work, stop, write down why in the task's PR, and reassess before continuing.
@@ -104,7 +104,7 @@ The named alternative when the gate says no is not "Jinja as-is". It is the same
 
 Ordered by value; each item is a wave under the same gates. Nothing here touches the desktop client.
 
-1. **More admin pages in generous, gated waves.** Pick by churn and complaints (TCRD issues), not alphabetically. Each flip = file route + JSON entry + posture + page test + parity baseline (recipe in `docs/frontend-spa.md`).
+1. **More admin pages in generous, gated waves.** Pick by churn and complaints (TCRD issues), not alphabetically. Each flip = file route + JSON entry + posture + page test + parity baseline + **mirror entry** (recipe in `docs/frontend-spa.md`). Task 8 is a precondition for this wave, not a parallel nicety: the registry and the new-feature rule exist so that a dozen flips do not have to be reconstructed afterwards, and so that ordinary product work during the wave has a stated home (spec §7.2).
 2. **Gated / feature-flagged pages last** — they have the fewest users and the least parity evidence.
 3. **~22 suspicious API routes + stale fetch literals** → deprecate-or-wire follow-ups per census §3 (not re-listed here).
 4. **Telemetry for behavioural deadness** (`usage_turns`, `llm_calls`, `audit_log`, proxy log) before pruning anything the census marked *live but unused*.
@@ -120,7 +120,10 @@ Ordered by value; each item is a wave under the same gates. Nothing here touches
 | Path | Responsibility | Task |
 |---|---|---|
 | `tests/test_web_asset_reachability.py` | Guard: every template/JS/CSS under `app/web/` is named somewhere | 1 |
-| `app/api/knowledge_digests.py` | `response_model` on the four digest routes | 2 |
+| `app/api/knowledge_digests.py` | `response_model` on the four digest routes; `require_web_csrf` on the three mutating ones | 2 |
+| `app/auth/csrf.py` | Create. `require_web_csrf` — double-submit `X-CSRF-Token` check for cookie-authenticated JSON mutations | 2 |
+| `app/web/templates/admin_knowledge_digests.html` | Send `X-CSRF-Token` from the three legacy `fetch` mutations | 2 |
+| `app/web/router.py` | `admin_knowledge_digests_page` mints and sets the `web_csrf` cookie (Task 2); `/_legacy` decorator (Task 3) | 2, 3 |
 | `tests/test_api_knowledge_digests_openapi.py` | OpenAPI `$ref` assertions for the digest routes | 2 |
 | `app/web/spa.py` | Route list loader, manifest reader, bootstrap, shell renderer, `spa_router` | 3 |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | Jinja shells (admin chrome / plain chrome) | 3 |
@@ -137,7 +140,11 @@ Ordered by value; each item is a wave under the same gates. Nothing here touches
 | `app/web/static/css/knowledge_digests.css` | Page CSS extracted from the legacy template | 5 |
 | `.github/workflows/ci.yml`, `frontend-gates.yml`, `Dockerfile`, `.dockerignore`, `.gitignore` | CI + image | 4, 6 |
 | `scripts/post-edit-quality.sh` | TS/TSX hook arm | 7 |
-| `docs/frontend-spa.md`, `CONTRIBUTING.md`, `CLAUDE.md`, skill references | Recipe + guidelines | 7 |
+| `docs/frontend-spa.md`, `CONTRIBUTING.md`, `CLAUDE.md`, skill references | Recipe + guidelines | 7, 8 |
+| `web/mirrors.json` | Registry: which pages currently have two heads, and the files they share | 8 |
+| `scripts/frontend_mirror_notice.py` | Post-edit hook arm — names the twin when either head is edited | 8 |
+| `tests/test_frontend_mirrors.py` | Guard: the registry stays in step with `spa-routes.json` and the gate manifest | 8 |
+| `.claude/rules/frontend-mirrors.md` | Session-start rule: mirrors exist, the registry is where they are listed | 8 |
 
 ---
 
@@ -205,6 +212,14 @@ services/; templates; static JS/CSS). ``tests/`` is deliberately NOT part of
 the corpus — a test that asserts a file is *absent* must not count as a
 reference (that is exactly how ``metric_modal.js`` survived).
 
+This is a one-way ratchet against NEW orphans, never proof that a file is
+used: a basename match is necessary for a reference, not sufficient — two
+dead files that name each other pass, and so does a name inside a string
+that is never rendered. Deleting a file stays a census decision (grep every
+reference, check the served URL), not something a green run licenses.
+Comment syntax is stripped before matching, so a file mentioned only in a
+comment ("replaced foo.js") does not count as referenced.
+
 Coarse means: a false positive is possible when a filename is built at
 runtime (``f"{kind}_modal.js"``). Register such a file in
 ``DYNAMIC_ASSET_ALLOWLIST`` with the call site that builds the name; do not
@@ -213,6 +228,7 @@ delete it and do not widen the corpus.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -248,9 +264,27 @@ def _files(globs: tuple[tuple[Path, str], ...]) -> list[Path]:
     return sorted(set(out))
 
 
+# Per language, the comment syntax to drop before matching. Line-start ``//``
+# and ``#`` only, so ``https://`` URLs and CSS ``#id`` selectors survive. The
+# ``.js`` line-comment branch uses ``[^\n]*`` rather than ``.*``: ``re.DOTALL``
+# is needed for the block-comment branch, and under it ``.*`` would run from
+# the first ``//`` to the end of the file and erase every reference after it.
+_COMMENT_PATTERNS: dict[str, re.Pattern[str]] = {
+    ".py": re.compile(r"(?m:^[ \t]*#.*$)"),
+    ".js": re.compile(r"/\*.*?\*/|(?m:^[ \t]*//[^\n]*$)", re.DOTALL),
+    ".css": re.compile(r"/\*.*?\*/", re.DOTALL),
+    ".html": re.compile(r"<!--.*?-->|\{#.*?#\}", re.DOTALL),
+}
+
+
+def _strip_comments(path: Path, text: str) -> str:
+    pattern = _COMMENT_PATTERNS.get(path.suffix)
+    return pattern.sub("", text) if pattern else text
+
+
 @pytest.fixture(scope="module")
 def corpus_text() -> dict[Path, str]:
-    return {p: p.read_text(encoding="utf-8", errors="replace") for p in _files(CORPUS_GLOBS)}
+    return {p: _strip_comments(p, p.read_text(encoding="utf-8", errors="replace")) for p in _files(CORPUS_GLOBS)}
 
 
 def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> None:
@@ -273,6 +307,32 @@ def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> Non
 def test_allowlist_entries_still_exist() -> None:
     stale = [rel for rel in DYNAMIC_ASSET_ALLOWLIST if not (WEB / rel).exists()]
     assert not stale, f"DYNAMIC_ASSET_ALLOWLIST names files that no longer exist: {stale}"
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.py", "# metric_modal.js used to live here\nx = 1\n"),
+        ("a.js", "// import './metric_modal.js'\n/* metric_modal.js */\nconst a = 1;\n"),
+        ("a.css", "/* was metric_modal.css */\n.a { color: red; }\n"),
+        ("a.html", "<!-- metric_modal.js -->{# metric_modal.js #}<div></div>\n"),
+    ],
+)
+def test_a_name_that_appears_only_in_a_comment_is_not_a_reference(name: str, text: str) -> None:
+    assert "metric_modal" not in _strip_comments(Path(name), text)
+
+
+def test_comment_stripping_keeps_urls_and_css_ids() -> None:
+    assert "x.js" in _strip_comments(Path("a.js"), "fetch('https://example.com/x.js')\n")
+    assert "#metric-modal" in _strip_comments(Path("a.css"), "#metric-modal { display: none; }\n")
+
+
+def test_a_js_line_comment_strips_only_its_own_line() -> None:
+    # ``re.DOTALL`` is on for the block-comment branch; the line-comment branch
+    # must still stop at the newline, or one ``//`` hides the rest of the file.
+    kept = _strip_comments(Path("a.js"), "// setup\nimport './live.js';\n/* x */\nfetch('/static/js/other.js');\n")
+    assert "live.js" in kept
+    assert "other.js" in kept
 ```
 
 - [ ] **Step 4: Run the guard and the two edited tests**
@@ -282,7 +342,7 @@ source .venv/bin/activate
 .venv/bin/pytest tests/test_web_asset_reachability.py tests/test_catalog_semantics_page.py tests/test_design_system_contract.py -q --tb=short
 ```
 
-Expected: PASS. If the guard flags a file the census did not, that file's name is built dynamically (the census used the same basename method) — add it to `DYNAMIC_ASSET_ALLOWLIST` with the call site; **do not delete it**.
+Expected: PASS. If the guard flags a file the census did not, that file's name is built dynamically (the census used the same basename method) — add it to `DYNAMIC_ASSET_ALLOWLIST` with the call site; **do not delete it**. The reverse does not hold either: a green guard is not a liveness proof and licenses no deletion beyond the nine census files.
 
 - [ ] **Step 5: Changelog fragment**
 
@@ -305,21 +365,26 @@ git commit -m "chore(web): prune nine orphaned web assets and guard reachability
 ### Task 2: Typed responses for `/api/admin/knowledge-digests`
 
 **Files:**
-- Modify: `app/api/knowledge_digests.py` (imports :24–37; routes :202, :212, :244, :257)
+- Modify: `app/api/knowledge_digests.py` (imports :24–37; routes :202, :212, :244, :257, :297; `_audit` :142–:156 rerouted through `log_safe`)
+- Modify: `app/web/router.py` (`admin_knowledge_digests_page` :12618–:12630 mints the `web_csrf` cookie), `app/web/templates/admin_knowledge_digests.html` (`fetch` calls :368, :376, :403 send `X-CSRF-Token`)
 - Modify: `tests/snapshots/openapi.json` (via `make update-openapi-snapshot`)
+- Create: `app/auth/csrf.py`, `tests/test_auth_csrf.py`
 - Create: `tests/test_api_knowledge_digests_openapi.py`
 
 **Interfaces:**
-- Produces: Pydantic models `KnowledgeDigestDetail`, `KnowledgeDigestPreview`, `KnowledgeDigestList`, `KnowledgeDigestRef`; OpenAPI components with those names. Task 4's `pnpm gen:api` turns them into `components['schemas']['KnowledgeDigestList']` etc. in `web/src/api/schema.d.ts`.
-- Wire format is **unchanged** — the models describe what `_serialize` / `_serialize_preview` already return.
+- Consumes (router.py): `_web_csrf_ok(request, supplied) -> bool` :8300 (timing-safe compare of a supplied token against the `web_csrf` cookie), `_WEB_CSRF_COOKIE`.
+- Produces: Pydantic models `KnowledgeDigestDetail`, `KnowledgeDigestPreview`, `KnowledgeDigestList`, `KnowledgeDigestRef`; OpenAPI components with those names. Task 4's `pnpm gen:api` turns them into `components['schemas']['KnowledgeDigestList']` etc. in `web/src/api/schema.d.ts`. `app.auth.csrf.require_web_csrf(request) -> None` — a FastAPI dependency for the three mutating digest routes (POST :212, PUT :257, DELETE :297); Task 5's React page and the legacy Jinja page both satisfy it.
+- Wire format is **unchanged** — the models describe what `_serialize` / `_serialize_preview` already return. The one behavioural change is the 403 below, which no legitimate caller can hit: a non-empty `Authorization: Bearer <token>` is exempt (any other `Authorization` value — `Basic …`, an empty `Bearer ` — falls through to the `access_token` cookie in `get_current_user` :346–:353, so it is a cookie session and stays under the check), and every browser caller either sends the header (SPA, Task 4 `csrfMiddleware`) or gets it added to the legacy page in Step 2b.
 
 - [ ] **Step 1: Add the models**
 
-In `app/api/knowledge_digests.py`, change the typing import and add a datetime import:
+In `app/api/knowledge_digests.py`, change the typing import, add a datetime import, and add `Field` to the existing pydantic import (`from pydantic import BaseModel, field_validator` at :33):
 
 ```python
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
+
+from pydantic import BaseModel, Field, field_validator
 ```
 
 Below `UpdateKnowledgeDigestRequest` (after :100's class), add:
@@ -332,7 +397,7 @@ class KnowledgeDigestDetail(BaseModel):
     slug: str
     title: str
     instructions: str
-    source_corpus_ids: List[str] = []
+    source_corpus_ids: List[str] = Field(default_factory=list)
     output_md: Optional[str] = None
     source_fingerprint: Optional[str] = None
     generated_at: Optional[str] = None
@@ -372,6 +437,211 @@ class KnowledgeDigestRef(BaseModel):
 ```
 
 Leave `@router.delete("/{digest_id}", status_code=204)` as is. Do **not** change `_serialize` — if a validation error appears on a field type, widen the field on the model; the wire format must not move.
+
+- [ ] **Step 2b: Validate `X-CSRF-Token` on the mutating digest routes**
+
+The SPA client (Task 4 `csrfMiddleware`) sends `X-CSRF-Token`, but nothing on the API has ever read it: the digest routes are cookie-authenticated (`require_admin` accepts the `access_token` cookie) and protected only by `CsrfOriginMiddleware`'s origin evidence. That gate is deliberately fail-open for a request with neither `Sec-Fetch-Site` nor `Origin`, so the double-submit token is the layer that closes it — the header must be *checked*. Create `app/auth/csrf.py`:
+
+```python
+"""Double-submit CSRF dependency for cookie-authenticated JSON mutations.
+
+Project: Agnes — platform for analyzing structured data with extraction,
+  facts, and semantic search; operates offline, in-app.
+Module: app/auth/csrf.py
+Deps:   fastapi, app.web.router (_web_csrf_ok, _WEB_CSRF_COOKIE)
+Tested: tests/test_auth_csrf.py
+
+Key responsibilities:
+- ``require_web_csrf``: for a request authenticated by the session cookie,
+  require an ``X-CSRF-Token`` header equal to the ``web_csrf`` cookie
+  (timing-safe, via the web router's ``_web_csrf_ok``); 403
+  ``csrf_token_invalid`` otherwise.
+
+Design constraints:
+- Bearer / PAT callers are exempt — but only a NON-EMPTY ``Authorization:
+  Bearer <token>`` counts. ``app/auth/dependencies.py::get_current_user``
+  (:346–:353) authenticates from the ``access_token`` cookie whenever the
+  header is absent, is not ``Bearer``, or is ``Bearer`` with nothing after
+  it, so every one of those is still a cookie session and stays under the
+  check. Explicit bearer auth is not a CSRF target, and the CLI, MCP and
+  agent API never hold the cookie.
+- Complements, never replaces, ``CsrfOriginMiddleware``: origin evidence is
+  checked first (middleware), the token second (this dependency). A request
+  with no origin evidence at all passes the middleware and is stopped here.
+- Only ever attached to state-changing routes; a GET must never mutate, so it
+  has nothing to protect.
+"""
+
+from __future__ import annotations
+
+from fastapi import HTTPException, Request
+
+CSRF_HEADER = "X-CSRF-Token"
+
+
+def _bearer_credential(request: Request) -> bool:
+    """True only for ``Authorization: Bearer <non-empty>``.
+
+    This is the exact shape ``get_current_user`` :346–:348 authenticates from;
+    ``Basic …`` or a bare ``Bearer `` fall through to the ``access_token``
+    cookie there (:351–:353), so for CSRF purposes they are cookie sessions.
+    """
+    auth = request.headers.get("authorization", "")
+    return auth.startswith("Bearer ") and bool(auth.removeprefix("Bearer "))
+
+
+def require_web_csrf(request: Request) -> None:
+    """FastAPI dependency: enforce the double-submit token for cookie sessions."""
+    if _bearer_credential(request):
+        # An invalid bearer is still refused — by require_admin with 401, not here.
+        return
+    from app.web.router import _WEB_CSRF_COOKIE, _web_csrf_ok
+
+    if _WEB_CSRF_COOKIE not in request.cookies:
+        # No session-cookie CSRF token was ever minted for this client — the
+        # request cannot be a same-origin page's fetch. Refuse like a mismatch.
+        raise HTTPException(status_code=403, detail={"error": "csrf_token_invalid"})
+    if not _web_csrf_ok(request, request.headers.get(CSRF_HEADER, "")):
+        raise HTTPException(status_code=403, detail={"error": "csrf_token_invalid"})
+```
+
+Attach it to the three mutating routes in `app/api/knowledge_digests.py` (the GETs are untouched):
+
+```python
+from app.auth.csrf import require_web_csrf
+```
+
+```python
+@router.post("", status_code=201, response_model=KnowledgeDigestDetail, dependencies=[Depends(require_web_csrf)])
+```
+
+```python
+@router.put("/{digest_id}", response_model=KnowledgeDigestDetail | KnowledgeDigestRef, dependencies=[Depends(require_web_csrf)])
+```
+
+```python
+@router.delete("/{digest_id}", status_code=204, dependencies=[Depends(require_web_csrf)])
+```
+
+The legacy Jinja page (`app/web/templates/admin_knowledge_digests.html`, the `fetch` calls at :368, :376 and :403) must keep working — it is the `/_legacy` twin the parity gates compare against and the rollback target. `_build_context` only *reads* an existing `web_csrf` cookie (router.py :489–:491); it does not mint one, so a first visit would render an empty token. Mint it in the page handler (`admin_knowledge_digests_page`, router.py :12618–:12630) exactly as `semantic_layer_detail` does at :5885–:5888 — this is the same handler Task 3 stacks the `/_legacy` decorator on, so the twin is covered too:
+
+```python
+    ctx = _build_context(request, user=user)
+    csrf_token = _get_or_mint_web_csrf(request)
+    ctx["csrf_token"] = csrf_token
+    response = templates.TemplateResponse(request, "admin_knowledge_digests.html", ctx)
+    _set_web_csrf_cookie(response, request, csrf_token)
+    return response
+```
+
+Then add the header to the three mutating `fetch` calls in the template:
+
+```js
+headers: { "Content-Type": "application/json", "X-CSRF-Token": {{ csrf_token | tojson }} },
+```
+
+and on the DELETE, which has no body:
+
+```js
+headers: { "X-CSRF-Token": {{ csrf_token | tojson }} },
+```
+
+Then write `tests/test_auth_csrf.py`:
+
+```python
+"""require_web_csrf: cookie sessions need a matching X-CSRF-Token; only a non-empty Bearer credential is exempt."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+PREFIX = "/api/admin/knowledge-digests"
+BODY = {"slug": "csrf-probe", "title": "t", "instructions": "i", "source_corpus_ids": []}
+
+
+@pytest.fixture
+def cookie_client(monkeypatch, seeded_app) -> tuple[TestClient, str]:
+    """The seeded TestClient logged in through the cookie path, plus the minted web_csrf token."""
+    monkeypatch.setenv("AGNES_KNOWLEDGE_DIGESTS_ENABLED", "1")
+    client: TestClient = seeded_app["client"]
+    client.cookies.set("access_token", seeded_app["admin_token"])
+    page = client.get("/admin/knowledge-digests")
+    assert page.status_code == 200, page.text
+    token = client.cookies.get("web_csrf")
+    assert token, "the admin page did not mint a web_csrf cookie"
+    return client, token
+
+
+def test_cookie_session_without_header_is_refused(cookie_client) -> None:
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY)
+    assert r.status_code == 403
+    assert r.json()["detail"] == {"error": "csrf_token_invalid"}
+
+
+def test_cookie_session_with_wrong_header_is_refused(cookie_client) -> None:
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"X-CSRF-Token": "not-the-cookie"})
+    assert r.status_code == 403
+
+
+def test_cookie_session_with_matching_header_passes(cookie_client) -> None:
+    client, token = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"X-CSRF-Token": token})
+    assert r.status_code == 201, r.text
+    r = client.delete(f"{PREFIX}/{r.json()['id']}", headers={"X-CSRF-Token": token})
+    assert r.status_code == 204
+
+
+def test_get_routes_do_not_require_the_token(cookie_client) -> None:
+    client, _ = cookie_client
+    assert client.get(PREFIX).status_code == 200
+
+
+def test_bearer_caller_is_exempt(seeded_app) -> None:
+    client: TestClient = seeded_app["client"]
+    r = client.post(PREFIX, json=BODY, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("authorization", ["Basic Zm9vOmJhcg==", "Bearer ", "Bearer"])
+def test_non_bearer_authorization_does_not_exempt_a_cookie_session(cookie_client, authorization) -> None:
+    # get_current_user :346–:353 ignores these and authenticates from the access_token
+    # cookie, so the request IS a cookie session and the token check must still run.
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"Authorization": authorization})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == {"error": "csrf_token_invalid"}
+```
+
+`seeded_app` is a dict — `seeded_app["client"]` and `seeded_app["admin_token"]`, the shape `tests/test_admin_knowledge_digests_page.py` already uses. A JWT is accepted both as `Authorization: Bearer` and as the `access_token` cookie (`app/auth/dependencies.py::get_current_user` :346–:352), which is what lets one token drive both halves of the test. `TestClient` sends no `Origin`/`Sec-Fetch-Site`, so `CsrfOriginMiddleware` passes these requests and the 403s come from `require_web_csrf` alone — exactly the header-less hole the dependency exists for.
+
+Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_auth_csrf.py tests/test_api_knowledge_digests.py tests/test_admin_knowledge_digests_page.py -q --tb=short`
+Expected: PASS. If `tests/test_api_knowledge_digests.py` sets the cookie without a header, switch those requests to `Authorization: Bearer` — the CLI path is the one they exercise.
+
+- [ ] **Step 2c: Route `_audit` through `log_safe`**
+
+`app/api/knowledge_digests.py` :142–:156 open-codes the `try: audit_repo().log(…) except Exception: logger.warning(…)` that `src/audit_helpers.py::log_safe` (:35–:49) exists to replace — CLAUDE.md: "new audit writes go through `log_safe`". The file is open anyway for the models and the CSRF dependency, so fold it in:
+
+```python
+from src.audit_helpers import log_safe
+
+
+def _audit(
+    actor_id: str,
+    action: str,
+    resource: str,
+    params: Optional[Dict[str, Any]] = None,
+    params_before: Optional[Dict[str, Any]] = None,
+) -> None:
+    log_safe(user_id=actor_id, action=action, resource=resource, params=params, params_before=params_before)
+```
+
+Signature and the three call sites (:235, :287, :309) stay as they are. `log_safe` calls the same `audit_repo().log(**kwargs)`, so the audit-row assertions in `tests/test_api_knowledge_digests.py` keep passing; the one visible difference is that a failed write now logs at `exception` level with the action name, like every other audit write. Drop `audit_repo` from the `src.repositories` import at :38 — `grep -n audit_repo app/api/knowledge_digests.py` must show no other use.
+
+Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_api_knowledge_digests.py tests/test_audit_catalog.py tests/test_audit_route_posture.py -q --tb=short`
+Expected: PASS.
 
 - [ ] **Step 3: Write the OpenAPI assertion test**
 
@@ -427,8 +697,10 @@ Expected: PASS; `git diff --stat tests/snapshots/openapi.json` shows only the fo
 - [ ] **Step 5: Commit**
 
 ```bash
-git add app/api/knowledge_digests.py tests/test_api_knowledge_digests_openapi.py tests/snapshots/openapi.json
-git commit -m "feat(api): typed response models for knowledge digests"
+git add app/api/knowledge_digests.py app/auth/csrf.py app/web/router.py app/web/templates/admin_knowledge_digests.html \
+  tests/test_auth_csrf.py tests/test_api_knowledge_digests_openapi.py tests/snapshots/openapi.json
+git commit -m "feat(api): typed response models and CSRF token check for knowledge digests" \
+  -m "Route the digest audit writes through log_safe instead of the open-coded try/except."
 ```
 
 ---
@@ -1245,7 +1517,21 @@ export default defineConfig([
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      // Spec §12: raw HTML only inside the one Markdown component that wraps the sanitiser.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'JSXAttribute[name.name="dangerouslySetInnerHTML"]',
+          message: 'Raw HTML is allowed only in src/components/Markdown.tsx (spec §12).',
+        },
+      ],
     },
+  },
+  {
+    // The single exemption. The file does not exist yet — the first migrated page that renders
+    // Markdown creates it; until then the rule simply has nothing to exempt.
+    files: ['src/components/Markdown.tsx'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
 ])
 ```
@@ -1728,43 +2014,50 @@ export interface DigestFormValues {
 ```ts
 // web/src/features/knowledge-digests/api.ts
 import type { ApiClient } from '../../api/client'
-import type { Collection, CreateDigestRequest, DigestDetail, DigestPreview, UpdateDigestRequest } from './types'
+import type { Collection, CreateDigestRequest, DigestPreview, UpdateDigestRequest } from './types'
 
-// Mirrors the legacy page's `detail` extraction: FastAPI's {detail} first, then
-// the HTTP status, so toasts read "Save failed: <detail>" exactly as before.
-export function errorDetail(error: unknown, response?: Response): string {
+// The legacy page has TWO error texts and the toasts must keep both:
+//   reads  (loadDigests :434–:446, loadCollections :423–:432) → `throw new Error("HTTP " + r.status)`
+//          → "Failed to load: HTTP 500" — the body's {detail} is never parsed;
+//   writes (save :387–:388, delete :412–:413) → `(await r.json()).detail || r.statusText`
+//          → "Save failed: <detail>".
+// `policy` picks which one, so a read cannot start showing the server's detail text.
+export type ErrorPolicy = 'status' | 'detail'
+
+export function errorDetail(error: unknown, response: Response, policy: ErrorPolicy): string {
+  if (policy === 'status') return `HTTP ${response.status}`
   if (error && typeof error === 'object' && 'detail' in error) {
     const d = (error as { detail: unknown }).detail
-    if (typeof d === 'string') return d
-    return JSON.stringify(d)
+    if (typeof d === 'string' && d) return d
+    if (d !== null && d !== undefined && typeof d !== 'string') return JSON.stringify(d)
   }
-  if (response) return `HTTP ${response.status}`
-  return error instanceof Error ? error.message : String(error)
+  return response.statusText
 }
 
-async function unwrap<T>(p: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
+async function unwrap<T>(
+  p: Promise<{ data?: T; error?: unknown; response: Response }>,
+  policy: ErrorPolicy = 'detail',
+): Promise<T> {
   const { data, error, response } = await p
-  if (error !== undefined || !response.ok) throw new Error(errorDetail(error, response))
+  if (error !== undefined || !response.ok) throw new Error(errorDetail(error, response, policy))
   return data as T
 }
 
 export function digestsApi(api: ApiClient) {
   return {
     list: async (): Promise<DigestPreview[]> => {
-      const body = await unwrap(api.GET('/api/admin/knowledge-digests'))
+      const body = await unwrap(api.GET('/api/admin/knowledge-digests'), 'status')
       return body.items
     },
     create: (body: CreateDigestRequest) =>
       unwrap(api.POST('/api/admin/knowledge-digests', { body })),
     update: (digest_id: string, body: UpdateDigestRequest) =>
       unwrap(api.PUT('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } }, body })),
-    get: (digest_id: string): Promise<DigestDetail> =>
-      unwrap(api.GET('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } } })),
     remove: (digest_id: string) =>
       unwrap(api.DELETE('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } } })),
     collections: async (): Promise<Collection[]> => {
       // /api/collections has no response model yet; the legacy page reads .items the same way.
-      const body = (await unwrap(api.GET('/api/collections'))) as { items?: Collection[] } | undefined
+      const body = (await unwrap(api.GET('/api/collections'), 'status')) as { items?: Collection[] } | undefined
       return body?.items ?? []
     },
   }
@@ -2084,7 +2377,7 @@ Legacy DOM notes the JSX above honours: the modal wrappers are `div.modal-backdr
 
 ```tsx
 // web/src/features/knowledge-digests/KnowledgeDigestsPage.tsx
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ToastStack, useToasts } from '../../components/Toaster'
@@ -2095,12 +2388,17 @@ import { EditDigestModal } from './EditDigestModal'
 import type { DigestDetail, DigestFormValues, DigestPreview } from './types'
 
 // Legacy quirk kept on purpose: the Jinja page renders this subtitle through
-// `| safe`, so the browser parses the literal `<slug>` as an unknown tag and
-// the visible text reads "ka_.md". Plan B's parity gate compares rendered DOM,
-// so the React twin reproduces the quirk instead of fixing it here (TCRD
-// follow-up: fix both twins in one change once the page is flipped).
-const SUBTITLE_HTML =
-  'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
+// `| safe`, so the browser parses the literal `<slug>` as an unknown element
+// that swallows ".md on agnes pull." as its child. Plan B's parity gate
+// compares rendered DOM, so the React twin builds the SAME tree — a text node
+// ending in "ka_" plus a `<slug>` element — with `createElement('slug', …)`
+// rather than a raw HTML string: spec §12 bans `dangerouslySetInnerHTML`
+// outside `Markdown.tsx` and Task 4's `no-restricted-syntax` rule enforces
+// it. React DEV logs one "tag <slug> is unrecognized" warning for it; that is
+// the quirk showing, not a bug in the twin. (TCRD follow-up: fix both twins
+// in one change once the page is flipped.)
+const SUBTITLE_TEXT =
+  'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_'
 
 const QUERY_KEY = ['knowledge-digests'] as const
 
@@ -2112,8 +2410,6 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<DigestDetail | null>(null)
   const [deleting, setDeleting] = useState<DigestPreview | null>(null)
-  // Bumped on every Edit/New click; a detail response is applied only if it still belongs to the latest click.
-  const editRequest = useRef(0)
 
   const digests = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
   const collections = useQuery({ queryKey: ['collections'], queryFn: client.collections })
@@ -2170,28 +2466,17 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   }
 
   const openCreate = () => {
-    editRequest.current += 1 // a detail GET still in flight must not overwrite the empty form
     setEditing(null)
     setEditOpen(true)
   }
-  // The detail GET is invisible to users and makes the form independent of
-  // whether the list preview carries `instructions`. Responses can finish out
-  // of order (Edit on A, then quickly Edit on B, A's answer arrives last), so
-  // each click takes a token and a response is applied only while its token
-  // is still the latest — the legacy page has the same race, but it was never
-  // a promise the parity gate should carry over.
+  // Same as the legacy edit handler (admin_knowledge_digests.html :339–:352):
+  // the form fills from the row already loaded — no detail GET, so Edit opens
+  // instantly and has no failure path of its own. Safe because the list
+  // preview carries every detail field, `instructions` included:
+  // `_serialize_preview` (:188–:194) is `_serialize` plus the truncated output.
   const openEdit = (d: DigestPreview) => {
-    const token = (editRequest.current += 1)
-    client.get(d.id).then(
-      (detail) => {
-        if (token !== editRequest.current) return
-        setEditing(detail)
-        setEditOpen(true)
-      },
-      (e: Error) => {
-        if (token === editRequest.current) toast('Failed to load digest: ' + e.message, 'error')
-      },
-    )
+    setEditing(d)
+    setEditOpen(true)
   }
   const closeEdit = useCallback(() => setEditOpen(false), [])
   const closeConfirm = useCallback(() => setDeleting(null), [])
@@ -2207,7 +2492,10 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
           <div className="page-header__main">
             <div className="page-header__eyebrow">Agent Experience</div>
             <h1 className="page-header__title">Knowledge digests</h1>
-            <p className="page-header__subtitle" dangerouslySetInnerHTML={{ __html: SUBTITLE_HTML }} />
+            <p className="page-header__subtitle">
+              {SUBTITLE_TEXT}
+              {createElement('slug', null, '.md on agnes pull.')}
+            </p>
           </div>
         </section>
 
@@ -2263,7 +2551,7 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
 }
 ```
 
-`'Failed to load digest: '` is the one string with no legacy twin — it fires only when the detail GET fails, a path the legacy page (which edits from the loaded row) cannot reach.
+Every user-visible string above has a legacy twin. The read failures render `Failed to load: HTTP <status>` — the `'status'` policy in `api.ts`, matching the legacy `throw new Error("HTTP " + r.status)` — and the write failures render the FastAPI `detail`. Edit opens from the loaded row like the legacy handler, so the page adds no failure path of its own.
 
 - [ ] **Step 7: The file route**
 
@@ -2289,7 +2577,7 @@ The TanStack router plugin (Task 4 `vite.config.ts`) regenerates `src/routeTree.
 ```tsx
 // web/src/features/knowledge-digests/KnowledgeDigestsPage.test.tsx
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -2320,9 +2608,10 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 const DIGESTS = [
-  { id: 'd1', slug: 'arch', title: 'Architecture', status: 'fresh', status_reason: null, source_corpus_ids: ['c1'], generated_at: '2026-09-20T10:00:00Z', model: 'claude-sonnet-5' },
-  { id: 'd2', slug: 'ops', title: 'Operations', status: 'stale', status_reason: 'source changed', source_corpus_ids: [], generated_at: null, model: null },
-  { id: 'd3', slug: 'sec', title: 'Security', status: 'pending', status_reason: null, source_corpus_ids: ['c1', 'c2'], generated_at: null, model: null },
+  // Preview rows carry `instructions` — `_serialize_preview` is `_serialize` plus the truncated output.
+  { id: 'd1', slug: 'arch', title: 'Architecture', instructions: 'Summarise the architecture docs', status: 'fresh', status_reason: null, source_corpus_ids: ['c1'], generated_at: '2026-09-20T10:00:00Z', model: 'claude-sonnet-5' },
+  { id: 'd2', slug: 'ops', title: 'Operations', instructions: 'Summarise the runbooks', status: 'stale', status_reason: 'source changed', source_corpus_ids: [], generated_at: null, model: null },
+  { id: 'd3', slug: 'sec', title: 'Security', instructions: 'List the security controls', status: 'pending', status_reason: null, source_corpus_ids: ['c1', 'c2'], generated_at: null, model: null },
 ]
 
 function mount(overrides: Record<string, Handler> = {}) {
@@ -2413,34 +2702,22 @@ describe('KnowledgeDigestsPage', () => {
 
   it('shows the legacy failure text after ONE failed list request, like the Jinja page', async () => {
     mount({ 'GET /api/admin/knowledge-digests': () => json({ detail: 'boom' }, 500) })
-    await screen.findByText('Failed to load: boom')
+    // "HTTP 500", not "boom": the legacy loadDigests() throws `"HTTP " + r.status` without reading the body.
+    await screen.findByText('Failed to load: HTTP 500')
     // No retry: the legacy loadDigests() asks once and renders the error; a retry would delay the text and double the traffic.
     expect(calls.filter((c) => c.method === 'GET' && c.path === '/api/admin/knowledge-digests')).toHaveLength(1)
   })
 
-  it('opens the digest selected LAST when an earlier detail response arrives later', async () => {
-    let releaseFirst!: () => void
-    const first = new Promise<void>((resolve) => (releaseFirst = resolve))
-    mount({
-      'GET /api/admin/knowledge-digests/d1': async () => {
-        await first
-        return json({ ...DIGESTS[0], instructions: 'first, slow', output_md: null })
-      },
-      'GET /api/admin/knowledge-digests/d2': () => json({ ...DIGESTS[1], instructions: 'second, fast', output_md: null }),
-    })
-    await screen.findByText('Architecture')
-    const rowA = screen.getByText('Architecture').closest('tr') as HTMLElement
-    const rowB = screen.getByText('Operations').closest('tr') as HTMLElement
-    await userEvent.click(within(rowA).getByRole('button', { name: 'Edit' }))
-    await userEvent.click(within(rowB).getByRole('button', { name: 'Edit' }))
-    expect(await screen.findByLabelText('Standing instructions')).toHaveValue('second, fast')
-    // The stale response for A lands now; it must not replace B in the open modal.
-    await act(async () => {
-      releaseFirst()
-      await first
-    })
-    expect(screen.getByLabelText('Standing instructions')).toHaveValue('second, fast')
+  it('opens Edit from the loaded row without a detail request, like the legacy handler', async () => {
+    mount()
+    await screen.findByText('Operations')
+    const row = screen.getByText('Operations').closest('tr') as HTMLElement
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }))
+    expect(await screen.findByLabelText('Standing instructions')).toHaveValue('Summarise the runbooks')
     expect(screen.getByLabelText('Slug')).toHaveValue('ops')
+    expect(screen.getByLabelText('Slug')).toBeDisabled()
+    // The legacy page edits from `allDigests.find(...)`; a GET /{id} here would be a new round-trip with a new failure mode.
+    expect(calls.filter((c) => c.method === 'GET' && c.path.startsWith('/api/admin/knowledge-digests/'))).toEqual([])
   })
 })
 ```
@@ -2632,7 +2909,12 @@ RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN pnpm build
+# vite.config.ts writes to ../app/web/static/spa — the parent does not exist
+# in this stage (only web/ was copied), and Vite's outDir is created but its
+# parents are not guaranteed, so create the tree first and prove the manifest
+# landed before the stage is trusted.
+RUN mkdir -p /src/app/web/static && pnpm build \
+ && test -f /src/app/web/static/spa/.vite/manifest.json
 ```
 
 `pnpm build` writes to `../app/web/static/spa` relative to `/src/web`, i.e. `/src/app/web/static/spa` (Task 4 `vite.config.ts` `outDir`). Under `FROM base AS app` (:251), after the existing `COPY`/`RUN` lines and before the final `CMD`/`ENTRYPOINT`, add:
@@ -2652,7 +2934,12 @@ RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN pnpm build
+# vite.config.ts writes to ../app/web/static/spa — the parent does not exist
+# in this stage (only web/ was copied), and Vite's outDir is created but its
+# parents are not guaranteed, so create the tree first and prove the manifest
+# landed before the stage is trusted.
+RUN mkdir -p /src/app/web/static && pnpm build \
+ && test -f /src/app/web/static/spa/.vite/manifest.json
 ```
 
 and, right after its `COPY . .` into `/app`:
@@ -2661,7 +2948,7 @@ and, right after its `COPY . .` into `/app`:
 COPY --from=web /src/app/web/static/spa /app/app/web/static/spa
 ```
 
-Verify the e2e image the same way as the release image:
+The `test -f` line is the stage's own check — a `pnpm build` that wrote somewhere else, or produced no manifest, fails the image build instead of shipping a shell that renders the `failed` panel. Verify the e2e image the same way as the release image:
 
 ```bash
 docker compose -f tests/e2e/docker-compose.e2e.yml build && \
@@ -2942,6 +3229,544 @@ git commit -m "docs(web): SPA recipe, guidelines, sync-map rows, post-edit hook 
 
 ---
 
+### Task 8: Mirror registry, the twin notice, and the rule for building new features
+
+**Files:**
+- Create: `web/mirrors.json`, `scripts/frontend_mirror_notice.py`, `tests/test_frontend_mirrors.py`, `.claude/rules/frontend-mirrors.md`
+- Modify: `.gitignore` (the `.claude/*` allowlist at :2–11), `scripts/post-edit-quality.sh` (after `FILE_PATH` is parsed, before the `KIND` dispatch), `app/web/spa.py` (`SpaRoute`, `load_spa_routes`, `build_spa_router`), `web/spa-routes.json`, `tests/test_spa_shell.py`, `docs/frontend-spa.md`, `CONTRIBUTING.md` (sync-map), `CLAUDE.md`, `changelog.d/frontend-spa-shell.md`
+
+**Interfaces:**
+- Consumes: Task 3's `SpaRoute` / `load_spa_routes` / `SPA_ROUTES_PATH`, Task 6's flipped pilot route and its `/_legacy` twin, Plan B's `web/gates/pages.json`, Task 7's `scripts/post-edit-quality.sh` `KIND` dispatcher and `docs/frontend-spa.md`.
+- Produces: `web/mirrors.json` (the registry every later flip appends to), `scripts/frontend_mirror_notice.py::notices_for(path, registry) -> list[str]`, and `SpaRoute.legacy: bool` — `legacy: false` declares a React page with no Jinja twin, which is what makes a *new* page cheaper than a migrated one.
+
+This task is why the plan does not end at Task 7. Tasks 1–7 produce the
+project's first mirror: one page rendered two ways, sharing one stylesheet and
+one legacy JS module. Nothing in the tree says so, and nothing tells the agent
+editing one side that the other exists — which is how the pilot's first days
+produced three drift defects (row actions stacking instead of sitting inline, a
+scroll-cue module the React mount never registered with, legacy `:root` tokens
+the design system redefined in an incompatible format), each found by a person
+in a browser rather than by a gate. Spec §7.1 and §7.2.
+
+The registry is written now, with one entry, rather than after a dozen flips,
+when it would be archaeology.
+
+- [ ] **Step 1: Write the failing freshness test**
+
+```python
+# tests/test_frontend_mirrors.py
+"""The mirror registry is a fact about the tree, so the tree must enforce it.
+
+Project: Agnes — platform for analyzing structured data with extraction,
+  facts, and semantic search; operates offline, in-app.
+Module: tests/test_frontend_mirrors.py
+Deps:   pytest
+Tested: web/mirrors.json, scripts/frontend_mirror_notice.py
+
+A page flipped to React keeps its Jinja head until Phase 6. Both heads read the
+same page CSS and the same legacy JS, so a change to either side can move the
+other, or fail to. ``web/mirrors.json`` is the list of pages in that state and
+``scripts/frontend_mirror_notice.py`` is what says so at the moment of editing.
+A registry nobody keeps current is worse than none, hence this test.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MIRRORS = REPO_ROOT / "web" / "mirrors.json"
+SPA_ROUTES = REPO_ROOT / "web" / "spa-routes.json"
+GATE_PAGES = REPO_ROOT / "web" / "gates" / "pages.json"
+
+
+def _mirrors() -> list[dict]:
+    return json.loads(MIRRORS.read_text())["mirrors"]
+
+
+def _spa_routes() -> list[dict]:
+    return json.loads(SPA_ROUTES.read_text())["routes"]
+
+
+def test_every_mirrored_route_is_an_spa_route() -> None:
+    by_path = {r["path"]: r for r in _spa_routes()}
+    for m in _mirrors():
+        route = by_path.get(m["route"])
+        assert route is not None, f"{m['route']} is in mirrors.json but not in spa-routes.json"
+        assert route["spa"] is True, f"{m['route']} is registered as a mirror but is not served as SPA"
+        assert route.get("legacy", True) is True, (
+            f"{m['route']} declares legacy:false (no Jinja twin) yet has a mirror entry"
+        )
+
+
+def test_every_flipped_route_with_a_jinja_twin_is_registered() -> None:
+    registered = {m["route"] for m in _mirrors()}
+    missing = [
+        r["path"]
+        for r in _spa_routes()
+        if r["spa"] and r.get("legacy", True) and r["path"] not in registered
+    ]
+    assert not missing, (
+        "flipped pages with a Jinja twin and no mirrors.json entry: "
+        + ", ".join(missing)
+        + " — add the entry in the PR that flips the page (docs/frontend-spa.md)"
+    )
+
+
+def test_every_registered_path_exists() -> None:
+    for m in _mirrors():
+        for label, rel in (("jinja", m["heads"]["jinja"]), ("react", m["heads"]["react"])):
+            assert (REPO_ROOT / rel).exists(), f"{m['route']} {label} head missing: {rel}"
+        for shared in m["shared"]:
+            assert (REPO_ROOT / shared["path"]).exists(), (
+                f"{m['route']} shared file missing: {shared['path']}"
+            )
+            assert shared["note"].strip(), (
+                f"{m['route']} shared file {shared['path']} has no note — say what the "
+                "dependency is, or the notice tells an agent nothing"
+            )
+
+
+def test_mirror_metadata_is_well_formed() -> None:
+    for m in _mirrors():
+        assert m["legacy_route"] == f"/_legacy{m['route']}", m["route"]
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", m["flipped"]), m["route"]
+
+
+def test_both_heads_are_covered_by_the_parity_gate() -> None:
+    """A mirror the gate does not render is a mirror nothing compares."""
+    if not GATE_PAGES.exists():  # pragma: no cover - Plan B not landed in this tree
+        pytest.skip("web/gates/pages.json not present")
+    gated = {p["path"] for p in json.loads(GATE_PAGES.read_text())["pages"]}
+    for m in _mirrors():
+        assert m["route"] in gated, f"{m['route']} is not in web/gates/pages.json"
+        assert m["legacy_route"] in gated, f"{m['legacy_route']} is not in web/gates/pages.json"
+```
+
+- [ ] **Step 2: Run it and watch it fail**
+
+```bash
+source .venv/bin/activate
+.venv/bin/pytest tests/test_frontend_mirrors.py -q --tb=short
+```
+
+Expected: every test errors with `FileNotFoundError: web/mirrors.json`.
+
+- [ ] **Step 3: Write the registry with the pilot's entry**
+
+```json
+{
+  "$comment": "Pages that currently have TWO heads: a React page and the Jinja twin it was migrated from. One entry per flipped page, appended by the PR that flips it and DELETED by the PR that deletes the Jinja template (Phase 6) — so this file is both the drift warning and the migration's burn-down list. scripts/frontend_mirror_notice.py reads it on every edit; tests/test_frontend_mirrors.py keeps it honest. A new React page that never had a Jinja head does not belong here: give its spa-routes.json entry legacy:false instead.",
+  "mirrors": [
+    {
+      "route": "/admin/knowledge-digests",
+      "legacy_route": "/_legacy/admin/knowledge-digests",
+      "flipped": "2026-09-24",
+      "heads": {
+        "jinja": "app/web/templates/admin_knowledge_digests.html",
+        "react": "web/src/features/knowledge-digests/"
+      },
+      "shared": [
+        {
+          "path": "app/web/static/css/knowledge_digests.css",
+          "note": "the page stylesheet both heads link; a selector that stops matching one head's markup silently restyles only the other"
+        },
+        {
+          "path": "app/web/static/js/table_scroll_cue.js",
+          "note": "binds .data-table-wrap at DOMContentLoaded, which on an SPA page is before React has rendered one; the React table must call window.AgnesTableScrollCue.scan() on mount or the pinned-column shadow is missing"
+        },
+        {
+          "path": "app/web/static/css/design-tokens.css",
+          "note": "owns the legacy :root token names; the compiled design system declares thirteen of the same names in channel format, which is why web/src/build-plugins/scope-design-tokens.ts moves the design system's copies onto #agnes-spa"
+        },
+        {
+          "path": "app/web/static/css/icon_btn.css",
+          "note": "row-action button styling; both heads must emit the same wrapper markup or the buttons stack instead of sitting inline"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- [ ] **Step 4: Run the test and watch it pass**
+
+```bash
+.venv/bin/pytest tests/test_frontend_mirrors.py -q --tb=short
+```
+
+Expected: 5 passed.
+
+- [ ] **Step 5: Write the failing test for the notice, then the notice**
+
+Append to `tests/test_frontend_mirrors.py`:
+
+```python
+def test_notice_fires_for_every_registered_path() -> None:
+    """Every path in an entry must produce a notice naming the twin."""
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from frontend_mirror_notice import notices_for  # noqa: PLC0415
+
+    registry = _mirrors()
+    for m in registry:
+        for rel in (m["heads"]["jinja"], m["heads"]["react"], *(s["path"] for s in m["shared"])):
+            out = "\n".join(notices_for(rel, registry))
+            assert m["route"] in out, f"no notice for {rel}"
+            assert m["legacy_route"] in out, f"notice for {rel} does not name the Jinja twin"
+
+
+def test_notice_fires_for_a_file_inside_a_registered_directory() -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from frontend_mirror_notice import notices_for  # noqa: PLC0415
+
+    registry = _mirrors()
+    react_dir = registry[0]["heads"]["react"].rstrip("/")
+    assert notices_for(f"{react_dir}/DigestTable.tsx", registry), (
+        "an edit inside the React feature directory must be recognised"
+    )
+
+
+def test_notice_is_silent_for_an_unrelated_file() -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from frontend_mirror_notice import notices_for  # noqa: PLC0415
+
+    assert notices_for("src/db.py", _mirrors()) == []
+    assert notices_for("app/web/static/css/design-tokens.css.bak", _mirrors()) == []
+```
+
+Run: `.venv/bin/pytest tests/test_frontend_mirrors.py -q` → the three new tests fail with `ModuleNotFoundError: frontend_mirror_notice`.
+
+Then write it:
+
+```python
+#!/usr/bin/env python3
+"""Name the other head when an agent edits one side of a mirrored page.
+
+Project: Agnes — platform for analyzing structured data with extraction,
+  facts, and semantic search; operates offline, in-app.
+Module: scripts/frontend_mirror_notice.py
+Deps:   stdlib only
+Tested: tests/test_frontend_mirrors.py
+
+Called by scripts/post-edit-quality.sh with the edited path. Reads
+``web/mirrors.json`` and prints, to stderr, the twin of any mirrored page the
+path belongs to. ADVISORY on purpose: it always exits 0. Plenty of edits
+legitimately touch one head only, so blocking here would train the reader to
+ignore it; what blocks is the parity gate in CI. The value is timing — the
+notice arrives while the file is open, not at session start, and it is matched
+on the path rather than on a judgement about relevance.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MIRRORS_PATH = REPO_ROOT / "web" / "mirrors.json"
+
+
+def load_registry(path: Path = MIRRORS_PATH) -> list[dict]:
+    try:
+        return json.loads(path.read_text())["mirrors"]
+    except (OSError, ValueError, KeyError):
+        return []  # never break an edit over a missing or malformed registry
+
+
+def _relative(path: str) -> str:
+    """Normalise an absolute or repo-relative path to repo-relative POSIX form."""
+    p = Path(path)
+    if p.is_absolute():
+        try:
+            p = p.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            return path
+    return p.as_posix()
+
+
+def _covers(entry_path: str, edited: str) -> bool:
+    """True when ``edited`` IS ``entry_path`` or lives inside it as a directory.
+
+    The directory branch compares on a trailing slash rather than ``startswith``
+    so ``.../knowledge_digests.css.bak`` does not match
+    ``.../knowledge_digests.css``.
+    """
+    entry_path = entry_path.rstrip("/")
+    return edited == entry_path or edited.startswith(f"{entry_path}/")
+
+
+def notices_for(path: str, registry: list[dict] | None = None) -> list[str]:
+    edited = _relative(path)
+    out: list[str] = []
+    for m in registry if registry is not None else load_registry():
+        hits = [
+            ("react head", m["heads"]["react"], ""),
+            ("jinja head", m["heads"]["jinja"], ""),
+            *(("shared", s["path"], s["note"]) for s in m["shared"]),
+        ]
+        hit = next((h for h in hits if _covers(h[1], edited)), None)
+        if hit is None:
+            continue
+        kind, _, note = hit
+        lines = [
+            f"frontend-mirror: {edited} is the {kind} of a page that currently has TWO heads.",
+            f"  {m['route']}  (React, flipped {m['flipped']})",
+            f"  {m['legacy_route']}  (Jinja)",
+            f"  heads:  {m['heads']['jinja']}",
+            f"          {m['heads']['react']}",
+        ]
+        if note:
+            lines.append(f"  why:    {note}")
+        lines.append(f"  verify: pnpm --dir web gates -- --grep \"{m['route']}\"")
+        lines.append("  Change that lands on one head only? Say so in the PR body, or fix both.")
+        out.append("\n".join(lines))
+    return out
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        return 0
+    for notice in notices_for(argv[1]):
+        print(notice, file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
+```
+
+Run the file's tests again: 8 passed.
+
+- [ ] **Step 6: Wire it into the post-edit hook**
+
+In `scripts/post-edit-quality.sh`, immediately after `FILE_PATH` is parsed and
+the `cd` to the repo root, *before* the `KIND` dispatch:
+
+```bash
+# Mirrored page? Name the other head while the file is open. Advisory: never
+# changes the hook's exit status (docs/frontend-spa.md → Mirrors).
+if [ -f web/mirrors.json ] && command -v python3 >/dev/null 2>&1; then
+  python3 scripts/frontend_mirror_notice.py "$FILE_PATH" || true
+fi
+```
+
+It runs before the dispatch on purpose: a mirror's shared files span `.html`,
+`.css`, `.js` and `.tsx`, and each of those leaves the script through a
+different arm.
+
+Smoke test without an editor:
+
+```bash
+printf '{"tool_input":{"file_path":"%s/app/web/static/js/table_scroll_cue.js"}}' "$PWD" | scripts/post-edit-quality.sh; echo "exit=$?"
+printf '{"tool_input":{"file_path":"%s/src/db.py"}}' "$PWD" | scripts/post-edit-quality.sh >/dev/null; echo "exit=$?"
+```
+
+Expected: the first prints the `frontend-mirror:` block naming
+`/_legacy/admin/knowledge-digests` and exits 0; the second prints no
+`frontend-mirror:` line (ruff output only).
+
+- [ ] **Step 7: The session-start rule file**
+
+`.claude/rules/` is currently ignored (`/.gitignore:2` ignores `.claude/*` with
+an allowlist). Add one line after `!.claude/launch.json`:
+
+```gitignore
+!.claude/rules/
+```
+
+Then `.claude/rules/frontend-mirrors.md`:
+
+```markdown
+# Frontend: some pages currently have two heads
+
+While the React migration runs, a migrated page exists twice — a React page and
+the Jinja twin it came from, at `/_legacy<path>` — and the two share page CSS,
+legacy JS modules and the `:root` token namespace. Changing one head without
+the other is the characteristic defect of this migration; it has already
+shipped three times, each caught by a person comparing the pages in a browser.
+
+**Which pages, and which files:** `web/mirrors.json`. Do not keep a copy of
+that list here — the registry is generated per flip and this file must not grow
+with it.
+
+**You do not have to remember any of this.** Editing a file that belongs to a
+mirrored page prints a `frontend-mirror:` notice naming the twin
+(`scripts/frontend_mirror_notice.py`, an arm of the post-edit hook). When it
+fires: change both heads, or state in the PR body why one side is deliberately
+different.
+
+**Building something new rather than migrating?** New pages are React with no
+Jinja twin, and a feature on a page that has not been migrated stays in Jinja —
+the feature does not pull that page's migration forward. Full rules:
+`docs/frontend-spa.md` → *Building a new feature while the migration is
+running*.
+```
+
+The file is deleted when the last entry leaves `web/mirrors.json`.
+
+- [ ] **Step 8: `legacy: false` — a React page with no Jinja twin**
+
+Add the failing test to `tests/test_spa_shell.py`:
+
+```python
+def test_route_without_a_jinja_twin_declares_legacy_false(tmp_path: Path) -> None:
+    """A brand-new React page has no page to mirror; the route list must say so."""
+    routes = _write_routes(tmp_path, [{"path": "/admin/new-thing", "spa": True, "legacy": False}])
+    (route,) = load_spa_routes(routes)
+    assert route.legacy is False
+
+
+def test_legacy_defaults_to_true_for_a_migrated_route(tmp_path: Path) -> None:
+    routes = _write_routes(tmp_path, [{"path": "/admin/knowledge-digests", "spa": True}])
+    (route,) = load_spa_routes(routes)
+    assert route.legacy is True
+```
+
+Then in `app/web/spa.py`, add the field to `SpaRoute` (after `admin`):
+
+```python
+    # False for a page that was BUILT in React and never had a Jinja rendering:
+    # there is no /_legacy twin to register, no parity baseline to compare
+    # against and no mirrors.json entry. A migrated page is always True.
+    legacy: bool = True
+```
+
+and read it in `load_spa_routes` alongside `admin`:
+
+```python
+            legacy=bool(entry.get("legacy", True)),
+```
+
+Nothing else changes: the `/_legacy` route is registered in `app/web/router.py`
+per page, not generated here, so `legacy: false` simply means no such
+registration is written. `tests/test_frontend_mirrors.py` (Step 1) already
+asserts the two directions — a `legacy: false` route may not have a mirror
+entry, and a `legacy: true` flipped route must.
+
+- [ ] **Step 9: `docs/frontend-spa.md` — the two sections this task exists for**
+
+Append after the `## Gotchas` list:
+
+```markdown
+## Mirrors: a flipped page has two heads until Phase 6
+
+Flipping a page does not delete the Jinja one. Until its template is removed,
+the page is rendered two ways from one set of shared assets — the page CSS, the
+legacy JS modules that bind to its DOM, and the `:root` design tokens. Three
+defects shipped from exactly that shape in the pilot's first days: row-action
+buttons that stacked because only one head kept the wrapper markup, a missing
+pinned-column shadow because the React mount never registered with
+`table_scroll_cue.js`, and a filter input that lost its border because the
+compiled design system redefined thirteen legacy `:root` token names in a
+format the legacy rules cannot use.
+
+`web/mirrors.json` lists every page in that state, both heads, and each shared
+file with a note saying what the dependency is. Two things read it:
+
+- `scripts/frontend_mirror_notice.py`, an arm of the post-edit hook, prints the
+  twin when you edit any file an entry names. Advisory — it never blocks.
+- `tests/test_frontend_mirrors.py` keeps the registry in step with
+  `web/spa-routes.json` and `web/gates/pages.json`.
+
+**Flipping a page adds an entry** (step 7 of *Adding a page*). **Deleting the
+Jinja template removes it**, in the same commit — which makes the file the
+migration's burn-down list. A React page that never had a Jinja head is not a
+mirror: give it `"legacy": false` in `web/spa-routes.json` instead.
+
+## Building a new feature while the migration is running
+
+The migration takes long enough that ordinary product work happens inside it.
+Without a rule, each feature becomes an argument about which stack it belongs
+in, and the migration order ends up set by the feature backlog.
+
+| The work | Build it | Its gate |
+|---|---|---|
+| A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head | a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. **Not** pixel parity: there is no prior rendering to compare with |
+| A change to an already-flipped page | Both heads, one change | parity gate + the twin notice |
+| A change to a page still on Jinja | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |
+| A feature that really wants the React head first | Flip the page as its own PR, then build the feature on top | the flip carries the parity gate; the feature carries the new-page gates |
+
+Two rules make the table hold:
+
+- **Add no new legacy contract.** New work does not add a global file under
+  `app/web/static/css/` or `app/web/static/js/` that a future React head would
+  have to mirror. New styling belongs in the React feature or the design
+  system; new behaviour belongs in the component. Every mirror defect so far
+  came from a shared file of exactly that kind.
+- **Type new endpoints on the first commit** (`response_model` + the typing
+  ratchet), so a new page never owes an API migration later.
+
+Migration order lives in the roadmap
+(`../specs/2026-09-23-web-frontend-contracts-and-react-design.md` §16), not in
+whoever files the next request. Pulling a page forward is a decision recorded
+in that plan, not a side effect of a feature PR.
+```
+
+And extend *Adding a page* with a seventh step:
+
+```markdown
+7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
+   and every file the two share with a note saying what the dependency is.
+   `tests/test_frontend_mirrors.py` fails the PR if the entry is missing. A new
+   page with no Jinja twin skips this and declares `"legacy": false` instead.
+```
+
+- [ ] **Step 10: Sync-map row, `CLAUDE.md`, changelog**
+
+Append to the sync-map table in `CONTRIBUTING.md`, after the rows Task 7 added:
+
+```markdown
+| A page is flipped to React (`spa: true`) while its Jinja template still exists | An entry in `web/mirrors.json` naming both heads and every shared CSS/JS file; removed again in the commit that deletes the template | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
+| A file named by a `web/mirrors.json` entry changes | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py`), blocking in CI | partial — `frontend-gates` compares the two renderings |
+```
+
+In `CLAUDE.md`, extend the `**SPA pages (React, `web/`).**` paragraph Task 7
+added with one sentence:
+
+```markdown
+A flipped page keeps two heads until Phase 6: `web/mirrors.json` lists them with the files they share, and editing one prints the twin. New pages are React with `"legacy": false` and no twin; a feature on a page that has not been migrated stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*).
+```
+
+Add to `changelog.d/frontend-spa-shell.md` under `### Internal`:
+
+```markdown
+- `web/mirrors.json` records every page that currently has both a React and a Jinja rendering, with the CSS and JS the two share; editing one side prints the other (post-edit hook), and `tests/test_frontend_mirrors.py` keeps the list in step with the route list and the gate manifest.
+```
+
+- [ ] **Step 11: Run the guards**
+
+```bash
+source .venv/bin/activate
+.venv/bin/pytest tests/test_frontend_mirrors.py tests/test_spa_shell.py tests/test_changelog_integrity.py -q --tb=short
+python scripts/verify_syncmap.py
+```
+
+Expected: PASS, and `verify_syncmap.py` reports no missing mirror for the two
+new rows.
+
+- [ ] **Step 12: Commit**
+
+```bash
+git add web/mirrors.json scripts/frontend_mirror_notice.py tests/test_frontend_mirrors.py \
+        .claude/rules/frontend-mirrors.md .gitignore scripts/post-edit-quality.sh \
+        app/web/spa.py web/spa-routes.json tests/test_spa_shell.py \
+        docs/frontend-spa.md CONTRIBUTING.md CLAUDE.md changelog.d/frontend-spa-shell.md
+git commit -m "feat(web): register mirrored pages and warn on edits to either head"
+```
+
+---
+
 ## Appendix: API routes the census flagged as suspicious
 
 Task 2 types only the five knowledge-digest routes. The liveness census (`../specs/2026-09-23-web-frontend-liveness-census.md` §3) lists ≈20–25 routes with no non-test consumer; none is touched by this plan. The rule for later waves: when a page flip needs a route from that list, type it (Task 2 pattern) and it leaves the list; when a wave finishes and a route on the list still has no consumer, deprecate it with a `changelog.d` fragment rather than carrying it into the typed API. Do not delete routes in a frontend wave.
@@ -2969,6 +3794,8 @@ Run after the last task was written, against the spec with fresh eyes. Issues fo
 | Guidelines: CLAUDE.md `### Web pages`, `web-page.md`, `design-system.md`, CONTRIBUTING sync-map rows, post-edit hook for TypeScript | Task 7 Steps 1–7 | covered |
 | Team communication: an update for every change that affects how others work | `## Team communication` (seven drafts, `#<team-channel>` placeholder; posting needs the user's per-message go-ahead) | covered |
 | Dead-code pruning first, guarded | Task 1 (nine files; `tests/test_web_asset_reachability.py`) | covered |
+| ADR-FE-4: a migrated page is a mirror, and every mirror is registered (spec §7.1) | Task 8 Steps 1–7 (`web/mirrors.json`, `scripts/frontend_mirror_notice.py` as a post-edit hook arm, `.claude/rules/frontend-mirrors.md`, `tests/test_frontend_mirrors.py`) | covered |
+| ADR-FE-5: new features are built on the target head and never reorder the migration (spec §7.2) | Task 8 Steps 8–10 (`SpaRoute.legacy`, the decision table in `docs/frontend-spa.md`, the two supporting rules, sync-map row) | covered |
 | Brand registry / per-customer theme packs; layout (menu position) configurability | `## What comes after Plan C` — deliberately after the pilot proves the shell; Plan A carries the token contract this builds on | deferred, stated |
 | Chat (WebSocket) page migration; the `router.py` split; typing the remaining ~417 untyped API routes | `## What comes after Plan C`; Appendix lists the suspicious routes and forbids deleting any in a frontend wave | deferred, stated |
 | Desktop client (`clients/macos/`) | Global Constraints: out of scope for this plan by the user's decision; the census §4 remains the record | out of scope, stated |
@@ -2983,7 +3810,8 @@ No spec requirement is without either a task or an explicit deferral line.
 
 Checked by grep across Tasks 2–7; every later use matches its definition.
 
-- `SpaRoute` fields `path, spa, title, chrome, guard, admin, stylesheets` (Task 3 dataclass) ↔ the keys in `web/spa-routes.json` (Task 3) ↔ the flip in Task 6 Step 1 (`"spa": true`) ↔ the recipe table in `docs/frontend-spa.md` (Task 7).
+- `SpaRoute` fields `path, spa, title, chrome, guard, admin, stylesheets` (Task 3 dataclass) ↔ the keys in `web/spa-routes.json` (Task 3) ↔ the flip in Task 6 Step 1 (`"spa": true`) ↔ the recipe table in `docs/frontend-spa.md` (Task 7) ↔ the `legacy` field Task 8 Step 8 appends (defaulting to `True`, so every route literal written in Tasks 3 and 6 stays valid unchanged).
+- `web/mirrors.json` entry keys `route, legacy_route, flipped, heads.{jinja,react}, shared[].{path,note}` (Task 8 Step 3) ↔ every access in `tests/test_frontend_mirrors.py` (Steps 1 and 5) ↔ `notices_for` in `scripts/frontend_mirror_notice.py` (Step 5) ↔ the recipe step in `docs/frontend-spa.md` (Step 9).
 - `GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}` (Task 3) ↔ `"guard": "knowledge_digests"` in the route JSON ↔ Task 7's recipe step "add a `GUARDS` entry".
 - Template context keys `spa_title`, `spa_stylesheets`, `spa_bootstrap_json`, `spa_asset_tags`, `spa_build_missing`, `spa_tokens_css` (Task 3 `render_spa_shell`) ↔ `_spa_shell.html` / `_spa_admin_shell.html` ↔ the Task 6 shell test, which asserts on the rendered ids (`agnes-spa`, `agnes-bootstrap`) and the page CSS, not on context keys.
 - Pydantic models `KnowledgeDigestPreview`, `KnowledgeDigestDetail`, `KnowledgeDigestList`, `CreateKnowledgeDigestRequest`, `UpdateKnowledgeDigestRequest` (Task 2 `response_model`s) ↔ TS aliases `DigestPreview`, `DigestDetail`, `CreateDigestRequest`, `UpdateDigestRequest` = `components['schemas'][…]` (Task 5 `types.ts`) ↔ the generated `src/api/schema.d.ts` (Task 4 `pnpm gen:api`).
