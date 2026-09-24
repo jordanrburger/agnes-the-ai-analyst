@@ -453,10 +453,16 @@ class AgentRunsPgRepository:
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
     def count_attention_for_owner(self, owner_user_id: str) -> int:
+        """How many SCHEDULES have a run still asking for the owner — the
+        rail badge's number. Distinct causes, not runs: a schedule that fails
+        every night against one expired token is one problem, and a badge
+        that climbed to "9+" for it was counting the same broken thing seven
+        times. Dismissing a row clears all of its runs (`dismissRow`), so the
+        number moves by whole problems too."""
         with self._engine.connect() as conn:
             val = conn.execute(
                 sa.text(
-                    "SELECT COUNT(*) FROM agent_runs WHERE owner_user_id = :o "
+                    "SELECT COUNT(DISTINCT trigger_ref) FROM agent_runs WHERE owner_user_id = :o "
                     "AND status IN ('needs_input', 'failed') AND acknowledged_at IS NULL "
                     f"AND {_ATTENTION_SQL}"
                 ),

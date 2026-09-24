@@ -140,6 +140,17 @@
     } else {
       tail.appendChild(cell("act-run-nolink", "No transcript"));
     }
+    // A failed run of a schedule whose connection has since lapsed: the way
+    // out is not the transcript, it is signing in again. Read off the row —
+    // the run itself does not know which source it needed.
+    var host = document.querySelector('[data-schedule-id="' + run.trigger_ref + '"][data-connection-href]');
+    if (failed && host) {
+      var fix = document.createElement("a");
+      fix.className = "act-run-fix";
+      fix.href = host.dataset.connectionHref;
+      fix.textContent = "Reconnect " + host.dataset.connectionName + " →";
+      tail.appendChild(fix);
+    }
     row.appendChild(tail);
     return row;
   }
@@ -353,8 +364,11 @@
     if (!left.length) {
       row.classList.remove("act-row--attn");
       row.removeAttribute("data-needs-attention");
+      // The number counts SCHEDULES asking, not runs: it moves when this
+      // row's last asking run is dismissed, not on every one — one schedule
+      // failing nightly against one dead token is one problem.
+      setAttentionTotal(attentionTotal() - 1);
     }
-    setAttentionTotal(attentionTotal() - 1);
   }
 
   /** The page's number, kept in ONE place (`data-attention-total`) and
@@ -373,7 +387,7 @@
     var p = document.querySelector("[data-attention-total]");
     if (p) p.setAttribute("data-attention-total", String(n));
     var shown = n < 10 ? String(n) : "9+";
-    var label = n === 1 ? "1 run needs you" : n + " runs need you";
+    var label = n === 1 ? "1 schedule needs you" : n + " schedules need you";
 
     var count = document.querySelector(".tab-strip__count");
     if (count) {
@@ -443,7 +457,19 @@
         // control that claims to fix the row and changes nothing.
         var paused = row.dataset.enabled === "0";
         var needs = row.dataset.needsAttention === "1";
+        var fixHref = row.dataset.connectionHref;
         return [
+        // The fix for the likeliest unattended failure, on the row that is
+        // about to have it: a lapsed sign-in to a source this agent reaches.
+        fixHref
+          ? {
+              id: "reconnect",
+              label: "Reconnect " + (row.dataset.connectionName || "connection"),
+              run: function () {
+                window.location.href = fixHref;
+              },
+            }
+          : null,
         // Reachable from the ROW, not only from inside its opened history: the
         // reader arrived here because something needs them, and the action that
         // answers that must not be two clicks behind a disclosure — which on an

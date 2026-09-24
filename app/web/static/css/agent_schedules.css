@@ -448,3 +448,16 @@
 .act-listhead #act-chips { margin: 0; justify-content: flex-start; }
 .act-listhead .fbar-chip { height: 22px; }
 .act-count { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted); }
+
+/* ── "Connection to X expired · Reconnect", under a Next run time ─────────
+   The run is going to happen and is going to fail; this is said where the
+   run is promised, with the fix beside it. Danger ink for the fact, the
+   page's link colour for the way out. */
+.act-conn-note { display: block; margin-top: 3px; font-size: 12px; line-height: 1.35; white-space: nowrap; }
+.act-conn-note__txt { color: var(--ds-accent-danger-ink); }
+.act-conn-note__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
+.act-conn-note__fix:hover, .act-conn-note__fix:focus-visible { text-decoration: underline; }
+/* A failed run's own way out, beside Dismiss, when its schedule's connection
+   has lapsed — same register as the transcript link it stands in for. */
+.act-run-fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.act-run-fix:hover, .act-run-fix:focus-visible { text-decoration: underline; }

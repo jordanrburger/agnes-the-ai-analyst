@@ -1066,7 +1066,9 @@ async def list_owner_schedules(
     """
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail={"code": "session_required"})
-    result = owner_schedules(user["id"])
+    from app.services.per_user_connections import connection_statuses
+
+    result = owner_schedules(user["id"], connections=connection_statuses(user))
     # No re-serialisation: `owner_schedules` already hands back wire-ready rows
     # (timestamps as strings, the run narrowed to what a listing shows). It did
     # not always, and the page — which consumes the same rows and does NOT run
@@ -1075,9 +1077,11 @@ async def list_owner_schedules(
     return {
         "data": result.rows,
         "runs_available": result.runs_available,
-        # The badge's number — the sum of the rows' `attention_count`, by
-        # construction (the badge counts only runs a row here can carry).
+        # The badge's number: how many schedules here have a run still asking
+        # (distinct causes, not runs), and the owner's lapsed connections the
+        # rows' `connection_issues` are drawn from.
         "attention_total": result.attention_total,
+        "lapsed_connections": result.lapsed_connections,
     }
 
 

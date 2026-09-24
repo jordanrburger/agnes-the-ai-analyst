@@ -192,9 +192,12 @@ class TestClosingARun:
 
 class TestAttention:
     def test_a_question_and_a_failure_both_ask_for_the_owner(self, repo, pg_engine):
+        """Two schedules, one asking each: the list has both runs and the
+        COUNT is two — it counts schedules (distinct causes), not runs."""
         sid = _live_schedule(pg_engine)
+        sid2 = _live_schedule(pg_engine, "sch_2")
         _open(repo, "run_ask", trigger_ref=sid)
-        _open(repo, "run_bad", trigger_ref=sid)
+        _open(repo, "run_bad", trigger_ref=sid2)
         _open(repo, "run_ok", trigger_ref=sid)
         repo.close_run("run_ask", "needs_input", attention_reason="Open revisions for all three?")
         repo.close_run("run_bad", "failed", error_code="budget_exhausted")
@@ -231,6 +234,18 @@ class TestAttention:
         assert needs_attention(repo.get("run_chat")) is True, "the row itself still says so"
         assert needs_attention(repo.get("run_orphan")) is True
         assert set(ATTENTION_TRIGGER_KINDS) == {"schedule"}
+
+    def test_the_count_is_schedules_not_runs(self, repo, pg_engine):
+        """One schedule failing every night against one dead token is one
+        problem — a count that climbed by one per morning was counting the
+        same broken thing repeatedly. The LIST still carries every run."""
+        sid = _live_schedule(pg_engine)
+        for i in range(3):
+            _open(repo, f"run_{i}", trigger_ref=sid)
+            repo.close_run(f"run_{i}", "failed", error_code="boom")
+
+        assert len(repo.list_attention_for_owner("u_owner")) == 3
+        assert repo.count_attention_for_owner("u_owner") == 1
 
     def test_deleting_the_schedule_stops_its_old_failures_asking(self, repo, pg_engine):
         from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository

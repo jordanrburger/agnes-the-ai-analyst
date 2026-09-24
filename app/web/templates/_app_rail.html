@@ -672,7 +672,7 @@
            one step in: /agents carries a notice straight to Activity whenever
            something is waiting (see agents.html). #}
         <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents"
-           {% if agent_attention_count %}aria-label="Agents — {{ agent_attention_count }} run{{ 's' if agent_attention_count != 1 }} need{{ '' if agent_attention_count != 1 else 's' }} you"{% endif %}>
+           {% if agent_attention_count %}aria-label="Agents — {{ agent_attention_count }} schedule{{ 's' if agent_attention_count != 1 }} need{{ '' if agent_attention_count != 1 else 's' }} you"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
             <span class="rail-i-label">Agents</span>
             {# A nightly run that failed has to FIND its owner — nobody was

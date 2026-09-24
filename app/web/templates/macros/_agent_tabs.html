@@ -29,6 +29,6 @@
      {'label': 'Agents',   'href': '/agents',          'active': active == 'agents'},
      {'label': 'Schedules', 'href': '/agents/schedules', 'active': active == 'schedules',
       'count': (attention if attention and attention < 10 else ('9+' if attention else 0)),
-      'count_label': ('%d run needs you' % attention) if attention == 1 else ('%d runs need you' % attention)},
+      'count_label': ('%d schedule needs you' % attention) if attention == 1 else ('%d schedules need you' % attention)},
    ], aria_label='Agents sections') }}
 {% endmacro %}

@@ -35,11 +35,28 @@
   counts a schedule's runs while that schedule exists; deleting a schedule
   stops its old failures asking.
 
+- **A schedule warns before it fails on an expired sign-in.** A scheduled run
+  runs as you, so when your connection to a per-user source has lapsed —
+  an expired OAuth grant, a removed token — every schedule of an agent that
+  reaches it is about to fail or answer without that data, with nobody
+  watching. `/agents/schedules` now says so up front: a notice at the top
+  with **Reconnect**, "Connection to X expired · Reconnect" under the next
+  run of every affected schedule, a `Connection expired` filter, and
+  **Reconnect X** in the row menu and beside Dismiss on a failed run.
+- **The badge counts schedules, not runs.** One schedule failing nightly
+  against one dead token is one problem, however many mornings it has been
+  true; the count climbed to "9+" for it. The rail, the tab and the page's
+  opening sentence now say "2 schedules need you", and dismissing a row
+  clears every run it holds.
+
 ### Internal
 
 - `GET /api/v1/agent-schedules` rows carry `attention_count` /
-  `attention_run_ids` and the envelope carries `attention_total`;
-  `agnes agent schedule list` prints `needs_you`.
+  `attention_run_ids` / `connection_issues` and the envelope carries
+  `attention_total` (schedules, not runs) and `lapsed_connections`;
+  `agnes agent schedule list` prints `needs_you`. The per-user connection
+  status assembly `/me/connections` renders moved to
+  `app/services/per_user_connections.py` so both pages read one truth.
 
 - `ds.tabs` items accept an optional `count` (with `count_label` for screen
   readers), and the shared row menu accepts `actions` as a function so a

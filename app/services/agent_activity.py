@@ -29,7 +29,7 @@ and the honest one is the alarming one.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,6 +39,7 @@ from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
+    agents_repo,
 )
 from src.scheduler import next_due_at
 
@@ -52,12 +53,17 @@ class OwnerSchedules:
     rows: list[dict[str, Any]]
     #: False when this instance cannot record run outcomes at all.
     runs_available: bool
-    #: Every run of this owner's that is still asking for them — the number
-    #: the rail badge shows, and the sum of the rows' `attention_count`. The
-    #: two agree by construction: the badge counts only runs a row here can
-    #: carry (`src.agent_runs.ATTENTION_TRIGGER_KINDS`, schedules that still
-    #: exist), so the number never points at nothing.
+    #: How many SCHEDULES here have a run still asking for the owner — the
+    #: rail badge's number (`count_attention_for_owner`, distinct causes).
+    #: Schedules, not runs: one schedule failing nightly against one expired
+    #: token is one problem, however many mornings it has been true.
     attention_total: int = 0
+    #: The owner's per-user connections that USED to work and no longer do —
+    #: an expired OAuth grant with no refresh, a removed personal token. A
+    #: scheduled run runs as its owner, so every schedule of an agent that
+    #: reaches such a source is about to fail (or answer without that data),
+    #: and nobody is present when it does. Each: `{id, name, auth_kind, href}`.
+    lapsed_connections: list[dict[str, Any]] = field(default_factory=list)
 
 
 def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime) -> datetime | None:
@@ -76,7 +82,12 @@ def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: d
     return next_due_at(schedule, anchor, now=now)
 
 
-def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> OwnerSchedules:
+def owner_schedules(
+    owner_user_id: str,
+    *,
+    now: datetime | None = None,
+    connections: list[dict[str, Any]] | None = None,
+) -> OwnerSchedules:
     """Assemble the activity view's rows for one owner.
 
     One query for the schedules (joined to their agents in the repository) and
@@ -87,6 +98,7 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
     """
     now = now or datetime.now(UTC)
     rows = agent_schedules_repo().list_for_owner(owner_user_id)
+    issues_by_agent, lapsed = _connection_issues(rows, connections or [])
 
     latest: dict[str, dict[str, Any]] = {}
     # EVERY run still asking for this owner, not only each schedule's newest.
@@ -119,10 +131,76 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
         runs_available = False
 
     return OwnerSchedules(
-        rows=sorted((_row(r, latest.get(r["id"]), asking.get(r["id"], ()), now=now) for r in rows), key=_order),
+        rows=sorted(
+            (
+                _row(r, latest.get(r["id"]), asking.get(r["id"], ()), issues_by_agent.get(r["agent_id"], ()), now=now)
+                for r in rows
+            ),
+            key=_order,
+        ),
         runs_available=runs_available,
-        attention_total=sum(len(v) for v in asking.values()),
+        # Schedules with something asking, not runs — see `attention_total`.
+        attention_total=sum(1 for v in asking.values() if v),
+        lapsed_connections=lapsed,
     )
+
+
+def _connection_issues(
+    rows: list[dict[str, Any]], connections: list[dict[str, Any]]
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """``({agent_id: [issue, ...]}, lapsed)`` — which of the owner's per-user
+    connections each agent's schedules are about to hit without a working
+    credential.
+
+    `connections` is `app.services.per_user_connections.connection_statuses`
+    for the owner. A connection that is `stored` and not `has_secret` has
+    LAPSED — it worked once and will not now — and that is worth saying about
+    every agent that may reach it. An agent with `connections_mode='all'` may
+    reach any of them; one on `'selected'` only its declared `connection`
+    scope rows — and for those, a source never connected at all counts too,
+    because the agent's owner chose it by name.
+
+    Read-only and best-effort: a failure here degrades to "no warning", never
+    to a page that will not render — the schedules are the half that always
+    exists.
+    """
+    lapsed = [_issue(c, "expired") for c in connections if c.get("stored") and not c.get("has_secret")]
+    unusable = {c["id"]: c for c in connections if not c.get("has_secret")}
+    agent_ids = sorted({r["agent_id"] for r in rows})
+    if not agent_ids or (not lapsed and not unusable):
+        return {}, lapsed
+    out: dict[str, list[dict[str, Any]]] = {}
+    try:
+        repo = agents_repo()
+        scope = repo.get_scope_for_agents(agent_ids)
+        for agent_id in agent_ids:
+            agent = repo.get_by_id(agent_id) or {}
+            if (agent.get("connections_mode") or "all") == "selected":
+                chosen = [i["item_id"] for i in scope.get(agent_id, []) if i.get("item_type") == "connection"]
+                issues = [
+                    _issue(unusable[sid], "expired" if unusable[sid].get("stored") else "not_connected")
+                    for sid in chosen
+                    if sid in unusable
+                ]
+            else:
+                issues = list(lapsed)
+            if issues:
+                out[agent_id] = issues
+    except Exception:
+        logger.exception("agent activity: reading connection scope failed")
+        return {}, lapsed
+    return out, lapsed
+
+
+def _issue(connection: dict[str, Any], kind: str) -> dict[str, Any]:
+    return {
+        "id": connection["id"],
+        "name": connection.get("name") or connection["id"],
+        "auth_kind": connection.get("auth_kind"),
+        "kind": kind,
+        # The fix, one click away: /me/connections opens on this source's card.
+        "href": f"/me/connections?source={connection['id']}",
+    }
 
 
 #: The most attention runs one read fetches — the repository's own page cap.
@@ -243,6 +321,7 @@ def _row(
     row: dict[str, Any],
     last_run: dict[str, Any] | None,
     asking: Any = (),
+    connection_issues: Any = (),
     *,
     now: datetime,
 ) -> dict[str, Any]:
@@ -298,4 +377,7 @@ def _row(
         # they have scrolled off the bottom of the run history.
         "attention_count": len(asking),
         "attention_run_ids": [r["id"] for r in asking],
+        # The owner's connections this schedule's agent reaches that no longer
+        # work — said BEFORE the run, with the fix. See `_connection_issues`.
+        "connection_issues": list(connection_issues),
     }

@@ -255,6 +255,161 @@ class TestTheAssembly:
         assert result.runs_available is False
 
 
+class TestALapsedConnectionIsSaidBeforeTheRun:
+    """A scheduled run runs as its owner. When the owner's sign-in to a
+    per-user source has lapsed, every schedule of an agent that reaches it is
+    about to fail (or answer without that data) with nobody present — and a
+    tool call refused for it need not even fail the run, so this cannot be
+    diagnosed afterwards. The page says it up front, with the fix."""
+
+    JIRA_LAPSED = {"id": "src_jira", "name": "Jira", "auth_kind": "oauth", "stored": True, "has_secret": False}
+    GITHUB_OK = {"id": "src_gh", "name": "GitHub", "auth_kind": "oauth", "stored": True, "has_secret": True}
+    NEVER = {"id": "src_never", "name": "Linear", "auth_kind": "oauth", "stored": False, "has_secret": False}
+
+    def test_an_agent_reaching_everything_reports_every_lapsed_connection(self, web_client, admin_cookie):
+        from app.services.agent_activity import owner_schedules
+
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+
+        result = owner_schedules("admin1", now=NOW, connections=[self.JIRA_LAPSED, self.GITHUB_OK, self.NEVER])
+
+        assert [c["name"] for c in result.lapsed_connections] == ["Jira"]
+        issues = result.rows[0]["connection_issues"]
+        assert [(c["name"], c["kind"]) for c in issues] == [("Jira", "expired")], (
+            "a working connection and a never-connected one are not warnings for an agent on 'all'"
+        )
+        assert issues[0]["href"] == "/me/connections?source=src_jira"
+
+    def test_an_agent_on_selected_connections_reports_only_its_own(self, web_client, admin_cookie):
+        from app.services.agent_activity import owner_schedules
+        from src.repositories import agents_repo
+
+        _agent("a1", "Delivery Health", "dh")
+        agents_repo().update("a1", connections_mode="selected")
+        agents_repo().set_scope("a1", [("connection", "src_never")])
+        _schedule("s1", "a1", "morning-check")
+
+        result = owner_schedules("admin1", now=NOW, connections=[self.JIRA_LAPSED, self.NEVER])
+
+        assert [c["name"] for c in result.lapsed_connections] == ["Jira"], "the owner-wide list is still the owner's"
+        assert [(c["name"], c["kind"]) for c in result.rows[0]["connection_issues"]] == [("Linear", "not_connected")], (
+            "the agent chose Linear by name and never connected it; Jira is not in its scope"
+        )
+
+    def test_no_connections_means_no_warning(self, web_client, admin_cookie):
+        from app.services.agent_activity import owner_schedules
+
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+
+        result = owner_schedules("admin1", now=NOW, connections=None)
+        assert result.lapsed_connections == [] and result.rows[0]["connection_issues"] == []
+
+    def test_the_page_says_it_at_the_top_on_the_row_and_in_the_filter(self, web_client, admin_cookie, monkeypatch):
+        import app.services.agent_activity as svc
+
+        def fake(owner_user_id, *, now=None, connections=None):
+            base = {
+                "id": "s1",
+                "agent_id": "a1",
+                "agent_name": "Delivery Health",
+                "agent_slug": "dh",
+                "agent_is_default": False,
+                "name": "morning-check",
+                "schedule": "daily 06:00",
+                "prompt": "p",
+                "enabled": True,
+                "last_run_at": None,
+            }
+            issue = {
+                "id": "src_jira",
+                "name": "Jira",
+                "auth_kind": "oauth",
+                "kind": "expired",
+                "href": "/me/connections?source=src_jira",
+            }
+            return svc.OwnerSchedules(
+                rows=[svc._row(base, None, (), [issue], now=NOW)],
+                runs_available=True,
+                lapsed_connections=[issue],
+            )
+
+        monkeypatch.setattr(svc, "owner_schedules", fake)
+        html = _get(web_client, admin_cookie)
+
+        assert "Your connection to Jira has expired" in html, "no notice at the top"
+        assert 'href="/me/connections?source=src_jira"' in html, "the fix is not one click away"
+        assert "Connection to Jira expired" in html, "the Next run cell promised a run that will fail"
+        assert (
+            'data-connection-name="Jira"' in html and 'data-connection-href="/me/connections?source=src_jira"' in html
+        )
+        assert "|connection" in html and 'value="connection"' in html, "not findable through the Show filter"
+
+    def test_the_script_offers_the_fix_from_the_row_and_the_failed_run(self):
+        from pathlib import Path
+
+        js = Path("app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        assert 'id: "reconnect"' in js, "the row menu does not offer Reconnect"
+        assert "act-run-fix" in js and "Reconnect " in js, "a failed run does not offer the way out"
+        assert "data-connection-href" in js
+
+
+class TestTheBadgeCountsSchedules:
+    """One schedule failing nightly against one dead token is one problem."""
+
+    def test_the_assembly_counts_schedules_with_something_asking(self, web_client, admin_cookie, monkeypatch):
+        import app.services.agent_activity as svc
+
+        class FakeRuns:
+            def latest_for_trigger(self, kind, ref):
+                return None
+
+            def list_attention_for_owner(self, owner, *, limit=50):
+                return [
+                    {
+                        "id": "r1",
+                        "status": "failed",
+                        "acknowledged_at": None,
+                        "trigger_kind": "schedule",
+                        "trigger_ref": "s1",
+                    },
+                    {
+                        "id": "r2",
+                        "status": "failed",
+                        "acknowledged_at": None,
+                        "trigger_kind": "schedule",
+                        "trigger_ref": "s1",
+                    },
+                    {
+                        "id": "r3",
+                        "status": "failed",
+                        "acknowledged_at": None,
+                        "trigger_kind": "schedule",
+                        "trigger_ref": "s2",
+                    },
+                ]
+
+        monkeypatch.setattr(svc, "agent_runs_repo", lambda: FakeRuns())
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+        _schedule("s2", "a1", "evening-check")
+
+        result = svc.owner_schedules("admin1", now=NOW)
+        assert result.attention_total == 2, "three runs, two schedules — the badge counts problems"
+        assert {r["id"]: r["attention_count"] for r in result.rows} == {"s1": 2, "s2": 1}
+
+    def test_the_script_moves_the_number_per_schedule(self):
+        from pathlib import Path
+
+        js = Path("app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        body = js[js.index("function noteRowDismissed") :]
+        body = body[: body.index("\n  }\n")]
+        # The decrement sits INSIDE the "row has nothing left asking" branch.
+        assert body.index("if (!left.length) {") < body.index("setAttentionTotal(attentionTotal() - 1)")
+        assert "schedule needs you" in js and "schedules need you" in js
+
+
 class TestTheToolbar:
     """The shared `.fbar` toolbar (/chats, /library) on the schedules table:
     search over name, agent and prompt; a Show facet on the row's states; an
@@ -460,7 +615,7 @@ class TestTheRailBadge:
         html = self._rail(web_client, admin_cookie)
 
         assert "tab-strip__count" in html
-        assert "2 runs need you" in html, "the bare digit has no accessible name"
+        assert "2 schedules need you" in html, "the bare digit has no accessible name"
         assert 'href="/agents/schedules"' in html
 
     def test_no_count_on_the_tab_when_nothing_is_waiting(self, web_client, admin_cookie):
@@ -489,7 +644,7 @@ class TestTheRailBadge:
 
         html = self._rail(web_client, admin_cookie)
 
-        assert "1 run needs you" in html
+        assert "1 schedule needs you" in html
 
 
 class TestTheAttentionCount:
@@ -621,7 +776,7 @@ class TestThePageRendersARecordedRun:
     def _rows(self, monkeypatch, run):
         import app.services.agent_activity as svc
 
-        def fake(owner_user_id, *, now=None):
+        def fake(owner_user_id, *, now=None, connections=None):
             base = {
                 "id": "s1",
                 "agent_id": "a1",
@@ -926,7 +1081,7 @@ class TestTheAttentionTrailEnds:
         import app.services.agent_activity as svc
         from src.agent_runs import needs_attention
 
-        def fake(owner_user_id, *, now=None):
+        def fake(owner_user_id, *, now=None, connections=None):
             base = {
                 "id": "s1",
                 "agent_id": "a1",
@@ -1048,7 +1203,7 @@ class TestEveryUnseenFailureIsFindable:
         assert "act-row--attn" in html, "a Succeeded row hiding an unseen failure carried no mark"
         assert 'data-attention-run-ids="run_old"' in html
         assert "1 earlier needs you" in html, "the Last run cell claimed all was well"
-        assert "1 run needs you." in html, "the opening sentence did not lead with what the badge counted"
+        assert "1 schedule needs you." in html, "the opening sentence did not lead with what the badge counted"
 
     def test_such_a_row_sorts_first(self, web_client, admin_cookie):
         import app.services.agent_activity as svc
@@ -1075,7 +1230,9 @@ class TestEveryUnseenFailureIsFindable:
         monkeypatch.setattr(
             svc,
             "owner_schedules",
-            lambda owner, *, now=None: svc.OwnerSchedules(rows=[], runs_available=True, attention_total=0),
+            lambda owner, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[], runs_available=True, attention_total=0
+            ),
         )
         r = web_client.get(
             "/api/v1/agent-schedules", headers={"Authorization": f"Bearer {admin_cookie['access_token']}"}
@@ -1269,7 +1426,7 @@ class TestTheOpenedRowAgreesWithTheRowAboveIt:
         _schedule("s1", "a1", "revenue-reconciliation")
         real = svc.owner_schedules
 
-        def with_run(owner, *, now=None):
+        def with_run(owner, *, now=None, connections=None):
             out = real(owner, now=now)
             for row in out.rows:
                 row["last_run"] = {"id": "run_1", "status": "succeeded", "needs_attention": False}

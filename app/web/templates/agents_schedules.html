@@ -115,6 +115,19 @@
                  body='This deployment doesn’t keep a record of what each run did. Your schedules still run on time, and you can still pause them here — only the history is missing. Ask an admin about turning run history on.') }}
   {% endif %}
 
+  {# A connection that USED to work and no longer does — an expired sign-in,
+     a removed token. A scheduled run runs as its owner, so every schedule of
+     an agent that reaches this source is about to fail or answer without
+     that data, and nobody will be present when it does. Said HERE, before
+     the run, with the fix one click away; `blocked`, because the reader can
+     see exactly what is in the way and can clear it. One notice per lapsed
+     connection — usually one. #}
+  {% for c in lapsed_connections %}
+  {{ state.panel('blocked', 'Your connection to ' ~ c.name ~ ' has expired',
+                 body='Schedules whose agent reaches ' ~ c.name ~ ' will fail, or answer without that data, until you sign in again. Reconnecting takes a minute and the next run simply works.',
+                 cta_label='Reconnect', cta_href=c.href, compact=True) }}
+  {% endfor %}
+
   {# The sentence before the table, so a good morning costs no reading at all.
      The /admin/activity page opens the same way (`.obs-narrative`). Computed
      here rather than in JS: it must be right in the first paint, which is the
@@ -142,7 +155,7 @@
         (`data-attn-lede`), so the page never says "1 run needs you" beside a
         list with nothing left to dismiss. -#}
     {%- if attention_total %}
-      <strong data-attn-lede>{{ attention_total }} run{{ 's' if attention_total != 1 }} need{{ 's' if attention_total == 1 }} you.</strong>
+      <strong data-attn-lede>{{ attention_total }} schedule{{ 's' if attention_total != 1 }} need{{ 's' if attention_total == 1 }} you.</strong>
     {%- endif %}
     {%- if _failed %}
       {{ _failed | length }} of the {{ _ran | length }} schedule{{ 's' if _ran | length != 1 }} that {{ 'has' if _ran | length == 1 else 'have' }} run failed last time.
@@ -186,6 +199,7 @@
         ('paused', 'Paused', _paused | length),
         ('draft', 'Held by a draft agent', _draft | length),
         ('never', 'Hasn’t run yet', schedules | rejectattr('last_run') | list | length),
+        ('connection', 'Connection expired', schedules | selectattr('connection_issues') | list | length),
       ] -%}
   {%- set _agent_slugs = schedules | map(attribute='agent_slug') | unique | list -%}
   <div class="fbar act-fbar fbar--ranked" role="group" aria-label="Search, filter and sort schedules">
@@ -303,13 +317,14 @@
                 revenue" is how people remember a schedule. -#}
             data-item-id="{{ s.id }}"
             data-search="{{ (s.name ~ ' ' ~ (s.agent_name or '') ~ ' ' ~ (s.prompt or '')) | lower }}"
-            data-state="all{% if _needs %}|attention{% endif %}{% if s.last_run and s.last_run.status == 'failed' %}|failed{% endif %}{% if s.last_run and s.last_run.status in ['running', 'queued'] %}|running{% endif %}{% if s.last_run and s.last_run.status == 'succeeded' %}|succeeded{% endif %}{% if not s.enabled %}|paused{% endif %}{% if s.enabled and s.agent_is_draft %}|draft{% endif %}{% if not s.last_run %}|never{% endif %}"
+            data-state="all{% if _needs %}|attention{% endif %}{% if s.last_run and s.last_run.status == 'failed' %}|failed{% endif %}{% if s.last_run and s.last_run.status in ['running', 'queued'] %}|running{% endif %}{% if s.last_run and s.last_run.status == 'succeeded' %}|succeeded{% endif %}{% if not s.enabled %}|paused{% endif %}{% if s.enabled and s.agent_is_draft %}|draft{% endif %}{% if not s.last_run %}|never{% endif %}{% if s.connection_issues %}|connection{% endif %}"
             data-agent="{{ s.agent_slug }}"
             data-agent-name="{{ (s.agent_name or '') | lower }}"
             data-name="{{ s.name | lower }}"
             data-next="{{ s.next_run_at or '9999' }}"
             data-last="{{ s.last_run.started_at if s.last_run else '' }}"
             {% if _needs %}data-attn="1"{% endif %}
+            {% if s.connection_issues %}data-connection-name="{{ s.connection_issues[0].name }}" data-connection-href="{{ s.connection_issues[0].href }}"{% endif %}
             {% if _needs %}data-needs-attention="1" data-attention-count="{{ s.attention_count }}" data-attention-run-ids="{{ s.attention_run_ids | join(',') }}"{% endif %}
             data-agent-slug="{{ s.agent_slug }}"
             {#- The schedule's OWN switch, which is NOT the same question as
@@ -369,6 +384,14 @@
           <td class="act-when">
             {%- if s.next_run_at -%}
               <time datetime="{{ s.next_run_at }}" data-hydrated="1" data-act-when>{{ s.next_run_at[:16] | replace('T', ' ') }} UTC</time>
+              {#- The run is going to happen AND it is going to hit a source the
+                  owner's sign-in to has lapsed. Said in the cell that promises
+                  the run, with the fix beside it — a confident "in 6h" over a
+                  run that cannot use its data is the one thing this page
+                  exists not to do. -#}
+              {%- for c in s.connection_issues %}
+              <span class="act-conn-note"><span class="act-conn-note__txt">{{ 'Connection to ' ~ c.name ~ ' expired' if c.kind == 'expired' else c.name ~ ' not connected' }}</span> · <a class="act-conn-note__fix" href="{{ c.href }}">Reconnect</a></span>
+              {%- endfor -%}
             {%- elif not s.enabled -%}
               <span class="act-muted">Paused</span>
             {%- elif s.agent_is_draft -%}
