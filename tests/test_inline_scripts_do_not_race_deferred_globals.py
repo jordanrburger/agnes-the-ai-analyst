@@ -40,14 +40,25 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "app/web/templates"
 STATIC_JS = ROOT / "app/web/static/js"
 
-# Shared globals loaded from the end of <body> rather than from <head>, with
-# the inline callers that reach them. Each is blocking, so the window is
-# narrow — but it is a window, and closing it means moving a page-feature
-# script into every page's <head>, which is a separate, costlier change than
-# the two pure helpers in _shared_globals.html. Nothing may be ADDED here: a
-# new shared global that inline page scripts call is loaded from <head>.
+# Shared globals still loaded from the end of <body> rather than from <head>.
+# What is left here are page-feature COMPONENTS (27-115 KB, all but one of
+# them touching the DOM), not helpers: each is reached from a mount block or
+# behind a `window.X ? … : ""` guard, so losing the race costs a panel or a
+# band, never the page. Moving one means loading a page's whole feature module
+# into every page's <head> — a different, costlier change than the three pure
+# helpers in _shared_globals.html.
+#
+# AgnesKindGlyph was in this set and should not have been: /admin/users calls
+# `AgnesKindGlyph.groupGlyph()` unguarded from its `GET /api/users` handler,
+# so it was the same blank-table ReferenceError as AgnesIdentity, one call
+# deeper. It is loaded from <head> now. AgnesTablePolicy is the nearest thing
+# left — guarded, so it degrades to a missing per-table band on three pages
+# rather than throwing — and it is loaded per page, not app-wide, so closing
+# it means a `head_extra` tag on each.
+#
+# Nothing may be ADDED here: a new shared global that inline page scripts call
+# is loaded from <head>.
 HEAD_EXEMPT = {
-    "AgnesKindGlyph",
     "AgnesLinkedApps",
     "AgnesMcpBuilder",
     "AgnesPackageDrawer",

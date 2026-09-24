@@ -13,6 +13,12 @@
   `tests/test_inline_scripts_do_not_race_deferred_globals.py` fails on any
   shared global that an inline page script reaches while it is deferred, not
   loaded on that page at all, or loaded after it.
+- The same page's group chips could blank the table for a second reason: each
+  row's chip is built with `AgnesKindGlyph.groupGlyph()` from inside that very
+  `GET /api/users` handler, and the shared glyph set also loaded from the end
+  of `<body>`. It loads from `<head>` with the other two helpers now, which
+  also closes the same window on the account detail, MCP tool grants and
+  corporate memory pages, whose row builders call it the same way.
 - The account detail page no longer leaves every section stuck on its loading
   placeholder when the avatar helper is missing. Rendering the identity circle
   ran first and unguarded, so one blocked asset aborted the page's loader

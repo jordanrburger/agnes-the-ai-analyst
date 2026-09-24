@@ -29,3 +29,11 @@
    the account detail page. Two pure functions, no DOM, 1.5 KB: there is
    nothing for `defer` to save. See app/web/static/js/identity.js. #}
 <script src="{{ static_url('js/identity.js') }}"></script>
+{# window.AgnesKindGlyph — THE per-kind glyph set for client-rendered rows, a
+   transcription of the `kind_glyph()` Jinja macro, kept in one place because
+   three surfaces render kinds in JS and one private copy had already fallen
+   six kinds behind. Here rather than in `_app_scripts.html` because inline
+   row builders call it straight out of a fetch handler (/admin/users,
+   /admin/user/<id>, /admin/mcp-tool-grants, /admin/corporate-memory). 8.6 KB
+   and not one DOM reference. See app/web/static/js/kind_glyph.js. #}
+<script src="{{ static_url('js/kind_glyph.js') }}"></script>

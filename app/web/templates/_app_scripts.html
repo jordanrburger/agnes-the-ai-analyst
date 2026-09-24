@@ -64,18 +64,16 @@
          references (external-document <use> only works in Safari 17.1+).
          See app/web/static/js/icon_sprite.js. -->
     <script src="{{ static_url('js/icon_sprite.js') }}" defer></script>
-    {# window.AgnesTime (datetime.js) and window.AgnesIdentity (identity.js)
-       used to load here. They are called from inline page scripts, and
-       everything in this partial is parsed AFTER `{% block content %}` — so
-       from here they could only ever have been parsed after their own
-       callers. They moved to `_shared_globals.html`, included from <head>;
-       see that file for the full story. #}
-    <!-- window.AgnesKindGlyph — THE per-kind glyph set for client-rendered
-         rows, a transcription of the `kind_glyph()` Jinja macro. Loaded
-         globally (not per page) because three surfaces render kinds in JS and
-         each was otherwise keeping its own copy — one of which had already
-         fallen six kinds behind the macro. See js/kind_glyph.js. -->
-    <script src="{{ static_url('js/kind_glyph.js') }}"></script>
+    {# window.AgnesTime (datetime.js), window.AgnesIdentity (identity.js) and
+       window.AgnesKindGlyph (kind_glyph.js) used to load here. All three are
+       called from inline page scripts, and everything in this partial is
+       parsed AFTER `{% block content %}` — so from here they could only ever
+       have been parsed after their own callers. kind_glyph.js was the same
+       defect one call deeper: /admin/users builds each row's group chip with
+       `AgnesKindGlyph.groupGlyph()` inside the very `GET /api/users` handler
+       that `AgnesIdentity` already failed in, so a fast endpoint blanked the
+       table either way. They moved to `_shared_globals.html`, included from
+       <head>; see that file for the full story. #}
     <!-- window.AgnesPeopleSearch — the one "find an account by name or
          email" client lookup, so the group drawer's People field and the
          group detail pane's "add someone" search can never drift onto two
