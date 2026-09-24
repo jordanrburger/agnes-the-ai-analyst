@@ -112,6 +112,21 @@ class _Gate:
         pass
 
 
+@pytest.fixture(autouse=True)
+def _restore_relay_env():
+    """``_start_relay`` writes AGNES_REAL_SERVER / AGNES_SERVER / … straight
+    into ``os.environ``; a lazily started relay can do so outside any
+    monkeypatch. Snapshot and restore the whole environment so nothing leaks
+    into later tests on the same worker (the bundled hook derives its
+    allowlist from AGNES_REAL_SERVER)."""
+    import os
+
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
+
+
 @pytest.fixture
 def broker(monkeypatch):
     stub = _StubBroker()
