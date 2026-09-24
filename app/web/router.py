@@ -2038,6 +2038,7 @@ async def whats_new_page(
         running_version=whats_new.base_version(running),
         running_build=running.partition("+")[2],
         has_build=bool(versions) and versions[0].is_build,
+        preview=whats_new.PREVIEW_ENTRIES,
     )
     return templates.TemplateResponse(request, "whats_new.html", ctx)
 

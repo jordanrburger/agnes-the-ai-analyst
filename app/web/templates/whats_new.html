@@ -46,12 +46,18 @@
 .wn-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; font-size: 14px; color: var(--ds-text-muted); }
 .wn-pager a { color: var(--ds-text-link); text-decoration: none; font-weight: 600; }
 .wn-pager a:hover { text-decoration: underline; }
+/* Changes past the preview, and sections that start past it, stay hidden
+   until the release's "Show N more" button expands it. */
+.wn-version:not(.is-expanded) .wn-over { display: none; }
+.wn-more { display: block; width: 100%; margin-top: 10px; padding: 8px 12px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border-light); border-radius: var(--ds-radius-btn); color: var(--ds-text-secondary); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.wn-more:hover { color: var(--ds-text-primary); border-color: var(--ds-border); }
+.wn-more:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .wn-empty { color: var(--ds-text-muted); padding: 40px 0; text-align: center; }
 </style>
 {% endblock %}
 
-{% macro entry_row(e, tag=None) -%}
-<li class="wn-item">
+{% macro entry_row(e, tag=None, over=False) -%}
+<li class="wn-item{% if over %} wn-over{% endif %}">
   {%- if e.detail_html %}
   <details>
     <summary>
@@ -91,18 +97,24 @@
     <div class="wn-vhead">
       <h2><a href="#this-build">This build</a></h2>
       <span class="wn-date">since {{ running_version }}{% if running_build %} · {{ running_build }}{% endif %} · not yet in a numbered release</span>
-      <span class="wn-current">Running</span>
+      <span class="wn-current">Your version</span>
     </div>
   {% else %}
   <article class="wn-version" id="v{{ v.version }}">
     <div class="wn-vhead">
       <h2><a href="#v{{ v.version }}">{{ v.version }}</a></h2>
       {% if v.date %}<span class="wn-date">{{ v.date }}</span>{% endif %}
-      {% if v.version == running_version and not has_build %}<span class="wn-current">Running</span>{% endif %}
+      {% if v.version == running_version and not has_build %}<span class="wn-current">Your version</span>{% endif %}
     </div>
   {% endif %}
+    {#- The first PREVIEW changes of a release show; the rest wait behind a
+        "Show N more" button. Fixes are already one collapsed line and do not
+        count. -#}
+    {% set ns = namespace(n=0) %}
     {% for s in v.sections %}
-    <div class="wn-section">
+    {% set first = ns.n %}
+    {% if not s.collapsed %}{% set ns.n = ns.n + (s.entries | length) %}{% endif %}
+    <div class="wn-section{% if not s.collapsed and first >= preview %} wn-over{% endif %}">
       {% if s.collapsed %}
       <details class="wn-fixes">
         <summary>+ {{ s.entries | length }} {{ 'fix' if s.entries | length == 1 else 'fixes' }}</summary>
@@ -110,9 +122,12 @@
       </details>
       {% else %}
       <h3>{{ s.name }}</h3>
-      <ul class="wn-list">{% for e in s.entries %}{{ entry_row(e, 'Removed' if s.is_removed else None) }}{% endfor %}</ul>
+      <ul class="wn-list">{% for e in s.entries %}{{ entry_row(e, 'Removed' if s.is_removed else None, first + loop.index0 >= preview) }}{% endfor %}</ul>
       {% endif %}
     </div>
+    {% if loop.last and ns.n > preview %}
+    <button type="button" class="wn-more" data-wn-more aria-expanded="false">Show {{ ns.n - preview }} more {{ 'change' if ns.n - preview == 1 else 'changes' }}</button>
+    {% endif %}
     {% endfor %}
   </article>
   {% else %}
@@ -127,4 +142,23 @@
   </nav>
   {% endif %}
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  document.querySelectorAll('[data-wn-more]').forEach(function (btn) {
+    var label = btn.textContent;
+    btn.addEventListener('click', function () {
+      var card = btn.closest('.wn-version');
+      var open = card.classList.toggle('is-expanded');
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      btn.textContent = open ? 'Show less' : label;
+      // Moving the button to the end keeps it under the list it controls.
+      card.appendChild(btn);
+      if (!open) card.scrollIntoView({ block: 'start' });
+    });
+  });
+})();
+</script>
 {% endblock %}

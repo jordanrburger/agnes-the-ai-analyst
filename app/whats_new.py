@@ -39,6 +39,8 @@ BUILD_VERSION = "__build__"
 HIDDEN_SECTIONS = frozenset({"internal", "test", "review", "tracker-only", "documentation"})
 #: Sections collapsed to a one-line "+N fixes" summary.
 COLLAPSED_SECTIONS = frozenset({"fixed"})
+#: Changes a release shows before its "Show N more" button.
+PREVIEW_ENTRIES = 20
 #: Display order; anything unlisted follows in file order.
 SECTION_ORDER = ("Added", "Changed", "Security", "Deprecated", "Removed", "Fixed")
 

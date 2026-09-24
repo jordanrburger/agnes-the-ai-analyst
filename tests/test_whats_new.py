@@ -126,3 +126,19 @@ def test_entry_points_link_the_page(client):
     # Footer build slot is a link to the page.
     footer = Path("app/web/templates/_footer.html").read_text()
     assert '<a class="site-footer__build" href="/whats-new"' in footer
+
+
+def test_long_release_hides_changes_past_the_preview(client):
+    """A release shows its first PREVIEW_ENTRIES changes; the rest sit behind
+    one "Show N more" button (CSS hides `.wn-over` until it is clicked)."""
+    body = client.get("/whats-new").text
+    long_release = next(
+        v for v in whats_new.load_versions()
+        if sum(len(s.entries) for s in v.sections if not s.collapsed) > whats_new.PREVIEW_ENTRIES
+    )
+    hidden = sum(len(s.entries) for s in long_release.sections if not s.collapsed) - whats_new.PREVIEW_ENTRIES
+    if whats_new.load_versions().index(long_release) < 9:  # on page 1
+        assert f"Show {hidden} more" in body
+    assert "data-wn-more" in body
+    assert "wn-over" in body
+    assert "Your version" in body
