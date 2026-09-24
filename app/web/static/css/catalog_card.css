@@ -1,9 +1,11 @@
 /* Catalog card — the single reusable card component for the unified
    Catalog + My Stack surfaces (Data · Plugins · Memory · Recipes).
-   Rendered server-side by templates/macros/_catalog_card.html and
-   client-side by the matching renderCatalogCard() twin in
-   catalog_unified.html — the two MUST emit the same DOM. All colors
-   via --ds-* tokens (per-kind accent: --ds-kind-*). No raw hex. */
+   Rendered server-side by templates/macros/_catalog_card.html; the
+   client-side renderCatalogCard() twin was retired with the browse
+   shells that loaded it. The .cc-* class family outlives the card
+   itself — /profile, /skills, /me/activity and /admin/data-packages
+   still dress their buttons with it. All colors via --ds-* tokens
+   (per-kind accent: --ds-kind-*). No raw hex. */
 
 .cc-card {
   background: var(--ds-surface);

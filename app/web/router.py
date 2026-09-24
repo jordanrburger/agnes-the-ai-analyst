@@ -684,6 +684,15 @@ templates.env.globals["admin_nav_home_active"] = resolve_home_active
 # block, so it must resolve regardless of which context builder that page uses.
 templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 
+# Nav state is derived from the request path, and a page flipped to React keeps
+# its Jinja twin at `/_legacy<path>`: without this the mirror rendered with the
+# navigation blanked out, so the parity comparison was between two different
+# chromes. Strips the prefix for the nav only — the URL the browser shows is
+# untouched.
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
+
+templates.env.globals["chrome_path"] = canonical_chrome_path
+
 
 # The ONE default behind `library.show_unverified_trust`, read off the registry
 # rather than restated at each read site. Three callsites resolve this flag (the
@@ -3396,12 +3405,18 @@ async def agents_page(
     chat_enabled = bool(chat_cfg and chat_cfg.enabled) and (chat_started or not chat_runs_here)
     can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
 
+    # The builder's Triggers section warns when the public fire route is off:
+    # no API reports the flag (the management routes work either way), and
+    # without the warning an owner would hand a sender a URL that 404s.
+    from app.instance_config import get_agent_inbound_triggers_enabled
+
     ctx = _build_context(
         request,
         user=user,
         knowledge_sources=knowledge_sources,
         chat_enabled=chat_enabled,
         can_chat_here=can_chat_here,
+        inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
 
@@ -9040,7 +9055,20 @@ async def admin_server_config_page(
     ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
     banner — hot-reload is out of scope for #91.
     """
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import public_base_url
+    from services.slack_bot.manifest import render_manifest
+
     ctx = _build_context(request, user=user)
+    # The Slack and SSO setup help is rendered here, with this instance's
+    # host filled in: the operator docs it comes from do not ship.
+    host = urlsplit(public_base_url(request=request)).netloc
+    # Built exactly as sso_login builds the redirect_uri it sends to Entra
+    # (the request's own host), so a domain alias shows its own callback.
+    ctx["sso_callback_url"] = str(request.url_for("sso_callback"))
+    ctx["slack_manifest_http"] = render_manifest(host, transport="http")
+    ctx["slack_manifest_socket"] = render_manifest(host, transport="socket")
     return templates.TemplateResponse(request, "admin_server_config.html", ctx)
 
 
@@ -11353,6 +11381,11 @@ async def admin_mcp_tool_grants_page(
 # /api/admin/knowledge-digests (app/api/knowledge_digests.py), the same
 # posture as admin_mcp_sources_page above. Read/distribution grants are
 # managed separately on /admin/access (ResourceType.KNOWLEDGE_DIGEST).
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/knowledge-digests",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/knowledge-digests", response_class=HTMLResponse)
 async def admin_knowledge_digests_page(
     request: Request,

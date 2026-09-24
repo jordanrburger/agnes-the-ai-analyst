@@ -45,9 +45,12 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
     agent_artifacts_repo,
+    agent_execution_profiles_repo,
+    agent_credentials_repo,
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
+    agent_triggers_repo,
     agent_webhooks_repo,
     agents_repo,
     audit_repo,
@@ -1002,6 +1005,48 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     except RequiresPostgresBackend:
         logger.info(
             "agent.delete cascade: agent_runs is Postgres-only; nothing to delete for agent %s",
+            agent_id,
+        )
+
+    # Unattended tool approvals die with the agent (§B, 2026-09-23 autonomous
+    # coding agents). The FK cascade never fires — the agent row is soft-
+    # deleted — so this is explicit. Same one-condition tolerance as
+    # `agent_runs` above: Postgres-only, nothing to delete on DuckDB.
+    from src.repositories import agent_tool_approvals_repo
+
+    try:
+        agent_tool_approvals_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    # Inbound triggers die with the agent too: a live fire URL on a deleted
+    # agent is an entry point nobody can see any more. Same one-condition
+    # tolerance as agent_runs above — Postgres-only table.
+    try:
+        agent_triggers_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    # The execution profile (0151_agent_execution_profiles) dies with the
+    # agent too. Its FK cascades only on a HARD delete and agents are
+    # soft-deleted, so this is what actually removes it. Same narrow
+    # RequiresPostgresBackend tolerance as agent_runs above: the table is
+    # Postgres-only and never held anything on a DuckDB instance.
+    try:
+        agent_execution_profiles_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    # The agent's own credentials (agent credential vault, 0148). The FK's
+    # ON DELETE CASCADE only fires on a hard delete, and agents are soft-
+    # deleted — so without this a deleted agent's tokens would sit encrypted
+    # at rest forever. Same Postgres-only tolerance as agent_runs above, and
+    # for the same reason a real failure propagates.
+    try:
+        agent_credentials_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        logger.info(
+            "agent.delete cascade: agent_credentials is Postgres-only; nothing to delete for agent %s",
             agent_id,
         )
 
