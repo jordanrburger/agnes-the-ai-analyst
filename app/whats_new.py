@@ -44,6 +44,12 @@ SECTION_ORDER = ("Added", "Changed", "Security", "Deprecated", "Removed", "Fixed
 
 _VERSION_RE = re.compile(r"^## \[(?P<version>[^\]]+)\](?:\s*[-—–]\s*(?P<date>\d{4}-\d{2}-\d{2}))?")
 _SECTION_RE = re.compile(r"^### (?P<name>.+?)\s*$")
+#: Many historical release headings carry their first section glued onto the
+#: same line: ``## [0.79.0] - 2026-08-05### Added``.
+_GLUED_SECTION_RE = re.compile(r"###\s*(?P<name>.+?)\s*$")
+#: A heading's category is its leading word; historical headings qualify it
+#: (``### Internal (home + news work)``, ``### Internal — risk-accepted …``).
+_CATEGORY_RE = re.compile(r"[A-Za-z][A-Za-z-]*")
 _BOLD_LEAD_RE = re.compile(r"^\*\*(?P<lead>.+?)\*\*\s*(?P<rest>.*)$", re.DOTALL)
 _SENTENCE_RE = re.compile(r"^(?P<lead>.+?[.!?])(?:\s+(?P<rest>.*))?$", re.DOTALL)
 
@@ -122,6 +128,21 @@ def parse(text: str) -> list[Version]:
     section: Section | None = None
     bullet: list[str] = []
 
+    def open_section(heading: str) -> Section | None:
+        m = _CATEGORY_RE.match(heading)
+        category = m.group(0).lower() if m else heading.lower()
+        if category in HIDDEN_SECTIONS:
+            return None
+        # A standard category groups under its canonical name, whatever
+        # qualifier the heading carried; anything else keeps its own heading.
+        name = category.capitalize() if category.capitalize() in SECTION_ORDER else heading
+        assert version is not None
+        found = next((s for s in version.sections if s.name == name), None)
+        if found is None:
+            found = Section(name)
+            version.sections.append(found)
+        return found
+
     for raw in text.splitlines():
         vm = _VERSION_RE.match(raw)
         if vm:
@@ -132,6 +153,9 @@ def parse(text: str) -> list[Version]:
                 continue
             version = Version(vm["version"], vm["date"])
             versions.append(version)
+            glued = _GLUED_SECTION_RE.search(raw[vm.end() :])
+            if glued:
+                section = open_section(glued["name"])
             continue
         if version is None:
             continue
@@ -139,14 +163,7 @@ def parse(text: str) -> list[Version]:
         if sm:
             _flush_bullet(section, bullet)
             bullet = []
-            name = sm["name"].strip()
-            if name.lower() in HIDDEN_SECTIONS:
-                section = None
-                continue
-            section = next((s for s in version.sections if s.name == name), None)
-            if section is None:
-                section = Section(name)
-                version.sections.append(section)
+            section = open_section(sm["name"].strip())
             continue
         if section is None:
             continue

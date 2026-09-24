@@ -36,6 +36,18 @@ SAMPLE = """\
 - **Capture works on an agent PAT.**
 - **A persona keeps its sibling's record.**
 
+## [0.79.0] - 2026-08-05### Added
+- **A change under a glued heading.**
+
+### Internal (home + news work)
+- **Qualified internal note.**
+
+### Internal — risk-accepted by design
+- **Another internal note.**
+
+### Fixed — follow-up
+- **A qualified fix.**
+
 ## [0.11.4] — 2026-04-27
 
 ### Changed
@@ -45,11 +57,23 @@ SAMPLE = """\
 
 def test_parse_skips_unreleased_and_hidden_sections():
     versions = whats_new.parse(SAMPLE)
-    assert [v.version for v in versions] == ["1.3.0", "0.11.4"]
-    assert versions[1].date == "2026-04-27"  # em-dash header of older releases
+    assert [v.version for v in versions] == ["1.3.0", "0.79.0", "0.11.4"]
+    assert versions[2].date == "2026-04-27"  # em-dash header of older releases
     names = [s.name for s in versions[0].sections]
     assert "Internal" not in names
     assert names == ["Added", "Removed", "Fixed"]
+
+
+def test_glued_heading_and_qualified_sections():
+    """Historical headings glue the first section onto the version line and
+    qualify section names; neither may drop changes or leak Internal notes."""
+    v = whats_new.parse(SAMPLE)[1]
+    assert v.version == "0.79.0" and v.date == "2026-08-05"
+    by_name = {s.name: [e.headline_md for e in s.entries] for s in v.sections}
+    assert by_name == {
+        "Added": ["A change under a glued heading."],
+        "Fixed": ["A qualified fix."],
+    }
 
 
 def test_bold_lead_is_headline_and_rest_is_detail():
