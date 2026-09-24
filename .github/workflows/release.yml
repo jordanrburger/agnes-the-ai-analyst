@@ -452,6 +452,8 @@ jobs:
         run: |
           # Create empty .env (docker-compose.yml requires env_file: .env, gitignored)
           touch .env
+          # docker-compose.ci.yml mounts this EMPTY dir over /app/config, as on a VM.
+          mkdir -p .ci-host-config
           # Use prod compose (GHCR images) + the Postgres side-car overlay
           # (A1: fresh installs default to it — see docker-compose.postgres.yml)
           # + CI overlay (test secrets).

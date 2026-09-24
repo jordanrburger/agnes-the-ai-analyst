@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -213,14 +213,24 @@ def close_agent_run_for_job(
         # `session_id`/`usage`/`answer` but never a validated `parsed`
         # shape), so `result.get("parsed")` is already `None` there. Gating
         # on `run_status == "succeeded"` makes that explicit rather than
-        # relying on it as an accident of control flow — and it is why this
-        # sits AFTER every `run_status` reclassification above (a
-        # wait_exhausted or turn-error run is `failed` and must not carry an
-        # outcome): the outcome follows the FINAL status, never an
-        # intermediate one. A validated JSON `null` answer arrives as
-        # `parsed=None` and, like an absent outcome, records nothing
-        # (documented in docs/api-reference.md).
+        # relying on it as an accident of control flow. It sits AFTER the
+        # failure reclassifications above (a wait_exhausted or turn-error
+        # run is `failed` and must not carry an outcome) but BEFORE the
+        # unattended-denial demotion below: `needs_attention` flags a run
+        # that COMPLETED with an answer, and that validated answer is real.
+        # A validated JSON `null` answer arrives as `parsed=None` and, like
+        # an absent outcome, records nothing (documented in
+        # docs/api-reference.md).
         outcome = result.get("parsed") if run_status == "succeeded" else None
+
+        # A still-`succeeded` run whose turn auto-denied a tool call nobody
+        # was there to approve is flagged rather than closed clean — see
+        # `src.agent_runs.unattended_denial_outcome`. Never touches a run
+        # already `failed`: that status already has the owner's attention,
+        # and demoting it here would overwrite the real failure reason.
+        from src.agent_runs import unattended_denial_outcome
+
+        run_status, attention_reason = unattended_denial_outcome(result, run_status)
 
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
         repo.close_by_job_id(
@@ -229,6 +239,7 @@ def close_agent_run_for_job(
             summary=summarize_answer(result.get("answer")),
             session_id=session_id,
             outcome=outcome,
+            attention_reason=attention_reason,
             error_code=error_code,
             error_message=error_message,
             tokens_input=usage.get("input"),

@@ -368,7 +368,7 @@ class TestClaudeSetupPreview:
         # Connector bodies were never inlined and are not even referenced
         # now (the Atlassian MCP registration lives inside the SKILL.md
         # body the user pulls up after setup).
-        assert "agnes connectors show" not in clipboard
+        assert "agnes tools show" not in clipboard
         assert "claude mcp add --transport sse atlassian" not in clipboard
         # Legacy admin-only auth verbs are gone from the generated prompt.
         assert "agnes auth import-token" not in clipboard

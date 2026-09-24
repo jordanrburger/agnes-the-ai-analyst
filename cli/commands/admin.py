@@ -25,9 +25,6 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_semantic import admin_semantic_app
-from cli.commands.admin_semantic_layer import admin_semantic_layer_app
-from cli.commands.admin_semantic_model import admin_semantic_model_app
-from cli.commands.admin_semantic_source import admin_semantic_source_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
 from cli.commands.admin_sharepoint import admin_sharepoint_app
@@ -54,12 +51,8 @@ admin_app.add_typer(admin_sessions_app, name="sessions", help="Browse Claude Cod
 admin_app.add_typer(admin_store_app, name="store")
 admin_app.add_typer(admin_news_app, name="news")
 admin_app.add_typer(memory_admin_app, name="memory")
-# Telemetry subcommand: primary name is "telemetry", "usage" kept as an
-# alias so existing operator scripts that call `agnes admin usage export …`
-# keep working through this release. Drop the alias in a future cleanup
-# once external callers have caught up.
+# The module is still called `admin_usage`; the group is `telemetry`.
 admin_app.add_typer(admin_usage_app, name="telemetry", help="Telemetry export and admin queries")
-admin_app.add_typer(admin_usage_app, name="usage", help="(deprecated alias of `telemetry`)")
 admin_app.add_typer(admin_data_package_app, name="data-package", help="Data Package CRUD (v49)")
 admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory Domain CRUD (v49)")
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
@@ -83,16 +76,12 @@ admin_app.add_typer(
     admin_marketplace_app, name="marketplace", help="Curated marketplace ops (list / sync / disable-plugin)"
 )
 admin_app.add_typer(admin_mcp_app, name="mcp", help="Universal MCP source + tool admin")
-# One semantic-layer admin group (#1707 Block 6). The three it replaced were
-# split by which endpoint family they called, which is not something a reader
-# can guess; they stay registered HIDDEN for one release so no existing
-# invocation breaks, each printing the new path on stderr before delegating.
+# One semantic-layer admin group (#1707 Block 6). The three groups it replaced
+# were split by which endpoint family they called, which is not something a
+# reader can guess.
 admin_app.add_typer(
     admin_semantic_app, name="semantic", help="The semantic layer: documents, their sources, and its health"
 )
-admin_app.add_typer(admin_semantic_layer_app, name="semantic-layer", hidden=True)
-admin_app.add_typer(admin_semantic_model_app, name="semantic-model", hidden=True)
-admin_app.add_typer(admin_semantic_source_app, name="semantic-source", hidden=True)
 admin_app.add_typer(
     admin_connection_app, name="connection", help="Named source-connection CRUD (multi-project Keboola)"
 )

@@ -82,7 +82,7 @@ class ConnectorsManifestResponse(BaseModel):
 
 class ConnectorPromptResponse(BaseModel):
     """One connector's full setup prompt — the post-frontmatter SKILL.md
-    body, brand-substituted. Consumed by ``agnes connectors show <slug>``
+    body, brand-substituted. Consumed by ``agnes tools show <slug>``
     so the install prompt can reference connector setup by name instead
     of inlining every body (issue: 76 % of the rendered install prompt
     was connector bodies the user may never run)."""

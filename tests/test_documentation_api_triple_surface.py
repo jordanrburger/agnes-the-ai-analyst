@@ -303,8 +303,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
     # — one cohort row per path, mirrors the /api/store/entities/{entity_id}
     # PUT/DELETE row above.
-    "/api/stack/artefacts/candidates": ("stack artefacts list", "stack_artefacts_candidates"),
-    "/api/stack/artefacts/{corpus_id}": ("stack artefacts add", "stack_artefact_add"),
+    "/api/stack/artefacts/candidates": ("stack collections list", "stack_artefacts_candidates"),
+    "/api/stack/artefacts/{corpus_id}": ("stack collections add", "stack_artefact_add"),
     # Wave 3B draft-iteration model (Task 8) — CLI (`agnes app draft
     # create/delete`, `agnes app git-credential`) and MCP tools
     # (`data_app_create_draft`/`data_app_delete_draft`/`data_app_git_credential`)
@@ -377,7 +377,7 @@ def test_cli_subcommands_registered():
     single token (a callback-style group registered at the top level, e.g.
     ``agnes search``), or a chain of groups ending in a command
     (``admin semantic coverage tables``). Hidden registrations count — a
-    deprecated alias is still a reachable surface.
+    hidden synonym is still a reachable surface.
     """
     from typer.models import DefaultPlaceholder
 
@@ -1101,7 +1101,7 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/tools": (
         "admin-console read behind /admin/session-analysis: which tools the "
         "analysed conversations called, summed across users. `agnes admin "
-        "usage` already covers scriptable tool telemetry; this one exists to "
+        "telemetry` already covers scriptable tool telemetry; this one exists to "
         "draw one bar chart beside the facet aggregates"
     ),
     "/api/admin/session-analysis/status": (
@@ -1401,14 +1401,14 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/connectors/{slug}/prompt": (
         "connector setup prompt for the analyst-laptop install flow — "
-        "consumed by `agnes connectors show <slug>` (REST+CLI). Deliberately "
+        "consumed by `agnes tools show <slug>` (REST+CLI). Deliberately "
         "NOT an MCP tool on either transport: on the server-side foundation "
         "tools (app/api/mcp/foundation_tools.py) it would be a footgun — the "
         "prompt walks through storing credentials in the LOCAL OS keychain "
         "and registering local MCP servers, meaningless inside the chat "
         "sandbox; and the stdio server (cli/mcp/server.py) runs on the "
         "analyst's machine only because the agnes CLI is installed, so "
-        "`agnes connectors show` is already present in that exact venue — a "
+        "`agnes tools show` is already present in that exact venue — a "
         "tool there would duplicate the CLI surface without adding reach"
     ),
     "/api/me/display-name": (
@@ -1650,32 +1650,32 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/{entity_id}/verification/request": _TRUST_LINE_REASON,
     "/api/admin/telemetry/chat-cost": (
         "admin-only cost telemetry read, and it DOES have a CLI surface "
-        "(`agnes admin usage chat-cost`) alongside the rest of `agnes admin "
-        "usage`. No MCP tool, matching its siblings `/api/admin/telemetry/"
+        "(`agnes admin telemetry chat-cost`) alongside the rest of `agnes admin "
+        "telemetry`. No MCP tool, matching its siblings `/api/admin/telemetry/"
         "summary` and `/export`: the MCP foundation tools are the ANALYST "
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
     ),
     "/api/admin/telemetry/next-actions": (
-        "admin-only telemetry read with a CLI surface (`agnes admin usage "
+        "admin-only telemetry read with a CLI surface (`agnes admin telemetry "
         "next-actions`), same reasoning as chat-cost above: no MCP tool, an "
         "agent has no business reading every user's chips."
     ),
     "/api/admin/telemetry/llm-cost": (
         "admin-only cross-workload cost telemetry read (LLM observability "
         "design 2026-09-08), same shape as its sibling `/api/admin/"
-        "telemetry/chat-cost` right above. CLI surface `agnes admin usage "
+        "telemetry/chat-cost` right above. CLI surface `agnes admin telemetry "
         "llm-cost`. No MCP tool: an agent has no business reading every "
         "user's spend."
     ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
-        "llm-cost above. CLI surface `agnes admin usage llm-calls`. No MCP "
+        "llm-cost above. CLI surface `agnes admin telemetry llm-calls`. No MCP "
         "tool."
     ),
     "/api/admin/telemetry/feedback": (
         "admin-only chat feedback queue read, same reasoning as llm-cost "
-        "above. CLI surface `agnes admin usage feedback`. No MCP tool: an "
+        "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
@@ -2300,7 +2300,7 @@ _EXEMPT: dict[str, str] = {
         "(#1707 Block 3) — admin/scheduler maintenance op, mirrors the "
         "run-bq-metadata-refresh / run-knowledge-digests exemptions; no "
         "analyst CLI/MCP analogue (the per-source `agnes admin "
-        "semantic-source sync <id>` manual command already exists and is "
+        "semantic source sync <id>` manual command already exists and is "
         "unrelated to this scheduled sweep). It replaced the retired "
         "run-keboola-semantic-layer-refresh / "
         "run-databricks-semantic-layer-refresh triggers, which carried the "
@@ -2354,13 +2354,13 @@ _EXEMPT: dict[str, str] = {
     # Thumbs on a completed assistant bubble (LLM observability design §3.5) —
     # a web-chat UI affordance keyed on the live turn id the client learns
     # from the WS frames. The admin read side is GET
-    # /api/admin/telemetry/feedback with `agnes admin usage feedback`; no
+    # /api/admin/telemetry/feedback with `agnes admin telemetry feedback`; no
     # analyst CLI/MCP analogue — an agent rating its own answers is not a
     # signal.
     "/api/chat/sessions/{chat_id}/feedback": (
         "web-chat UI affordance keyed on the live turn id the client learns "
         "from the WS frames; the admin read side is GET "
-        "/api/admin/telemetry/feedback with `agnes admin usage feedback`; no "
+        "/api/admin/telemetry/feedback with `agnes admin telemetry feedback`; no "
         "analyst CLI/MCP analogue — an agent rating its own answers is not a "
         "signal"
     ),
@@ -2385,7 +2385,7 @@ _EXEMPT: dict[str, str] = {
     "/api/chat/sessions/{chat_id}/next-actions/accept": (
         "web-chat telemetry keyed on the live turn id the client learns from "
         "the WS frames; the admin read side is GET /api/admin/telemetry/"
-        "next-actions with `agnes admin usage next-actions`; an agent "
+        "next-actions with `agnes admin telemetry next-actions`; an agent "
         "accepting its own suggestions is not a signal"
     ),
     # The memory follow-up chip under an answer (spec 2026-09-16 §2.4): a

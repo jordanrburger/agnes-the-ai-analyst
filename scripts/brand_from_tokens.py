@@ -13,7 +13,7 @@ Key responsibilities:
 - Project those tokens onto the brand-registry colour vocabulary
   (``PAPER_TO_REGISTRY``) as "R G B" triplets and carry every hex token
   verbatim under ``extensions.agnes.tokens``.
-- Write ``config/brands/agnes-paper.json`` deterministically, or verify it
+- Write ``app/brand_assets/agnes-paper.json`` deterministically, or verify it
   with ``--check`` (exit 1 when stale).
 
 Design constraints:
@@ -40,7 +40,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOKENS_CSS_PATH = REPO_ROOT / "app" / "web" / "static" / "css" / "design-tokens.css"
-DEFAULT_BRAND_PATH = REPO_ROOT / "config" / "brands" / "agnes-paper.json"
+DEFAULT_BRAND_PATH = REPO_ROOT / "app" / "brand_assets" / "agnes-paper.json"
 
 _PAPER_BLOCK_RE = re.compile(r':root\[data-theme="paper"\]\s*\{(.*?)\}', re.DOTALL)
 #: One custom-property declaration. The leading anchor is load-bearing: without
@@ -141,7 +141,7 @@ def build_default_brand(css_text: str) -> dict:
             )
         colors[registry_name] = hex_to_rgb_triplet(hex_value)
     return {
-        "$schema": "../schemas/brand.schema.json",
+        "$schema": "brand.schema.json",
         "id": "agnes-paper",
         "name": "Agnes (paper)",
         "theme": {"colors": colors},

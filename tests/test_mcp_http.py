@@ -479,18 +479,18 @@ class TestToolRegistration:
             # Source-agnostic zero-coverage check — which registered tables
             # have NO valid semantic model at all, across every source.
             # Triple-surface with GET /api/admin/semantic-coverage +
-            # `agnes semantic-model coverage tables`.
+            # `agnes admin semantic coverage tables`.
             "admin_semantic_coverage",
             # What each connected source still lacks across all six domains
             # (F4.1), and the tags the report cannot derive. Triple-surface
-            # with /api/admin/semantic-model/coverage* + `agnes semantic-model
+            # with /api/admin/semantic-model/coverage* + `agnes admin semantic
             # coverage[ tag| untag]`.
             "semantic_model_coverage",
             "semantic_model_coverage_tag",
             "semantic_model_coverage_untag",
             # Muting a semantic-layer health check (F4.3) — "I know, it is
             # deliberate". Triple-surface with /api/admin/semantic-layer/mutes*
-            # + `agnes semantic-model mute|unmute|mutes`.
+            # + `agnes admin semantic mute|unmute|mutes`.
             "semantic_mutes_list",
             "mute_semantic_check",
             "unmute_semantic_check",
@@ -651,7 +651,7 @@ class TestToolRegistration:
             "data_app_deploy",
             "data_app_logs",
             # "Add artifacts to My Stack" — triple-surface with
-            # /api/stack/artefacts* + `agnes stack artefacts list/add/remove`.
+            # /api/stack/artefacts* + `agnes stack collections list/add/remove`.
             "stack_artefacts_candidates",
             "stack_artefact_add",
             "stack_artefact_remove",

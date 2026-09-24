@@ -20,9 +20,9 @@ The admin half — importing, deleting, sources, coverage, health, mutes, and
 the feedback QUEUE (``feedback list``/``resolve``) — is ``agnes admin
 semantic`` (:mod:`cli.commands.admin_semantic`). The admin-only commands that
 used to live in THIS group (``coverage``, ``health``, ``mute``, ``mutes``,
-``unmute``, ``feedback list``, ``feedback resolve``) survive here for one
-release as hidden aliases; they were always admin-gated on the API side, so
-their home was simply wrong.
+``unmute``, ``feedback list``, ``feedback resolve``) moved to ``agnes admin
+semantic``: they were always admin-gated on the API side, so their home was
+simply wrong.
 """
 
 from __future__ import annotations
@@ -33,8 +33,6 @@ from pathlib import Path
 import typer
 
 from cli.client import AgnesTransportError, api_get, api_post, error_detail
-from cli.commands import admin_semantic as _admin
-from cli.deprecation import deprecated_alias, deprecation_notice
 
 semantic_model_app = typer.Typer(
     help="The semantic layer: find models, read their documents, validate queries, propose changes"
@@ -53,7 +51,7 @@ _SEARCH_LIMIT_MAX = 100
 # not only the ones an admin uses. `list`/`resolve` call `require_admin`
 # endpoints and therefore live in `agnes admin semantic feedback` — placement
 # follows authority, the same rule that moved `coverage`/`health`/`mute*` out
-# of this group. Both survive here as hidden aliases for one release.
+# of this group.
 feedback_app = typer.Typer(
     help="Report an answer that looked wrong or unsupported (the queue is `agnes admin semantic feedback`)"
 )
@@ -744,76 +742,3 @@ def feedback_submit(
     typer.echo(f"Filed: {body.get('id')} ({body.get('status', 'open')})")
     typer.echo("  An admin sees it at /admin/semantic-layer?tab=feedback")
     typer.echo("  or with: agnes admin semantic feedback list")
-
-
-# ---------------------------------------------------------------------------
-# Deprecated aliases — the admin-gated commands that used to live here
-#
-# `coverage`, `health`, `mute`, `mutes`, `unmute` and the two admin halves of
-# `feedback` all call `require_admin` endpoints; sitting in the any-user group
-# advertised authority the caller did not have. They moved to `agnes admin
-# semantic …` and survive here, hidden, for one release. Each delegates to the
-# SAME function the new path runs, so an alias cannot drift from what it
-# replaces.
-# ---------------------------------------------------------------------------
-
-for _name, _fn in (
-    ("list", _admin.feedback_list),
-    ("resolve", _admin.feedback_resolve),
-):
-    deprecated_alias(
-        feedback_app,
-        name=_name,
-        old=f"semantic-model feedback {_name}",
-        new=f"admin semantic feedback {_name}",
-        fn=_fn,
-    )
-
-for _name, _fn in (
-    ("health", _admin.health),
-    ("mute", _admin.mute),
-    ("mutes", _admin.mutes),
-    ("unmute", _admin.unmute),
-):
-    deprecated_alias(
-        semantic_model_app,
-        name=_name,
-        old=f"semantic-model {_name}",
-        new=f"admin semantic {_name}",
-        fn=_fn,
-    )
-
-# `coverage` is a group, so its notice rides the group callback: Click runs a
-# group callback before the subcommand, which covers the bare invocation and
-# `tables`/`show`/`tag`/`untag` alike with one line.
-_coverage_alias_app = typer.Typer(
-    help="(deprecated alias of `agnes admin semantic coverage`)",
-    invoke_without_command=True,
-)
-semantic_model_app.add_typer(_coverage_alias_app, name="coverage", hidden=True)
-
-
-@_coverage_alias_app.callback(invoke_without_command=True)
-def _coverage_alias(
-    ctx: typer.Context,
-    source: str | None = typer.Option(
-        None, "--source", help="Only this source connection id (`__local__` for tables with no connection)"
-    ),
-    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
-):
-    """(deprecated alias of `agnes admin semantic coverage`)"""
-    sub = ctx.invoked_subcommand
-    suffix = f" {sub}" if sub else ""
-    deprecation_notice(f"semantic-model coverage{suffix}", f"admin semantic coverage{suffix}")
-    if sub is not None:
-        return
-    _admin.coverage_show(source=source, as_json=as_json)
-
-
-for _name, _fn in (
-    ("show", _admin.coverage_show),
-    ("tables", _admin.coverage_tables),
-    ("tag", _admin.coverage_tag),
-    ("untag", _admin.coverage_untag),
-):
-    _coverage_alias_app.command(_name, hidden=True)(_fn)

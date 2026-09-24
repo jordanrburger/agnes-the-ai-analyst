@@ -483,11 +483,13 @@ def _print_run_row(row: dict) -> None:
     """One run as a single scannable line, attention first.
 
     The marker leads because it is the reason to look: `?` asked you
-    something, `!` failed and nobody has acknowledged it.
+    something, `!` failed and nobody has acknowledged it, `~` succeeded but
+    auto-denied a tool call nobody was there to approve.
     """
     marker = " "
     if row.get("needs_attention"):
-        marker = "?" if row.get("status") == "needs_input" else "!"
+        status = row.get("status")
+        marker = "?" if status == "needs_input" else ("~" if status == "needs_attention" else "!")
     trigger = row.get("trigger_kind") or "-"
     ref = row.get("trigger_ref")
     trigger = f"{trigger}:{ref}" if ref else trigger
@@ -495,8 +497,19 @@ def _print_run_row(row: dict) -> None:
     typer.echo(
         f"{marker} {started:<19}  {row.get('status', ''):<12} {trigger:<28} "
         f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
-        f"{row.get('summary') or row.get('attention_reason') or ''}"
+        f"{_run_row_text(row)}"
     )
+
+
+def _run_row_text(row: dict) -> str:
+    """The row's text column. A `needs_attention` run has an answer AND a
+    reason it was flagged; the reason (which names the denied tool) leads,
+    since it is why the `~` row is worth looking at."""
+    summary = row.get("summary") or ""
+    reason = row.get("attention_reason") or ""
+    if row.get("status") == "needs_attention" and reason:
+        return f"{reason} — {summary}" if summary else reason
+    return summary or reason
 
 
 @agent_app.command("runs")
@@ -623,7 +636,8 @@ def agent_run_show(
         typer.echo(f"session:     {body.get('session_id')}")
     if body.get("attention_reason"):
         typer.echo("")
-        typer.echo(f"it asked:    {body.get('attention_reason')}")
+        label = "it asked" if body.get("status") == "needs_input" else "flagged"
+        typer.echo(f"{label}:    {body.get('attention_reason')}")
     if body.get("error_code"):
         typer.echo("")
         typer.echo(f"error:       {body.get('error_code')}: {body.get('error_message') or ''}")

@@ -68,7 +68,7 @@ from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import schema_directive, validate
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
-from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer
+from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer, unattended_denial_outcome
 from src.audit_helpers import log_safe
 from src.repositories import (
     agent_runs_repo,
@@ -508,14 +508,21 @@ def _close_sync_run(
     """
     ok = status_code == 200
     cost = measured_cost_usd(agent["id"], run_result.get("chat_id"))
+    # A still-successful sync turn that auto-denied a tool call nobody was
+    # there to approve is flagged rather than closed clean — see
+    # `src.agent_runs.unattended_denial_outcome`. Only ever demotes
+    # `succeeded`: a request that failed (`ok is False`) already has the
+    # owner's attention through that status.
+    status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
     _run_repo_best_effort(
         "close_run",
         agent_runs_repo().close_run,
         run_id,
-        "succeeded" if ok else "failed",
+        status,
         summary=summarize_answer(run_result.get("answer")) if ok else None,
         session_id=run_result.get("chat_id"),
         outcome=outcome,
+        attention_reason=attention_reason,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
         error_message=None if ok else (str(result_body.get("message") or "")[:2000] or None),
         tokens_input=usage.get("input"),
@@ -1304,7 +1311,7 @@ async def list_agent_run_attention(
     limit: int = 50,
     user: dict = Depends(get_current_user),
 ) -> dict:
-    """Unacknowledged questions and failures across every agent you own.
+    """Unacknowledged questions, failures and needs_attention runs across every agent you own.
 
     The one query behind the rail's attention badge. Scoped to
     `owner_user_id` — an agent shared TO you surfaces its runs on the
