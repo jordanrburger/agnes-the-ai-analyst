@@ -12,14 +12,17 @@ from connectors.keboola.semantic_layer import (
     compose_join_sql,
     compose_sql,
     extract_foreign_aliases,
+    extract_quoted_table_qualifiers,
     has_embedded_sql_comment,
     parse_on_clause,
     references_foreign_alias,
     relationship_lookup_by_dataset,
     require_master_token,
     resolve_join_aliases,
+    resolve_quoted_table_qualifiers,
     resolve_relationship,
     resolve_table_name,
+    rewrite_self_table_qualifiers,
     table_lookup_from_registry,
     try_join_composition,
 )
@@ -162,6 +165,72 @@ class TestReferencesForeignAlias:
 class TestComposeSql:
     def test_composes_select_with_alias_t(self):
         assert compose_sql('SUM("amount")', "orders") == 'SELECT SUM("amount") FROM "orders" AS t'
+
+
+class TestExtractQuotedTableQualifiers:
+    def test_no_qualifier_returns_empty_set(self):
+        assert extract_quoted_table_qualifiers('SUM("amount")') == set()
+
+    def test_finds_quoted_table_name_qualifying_a_column(self):
+        # The bug case from TEAG-218 / GitHub #2837: a Keboola metric
+        # fragment qualifying its column with the ORIGINAL, quoted table
+        # name rather than a bare column reference.
+        assert extract_quoted_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")') == {"FCT_REVENUE"}
+
+    def test_finds_multiple_distinct_qualifiers(self):
+        expr = 'SUM(CASE WHEN "FCT_REVENUE"."REVENUE_SOURCE" = \'Invoice\' THEN "FCT_REVENUE"."AMOUNT" END)'
+        assert extract_quoted_table_qualifiers(expr) == {"FCT_REVENUE"}
+
+    def test_dotted_column_name_alone_is_not_a_qualifier(self):
+        # "total.amount" has no closing-quote-then-dot shape — the dot is
+        # INSIDE the identifier, not qualifying it.
+        assert extract_quoted_table_qualifiers('SUM("total.amount")') == set()
+
+    def test_dotted_string_literal_is_not_a_qualifier(self):
+        assert extract_quoted_table_qualifiers("COUNT(CASE WHEN \"status\" = 'in.progress' THEN 1 END)") == set()
+
+
+class TestResolveQuotedTableQualifiers:
+    def test_no_qualifier_is_always_safe(self):
+        assert resolve_quoted_table_qualifiers('SUM("amount")', "in.c-shop.FCT_REVENUE", "fct_revenue") is True
+
+    def test_self_qualifier_matching_raw_table_id_is_safe(self):
+        assert (
+            resolve_quoted_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+            is True
+        )
+
+    def test_self_qualifier_matching_resolved_view_name_is_safe(self):
+        assert (
+            resolve_quoted_table_qualifiers('SUM("fct_revenue"."amount")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+            is True
+        )
+
+    def test_qualifier_naming_a_different_table_is_not_safe(self):
+        # No relationship data is consulted here (unlike the unquoted-alias
+        # JOIN path) — a quoted reference to another table is simply
+        # unsupported and must be skipped, never guessed at.
+        assert (
+            resolve_quoted_table_qualifiers('SUM("OTHER_TABLE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+            is False
+        )
+
+
+class TestRewriteSelfTableQualifiers:
+    def test_rewrites_matching_qualifier_to_canonical_alias(self):
+        assert (
+            rewrite_self_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+            == 'SUM(t."AMOUNT")'
+        )
+
+    def test_rewrites_every_occurrence(self):
+        expr = 'SUM(CASE WHEN "FCT_REVENUE"."REVENUE_SOURCE" = \'Invoice\' THEN "FCT_REVENUE"."AMOUNT" END)'
+        expected = 'SUM(CASE WHEN t."REVENUE_SOURCE" = \'Invoice\' THEN t."AMOUNT" END)'
+        assert rewrite_self_table_qualifiers(expr, "in.c-shop.FCT_REVENUE", "fct_revenue") == expected
+
+    def test_composed_end_to_end_is_runnable_shape(self):
+        rewritten = rewrite_self_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+        assert compose_sql(rewritten, "fct_revenue") == 'SELECT SUM(t."AMOUNT") FROM "fct_revenue" AS t'
 
 
 def _metric_item(name, sql, dataset, description="", model_uuid="model-1"):

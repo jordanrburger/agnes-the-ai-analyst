@@ -14,7 +14,8 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Any, Optional
+from datetime import UTC
+from typing import Any
 
 from src.sql_ident import quote_ident
 
@@ -221,13 +222,85 @@ def compose_sql(expression: str, table_name: str) -> str:
     return f"SELECT {expression} FROM {quote_ident(table_name)} AS t"
 
 
+# Matches a quoted identifier immediately followed by a dot qualifying the
+# next identifier — `"FCT_REVENUE".` in `"FCT_REVENUE"."AMOUNT"`. Distinct
+# from `_ALIAS_QUALIFIER_RE`, which only matches an UNQUOTED bare word before
+# the dot (a conventional SQL alias like `o.`): a live Keboola metric
+# fragment can instead qualify a column with its full, quoted, original
+# table name (TEAG-218 / GitHub #2837) — a shape `references_foreign_alias`
+# never sees, because its masking step blanks quoted-identifier content
+# before that regex runs.
+_QUOTED_TABLE_QUALIFIER_RE = re.compile(r'"((?:[^"]|"")*)"\s*\.\s*(?="|[A-Za-z_])')
+
+
+def extract_quoted_table_qualifiers(expression: str) -> set[str]:
+    """Return every distinct quoted-identifier name that qualifies a column
+    in `expression` (the `FCT_REVENUE` in `"FCT_REVENUE"."AMOUNT"`), with
+    doubled-quote escapes unescaped. Empty set when no such qualifier exists
+    — the ordinary, unqualified bare-expression case.
+    """
+    return {m.group(1).replace('""', '"') for m in _QUOTED_TABLE_QUALIFIER_RE.finditer(expression)}
+
+
+def _self_table_names(table_id: str, table_name: str) -> set[str]:
+    """The names a metric author could plausibly have quoted to refer to its
+    OWN table: the bare table name portion of the Keboola tableId (what a
+    metric's authored SQL actually spells, live-verified as `"FCT_REVENUE"`
+    for tableId `in.c-shop.FCT_REVENUE`) and the resolved Agnes
+    table_registry view name — matched case-insensitively by callers, since
+    either casing has been observed.
+    """
+    raw_table_name = table_id.rpartition(".")[2] if "." in table_id else table_id
+    return {name.lower() for name in (raw_table_name, table_name) if name}
+
+
+def resolve_quoted_table_qualifiers(expression: str, table_id: str, table_name: str) -> bool:
+    """True if every quoted-identifier table qualifier in `expression` (see
+    `extract_quoted_table_qualifiers`) is a SELF-reference to this metric's
+    own table — i.e. safe for `rewrite_self_table_qualifiers` to rewrite to
+    the canonical `t.` alias `compose_sql` binds the table to. True too when
+    there is no such qualifier at all (the ordinary case).
+
+    A single-dataset metric fragment has exactly one table in scope, and
+    this importer has no relationship data to JOIN a quoted reference to
+    some OTHER table (unlike the unquoted-alias path — see
+    `try_join_composition`) — so a qualifier naming a different table
+    returns False, and the caller must skip the metric entirely rather than
+    guess. Per this module's "skip rather than guess" contract (see
+    `try_join_composition`'s docstring).
+    """
+    quoted = extract_quoted_table_qualifiers(expression)
+    if not quoted:
+        return True
+    self_names = _self_table_names(table_id, table_name)
+    return all(name.lower() in self_names for name in quoted)
+
+
+def rewrite_self_table_qualifiers(expression: str, table_id: str, table_name: str) -> str:
+    """Rewrite every quoted-identifier table qualifier in `expression` that
+    self-references this metric's own table to the canonical `t.` alias.
+
+    Callers MUST have already confirmed `resolve_quoted_table_qualifiers`
+    returns True for this expression — this function does not itself guard
+    against a qualifier naming a different table (mirrors `compose_sql`'s
+    contract of trusting its caller's prior checks).
+    """
+    self_names = _self_table_names(table_id, table_name)
+
+    def _repl(match: re.Match) -> str:
+        name = match.group(1).replace('""', '"')
+        return "t." if name.lower() in self_names else match.group(0)
+
+    return _QUOTED_TABLE_QUALIFIER_RE.sub(_repl, expression)
+
+
 def try_join_composition(
     expression: str,
     dataset_table_id: str,
     table_lookup: dict[tuple[str, str], str],
     relationship_lookup: dict[str, list[dict]],
     column_lookup: dict[str, set[str]],
-) -> tuple[Optional[dict], Optional[str]]:
+) -> tuple[dict | None, str | None]:
     """Attempt to resolve a foreign-alias-referencing metric expression into
     a JOIN. Returns (fields, None) with 'table_name' / 'tables' / 'sql'
     keys set on success, or (None, skip_reason) — never raises, every
@@ -270,7 +343,7 @@ def try_join_composition(
     return {"table_name": table_name, "tables": [table_name, joined_table_name], "sql": sql}, None
 
 
-def _default_keboola_connection() -> Optional[dict]:
+def _default_keboola_connection() -> dict | None:
     """The Keboola ``source_connections`` row that acts as "the default one":
     the row flagged ``is_default``, or — when none is flagged — the first
     Keboola connection, with admin-created rows preferred over
@@ -303,8 +376,8 @@ def _default_keboola_connection() -> Optional[dict]:
 
 
 def _resolve_keboola_credentials(
-    explicit_url: Optional[str],
-    explicit_token: Optional[str],
+    explicit_url: str | None,
+    explicit_token: str | None,
 ) -> tuple[str, str]:
     """Resolve (stack_url, token) for the semantic-layer sync — see
     ``_resolve_keboola_credentials_slot`` for the full precedence; this wrapper
@@ -314,8 +387,8 @@ def _resolve_keboola_credentials(
 
 
 def _resolve_keboola_credentials_slot(
-    explicit_url: Optional[str],
-    explicit_token: Optional[str],
+    explicit_url: str | None,
+    explicit_token: str | None,
 ) -> tuple[str, str, str]:
     """Resolve (stack_url, token, slot) for the semantic-layer sync.
 
@@ -437,7 +510,7 @@ def _in_scope(row: dict, scope_refs: set, adopt_null: bool) -> bool:
     return ref in scope_refs or (ref is None and adopt_null)
 
 
-def _project_key(url: str, token_info: dict) -> Optional[tuple[str, Any]]:
+def _project_key(url: str, token_info: dict) -> tuple[str, Any] | None:
     """Identity of the upstream Keboola project behind (stack URL, token):
     (stack host, token owner id).
 
@@ -515,7 +588,7 @@ def _enumerate_master_sources() -> list[dict]:
     return sources
 
 
-def _store_ossie_documents(documents: list[str], *, source: str, source_ref: Optional[str]) -> list[dict]:
+def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str | None) -> list[dict]:
     """Validate and store composed Ossie documents into ``semantic_models``,
     returning the parsed ``document_json`` of every document kept.
 
@@ -532,7 +605,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: Opt
     outright — see ``tests/test_semantic_layer_cutover_parity.py``.)
     """
     import hashlib
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
@@ -598,7 +671,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: Opt
             source_ref=source_ref,
             status="valid",
             validation_errors=None,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
 
     repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
@@ -608,12 +681,12 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: Opt
 def _sync_one_source(
     url: str,
     token: str,
-    source_ref: Optional[str],
+    source_ref: str | None,
     *,
     adopt_null: bool,
-    prune_scope_refs: Optional[set] = None,
-    seen_project_keys: Optional[set[tuple[str, Any]]] = None,
-    expected_project: Optional[tuple[Any, str]] = None,
+    prune_scope_refs: set | None = None,
+    seen_project_keys: set[tuple[str, Any]] | None = None,
+    expected_project: tuple[Any, str] | None = None,
 ) -> dict:
     """Fetch ONE Keboola project's semantic layer (Metastore) and upsert it
     into Agnes's metric_definitions / glossary_terms tables, pruning stale
@@ -881,7 +954,7 @@ def _sync_one_source(
     }
 
 
-def _as_source_entry(connection_id: Optional[str], name: Optional[str], result: dict) -> dict:
+def _as_source_entry(connection_id: str | None, name: str | None, result: dict) -> dict:
     """Normalize one ``_sync_one_source`` result into the per-source entry the
     endpoint publishes: identity first, every counter present (so consumers
     never have to guard on a missing key), no internal ``project_key``.
@@ -930,8 +1003,8 @@ def _aggregate_sources(sources: list[dict]) -> dict:
 
 
 def sync_semantic_layer(
-    keboola_url: Optional[str] = None,
-    keboola_token: Optional[str] = None,
+    keboola_url: str | None = None,
+    keboola_token: str | None = None,
 ) -> dict:
     """Sync every configured Keboola project's semantic layer (Metastore) into
     Agnes's metric_definitions / glossary_terms tables.
@@ -1082,7 +1155,7 @@ def semantic_source_id(connection_id: str) -> str:
     return f"keboola_{connection_id}"
 
 
-def _semantic_source_config(*, connection_id: Optional[str], source_ref: Optional[str]) -> dict:
+def _semantic_source_config(*, connection_id: str | None, source_ref: str | None) -> dict:
     """The config a migrated source carries: scope and provenance, never a
     credential. The token stays where it already is (this connection's vault
     slot / the legacy env pair) and is resolved per sync by
@@ -1104,7 +1177,7 @@ def _semantic_source_config(*, connection_id: Optional[str], source_ref: Optiona
     return config
 
 
-def _connection_master_credentials(connection_id: str) -> tuple[str, str, Optional[tuple[Any, str]]]:
+def _connection_master_credentials(connection_id: str) -> tuple[str, str, tuple[Any, str] | None]:
     """``(stack_url, master token, expected project)`` for one connection.
 
     Same three reads :func:`_enumerate_master_sources` does for the whole
@@ -1142,7 +1215,7 @@ def _connection_master_credentials(connection_id: str) -> tuple[str, str, Option
     return stack_url, token, expected
 
 
-def _semantic_preflight(url: str, token: str, expected_project: Optional[tuple[Any, str]]) -> None:
+def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] | None) -> None:
     """The two checks the legacy sync ran before touching a row, preserved
     verbatim in meaning: the token must be a MASTER token (the Metastore
     rejects anything else with an opaque error), and it must open the project
@@ -1172,7 +1245,7 @@ def _semantic_preflight(url: str, token: str, expected_project: Optional[tuple[A
     )
 
 
-def _semantic_source_credentials(config: dict) -> tuple[str, str, Optional[tuple[Any, str]]]:
+def _semantic_source_credentials(config: dict) -> tuple[str, str, tuple[Any, str] | None]:
     """``(stack_url, token, expected project)`` for a ``connection``-kind
     Keboola semantic source, WITHOUT the preflight.
 
@@ -1207,7 +1280,7 @@ def resolve_semantic_source_credentials(config: dict) -> tuple[str, str]:
     return url, token
 
 
-def sweep_project_identity(config: dict) -> Optional[tuple[str, Any]]:
+def sweep_project_identity(config: dict) -> tuple[str, Any] | None:
     """The upstream project ``config`` resolves to, as ``_project_key``'s
     ``(stack host, token owner id)`` — the identity the legacy multi-source
     loop deduped on, for the migrated one-row-per-connection path.
@@ -1231,7 +1304,7 @@ def sweep_project_identity(config: dict) -> Optional[tuple[str, Any]]:
     return _project_key(url, KeboolaStorageClient(url=url, token=token).verify_token())
 
 
-def _stamped_source_ref(row: dict) -> Optional[str]:
+def _stamped_source_ref(row: dict) -> str | None:
     """The ``source_ref`` a row's provenance override stamps, or ``None`` when
     it carries none (which is also a real, distinct scope — the legacy env
     pair's own)."""
@@ -1241,7 +1314,7 @@ def _stamped_source_ref(row: dict) -> Optional[str]:
     return None
 
 
-def _claims_provenance(row: dict, *, connection_id: Optional[str], source_ref: Optional[str]) -> bool:
+def _claims_provenance(row: dict, *, connection_id: str | None, source_ref: str | None) -> bool:
     """True when an existing ``semantic_sources`` row already owns this
     project's scope — matched on the adapter plus either the connection it
     pins or the provenance it stamps.
@@ -1409,7 +1482,7 @@ def _supersede_legacy_credentials_source(repo: Any, existing: list[dict]) -> Non
     repo.update(LEGACY_CREDENTIALS_SOURCE_ID, enabled=False)
 
 
-def default_connection_id() -> Optional[str]:
+def default_connection_id() -> str | None:
     """The connection ``sync_semantic_layer`` treats as "the default one", by
     id — published because the migrated sweep needs the same answer the legacy
     loop computed inline (``adopt_null=connection_id == default_id``): only
@@ -1501,7 +1574,7 @@ def relationship_lookup_by_dataset(relationship_items: list[dict]) -> dict[str, 
 def resolve_relationship(
     dataset_table_id: str,
     relationship_lookup: dict[str, list[dict]],
-) -> tuple[Optional[dict], Optional[str]]:
+) -> tuple[dict | None, str | None]:
     """Resolve exactly one semantic-relationship for a metric's dataset,
     restricted to the ONE live-verified-safe case (docs/superpowers/specs/
     2026-07-17-keboola-relationship-metrics-design.md):
@@ -1537,7 +1610,7 @@ def resolve_relationship(
 _ON_CLAUSE_RE = re.compile(r'^\s*(\w+)\s*\.\s*"([^"]+)"\s*=\s*(\w+)\s*\.\s*"([^"]+)"\s*$')
 
 
-def parse_on_clause(on: str) -> Optional[tuple[str, str, str, str]]:
+def parse_on_clause(on: str) -> tuple[str, str, str, str] | None:
     """Parse a semantic-relationship.on string into (alias1, col1, alias2, col2).
 
     Returns None if `on` doesn't match the live-verified shape — callers
@@ -1553,7 +1626,7 @@ def resolve_join_aliases(
     on: str,
     from_columns: set[str],
     to_columns: set[str],
-) -> Optional[tuple[str, str]]:
+) -> tuple[str, str] | None:
     """Determine which of the two aliases in `on` belongs to the `to`
     (metric's own) table vs. the `from` (joined) table, by matching each
     side's column name against the real, already-known column sets of
@@ -1698,7 +1771,7 @@ def _connection_storage_token(conn: dict) -> str:
     return _token_from_env(conn)
 
 
-def _project_identity(url: str, token: str) -> Optional[dict]:
+def _project_identity(url: str, token: str) -> dict | None:
     """``{"id", "name"}`` for whichever project ``token`` belongs to, or None
     when it cannot be established. Never raises and never echoes the token."""
     import requests
@@ -1731,7 +1804,7 @@ def _predict_metric_binding(
     table_lookup: dict[tuple[str, str], str],
     relationship_lookup: dict[str, list[dict]],
     column_lookup: dict[str, set[str]],
-) -> tuple[Optional[str], Optional[str]]:
+) -> tuple[str | None, str | None]:
     """Predict whether a Metastore semantic-metric will bind to a table, and if
     not, why — the coverage report's predictor of what ``project_document`` (the
     single writer of the flat query tables since the cutover) does with it.
@@ -1765,6 +1838,13 @@ def _predict_metric_binding(
     table_name = resolve_table_name(dataset_table_id, table_lookup)
     if table_name is None:
         return None, "unresolved_table"
+    if not resolve_quoted_table_qualifiers(expression, dataset_table_id, table_name):
+        # Same reason the unquoted-alias JOIN path falls back to when it
+        # can't resolve a relationship: a defect in the metric's own
+        # definition, not something registering a table would fix. Reusing
+        # it (rather than a new reason) keeps this folded into the existing
+        # `skipped_foreign_alias` coverage counter.
+        return None, "foreign_alias_reference"
     return table_name, None
 
 

@@ -311,10 +311,10 @@ def _register_keboola_table(bucket: str, source_table: str, name: str) -> None:
     _register_table("keboola", bucket, source_table, name)
 
 
-def _doc(*, metric_ext=None, dataset_ext=None, model_ext=None, table_id="in.c-shop.orders"):
+def _doc(*, metric_ext=None, dataset_ext=None, model_ext=None, table_id="in.c-shop.orders", expression="SUM(amount)"):
     metric: dict = {
         "name": "revenue",
-        "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(amount)"}]},
+        "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": expression}]},
     }
     if metric_ext is not None:
         metric["custom_extensions"] = [_ext(metric_ext)]
@@ -448,6 +448,52 @@ class TestTableBinding:
         row = _only_metric()
         assert row["table_name"] == "shop_orders"
 
+    def test_a_quoted_self_qualified_expression_composes_runnable_sql(self, system_db):
+        """TEAG-218 / GitHub #2837 regression: a real Keboola metric fragment
+        qualifies its column with the ORIGINAL, quoted table name
+        (`"FCT_REVENUE"."AMOUNT"`) instead of a bare `AMOUNT`. Before the fix,
+        `compose_sql` appended `FROM "shop_orders" AS t` without rewriting
+        that qualifier, so DuckDB rejected the composed SQL with
+        `Binder Error: Referenced table "FCT_REVENUE" not found`. All 33
+        cuesta_internal metrics failed this way.
+        """
+        _register_keboola_table("in.c-shop", "FCT_REVENUE", "shop_orders")
+
+        project_document(
+            _doc(
+                metric_ext={"dataset": "in.c-shop.FCT_REVENUE"},
+                table_id="in.c-shop.FCT_REVENUE",
+                expression='SUM("FCT_REVENUE"."AMOUNT")',
+            ),
+            source="keboola_metastore",
+            source_ref="conn-1",
+        )
+
+        row = _only_metric()
+        assert row["table_name"] == "shop_orders"
+        assert row["sql"] == 'SELECT SUM(t."AMOUNT") FROM "shop_orders" AS t'
+
+    def test_a_quoted_reference_to_another_table_is_skipped_not_guessed(self, system_db):
+        """A quoted qualifier naming a DIFFERENT table than the metric's own
+        binding is not something this importer can safely compose (no
+        relationship data for a JOIN, unlike the unquoted-alias path) — it
+        must be skipped, never silently bound to the wrong table."""
+        from src.repositories import metric_repo
+
+        _register_keboola_table("in.c-shop", "FCT_REVENUE", "shop_orders")
+
+        project_document(
+            _doc(
+                metric_ext={"dataset": "in.c-shop.FCT_REVENUE"},
+                table_id="in.c-shop.FCT_REVENUE",
+                expression='SUM("OTHER_TABLE"."AMOUNT")',
+            ),
+            source="keboola_metastore",
+            source_ref="conn-1",
+        )
+
+        assert [m for m in metric_repo().list() if m.get("source") == "keboola_metastore"] == []
+
     def test_a_multi_segment_binding_to_an_unregistered_table_is_skipped(self, system_db):
         """The "never raises, resolves to None" contract holds for the
         generic path too: a 3-segment identifier matching nothing in the
@@ -501,9 +547,7 @@ class TestWarehouseShapedBindings:
         "source_type,bucket,source_table,identifier",
         [pytest.param(*case[1:], id=case[0]) for case in _BINDS],
     )
-    def test_the_metric_binds_to_the_registered_table(
-        self, system_db, source_type, bucket, source_table, identifier
-    ):
+    def test_the_metric_binds_to_the_registered_table(self, system_db, source_type, bucket, source_table, identifier):
         _register_table(source_type, bucket, source_table, "warehouse_orders")
 
         project_document(
