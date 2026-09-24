@@ -44,7 +44,7 @@ import os
 import random
 import time
 import uuid
-import weakref
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
@@ -308,7 +308,12 @@ _UPSTREAM_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=
 # that no longer exists. The client holds no per-upstream state -- timeout and
 # TLS config are the same for Anthropic, Vertex and the dispatcher, and httpx
 # pools per origin -- so one client serves all three.
-_upstream_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = weakref.WeakKeyDictionary()
+#
+# A plain dict, pruned of closed loops on every lookup, rather than a
+# WeakKeyDictionary: a pooled connection's transport references its loop, so
+# the client (the value) would keep its own key alive and a short-lived loop's
+# pool and sockets would never be released.
+_upstream_clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
 
 
 def _upstream_client() -> httpx.AsyncClient:
@@ -318,6 +323,10 @@ def _upstream_client() -> httpx.AsyncClient:
     the connection back to the pool. The lifespan closes it at shutdown
     (:func:`close_upstream_clients`)."""
     loop = asyncio.get_running_loop()
+    for stale in [lp for lp in _upstream_clients if lp.is_closed()]:
+        # Its loop is gone, so it cannot be awaited closed; dropping the last
+        # reference lets its sockets be collected instead of held forever.
+        del _upstream_clients[stale]
     client = _upstream_clients.get(loop)
     if client is None or getattr(client, "is_closed", False):
         client = httpx.AsyncClient(timeout=_ANTHROPIC_TIMEOUT, limits=_UPSTREAM_LIMITS)
@@ -355,6 +364,12 @@ def _connect_retry_delay() -> float:
 # fact. Only the error's ``type`` and ``message`` are logged, never the
 # request, which carries the conversation.
 _UPSTREAM_ERROR_LOG_MAX_CHARS = 300
+# A provider can quote part of the request back in its error message (a bad
+# field value, a snippet of content). Anything quoted is replaced before the
+# message is logged, so what remains is the provider's own wording: field
+# paths, limits, codes. Three single-character negated classes, so the scan is
+# linear in the message length.
+_QUOTED_SPAN_RE = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`')
 
 # Upstream statuses worth one more attempt before the caller sees a failure.
 # ONLY 429: the provider rejected the request without processing it (a Vertex
@@ -1875,7 +1890,14 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             break
         else:
             delay = _retry_after_seconds(resp, attempt)
-            # Closing the response returns its connection to the shared pool.
+            # Drain the (small) 429 body before closing: httpcore returns a
+            # connection to the pool only once its response was read in full,
+            # so closing it unread would re-dial -- and take a new NAT port --
+            # on every rate-limit retry.
+            try:
+                await resp.aread()
+            except Exception:  # noqa: BLE001 - a body that will not read just costs the connection
+                pass
             await resp.aclose()
             attempt += 1
             logger.info(
@@ -2217,7 +2239,8 @@ def _log_upstream_client_error(resp: httpx.Response, *, upstream: str, path: str
     The ledger row carries only the status code, which left every 400 a
     mystery after the fact. Only the provider's own error object is read --
     never the request (it carries the conversation) and never headers (the
-    outbound ones carry the credential). Never raises."""
+    outbound ones carry the credential) -- and any span the provider quoted
+    from the request is redacted (``_QUOTED_SPAN_RE``). Never raises."""
     try:
         err_type = ""
         message = ""
@@ -2229,7 +2252,7 @@ def _log_upstream_client_error(resp: httpx.Response, *, upstream: str, path: str
                 message = str(err.get("message") or "")
         except Exception:  # noqa: BLE001 - not JSON; fall back to the raw text
             message = resp.text
-        message = " ".join(message.split())[:_UPSTREAM_ERROR_LOG_MAX_CHARS]
+        message = _QUOTED_SPAN_RE.sub("<redacted>", " ".join(message.split()))[:_UPSTREAM_ERROR_LOG_MAX_CHARS]
         logger.warning(
             "broker: upstream %s refused %s with %s: type=%s message=%r request_id=%s",
             upstream,

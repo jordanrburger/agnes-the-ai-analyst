@@ -135,6 +135,29 @@ def test_a_429_retry_keeps_the_shared_client(broker_app, monkeypatch):
     assert len(up.created) == 1 and up.closed == []
 
 
+def test_a_429_body_is_drained_before_the_retry(broker_app, monkeypatch):
+    """httpcore returns a connection to the pool only once its response was
+    read in full; a 429 closed unread would cost a new connection (and a new
+    NAT port) on every rate-limit retry."""
+    drained: list[bool] = []
+
+    class _Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}'
+            drained.append(True)
+
+    async def handler(request, n):
+        if n == 1:
+            return httpx.Response(429, headers={"retry-after": "1", "content-type": "application/json"}, stream=_Body())
+        return _ok_json()
+
+    _Upstream(monkeypatch, handler)
+    (r,) = _forward_n(broker_app, 1)
+
+    assert r.status_code == 200
+    assert drained == [True], "the 429 body must be read to the end before the retry"
+
+
 def test_a_transport_error_does_not_close_the_shared_client(broker_app, monkeypatch):
     """The typed 503 used to ``aclose()`` the per-request client; on a shared
     one that would fail every other call in flight. The next forward on the
@@ -168,6 +191,26 @@ def test_upstream_client_is_rebuilt_after_close_and_per_loop():
     first = asyncio.run(_one_loop())
     second = asyncio.run(_one_loop())
     assert first is not second, "a pool is bound to the loop that opened it"
+
+
+def test_a_finished_loops_client_is_dropped_not_kept_forever():
+    """A pooled connection references its loop, so a weak-keyed map would
+    never release a short-lived loop's pool. Closed loops are pruned on the
+    next lookup instead."""
+
+    async def _leave_open():
+        return broker_mod._upstream_client()
+
+    stale = asyncio.run(_leave_open())
+    assert stale in broker_mod._upstream_clients.values()
+
+    async def _next_loop():
+        return broker_mod._upstream_client()
+
+    fresh = asyncio.run(_next_loop())
+    assert stale not in broker_mod._upstream_clients.values()
+    assert fresh is not stale
+    broker_mod._upstream_clients.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +287,32 @@ def test_upstream_4xx_logs_the_provider_error_truncated_and_never_the_request(br
     assert "req_123" in text
     assert "x" * (broker_mod._UPSTREAM_ERROR_LOG_MAX_CHARS + 1) not in text, "message must be truncated"
     assert "PROMPT-CANARY" not in caplog.text, "the request carries the conversation; never log it"
+
+
+def test_upstream_4xx_log_redacts_what_the_provider_quoted_back(broker_app, monkeypatch, caplog):
+    """A provider may echo part of the request in its error message; quoted
+    spans are redacted so only the provider's own wording is logged."""
+
+    async def handler(request, n):
+        return httpx.Response(
+            400,
+            json={
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": "messages.0.content: value \"ECHOED-CANARY\" is invalid; also `ECHOED-2` and 'ECHOED-3'",
+                },
+            },
+        )
+
+    _Upstream(monkeypatch, handler)
+    with caplog.at_level(logging.WARNING, logger=broker_mod.logger.name):
+        (r,) = _forward_n(broker_app, 1)
+
+    assert r.status_code == 400
+    assert "ECHOED" not in caplog.text
+    (record,) = [rec for rec in caplog.records if "refused" in rec.getMessage()]
+    assert "messages.0.content: value <redacted> is invalid" in record.getMessage()
 
 
 def test_upstream_2xx_logs_nothing(broker_app, monkeypatch, caplog):
