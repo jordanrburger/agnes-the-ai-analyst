@@ -72,6 +72,16 @@ jobs:
         working-directory: web
         run: pnpm typecheck
 
+      # Without this the shell has no bundle to serve: `asset_tags`
+      # (app/web/spa.py) substitutes a "not built" notice and the route still
+      # answers 200, so the gates would screenshot and axe-audit that notice
+      # under a React route's name. `gotoPage` now refuses such a page, which
+      # makes a missing build a red gate rather than a false green — this step
+      # is what keeps it from being red on every run.
+      - name: Build the SPA bundle
+        working-directory: web
+        run: pnpm build
+
       - name: Start Agnes (dev mode)
         run: web/gates/serve.sh start
 

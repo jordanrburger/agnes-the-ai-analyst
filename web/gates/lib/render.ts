@@ -123,6 +123,20 @@ export async function gotoPage(page: Page, path: string): Promise<void> {
     response!.status(),
     `${path}: server answered ${response!.status()} — the gate would otherwise check the error page under this route's name`,
   ).toBeLessThan(400)
+  // Same failure shape one layer in, and the reason the status check alone is not
+  // enough. Two things answer 200 on the right path while standing in for the
+  // application: with no built bundle the shell substitutes a notice
+  // (app/web/spa.py::asset_tags), and a path the server lists as a SPA route
+  // that the bundle has no screen for renders the router's own handoff notice
+  // (web/src/routes/__root.tsx). Either one would be screenshotted and
+  // axe-audited under the React route's name — a green gate over a page the
+  // reader never gets. A Jinja page carries no such element, so this costs it
+  // nothing. The notice's own text goes into the failure so it says which.
+  expect(
+    await page.locator('.spa-missing').allInnerTexts(),
+    `${path}: rendered a notice in place of the application — if it names the bundle, run ` +
+      '`pnpm --dir web build` (or set AGNES_SPA_DEV_SERVER for the Vite dev server) before the gates',
+  ).toEqual([])
 }
 
 /** Navigate, settle, and prove the landing a SECOND time — the entry point both gates use.
