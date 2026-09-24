@@ -24,9 +24,13 @@ def vocab() -> dict:
     return doc
 
 
-#: `{{ state.panel('empty', …) }}`, keyword form included — the kind is always a
-#: literal, because it is the component's closed vocabulary and not page data.
-_PANEL_CALL_RE = re.compile(r"state\.panel\(\s*(?:kind\s*=\s*)?'([a-z_]+)'")
+#: `{{ state.panel('empty', …) }}` — either quote style, keyword form included.
+#: The kind is always a literal, because it is the component's closed vocabulary
+#: and not page data; `_PANEL_ANY_RE` is what proves that assumption per file
+#: rather than assuming it, so a call this one cannot read fails the guard
+#: instead of silently escaping it.
+_PANEL_CALL_RE = re.compile(r"""state\.panel\(\s*(?:kind\s*=\s*)?(['"])([a-z_]+)\1""")
+_PANEL_ANY_RE = re.compile(r"state\.panel\(")
 
 
 def _enum(vocab: dict, name: str) -> set[str]:
@@ -50,10 +54,22 @@ def test_state_kinds_cover_every_panel_caller(vocab):
     `_icon` to the neutral default rather than failing anything."""
     listed = _enum(vocab, "stateKind")
     called: dict[str, str] = {}
+    unreadable: list[str] = []
     for template in sorted((REPO / "app/web/templates").rglob("*.html")):
-        for kind in _PANEL_CALL_RE.findall(template.read_text(encoding="utf-8")):
-            called.setdefault(kind, str(template.relative_to(REPO)))
+        text = template.read_text(encoding="utf-8")
+        where = str(template.relative_to(REPO))
+        literals = _PANEL_CALL_RE.findall(text)
+        for _quote, kind in literals:
+            called.setdefault(kind, where)
+        missed = len(_PANEL_ANY_RE.findall(text)) - len(literals)
+        if missed:
+            unreadable.append(f"{where} ({missed})")
     assert called, "no state.panel() call sites found; update this test's extraction"
+    assert unreadable == [], (
+        "state.panel() is called with a kind this guard cannot read, so an unlisted kind "
+        "would escape it: " + ", ".join(unreadable) + "; pass the kind as a plain quoted "
+        "literal — it is a closed vocabulary, not page data — or widen _PANEL_CALL_RE"
+    )
     unlisted = {kind: where for kind, where in called.items() if kind not in listed}
     assert unlisted == {}, (
         f"state.panel() is called with kinds outside the stateKind enum {sorted(listed)}: "
