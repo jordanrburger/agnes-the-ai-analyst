@@ -936,3 +936,128 @@ def test_editing_never_overwrites_the_draft_slot():
     src = MCP.read_text(encoding="utf-8")
     body = re.search(r"function persistDraft\(\) \{(.*?)\n  \}", src, re.DOTALL)
     assert body and "if (editing) return" in body.group(1), "an edit is being parked as a draft"
+
+
+# ── Editing a source that lists apps ─────────────────────────────────────────
+
+
+def _lister_edit_script(tool_id: str, tail: str, *, registered_tools: str | None = None) -> str:
+    """Open the builder on a registered source whose lister carries `tool_id`.
+
+    The id is the variable: the builder gives every tool IT registers
+    `<source>__<name>`, but a source registered any other way carries whatever
+    its registrar chose, and editing one is the same page.
+    """
+    tools = registered_tools or (
+        "[{ tool_id: " + json.dumps(tool_id) + ", original_name: 'get_data_apps',"
+        " exposed_name: 'keboola_get_data_apps', description: 'lists apps', mutating: false, enabled: true }]"
+    )
+    return (
+        _HARNESS
+        + _load(SHELL, APPS_PANEL, MCP)
+        + r"""
+const TOOL_ID = """
+        + json.dumps(tool_id)
+        + r""";
+installFetch({
+  'GET /api/admin/groups': { status: 200, body: [{ id: 'g1', name: 'Analysts' }] },
+  'GET /api/admin/mcp-sources/s7': { status: 200, body: {
+    id: 's7', name: 'keboola', transport: 'http', url: 'https://mcp.example.com/sse',
+    auth_method: '', auth_secret_env: '', scope: 'shared',
+    tools: """
+        + tools
+        + r""",
+    grants: [], partial_grants: [],
+  } },
+  'POST /api/admin/mcp-sources/preview-introspect': { status: 200, body: { tools: [
+    { name: 'search', description: 'find', read_only: true },
+    { name: 'list_data_apps', description: 'apps hosted upstream', read_only: true },
+  ] } },
+  ['PUT /api/admin/mcp-tools/' + encodeURIComponent(TOOL_ID)]: { status: 200, body: {} },
+  'POST /api/admin/mcp-sources/s7/materialize': { status: 200, body: { linked_projection: {
+    created: 1, updated: 0, skipped: 0, columns: ['id', 'url', 'name'], projection_map: null,
+  } } },
+  'GET /api/data-apps?kind=linked&source=s7': { status: 200, body: { apps: [
+    { id: 'app-a', name: 'Churn', slug: 'kbc-a' },
+  ] } },
+});
+window.AgnesMcpBuilder.open({ mount, editSourceId: 's7', dataAppsEnabled: true });
+(async () => {
+  for (let i = 0; i < 10; i++) await flush();
+"""
+        + tail
+        + r"""
+})();
+"""
+    )
+
+
+@pytest.mark.parametrize(
+    "tool_id",
+    [
+        "s7.keboola_get_data_apps",  # the `agnes admin mcp` CLI: <source>.<exposed name>
+        "0f6c2c9e5f3a4b1c8d7e6f5a4b3c2d1e",  # the API minting one
+        "s7__get_data_apps",  # what this builder registers — must not regress
+    ],
+    ids=["cli", "api-minted", "builder-made"],
+)
+def test_editing_reads_the_apps_through_the_tool_row_the_source_already_has(tool_id):
+    """"Read the app list" in the edit page answered `mcp_tool_not_found`.
+
+    The panel was handed `<source>__<name>` — the id `registerTool` gives a
+    tool the builder creates — for every source, so it only worked for sources
+    this builder had made. One registered with the `agnes admin mcp` CLI or
+    the API carries another id, the PUT that switches the tool to materialize
+    404'd, and the raw code was the only thing on screen. The same page's
+    sibling, /admin/linked-apps, reads the registry's id and never had the
+    problem, which is how the two drifted unnoticed.
+    """
+    res = _node(
+        _lister_edit_script(
+            tool_id,
+            r"""
+  fire('click', { 'data-la-read': '1' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    calls: CALLS,
+    materialize: (BODIES['POST /api/admin/mcp-sources/s7/materialize'] || [])[0] || null,
+    toolPuts: CALLS.filter((c) => c.indexOf('PUT /api/admin/mcp-tools/') === 0),
+    html: mount.innerHTML,
+  }));
+""",
+        )
+    )
+    assert res["toolPuts"] == [f"PUT /api/admin/mcp-tools/{tool_id}"], (
+        f"the read went through another tool id than the one registered: {res['toolPuts']}"
+    )
+    assert res["materialize"] == {"tool_id": tool_id, "lister": True}, res["materialize"]
+    assert "mcp_tool_not_found" not in res["html"], "the read failed on screen"
+
+
+def test_editing_does_not_offer_a_lister_it_has_not_registered():
+    """"Check again" re-probes the server, and a tool the source did not have
+    a row for may turn up. There is nothing to read through until Save has
+    registered it, so the section must not appear over an id that cannot
+    exist — that is the same `mcp_tool_not_found`, one click later."""
+    res = _node(
+        _lister_edit_script(
+            "s7.search",
+            r"""
+  const before = mount.innerHTML.indexOf('Apps this server lists') >= 0;
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 10; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    before,
+    after: mount.innerHTML.indexOf('Apps this server lists') >= 0,
+    probed: CALLS.indexOf('POST /api/admin/mcp-sources/preview-introspect') >= 0,
+  }));
+""",
+            registered_tools=(
+                "[{ tool_id: 's7.search', original_name: 'search', description: 'find',"
+                " mutating: false, enabled: true }]"
+            ),
+        )
+    )
+    assert res["probed"], "the harness never re-probed, so this measured nothing"
+    assert not res["before"], "the section was offered with no lister registered"
+    assert not res["after"], "the section was offered for a lister that is not registered yet"

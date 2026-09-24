@@ -303,6 +303,22 @@
      so a source that lists no apps never sees it. */
   var appsPanel = null;
 
+  /* The registry id a lister is read through, or '' when there is none yet.
+
+     A tool THIS builder registers carries `<source>__<name>` — `registerTool`
+     supplies it. Editing a source registered another way is different: the id
+     is whatever its registrar chose (the `agnes admin mcp` CLI writes
+     `<source>.<exposed name>`, the API mints one when none is given), so an
+     edit reads it off the row `openEdit` loaded. Rebuilding it from the name
+     answered `mcp_tool_not_found` for every such source, on a button labelled
+     "Read the app list". A tool the edit is only ADDING has no row to read
+     through until Save, hence ''. */
+  function listerToolId(name) {
+    if (!editing) return savedId ? savedId + '__' + name : '';
+    var row = editing.tools.filter(function (t) { return t.name === name; })[0];
+    return row ? row.tool_id : '';
+  }
+
   function listerTools() {
     // Turned off in the Tools section means no tool row is registered, so
     // there is nothing to materialize and nothing to catalogue.
@@ -311,7 +327,10 @@
     });
     // Ranked best-first, and a tool that writes is not in the list at all —
     // the panel owns that judgement so both hosts make the same one (#2154).
-    return window.LinkedAppsPanel.listerCandidates(on);
+    var found = window.LinkedAppsPanel.listerCandidates(on);
+    // An edit can only read what is already registered; offering the section
+    // for a lister that is not would fail on the first click.
+    return editing ? found.filter(function (c) { return listerToolId(c.name); }) : found;
   }
   function hasLister() { return DATA_APPS_ENABLED && listerTools().length > 0; }
 
@@ -329,15 +348,14 @@
         },
       });
     }
-    // The lister's registry id is the one `registerTool` sent when it created
-    // the row (the builder supplies it rather than letting the server mint a
-    // uuid), so it is known here without a round trip.
+    // Known here without a round trip: the id `registerTool` sent for a tool
+    // this builder created, the loaded row's own id for an edit.
     var listers = listerTools();
     var lister = listers[0];
     if (savedId && lister && appsPanel.sourceId() !== savedId) {
-      appsPanel.setSource(savedId, savedId + '__' + lister.name,
+      appsPanel.setSource(savedId, listerToolId(lister.name),
         listers.map(function (c) {
-          return { name: c.name, tool_id: savedId + '__' + c.name };
+          return { name: c.name, tool_id: listerToolId(c.name) };
         }));
     }
     return appsPanel;
