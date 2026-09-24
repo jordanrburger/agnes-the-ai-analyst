@@ -82,8 +82,14 @@
       "pattern": "^(?:/static/|https://)[A-Za-z0-9._~/-]+$"
     },
     "colorSet": {
+      "$comment": "The full palette: the names colorSetPartial allows, with the nine every Agnes surface resolves made required. One property list, so a name added here is accepted in colorsDark too.",
       "type": "object",
-      "required": ["foreground", "background", "muted", "mutedForeground", "border", "primary", "primaryForeground", "destructive", "destructiveForeground"],
+      "allOf": [{ "$ref": "#/$defs/colorSetPartial" }],
+      "required": ["foreground", "background", "muted", "mutedForeground", "border", "primary", "primaryForeground", "destructive", "destructiveForeground"]
+    },
+    "colorSetPartial": {
+      "type": "object",
+      "description": "The same vocabulary as colorSet with nothing required — what theme.colorsDark overrides. Closed like colorSet: a misspelled name here would validate and then never be applied, leaving the light value in place with no error anywhere.",
       "properties": {
         "foreground": { "$ref": "#/$defs/rgbTriplet" },
         "background": { "$ref": "#/$defs/rgbTriplet" },
@@ -116,10 +122,6 @@
         "sidebar": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rgbTriplet" } }
       },
       "additionalProperties": false
-    },
-    "colorSetPartial": {
-      "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/rgbTriplet" }
     }
   }
 }
