@@ -63,14 +63,14 @@ def test_bold_lead_is_headline_and_rest_is_detail():
     assert added[2].detail_md == "Older callers are unchanged."
 
 
-def test_breaking_flag_and_collapsed_fixes():
+def test_breaking_flag_and_fixes_section():
     v = whats_new.parse(SAMPLE)[0]
     removed = next(s for s in v.sections if s.name == "Removed")
     assert removed.is_removed
     assert removed.entries[0].breaking
     assert removed.entries[0].headline_md == "The kind picker is gone."
     fixed = next(s for s in v.sections if s.name == "Fixed")
-    assert fixed.collapsed and len(fixed.entries) == 2
+    assert len(fixed.entries) == 2
 
 
 def test_base_version_drops_build_stamp():
@@ -134,9 +134,9 @@ def test_long_release_hides_changes_past_the_preview(client):
     body = client.get("/whats-new").text
     long_release = next(
         v for v in whats_new.load_versions()
-        if sum(len(s.entries) for s in v.sections if not s.collapsed) > whats_new.PREVIEW_ENTRIES
+        if v.entry_count > whats_new.PREVIEW_ENTRIES
     )
-    hidden = sum(len(s.entries) for s in long_release.sections if not s.collapsed) - whats_new.PREVIEW_ENTRIES
+    hidden = long_release.entry_count - whats_new.PREVIEW_ENTRIES
     if whats_new.load_versions().index(long_release) < 9:  # on page 1
         assert f"Show {hidden} more" in body
     assert "data-wn-more" in body

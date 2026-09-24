@@ -37,8 +37,6 @@ BUILD_VERSION = "__build__"
 
 #: Sections that carry nothing a reader of the product needs. Dropped.
 HIDDEN_SECTIONS = frozenset({"internal", "test", "review", "tracker-only", "documentation"})
-#: Sections collapsed to a one-line "+N fixes" summary.
-COLLAPSED_SECTIONS = frozenset({"fixed"})
 #: Changes a release shows before its "Show N more" button.
 PREVIEW_ENTRIES = 20
 #: Display order; anything unlisted follows in file order.
@@ -63,10 +61,6 @@ class Entry:
 class Section:
     name: str
     entries: list[Entry] = field(default_factory=list)
-
-    @property
-    def collapsed(self) -> bool:
-        return self.name.lower() in COLLAPSED_SECTIONS
 
     @property
     def is_removed(self) -> bool:
@@ -172,9 +166,7 @@ def parse(text: str) -> list[Version]:
     order = {name: i for i, name in enumerate(SECTION_ORDER)}
     for v in versions:
         v.sections = [s for s in v.sections if s.entries]
-        # Collapsed sections (fixes) always close the release, so the page's
-        # "Show N more" button can sit between the changes and them.
-        v.sections.sort(key=lambda s: (s.collapsed, order.get(s.name, len(order))))
+        v.sections.sort(key=lambda s: order.get(s.name, len(order)))
     return [v for v in versions if v.sections]
 
 
