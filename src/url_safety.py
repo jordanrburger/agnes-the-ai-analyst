@@ -34,12 +34,25 @@ from dataclasses import dataclass
 from enum import Enum
 from urllib.parse import urlparse
 
-#: Whitespace and C0/DEL control characters, plus a leading BOM — a browser
-#: ignores all of these when resolving a URL's scheme, so they must be
-#: stripped from the PROBE (never from the value that gets stored) before
-#: scheme detection. Mirrors ``app/web/static/js/issue_markdown.js``'s
-#: ``safeUrl`` regex, the one implementation that already had this right.
+#: Whitespace and C0/DEL control characters, plus a leading BOM, ANYWHERE in
+#: the value — a browser ignores all of these when resolving a URL's scheme
+#: no matter where they sit, so a hidden ``java\tscript:`` is judged as the
+#: ``javascript:`` it is. Used only to catch a DISGUISED bad scheme, never to
+#: decide a value is safe — see :func:`classify` and its ``_ACCURATE_NOISE``
+#: neighbor for why the two probes must stay separate (#2775 review).
 _SCHEME_NOISE = re.compile(r"[\s\x00-\x20\x7f﻿]")
+
+#: The narrower, browser-ACCURATE version: TAB/CR/LF are invisible to a URL
+#: parser wherever they occur, but a C0 control, space or BOM is invisible
+#: only at the two ends (WHATWG URL Standard's parsing preprocessing steps).
+#: An INTERNAL space — ``https ://evil`` — is not noise, it is part of a
+#: value no real browser resolves as that scheme at all. Deciding a value is
+#: OK must use this probe, not the paranoid one above: judging "OK" by a
+#: probe stripped more aggressively than any browser's own parsing accepts
+#: a malformed value as safe while the ORIGINAL (unparseable) string is what
+#: gets stored and later fails to link (found in review of #2775).
+_EDGE_NOISE = re.compile(r"^[\s\x00-\x20\x7f﻿]+|[\s\x00-\x20\x7f﻿]+$")
+_INTERNAL_NOISE = re.compile(r"[\t\r\n]")
 
 #: A leading ``scheme:`` on the (noise-stripped) probe.
 _URL_SCHEME = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
@@ -94,6 +107,12 @@ class UrlPolicy:
     relative: RelativeMode
     require_host: bool = True
     strip_input: bool = True
+    #: Whether an unparseable port (e.g. ``:notaport``) is refused, on top of
+    #: requiring a host. Only :data:`EXTERNAL_HTTP` sets this — it is the one
+    #: original implementation (``external_url.py``) that deliberately read
+    #: ``.port`` already; the others never validated it, and preserving that
+    #: is what keeps this migration behavior-neutral for them (#2775 review).
+    validate_port: bool = False
 
 
 #: Absolute ``http(s)`` URL with a host. Data-app external links, video
@@ -104,6 +123,7 @@ EXTERNAL_HTTP = UrlPolicy(
     allowed_schemes=frozenset({"http", "https"}),
     relative=RelativeMode.NONE,
     require_host=True,
+    validate_port=True,
 )
 
 #: ``http``, ``https``, ``mailto``, or a path relative to this instance.
@@ -178,7 +198,18 @@ def classify(value: str | None, policy: UrlPolicy, *, max_length: int | None = N
             return UrlCheck(UrlReason.PROTOCOL_RELATIVE, v)
         return UrlCheck(UrlReason.OK, v)
 
-    probe = _SCHEME_NOISE.sub("", v)
+    # The paranoid probe only ever REJECTS: a scheme it can disguise as
+    # disallowed is disallowed, full stop, even if the accurate probe below
+    # would read it differently. It never promotes anything to OK.
+    disguised = _URL_SCHEME.match(_SCHEME_NOISE.sub("", v))
+    if disguised and disguised.group(1).lower() not in policy.allowed_schemes:
+        return UrlCheck(UrlReason.BAD_SCHEME, v)
+
+    # The accurate probe decides OK — noise a real browser would not treat
+    # as invisible (e.g. an internal space) is left in place, so a value
+    # that would not actually resolve to an allowed scheme+host is not
+    # judged as if it did.
+    probe = _INTERNAL_NOISE.sub("", _EDGE_NOISE.sub("", v))
     scheme_match = _URL_SCHEME.match(probe)
     if scheme_match:
         scheme = scheme_match.group(1).lower()
@@ -189,9 +220,11 @@ def classify(value: str | None, policy: UrlPolicy, *, max_length: int | None = N
         try:
             parsed = urlparse(probe)
             host = parsed.hostname
-            # Reading `.port` is deliberate: it raises for a port that is
-            # not a number in 0-65535, which `.hostname` ignores.
-            _ = parsed.port
+            # Reading `.port` is deliberate where the policy asks for it: it
+            # raises for a port that is not a number in 0-65535, which
+            # `.hostname` ignores.
+            if policy.validate_port:
+                _ = parsed.port
         except ValueError:
             return UrlCheck(UrlReason.UNPARSEABLE, v)
         if not host:

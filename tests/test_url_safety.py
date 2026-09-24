@@ -133,6 +133,17 @@ class TestExternalHttp:
     def test_bad_port_is_unparseable(self):
         assert classify("https://example.com:notaport/x", EXTERNAL_HTTP).reason is UrlReason.UNPARSEABLE
 
+    def test_internal_space_in_scheme_is_refused_not_laundered(self):
+        """#2775 review (Devin): noise-stripping the probe for scheme
+        detection must not manufacture a valid scheme+host out of a value
+        that no browser would actually resolve that way. "https ://x" has
+        no real scheme (the space breaks it) -- refusing it here matches
+        the pre-migration behavior (raw urlparse, no stripping at all) and
+        avoids storing a value that silently fails to link."""
+        result = classify("https ://example.com", EXTERNAL_HTTP)
+        assert not result.ok
+        assert result.value == "https ://example.com"  # unmangled, for the caller to report back
+
     def test_respects_caller_supplied_max_length(self):
         long_url = "https://example.com/" + "a" * 3000
         assert classify(long_url, EXTERNAL_HTTP, max_length=2048).reason is UrlReason.TOO_LONG
@@ -180,6 +191,14 @@ class TestSourceCitation:
 
     def test_accepts_valid_https(self):
         assert classify("https://contoso.sharepoint.com/deal.docx", SOURCE_CITATION).ok
+
+    def test_does_not_validate_port(self):
+        """#2775 review (Devin): the pre-migration `_validate_source_url`
+        never read `.port` (only EXTERNAL_HTTP's `external_url.py` did) --
+        SOURCE_CITATION must not newly start rejecting a malformed port an
+        ingest producer sent, or citation links silently disappear from
+        affected ingests beyond what this migration set out to change."""
+        assert classify("https://example.com:notaport/x", SOURCE_CITATION).ok
 
 
 class TestSameOrigin:
