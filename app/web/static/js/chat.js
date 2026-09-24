@@ -10853,6 +10853,46 @@ const ChatAttachments = (() => {
     return true;
   }
 
+  /** Register a chip for a file the CALLER already uploaded — the "+" menu's
+   *  Data/Image/Document dialogs build their own FormData (extra fields the
+   *  paste path never sends: table registration, a picker-derived kind) and
+   *  POST it themselves, so this is the strip-side half of ``add()`` without
+   *  the fetch. Before this the dialogs showed only a toast on success: no
+   *  chip, nothing in the outgoing message's attachments — the upload had
+   *  genuinely happened (the agent could find it by listing ``uploads/``
+   *  itself) but nothing in the conversation ever said so (TEAG-211).
+   *
+   *  ``deliveryWarning`` is passed through so the same note renders under the
+   *  chip as for a paste, but ``warningShown`` starts true: the dialog's own
+   *  success handler already toasted it once, and ``settle()``'s "late
+   *  warning" catch-up must not repeat that.
+   *
+   *  Returns false (with the same toast ``add()`` shows) when the strip is
+   *  already full — the file is on the server either way, only the chip is
+   *  refused. */
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null }) {
+    if (_items.length >= MAX_ITEMS) {
+      showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+      return false;
+    }
+    _seq += 1;
+    _items.push({
+      id: `att-${_seq}`,
+      file: null,
+      uploadName,
+      kind,
+      status: "ready",
+      path,
+      error: null,
+      deliveryWarning,
+      warningShown: true,
+      previewUrl: null,
+      promise: null,
+    });
+    _render();
+    return true;
+  }
+
   function remove(id) {
     const item = _items.find((i) => i.id === id);
     if (item && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -11157,6 +11197,7 @@ const ChatAttachments = (() => {
 
   return {
     add,
+    addUploaded,
     count,
     take,
     restore,
@@ -11516,10 +11557,11 @@ if (_recoveredDraftAttachments.length) {
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
       try {
+        const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _dataFile, ChatAttachments.uploadName(_dataFile));
+        fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
@@ -11542,6 +11584,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind: "data",
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
@@ -11822,10 +11873,11 @@ if (_recoveredDraftAttachments.length) {
 
       try {
         const kind = _mediaKind(_mediaFile);
+        const uploadName = ChatAttachments.uploadName(_mediaFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _mediaFile, ChatAttachments.uploadName(_mediaFile));
+        fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
 
         const res = await fetch("/api/chat/uploads", {
@@ -11843,6 +11895,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind,
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {

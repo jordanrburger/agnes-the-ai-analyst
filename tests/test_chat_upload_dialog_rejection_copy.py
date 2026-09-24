@@ -104,13 +104,21 @@ const overlay = _mkEl("div", "chat-upload-media-overlay");
 const panel = _mkEl("div", "panel");
 panel.sel = ".cloud-chat-upload-panel";
 panel.parent = overlay;
-const els = { "chat-upload-media-overlay": overlay };
+const dataOverlay = _mkEl("div", "chat-upload-data-overlay");
+const els = { "chat-upload-media-overlay": overlay, "chat-upload-data-overlay": dataOverlay };
 for (const id of ["chat-media-drop", "chat-media-file", "chat-media-drop-filename",
                   "chat-media-error", "chat-media-submit"]) {
   els[id] = _mkEl("div", id);
   els[id].parent = panel;
 }
 els["chat-media-file"].tagName = "INPUT";
+for (const id of ["chat-data-drop", "chat-data-file", "chat-data-drop-filename",
+                  "chat-data-register", "chat-data-table-name-row", "chat-data-table-name",
+                  "chat-data-error", "chat-data-submit"]) {
+  els[id] = _mkEl("div", id);
+  els[id].parent = dataOverlay;
+}
+els["chat-data-file"].tagName = "INPUT";
 
 function $(id) { return els[id] || null; }
 const document = { addEventListener() {}, removeEventListener() {}, createElement: (t) => _mkEl(t) };
@@ -121,7 +129,11 @@ function fmtSize(n) { return n + " B"; }
 function closePlusMenu() {}
 const plusMenu = null;
 const SAY = {};
-const ChatAttachments = { uploadName: (f) => f.name };
+const addUploadedCalls = [];
+const ChatAttachments = {
+  uploadName: (f) => f.name,
+  addUploaded: (details) => { addUploadedCalls.push(details); return true; },
+};
 class FormData {
   constructor() { this.fields = {}; }
   append(k, v, name) { this.fields[k] = name !== undefined ? name : v; }
@@ -153,7 +165,18 @@ async function pressUpload() {
   await Promise.all((els["chat-media-submit"].listeners.click || []).map((f) => f()));
   await new Promise((r) => setTimeout(r, 0));
 }
+/** A file released on the Data dialog's own zone. */
+function dropOnDataZone(file) {
+  (els["chat-data-drop"].listeners.drop || []).forEach((f) =>
+    f({ target: els["chat-data-drop"], dataTransfer: { files: [file] }, preventDefault() {} })
+  );
+}
+async function pressDataUpload() {
+  await Promise.all((els["chat-data-submit"].listeners.click || []).map((f) => f()));
+  await new Promise((r) => setTimeout(r, 0));
+}
 const rtf = { name: "notes.rtf", type: "", size: 1234 };
+const q1 = { name: "q1.csv", type: "text/csv", size: 512 };
 """
 
 
@@ -312,3 +335,71 @@ def test_a_drop_the_zone_already_took_is_not_taken_twice():
     """)
     assert "notes.rtf" in out["afterZone"]
     assert out["panelTook"] is False
+
+
+# ---------------------------------------------------------------------------
+# A successful upload registers a chip, not just a toast (TEAG-211)
+# ---------------------------------------------------------------------------
+
+
+def test_a_successful_media_upload_registers_an_attachment_chip():
+    """Before this, the media dialog's success handler only showed a toast —
+    the upload really happened (the agent could find it by listing
+    ``uploads/`` itself) but the composer never gained a chip and the next
+    message went out with no attachment at all."""
+    out = _run("""
+      (async () => {
+        _status = 200;
+        _warning = null;
+        dropOnZone(rtf);
+        await pressUpload();
+        console.log(JSON.stringify({ addUploadedCalls }));
+      })();
+    """)
+    assert out["addUploadedCalls"] == [
+        {"uploadName": "notes.rtf", "path": "uploads/notes.rtf", "kind": "document", "deliveryWarning": None}
+    ]
+
+
+def test_a_failed_media_upload_never_registers_a_chip():
+    out = _run("""
+      (async () => {
+        _status = 415;
+        _detail = "nope";
+        dropOnZone(rtf);
+        await pressUpload();
+        console.log(JSON.stringify({ addUploadedCalls }));
+      })();
+    """)
+    assert out["addUploadedCalls"] == []
+
+
+def test_a_media_uploads_delivery_warning_reaches_the_chip_too():
+    out = _run("""
+      (async () => {
+        _status = 200;
+        _warning = "Too large to reach the running sandbox mid-conversation.";
+        dropOnZone(rtf);
+        await pressUpload();
+        console.log(JSON.stringify({ addUploadedCalls }));
+      })();
+    """)
+    assert out["addUploadedCalls"][0]["deliveryWarning"] == "Too large to reach the running sandbox mid-conversation."
+
+
+def test_a_successful_data_upload_registers_an_attachment_chip_too():
+    """The Data dialog (CSV/Parquet/Excel, optionally registered as a table)
+    is a separate success handler from the media dialog's — same bug,
+    same fix, needs its own proof."""
+    out = _run("""
+      (async () => {
+        _status = 200;
+        _warning = null;
+        dropOnDataZone(q1);
+        await pressDataUpload();
+        console.log(JSON.stringify({ addUploadedCalls }));
+      })();
+    """)
+    assert out["addUploadedCalls"] == [
+        {"uploadName": "q1.csv", "path": "uploads/q1.csv", "kind": "data", "deliveryWarning": None}
+    ]
