@@ -18,6 +18,8 @@ however its code is written.
 
 from __future__ import annotations
 
+import ast
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -301,6 +303,43 @@ class TestTheReadinessProbeIsBounded:
 
         assert 0 < _PROBE_POOL_WORKERS <= 8
 
+    def test_a_full_pool_answers_now_instead_of_queueing(self):
+        """Bounding the threads alone left the QUEUE unbounded: `submit`
+        accepts regardless, so every poll during a Docker outage appended
+        another pending exec, and on recovery that backlog ran first while
+        fresh probes waited behind it. A poll that finds no slot free has to
+        be answered now, and "not ready" is the honest answer when the daemon
+        cannot be asked at all.
+        """
+        import threading
+        import time
+
+        from services.apps_runner.api import _PROBE_POOL_WORKERS, _exec_with_deadline
+
+        release = threading.Event()
+
+        class _Wedged:
+            def exec_run(self, cmd):
+                release.wait(30)
+                return type("R", (), {"exit_code": 0})()
+
+        def _hold():
+            with contextlib.suppress(Exception):
+                _exec_with_deadline(_Wedged(), ["true"], 1)
+
+        try:
+            for _ in range(_PROBE_POOL_WORKERS):
+                threading.Thread(target=_hold, daemon=True).start()
+            time.sleep(1.5)  # every caller has given up; every slot is still held
+
+            started = time.monotonic()
+            with pytest.raises(TimeoutError, match="slot free"):
+                _exec_with_deadline(_Wedged(), ["true"], 5)
+            elapsed = time.monotonic() - started
+            assert elapsed < 1, f"a full pool queued for {elapsed:.1f}s instead of answering"
+        finally:
+            release.set()
+
     def test_the_probe_deadline_is_under_the_callers_timeout(self):
         """`exec_run` has no transport timeout of its own, so a wedged daemon
         would hold a worker for the Docker client's full timeout while the
@@ -309,3 +348,28 @@ class TestTheReadinessProbeIsBounded:
         from src.data_apps.runner_client import _DEFAULT_TIMEOUT
 
         assert _READY_PROBE_DEADLINE_S < _DEFAULT_TIMEOUT < _DOCKER_TIMEOUT_DEFAULT
+
+
+class TestNoShadowedDefinitions:
+    """Twice in this change a span-based edit left the old definition behind,
+    and the later one silently shadowed the newer — once in this file (two
+    identical test classes) and once in the runner (an `_exec_with_deadline`
+    without the slot bound, which is what the pool test above actually
+    caught). Python allows it and nothing warns, so pin it.
+    """
+
+    @pytest.mark.parametrize(
+        "module_path",
+        ["services/apps_runner/api.py", "src/data_apps/spec.py", __file__],
+    )
+    def test_no_top_level_name_is_defined_twice(self, module_path):
+        source = Path(module_path).read_text()
+        tree = ast.parse(source)
+        seen: dict[str, int] = {}
+        duplicates = []
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node.name in seen:
+                    duplicates.append(f"{node.name} (lines {seen[node.name]} and {node.lineno})")
+                seen[node.name] = node.lineno
+        assert not duplicates, f"{module_path} defines the same name twice: {duplicates}"

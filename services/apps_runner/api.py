@@ -413,14 +413,20 @@ _READY_PROBE = [
 _READY_PROBE_DEADLINE_S = 10
 
 
-#: Workers available to readiness probes. Bounded on purpose: a wedged daemon
-#: leaves its thread blocked on a socket read that nothing can cancel, so the
-#: pool is what caps how many such threads can ever exist. Past the bound a
-#: probe simply queues and its caller times out, which reads as "not ready" --
-#: the same answer, without the leak.
+#: Readiness probes that may be in flight at once. A wedged daemon leaves its
+#: thread blocked on a socket read that nothing can cancel, so this caps how
+#: many such threads can ever exist.
 _PROBE_POOL_WORKERS = 4
 _probe_pool: concurrent.futures.ThreadPoolExecutor | None = None
 _probe_pool_lock = threading.Lock()
+#: Handed out before a submit, returned when the WORK ends -- not when the
+#: caller stops waiting. Bounding the pool alone bounded threads and not the
+#: queue: `submit` accepts regardless, so every poll during an outage appended
+#: another pending exec, and on recovery that backlog ran first while fresh
+#: probes waited behind it. With a slot per worker nothing ever queues; a poll
+#: that finds none free is answered now, and "not ready" is the honest answer
+#: when the daemon cannot be asked.
+_probe_slots = threading.Semaphore(_PROBE_POOL_WORKERS)
 
 
 def _probe_executor() -> concurrent.futures.ThreadPoolExecutor:
@@ -434,21 +440,32 @@ def _probe_executor() -> concurrent.futures.ThreadPoolExecutor:
 
 
 def _exec_with_deadline(container, cmd, deadline_s: int):
-    """``container.exec_run(cmd)`` that cannot outlive ``deadline_s``.
+    """``container.exec_run(cmd)`` that cannot outlive ``deadline_s``, and
+    never queues behind a call that already gave up.
 
     docker-py offers no per-call timeout, so the call runs on a worker and the
     caller stops waiting. It must NOT be a `with ThreadPoolExecutor(...)`:
     leaving that block calls `shutdown(wait=True)`, which waits for the very
-    call the deadline exists to stop waiting for -- the deadline would look
-    right and do nothing. (Devin Review on this PR.)
-
-    A shared, bounded pool rather than one per call, so a daemon that wedges
-    cannot be made to leak a thread per poll.
+    call the deadline exists to stop waiting for.
     """
+    if not _probe_slots.acquire(blocking=False):
+        raise TimeoutError("no readiness probe slot free")
+
+    def _work():
+        try:
+            return container.exec_run(cmd)
+        finally:
+            _probe_slots.release()
+
     try:
-        return _probe_executor().submit(container.exec_run, cmd).result(timeout=deadline_s)
+        return _probe_executor().submit(_work).result(timeout=deadline_s)
     except concurrent.futures.TimeoutError as exc:
         raise TimeoutError(f"readiness probe exceeded {deadline_s}s") from exc
+
+
+#: Ceiling on one readiness exec, comfortably under the 60s the caller
+#: (`src.data_apps.runner_client`) waits and far under the Docker client's own.
+_READY_PROBE_DEADLINE_S = 10
 
 
 def _ready(container) -> bool:
