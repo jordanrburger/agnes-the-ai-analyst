@@ -833,6 +833,18 @@ const SECTION_META = {
 const LOCK_ICON = {{ ico.icon('lock', size=14)|string|tojson }};
 
 let DANGER_SECTIONS = new Set(["auth", "server"]);
+// Field-level companion to DANGER_SECTIONS — a section can be mostly
+// harmless (`instance`: name, subtitle, theme, ...) but carry a few leaves
+// whose blast radius rivals a whole danger section (`instance.logo_svg` /
+// `logo_mark_svg` / `support` / `overview` / `custom_scripts` all render raw
+// via `| safe`). Driven by the server-shipped `danger_fields` map (see
+// `_DANGER_FIELDS` in app/api/admin.py) for the same reason DANGER_SECTIONS
+// is — the literal fallback here is only for an older API that doesn't send
+// the field yet. Values are Sets of bare field names (not `section.field`) so
+// the save flow's lookup by section stays a plain membership test.
+let DANGER_FIELDS = {
+  instance: new Set(["logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"]),
+};
 
 // ── Banner ─────────────────────────────────────────────────────────────
 let _bannerTimer = null;
@@ -1007,6 +1019,9 @@ function renderLeafInput(fieldId, section, pathSegments, kind, value, opts, isUn
       placeholderAttr = ` placeholder="(defaults to ${escHtml(String(resolved))})"`;
     }
   }
+  // Remember a multi-line stored value: the input cannot carry its line breaks (see `keepMultiline`).
+  if (typeof v === "string" && /[\r\n]/.test(v)) multilineOriginals.set(fieldId, v);
+  else multilineOriginals.delete(fieldId);
   return `<input id="${fieldId}" type="text" data-section="${section}" data-key="${escHtml(dottedKey)}" data-path="${dataPath}" value="${escHtml(v)}"${placeholderAttr}>`;
 }
 
@@ -1894,7 +1909,7 @@ function collectSection(section) {
     }
     const dotKey = el.dataset.key;
     if (!dotKey && !el.dataset.path) continue;
-    let raw = el.value;
+    let raw = keepMultiline(el.value, multilineOriginals.get(el.id));
     // Skip empty secret fields — operator left them blank to preserve the
     // existing value. Sending "" would overwrite the secret with empty.
     if (el.classList.contains("is-secret") && raw === "") continue;
@@ -2013,7 +2028,7 @@ async function onSaveSection(section) {
     return;
   }
 
-  const isDanger = DANGER_SECTIONS.has(section);
+  const isDanger = isDangerSave(section, patch);
   if (isDanger) {
     const confirmed = await confirmDanger(section, patch);
     if (!confirmed) return;
@@ -2037,11 +2052,66 @@ function diffPreview(section, patch) {
   return rows;
 }
 
+// A multi-line string leaf (a YAML block scalar, the way config/instance.yaml.example writes a logo) is
+// rendered as <input type="text">, and the value of a text input has no line breaks, so an UNTOUCHED leaf
+// reads back flattened. Send the stored text instead: the resend is then exactly what GET returned, the
+// server can compare exactly, and a change of line breaks stays an edit (in a script a newline ends a `//`
+// comment, so it is not formatting). `renderLeafInput` remembers the stored text per field id.
+const multilineOriginals = new Map();
+function keepMultiline(raw, stored) {
+  return typeof stored === "string" && /[\r\n]/.test(stored) && raw === stored.replace(/[\r\n]/g, "")
+    ? stored
+    : raw;
+}
+
+// False for "nothing here" — undefined/null/""/[]/{}. `collectSection`
+// resends every leaf of the section it's saving, including an unset
+// field's rendered-blank default, so a bare inequality against the
+// original snapshot would flag every future save of an instance that has
+// never had a custom logo (before=undefined, after="") — not just the one
+// that actually sets it. Mirrors `_is_meaningfully_set` in app/api/admin.py.
+function isMeaningfullySet(value) {
+  if (value === undefined || value === null || value === "") return false;
+  if (Array.isArray(value) && value.length === 0) return false;
+  if (typeof value === "object" && Object.keys(value).length === 0) return false;
+  return true;
+}
+
+// Dotted `section.field` paths among DANGER_FIELDS[section] whose patch
+// value is a real, non-empty payload that differs from the original
+// snapshot. Mirrors `_danger_fields_touched` in app/api/admin.py — the
+// server is still the actual gate; this is what lets the UI show the right
+// dialog instead of a bare 400.
+function dangerFieldsTouched(section, patch) {
+  const fields = DANGER_FIELDS[section];
+  if (!fields) return [];
+  const before = (original.sections && original.sections[section]) || {};
+  const touched = [];
+  for (const field of fields) {
+    if (!(field in patch)) continue;
+    const newVal = patch[field];
+    if (!isMeaningfullySet(newVal)) continue;
+    if (JSON.stringify(newVal) !== JSON.stringify(before[field])) {
+      touched.push(`${section}.${field}`);
+    }
+  }
+  return touched;
+}
+
+function isDangerSave(section, patch) {
+  return DANGER_SECTIONS.has(section) || dangerFieldsTouched(section, patch).length > 0;
+}
+
 function confirmDanger(section, patch) {
   return new Promise(resolve => {
     const rows = diffPreview(section, patch);
-    const sub = `You're about to change the <strong>${escHtml(section)}</strong> section. ` +
-      `This is flagged as danger-zone — a typo here can lock you out or break OAuth callbacks.`;
+    const fieldPaths = dangerFieldsTouched(section, patch);
+    const sub = DANGER_SECTIONS.has(section)
+      ? `You're about to change the <strong>${escHtml(section)}</strong> section. ` +
+        `This is flagged as danger-zone — a typo here can lock you out or break OAuth callbacks.`
+      : `You're about to change ${fieldPaths.map(p => `<strong>${escHtml(p)}</strong>`).join(", ")}. ` +
+        `This renders raw HTML/JS on every page that shows it — including the sign-in page, before ` +
+        `login — so it's flagged as danger-zone rather than saved silently.`;
     document.getElementById("danger-sub").innerHTML = sub;
     document.getElementById("danger-diff").innerHTML = rows.length
       ? rows.map(r => `<div class="diff-row"><span class="path">${escHtml(r.path)}</span> &mdash; ${escHtml(JSON.stringify(r.before))} &rarr; <strong>${escHtml(JSON.stringify(r.after))}</strong></div>`).join("")
@@ -2129,6 +2199,14 @@ async function loadConfig() {
     // field leaves the hardcoded pair in place).
     if (Array.isArray(original.danger_sections) && original.danger_sections.length) {
       DANGER_SECTIONS = new Set(original.danger_sections);
+    }
+    // Same override, field-level — an older API without `danger_fields`
+    // leaves the hardcoded DANGER_FIELDS map above.
+    if (original.danger_fields && typeof original.danger_fields === "object"
+        && Object.keys(original.danger_fields).length) {
+      DANGER_FIELDS = Object.fromEntries(
+        Object.entries(original.danger_fields).map(([section, fields]) => [section, new Set(fields)])
+      );
     }
     renderAll(original);
     loadDsVaultHint();

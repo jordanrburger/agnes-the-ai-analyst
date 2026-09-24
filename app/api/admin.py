@@ -240,6 +240,68 @@ def _normalize_primary_key(v):
     return v
 
 
+# Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
+# cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
+# element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
+# name spliced into `mkdir -p ~/<name>` (autoescape is not shell quoting). Each is held to the predicate
+# its resolver applies at render time, so what the editor accepts is what the page will actually use.
+#
+# Only a value the patch CHANGES is checked. The editor resends every leaf it holds, and a stored value
+# that predates the check (an old privacy link, a font stack with quotes) must not turn every unrelated
+# save into a 422; the resolvers already refuse to render it. Not danger fields: an ordinary value is
+# nothing to confirm, an unusable one is something to refuse.
+def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse a NEW value for ``instance.privacy_policy_url``, ``instance.workspace_dir`` or a ``theme.*``
+    colour, font or radius that its page cannot use safely. ``before`` is the stored config the patch is
+    merged into; a value equal to the stored one, blank or ``null`` is never refused.
+    """
+    from app.instance_config import (
+        THEME_CSS_VAR_MAP,
+        clean_css_value,
+        is_safe_link_href,
+        is_safe_workspace_dir_name,
+    )
+
+    def changed_value(section: str, key: str) -> Any:
+        """The patched value of ``section.key``, or ``None`` when absent, blank or the stored one."""
+        patch = sections.get(section)
+        if not isinstance(patch, dict) or key not in patch:
+            return None
+        value = patch[key]
+        stored_section = before.get(section)
+        stored = stored_section.get(key) if isinstance(stored_section, dict) else None
+        if value is None or value == "" or value == stored:
+            return None
+        return value
+
+    value = changed_value("instance", "privacy_policy_url")
+    if value is not None:
+        if not isinstance(value, str):
+            raise HTTPException(status_code=422, detail="instance.privacy_policy_url must be a string")
+        if value.strip() and not is_safe_link_href(value.strip()):
+            raise HTTPException(
+                status_code=422,
+                detail="instance.privacy_policy_url must be an http(s) URL or a relative path",
+            )
+
+    value = changed_value("instance", "workspace_dir")
+    folder = value.strip() if isinstance(value, str) else value
+    if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
+        raise HTTPException(
+            status_code=422,
+            detail="instance.workspace_dir must be a plain folder name: ASCII letters, digits, '.', '_' and '-'",
+        )
+
+    for key in THEME_CSS_VAR_MAP:
+        value = changed_value("theme", key)
+        if value is not None and clean_css_value(value) is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"theme.{key} holds characters that could end its CSS declaration "
+                "(a semicolon, quote, ampersand, brace, angle bracket, @, backslash, comment, url( or expression()",
+            )
+
+
 # Patches to these section paths must pass _validate_url_not_private. The
 # tuple is `(section, *intermediate_keys, leaf_key)` — same SSRF gate the
 # /configure wizard applies to keboola_url, so an admin can't sneak
@@ -1528,6 +1590,92 @@ _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
 # the audit entry can flag the change as high-risk and the UI can surface
 # the right warning copy.
 _DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
+
+# Field-level danger: a section that is mostly harmless branding/config but
+# carries a few leaves that are raw markup BY DESIGN — trusted-operator HTML/JS
+# rendered unescaped (`| safe`) into pages other people see:
+#   logo_svg / logo_mark_svg  the brand slot (`_app_rail.html`, `login.html`,
+#                             `chat.html`); logo_svg is on the pre-auth /login
+#   support / overview        the /home welcome hero (`_home_hero_intro.html`);
+#                             support is also on the /privacy page
+#   custom_scripts            `base.html`'s head/body injection points
+# All of them apply live, with no restart — the least-friction, widest-reach
+# write surface in this whole editor. The rest of `instance` (name, subtitle,
+# theme, favicon, ...) is plain text an admin edits routinely, so gating the
+# WHOLE section the way auth/server are gated would put a confirmation dialog
+# in front of a harmless rename. Keyed off the specific leaves instead, and
+# enforced by VALUE CHANGE (see `_danger_fields_touched`), not mere presence
+# in the patch — the editor always resends every leaf of the section it's
+# saving, so a presence check alone would trip on every future save of an
+# instance that has ever had a custom logo.
+#
+# A leaf that is NOT meant to be markup but reaches a page in a way autoescape
+# cannot make safe is a bug in its SINK, not something to confirm:
+# `instance.brand` (it was spliced into a hero subtitle) is escaped in the
+# templates; `instance.privacy_policy_url` (an `href`), `theme.*` (a CSS
+# declaration) and `instance.workspace_dir` (a pasted shell command) are held
+# to what their resolvers will render — see `_validate_sink_values_in_patch`.
+# `instance.custom_preamble` (text prepended to the install prompt) is
+# deliberately outside this gate: it is not markup, and the welcome-template,
+# prompts and workspace-prompt endpoints replace the whole prompt with no
+# confirmation, so gating one leaf would leave the class open.
+#
+# The confirmation belongs to THIS endpoint (the server-config editor and
+# `agnes admin config apply`); other admin endpoints that write rendered
+# content, such as the welcome template and the prompt endpoints, are separate
+# and are not gated by it.
+#
+# `tests/test_instance_leaf_escaping.py` renders every text leaf as a markup
+# canary and fails when one that is not listed here comes out unescaped.
+_DANGER_FIELDS: dict[str, tuple[str, ...]] = {
+    "instance": ("logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"),
+}
+
+
+def _is_meaningfully_set(value: Any) -> bool:
+    """False for "nothing here" — ``None``, ``""``, ``[]``, ``{}``.
+
+    The editor resends every leaf of the section it's saving, including an
+    unset field's rendered-blank default (an empty string for a text input,
+    an empty array for a never-populated `custom_scripts` list) — so
+    ``None -> ""`` is not a value change an operator introduced, it's the
+    field being sent at all. Only a save that puts a real, non-empty payload
+    in one of these leaves is the thing worth a confirmation click; clearing
+    one back out removes risk rather than adding it, so that isn't flagged
+    either.
+    """
+    return value not in (None, "", [], {})
+
+
+def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -> list[str]:
+    """Dotted ``section.field`` paths from ``_DANGER_FIELDS`` whose patch
+    value is a real, non-empty payload that differs from what's currently
+    stored.
+
+    A field absent from the patch was never "touched" — its section wasn't
+    necessarily even part of this save in a way that reaches this field. A
+    field present but unchanged, or resent at its blank default (see
+    ``_is_meaningfully_set``), is not "touched" either — only a save that
+    actually introduces or changes a non-empty dangerous payload should
+    cost the operator a confirmation click.
+    """
+    touched: list[str] = []
+    for section, fields in _DANGER_FIELDS.items():
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        current_section = current.get(section)
+        if not isinstance(current_section, dict):
+            current_section = {}
+        for field in fields:
+            if field not in patch:
+                continue
+            new_value = patch[field]
+            if not _is_meaningfully_set(new_value):
+                continue
+            if new_value != current_section.get(field):
+                touched.append(f"{section}.{field}")
+    return touched
 
 
 # --- Honest restart_required ------------------------------------------------
@@ -4170,9 +4318,10 @@ class ServerConfigUpdateRequest(BaseModel):
 
     Only the sections listed in `_EDITABLE_SECTIONS` are accepted; anything
     else is rejected with 400. `confirm_danger` must be true if the patch
-    touches any danger-zone section (auth.*, server.*), and
-    `confirm_connection_change` must be true to repoint a data source that
-    already has registrations.
+    touches a danger-zone section (auth.*, server.*) or changes one of the
+    raw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,
+    support, overview, custom_scripts), and `confirm_connection_change` must
+    be true to repoint a data source that already has registrations.
     """
 
     sections: dict[str, dict[str, Any]] = Field(
@@ -4181,7 +4330,10 @@ class ServerConfigUpdateRequest(BaseModel):
     )
     confirm_danger: bool = Field(
         default=False,
-        description="Must be true to apply changes touching auth.* or server.*",
+        description=(
+            "Must be true to apply changes touching auth.* or server.*, or changing one "
+            "of the raw-markup instance fields listed as danger_fields on GET"
+        ),
     )
     confirm_connection_change: bool = Field(
         default=False,
@@ -4527,6 +4679,7 @@ async def get_server_config(
         "sections": sections,
         "editable_sections": list(_EDITABLE_SECTIONS),
         "danger_sections": list(_DANGER_SECTIONS),
+        "danger_fields": {section: list(fields) for section, fields in _DANGER_FIELDS.items()},
         "secret_key_patterns": list(_SECRET_KEY_PATTERNS),
         # Known-but-optional fields per section so the UI can render
         # placeholders for fields the operator hasn't set yet (Phase J).
@@ -4797,6 +4950,20 @@ async def update_server_config(
         reset_cache()
         before = _load_current_instance_yaml()
 
+        # Field-level danger gate, INSIDE the lock and before any write, on the
+        # SAME snapshot the merge below and the audit diff are computed from — a
+        # pre-lock read could disagree with them under a concurrent save, and the
+        # audit row's `danger_fields` would then contradict its own `diff`.
+        danger_fields = _danger_fields_touched(before, request.sections)
+        if danger_fields and not request.confirm_danger:
+            raise HTTPException(
+                status_code=400,
+                detail=f"field(s) {', '.join(danger_fields)} require confirm_danger=true",
+            )
+
+        # Same snapshot, same lock: only a value this save CHANGES is held to the sink rules.
+        _validate_sink_values_in_patch(before, request.sections)
+
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the
         # operator confirmed against is the one that actually applies.
@@ -4858,6 +5025,7 @@ async def update_server_config(
         params={
             "sections": sorted(request.sections.keys()),
             "danger_sections": danger_touched,
+            "danger_fields": danger_fields,
             "diff": diff,
             "diff_count": len(diff),
         },
@@ -4875,6 +5043,9 @@ async def update_server_config(
         "sections_effect": sections_effect,
         "sections_updated": sorted(request.sections.keys()),
         "diff_count": len(diff),
+        # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
+        # stored value is not one, which a client's own diff cannot tell.
+        "danger_fields": danger_fields,
     }
 
 

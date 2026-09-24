@@ -194,7 +194,10 @@ Booleans are permissive: only `0/false/no/off/""` are false, so a typo is true.
 
 **Validated only on the write path** (`POST /api/admin/server-config`):
 unknown section → 400; `auth`/`server` without `confirm_danger` → 400;
-unresolvable `${VAR}` → refused; pinned field → 409; SSRF check on URL fields;
+a changed non-empty `instance.logo_svg`/`logo_mark_svg`/`support`/`overview`/`custom_scripts`
+without `confirm_danger` → 400; a changed `instance.privacy_policy_url` that is not http(s) or
+relative, `instance.workspace_dir` that is not a plain folder name, or `theme.*` value that can
+end its CSS declaration → 422; unresolvable `${VAR}` → refused; pinned field → 409; SSRF check on URL fields;
 range checks; auth-provider lockout check; `*_env` names against allowlists. A
 hand-edited file skips all of it.
 

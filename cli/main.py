@@ -63,7 +63,6 @@ from cli.commands.schema import schema_app
 from cli.commands.search import search_app
 from cli.commands.self_upgrade import self_upgrade_app
 from cli.commands.semantic_model import semantic_model_app
-from cli.commands.server import server_app
 from cli.commands.setup import setup_app
 from cli.commands.skills import skills_app
 from cli.commands.snapshot import snapshot_app
@@ -340,7 +339,6 @@ app.add_typer(self_upgrade_app, name="self-upgrade")
 # same implementation — idempotent, no divergence.
 app.add_typer(self_upgrade_app, name="self-update", hidden=True)
 app.add_typer(setup_app, name="setup")
-app.add_typer(server_app, name="server")
 app.add_typer(explore_app, name="explore")
 app.add_typer(catalog_app, name="catalog")
 app.add_typer(glossary_app, name="glossary")
