@@ -51,7 +51,7 @@ Later decisions depend on earlier ones. Suggested sessions:
   - **Administrator** — web `/admin`, CLI `agnes admin`, REST.
   - **External caller** — agent API (`/api/v1/agents/{slug}/responses`), MCP, PAT-authenticated.
 - License is PolyForm Small Business 1.0.0: free use only for organizations with
-  fewer than 100 people **and** under 1M USD (2019) revenue (`LICENSE:35-37`);
+  fewer than 100 people **and** under 1M USD prior-year revenue (2019 dollars, adjusted for inflation) (`LICENSE:35-37`);
   anyone larger needs a commercial license.
 - Real deployments are far above that profile: `docs/DEPLOYMENT.md:61,81`
   records a 64-vCPU / ~250 GiB VM OOM-killed serving DuckDB queries, and an
@@ -77,9 +77,9 @@ Later decisions depend on earlier ones. Suggested sessions:
 |---|---|---|---|
 | Deployment tiers | S = single process, 2 vCPU / 2 GB minimum; M = role-split api/gateway/worker + Postgres + Redis on one VM; L = multi-VM, object-store distribution | `docs/DEPLOYMENT.md:260`, `:1010`, `:1283` | design |
 | Concurrent analysts | 50 (catalog/query mix, query p95 < 2 s over ≥10 M rows) | `docs/superpowers/specs/2026-07-16-three-plane-scalable-architecture.md:173` (Draft v2) | **target**, not measured |
-| Concurrent chat sessions | 100 (frame p95 < 500 ms); 3 per user | same spec `:177`; `app/chat/config.py:60` | target; per-user cap is code |
+| Concurrent chat sessions | 100 with a fake-agent runner, only a small real-sandbox sample (frame p95 < 500 ms); 3 per user | same spec `:177`; `app/chat/config.py:60` | target (not real-agent load); per-user cap is code |
 | Concurrent downloads | 200 | same spec `:174` | target |
-| Chat spend | 20 USD/day per instance default | `app/chat/config.py:70` | code default |
+| Chat spend | 20 USD/day per sender (not per instance — instance spend scales with active users) | `app/chat/config.py:64-70` | code default |
 | Data apps | per-app caps on tables, columns, rows per request, storage | `config/instance.yaml.example` (`data_apps`) | code default |
 | Remote query cost | 5 GiB scan cap (BigQuery remote), 10 GiB per materialize | `CLAUDE.md`, instance config | code default |
 | Largest real VM | 64 vCPU / ~250 GiB, OOM-killed; six replicas by hand | `docs/DEPLOYMENT.md:61,81` | observed incident |
