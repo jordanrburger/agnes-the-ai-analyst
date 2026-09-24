@@ -470,4 +470,6 @@
 
 /* The expired-connections notice is the shared page notice, unchanged — it
    only needs the toolbar's top margin to sit under the tabs. */
-#act-conn-card { margin-top: 14px; }
+/* A page notice is the first thing under the strip and carries its own
+   bottom margin (`.idx-band-inner > .pnote`); the toolbar does not add to it. */
+.pnote + .act-fbar { margin-top: 0; }

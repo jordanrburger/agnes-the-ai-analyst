@@ -5061,6 +5061,14 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     color: var(--ds-text-secondary);
 }
 
+/* The Agents area head (macros/_agent_tabs.html `head`): shared by /agents
+   and /agents/schedules so the tab strip below it sits at one height. */
+.ag-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; padding-bottom: 24px; }
+.ag-head h1 { display: flex; align-items: center; gap: 10px; }
+/* A page-level notice is the FIRST thing in the surface band, under the tab
+   strip, on every page of an area — never in the head, where it would move
+   the strip. One margin below it, whatever follows. */
+.idx-band-inner > .pnote, .idx-band-inner > div > .pnote { margin: 0 0 20px; }
 .page-title,
 .page-header--plain .page-header__title {
     margin: 0;

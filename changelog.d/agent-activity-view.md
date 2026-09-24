@@ -35,3 +35,6 @@
   offering a link that goes nowhere — a run that fails never gets far enough to
   write a conversation, which is also why the chat list could never have been
   the home for this.
+- The two tabs share one header, so the tab strip and any page notice sit at
+  the same height whether you are on Agents or Schedules — switching no longer
+  moves the page.

@@ -32,3 +32,21 @@
       'count_label': ('%d schedule needs you' % attention) if attention == 1 else ('%d schedules need you' % attention)},
    ], aria_label='Agents sections') }}
 {% endmacro %}
+
+{# The whole header both pages share — title, lede, strip — as ONE macro, so
+   the strip sits at the same height on either tab. Each page used to type
+   its own title and lede: the ledes were different lengths, and the head's
+   spacing lived in one page's inline stylesheet, so switching tabs moved the
+   strip by two lines. The lede therefore describes the AREA, not the tab; a
+   tab's own explanation belongs below the strip, where content is allowed
+   to differ. `#ag-page-head` is what the builder collapses when it takes
+   over the page. #}
+{% macro head(active, attention=0) %}
+<div class="ag-head" id="ag-page-head">
+  <div>
+    <h1 class="page-title">Agents</h1>
+    <p class="page-lede">An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready; Schedules shows what your agents have been doing on their own.</p>
+  </div>
+</div>
+{{ strip(active, attention) }}
+{% endmacro %}

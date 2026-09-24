@@ -52,8 +52,6 @@
      identity (avatar chip, preview greeting) uses the --ds-agnes assistant
      accent; actions stay on --ds-primary; entity-kind tags keep the
      categorical --ds-kind-* palette. */
-  .ag-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; padding-bottom: 24px; }
-  .ag-head h1 { display: flex; align-items: center; gap: 10px; }
 
   /* ── List view ── */
   /* The list is two bands — ready first, drafts under — because a card's
@@ -163,22 +161,21 @@
   .ag-empty .ag-ava { margin: 0 auto 12px; width: 46px; height: 46px; }
   .ag-empty h3 { margin: 0 0 6px; font-size: 16px; color: var(--ds-text-primary); }
   .ag-empty p { margin: 0 0 16px; color: var(--ds-text-secondary); font-size: 14px; }
-  /* The work-in-progress caveat rides the shared `.pnote` component
-     (macros/_page_notice.html, styled in style-custom.css). In the page head
-     it needs to stand clear of the lede above it; the builder's own copy
-     (rendered in JS, the head is hidden there) sits after the columns. */
-  .ag-head + .pnote { margin-top: 16px; }
+  /* The builder's own copy of a notice (rendered in JS) sits after the
+     columns; the page-level one rides `.idx-band-inner > .pnote`. */
   #ag-builder-view .pnote { margin: 18px 0 0; }
 </style>
 {% endblock %}
 
 {% block page_head %}
-<div class="ag-head" id="ag-page-head">
-  <div>
-    <h1 class="page-title">Agents</h1>
-    <p class="page-lede">An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Describe what you need and the builder configures it, grounded in anything you can access. Try it in Preview before you mark it ready.</p>
-  </div>
-</div>
+{{ agent_tabs.head(active_tab, agent_attention_count) }}
+{% endblock %}
+
+{% block page_surface %}
+{# Page-level notices sit FIRST under the tab strip — on both tabs, the same
+   slot (see agents_schedules.html). Wrapped so the builder view can hide it
+   along with the head. #}
+<div id="ag-list-notice">
 {# The "not wired to the surfaces yet" caveat is gone: agents run from here now
    (each card's Chat action opens a session as that agent). The other
    surfaces are still a per-surface rollout, but "you cannot use what you
@@ -203,20 +200,7 @@
                  label='Chat access') }}
   {% endif %}
 {% endif %}
-{# Build | Activity. The builder answers "what should this agent be"; Activity
-   answers "what has been happening", which spans every agent at once.
-
-   The Activity tab carries the attention count. A full-width notice used to
-   say the same thing here in a sentence, and it was the wrong instrument in
-   three ways: it hijacked the BUILDER page with an operational alert, it
-   pushed the whole page down every time it appeared or cleared, and it still
-   left the reader to find the row it was talking about. The tab is fixed
-   chrome, sits against the word it counts, and points at the place that
-   answers it. #}
-{{ agent_tabs.strip(active_tab, agent_attention_count) }}
-{% endblock %}
-
-{% block page_surface %}
+</div>
 {# Server-rendered, RBAC-scoped ingredients for the builder. #}
 <script type="application/json" id="ag-knowledge-data">{{ knowledge_sources | tojson }}</script>
 
@@ -554,6 +538,7 @@
   }
 
   var pageHead = document.getElementById('ag-page-head');
+  var pageNotice = document.getElementById('ag-list-notice');
   // Collapse the whole .idx-head band (not just its content) so the builder
   // view doesn't leave an empty grey strip above the white surface band.
   var pageHeadBand = pageHead ? pageHead.closest('.idx-head') : null;
@@ -562,6 +547,7 @@
      because they are the same question asked twice. */
   function setPageHead(show) {
     if (pageHead) pageHead.hidden = !show;
+    if (pageNotice) pageNotice.hidden = !show;
     if (pageHeadBand) pageHeadBand.hidden = !show;
     document.body.classList.toggle('ag-building', !show);
   }

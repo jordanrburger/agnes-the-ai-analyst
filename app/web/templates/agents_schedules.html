@@ -82,13 +82,7 @@
 {% endblock %}
 
 {% block page_head %}
-<div class="ag-head">
-  <div>
-    <h1 class="page-title">Agents</h1>
-    <p class="page-lede">What you have scheduled, when it next runs, and how it went last time. A schedule runs its agent unattended — nobody is watching, so this is where you find out what happened.</p>
-  </div>
-</div>
-{{ agent_tabs.strip(active_tab, agent_attention_count) }}
+{{ agent_tabs.head(active_tab, agent_attention_count) }}
 {% endblock %}
 
 {% block page_surface %}
