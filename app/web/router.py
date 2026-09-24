@@ -2092,6 +2092,39 @@ async def news_page(
     return templates.TemplateResponse(request, "news.html", ctx)
 
 
+@router.get("/whats-new", response_class=HTMLResponse)
+async def whats_new_page(
+    request: Request,
+    page: int = 1,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Product changelog of the running build, read from the bundled
+    ``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the
+    admin-authored news surface is on, its published version is pinned on top
+    so there is one "what's new" destination, not two."""
+    from app import whats_new
+
+    versions, total_pages = whats_new.page(page)
+    running = os.environ.get("AGNES_VERSION", "dev")
+    news = news_template_repo().get_current_published() if get_news_enabled() and page <= 1 else None
+    ctx = _build_context(
+        request,
+        user=user,
+        conn=conn,
+        is_admin=is_user_admin(user["id"], conn),
+        versions=versions,
+        page_no=min(max(1, page), total_pages),
+        total_pages=total_pages,
+        news=news,
+        running_version=whats_new.base_version(running),
+        running_build=running.partition("+")[2],
+        has_build=bool(versions) and versions[0].is_build,
+        preview=whats_new.PREVIEW_ENTRIES,
+    )
+    return templates.TemplateResponse(request, "whats_new.html", ctx)
+
+
 @router.get("/admin/news", response_class=HTMLResponse)
 async def admin_news_editor(
     request: Request,
