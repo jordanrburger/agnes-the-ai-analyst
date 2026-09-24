@@ -147,6 +147,9 @@ def apply_content_headers(response: Response, *, frame: bool = False, asset_orig
     h["content-security-policy"] = content_csp(asset_origin, frame=frame)
     h["x-frame-options"] = "SAMEORIGIN" if frame else "DENY"
     h["x-content-type-options"] = "nosniff"
+    # No speculative DNS resolution of hosts named in author content: a
+    # lookup carries data in the name even where no request ever follows.
+    h["x-dns-prefetch-control"] = "off"
     h["referrer-policy"] = "no-referrer"
     h["cache-control"] = "private, no-store"
     h["cross-origin-opener-policy"] = "same-origin"

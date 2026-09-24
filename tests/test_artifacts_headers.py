@@ -68,6 +68,9 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
         assert "connect-src 'none'" not in csp
     assert "worker-src 'none'" in csp
     assert response.headers["x-content-type-options"] == "nosniff"
+    # No speculative DNS lookups of hosts named in author content (a lookup
+    # can carry data in the name even where no request is ever made).
+    assert response.headers["x-dns-prefetch-control"] == "off"
     assert response.headers["referrer-policy"] == "no-referrer"
     assert response.headers["cache-control"] == "private, no-store"
     assert response.headers["cross-origin-opener-policy"] == "same-origin"
