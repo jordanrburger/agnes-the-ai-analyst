@@ -18,8 +18,8 @@ Two halves, and they have to meet:
   cap = 3") and cannot be shown to anyone;
 * the client maps that onto the shared copy in `chat_errors.js` — named cause,
   caution tone (a cap the reader can clear is not a fault), and the titles of
-  the conversations holding the slots, because "delete one" is only actionable
-  if you know which.
+  the conversations holding the slots, because "wait for one" is only
+  actionable if you know which.
 
 The client half runs the shipped functions under node, in the style of
 `tests/test_chat_starter_click.py`: grepping for `refusalCopy` would pass with
@@ -304,11 +304,12 @@ def test_a_cap_refusal_names_the_cap_on_screen() -> None:
     # Both numbers, said as numbers.
     assert "3 conversations" in msg, msg
     assert "allows 3" in msg, msg
-    # …and what closes one. "Delete", not "close": DELETE /sessions/{id} kills
-    # the live session and frees the slot; there is no "close" control to hunt
-    # for.
-    assert "delete" in msg.lower(), msg
-    assert "sidebar" in msg.lower(), msg
+    # …and what closes one. Every conversation the cap can still name is
+    # genuinely running (TEAG-214 / #2833 stopped idle/awaiting-answer ones
+    # from holding a slot at all), so the way out is to wait — never delete,
+    # which throws away an answer the reader just got.
+    assert "wait" in msg.lower(), msg
+    assert "delete" not in msg.lower(), msg
     # The typed question is not lost, and the reader is told so.
     assert "back in the box" in msg.lower(), msg
     # The three things it must NOT say. The first is the bug: an outage
@@ -327,9 +328,8 @@ def test_a_cap_refusal_is_a_caution_not_a_fault() -> None:
 
 
 def test_a_cap_refusal_names_the_conversations_holding_the_slots() -> None:
-    """ "Delete one" is only actionable if the reader knows which ones count.
-    Four conversations that answered an hour ago look exactly like four that
-    are still working."""
+    """ "Wait for one" is only actionable if the reader knows which ones to
+    wait on — the ids alone do not say that."""
     notice = _notice(
         {
             "status": 429,

@@ -466,9 +466,11 @@ function _renderSuggestionNote(list, state) {
  *  handled correctly.
  *
  *  `opts.items` are short strings listed under the sentence. The cap refusal
- *  uses them to NAME the conversations holding the slots: "delete one" is only
- *  actionable if the reader knows which ones are counted, and four answered
- *  conversations left open look identical to four that are not. */
+ *  uses them to NAME the conversations holding the slots: "wait for one" is
+ *  only actionable if the reader knows which ones are counted — and by the
+ *  time this fires, every one named is genuinely running (TEAG-214 / #2833
+ *  stopped a finished or awaiting-answer conversation from holding a slot at
+ *  all), so there is no "look the same but aren't" case left to worry about. */
 export function showSuggestionFailure(message, onRetry, opts) {
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");

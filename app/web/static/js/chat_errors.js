@@ -26,12 +26,13 @@
  *  the reader was doing ("your file" is wrong on a rename), so they name the
  *  CAUSE and the way out instead. */
 export const SAY = {
-  // Delete is the control that frees a slot right away — DELETE
-  // /sessions/{id} kills the live session before archiving it. Naming a
-  // "close" action would send the reader looking for one that isn't there.
+  // A finished conversation and one waiting on a question card no longer
+  // hold a slot (TEAG-214 / #2833) — every conversation this can still name
+  // is genuinely running right now, so "delete one" was never true advice
+  // (it throws away an answer the reader just got) and "wait" always is.
   conversationCap:
     "You already have the maximum number of conversations running. " +
-    "Delete one you're finished with from the sidebar, then try again.",
+    "Wait for one to finish, then try again.",
   // "instance" is a deployment word; the reader has a workspace.
   monthlyBudget:
     "This workspace has used its AI budget for the month. An admin can raise it.",
@@ -100,7 +101,7 @@ export function conversationCapCopy(open, cap) {
   if (!Number.isFinite(n) || !Number.isFinite(c) || n < 1 || c < 1) return SAY.conversationCap;
   return (
     `You have ${n} conversation${n === 1 ? "" : "s"} running and this workspace allows ${c} at a time. ` +
-    "Delete one you're finished with from the sidebar, then try again."
+    "Wait for one to finish, then try again."
   );
 }
 
