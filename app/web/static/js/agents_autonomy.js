@@ -67,11 +67,20 @@
     return { kind: 'mcp_source', source: '', value: '', repos: [], reposDraft: '', busy: false, err: '' };
   }
 
+  /* The full set of `agent_scope` item types a plain scope PUT may carry —
+     mirrors the server's `_ITEM_TYPES` (app/api/agents_admin.py). The
+     audience-class pin rides the SAME table under a different item_type but
+     is never round-tripped through `items` — omitting `audience_class` from
+     the PUT body is what preserves it (see `toggleConnection`). */
+  var SCOPE_ITEM_TYPES = ['plugin', 'connection', 'table', 'data_package', 'collection', 'memory_domain', 'slack_channel'];
+
   function freshState(a) {
     return {
       agent: a,
       sources: null,     // [{id, name}] MCP sources the owner can reach (null = loading)
       connScope: null,   // null = the agent keeps every connection; else {source_id: 1} it may reach
+      connBusy: {},      // source_id -> true while a scope PUT for it is in flight
+      connErr: '',       // last connection-scope-edit failure, shown under the toggle list
       toolSource: {},    // passthrough tool_id -> source_id
       trig: { rows: null, err: null, form: blankTrigForm(), revealed: null, deliveries: {}, open: {} },
       appr: { data: null, err: null, working: null, busy: false, msg: '' },
@@ -705,8 +714,52 @@
     if (c.rows === null) return '<p class="ag-row-desc aa-loading">Loading credentials…</p>';
     var rows = c.rows.length ? c.rows.map(credRow).join('')
       : '<p class="ag-emptyrows">No credentials of its own — every run uses yours.</p>';
-    return '<div class="ag-rows">' + rows + '</div>' + credFormHtml() +
+    return connectionsPanelHtml() +
+      '<div class="ag-rows">' + rows + '</div>' + credFormHtml() +
       '<div class="ag-note">Values are write-only: stored encrypted, never shown again, not even to you. Remove one and the agent falls back to your own credential.</div>';
+  }
+
+  /* ── Connections in scope ──
+     No other part of the builder edits `connections_mode='selected'` scope
+     (the Data & resources / Capabilities sections write plugin/table/
+     data_package/collection/memory_domain items only — never `connection`,
+     see `app/api/agents_builder_shared.py::_KNOWLEDGE_ITEM_TYPES`), so this
+     is the one place an owner can add an MCP source to a `selected`-mode
+     agent without the CLI. It lives here rather than a sixth section
+     because Credentials is the panel that already explains, and links to,
+     an out-of-scope source — the toggle sits right next to that hint,
+     answering it in place instead of sending the owner elsewhere. */
+  function connectionsPanelHtml() {
+    if (S.sources === null) return '';   // still loading — the form below says so once
+    var body;
+    if (S.connScope === null) {
+      body = '<div class="ag-note">This agent’s connection scope is “all” — it already reaches every ' +
+        'MCP source you can, so there is nothing to add here.</div>';
+    } else if (!S.sources.length) {
+      body = '<p class="ag-emptyrows">No MCP source with a usable tool is available to add yet.</p>';
+    } else {
+      var busy = S.connBusy || {};
+      body = '<div class="ag-rows">' + S.sources.map(function (s) {
+        var on = !!S.connScope[s.id];
+        var isBusy = !!busy[s.id];
+        return '<div class="ag-row">' +
+          '<div class="ag-row-body"><div class="ag-row-name">' + esc(s.name) + '</div></div>' +
+          '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') +
+            '" data-aa-conn-toggle="' + esc(s.id) + '" data-aa-conn-add="' + (on ? '0' : '1') + '"' +
+            (isBusy ? ' disabled' : '') + ' aria-pressed="' + (on ? 'true' : 'false') +
+            '" aria-label="' + (on ? 'Remove' : 'Add') + ' ' + esc(s.name) + ' ' + (on ? 'from' : 'to') +
+            ' this agent’s connection scope">' +
+            (isBusy ? 'Saving…' : (on ? '✓ In scope' : '+ Add to scope')) + '</button>' +
+        '</div>';
+      }).join('') + '</div>' +
+        (S.connErr ? '<div class="ag-sch-err" data-aa-err="connections">' + esc(S.connErr) + '</div>' : '');
+    }
+    return '<div class="ag-sch-form" data-aa-conn-panel>' +
+      '<h4>Connections in scope</h4>' +
+      '<p class="ag-hint">Which MCP sources this agent may hold a credential for, or use unattended without ' +
+        'asking. Adding one here widens only this agent’s own scope — never yours.</p>' +
+      body +
+    '</div>';
   }
 
   function credKey(r) { return r.kind + ':' + r.ref; }
@@ -766,7 +819,7 @@
         var srcHint = '<p class="ag-hint">Only sources with at least one tool you can use are listed.' +
           (outside
             ? ' ' + outside + ' more ' + (outside === 1 ? 'is' : 'are') + ' outside this agent’s connection scope, so it cannot hold a credential for ' +
-              (outside === 1 ? 'it' : 'them') + ' — add ' + (outside === 1 ? 'it' : 'them') + ' to the agent’s scope first (<code>agnes agent scope</code> or the agent API).'
+              (outside === 1 ? 'it' : 'them') + ' — add ' + (outside === 1 ? 'it' : 'them') + ' under “Connections in scope” above.'
             : '') + '</p>';
         target = (avail.length
           ? '<label class="ag-field"><span>MCP source</span><select data-aa-cred-field="source">' +
@@ -1057,6 +1110,52 @@
     return api(credUrl(kind, ref), { method: 'PUT', body: body });
   }
 
+  /* Add/remove one MCP source from the agent's connection scope. The scope
+     PUT REPLACES the whole set (`agents_repo().set_scope`), so this reads
+     the agent's own current scope fresh (never the possibly-stale copy this
+     module cached for the credential/approval pickers) and writes it back
+     with only the `connection` item for `sourceId` changed — every plugin,
+     table, data_package, collection, memory_domain and slack_channel item
+     rides along untouched. `audience_class` is omitted from the body
+     entirely (never `{}`), which is what makes the server preserve any
+     collection-tier pin instead of clearing it (`SetScopeRequest.
+     audience_class`, omitted-vs-empty). A no-op while the agent's
+     `connections_mode` is 'all' — there is no per-source scope to edit. */
+  function toggleConnection(sourceId, add) {
+    if (!S || S.connScope === null) return;
+    var busy = S.connBusy || (S.connBusy = {});
+    if (busy[sourceId]) return;
+    busy[sourceId] = true;
+    S.connErr = '';
+    refresh('credentials');
+    var g = gen;
+    api(idUrl(S.agent, '')).then(function (d) {
+      if (!d) throw new ApiError(0, {});
+      var items = (d.scope || [])
+        .filter(function (it) { return SCOPE_ITEM_TYPES.indexOf(it.item_type) >= 0; })
+        .map(function (it) { return { item_type: it.item_type, item_id: it.item_id }; });
+      var already = items.some(function (it) { return it.item_type === 'connection' && it.item_id === sourceId; });
+      if (add) {
+        if (!already) items.push({ item_type: 'connection', item_id: sourceId });
+      } else {
+        items = items.filter(function (it) { return !(it.item_type === 'connection' && it.item_id === sourceId); });
+      }
+      return api(idUrl(S.agent, '/scope'), { method: 'PUT', body: { items: items } });
+    }).then(function () {
+      if (!live(g)) return;
+      delete busy[sourceId];
+      // The credential picker and the approvals list both derive from the
+      // agent's connection scope — reload both so a newly-added source is
+      // immediately offered, not just marked "in scope" here.
+      return Promise.all([loadSources(g), loadApprovals(g)]);
+    }).catch(function (e) {
+      if (!live(g)) return;
+      delete busy[sourceId];
+      S.connErr = errMsg(e, 'Could not update this agent’s connections — try again.');
+      refresh('credentials');
+    });
+  }
+
   function saveNewCredential() {
     var f = S.cred.form, g = gen;
     var ref = f.kind === 'git' ? 'github.com' : f.source;
@@ -1191,6 +1290,7 @@
     '[data-aa-trig-deliv],[data-aa-copy-url],[data-aa-copy-secret],[data-aa-reveal-done],[data-aa-chip-add],' +
     '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-save],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
     '[data-aa-cred-kind],[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
+    '[data-aa-conn-toggle],' +
     '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail]';
 
   document.addEventListener('click', function (ev) {
@@ -1226,6 +1326,7 @@
     else if (t.hasAttribute('data-aa-cred-replace')) toggleReplace(at('data-aa-cred-replace'));
     else if (t.hasAttribute('data-aa-cred-del')) removeCredential(at('data-aa-cred-del'));
     else if (t.hasAttribute('data-aa-rep-save')) saveReplace();
+    else if (t.hasAttribute('data-aa-conn-toggle')) toggleConnection(at('data-aa-conn-toggle'), at('data-aa-conn-add') === '1');
     else if (t.hasAttribute('data-aa-exec-save')) saveExecution(false);
     else if (t.hasAttribute('data-aa-exec-clear')) saveExecution(true);
     else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }

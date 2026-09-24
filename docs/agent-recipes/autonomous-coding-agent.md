@@ -104,11 +104,14 @@ agnes agent scope set coder --connection <github-mcp-source-id> \
 ```
 
 New agents start with every scope mode `selected`, so list exactly the MCP
-sources (`--connection`) and skills (`--plugin`) it may use. Do this with the
-CLI or the agent API: the builder page cannot add an MCP connection to an
-agent's scope, and steps 4 and 5 only offer sources that are already in it.
-`scope set` replaces the agent's whole scope, so every later change repeats
-the full list. Do not pin
+sources (`--connection`) and skills (`--plugin`) it may use — steps 4 and 5
+only offer sources that are already in it. Either the CLI/agent API above, or
+the builder page: **Credentials** → **Connections in scope** toggles one
+source in or out without touching anything else in the agent's scope (it
+reads the current scope and writes it back with only that one item changed,
+so plugins/tables/data packages/collections/memory domains/Slack bindings are
+untouched — unlike a hand-written `scope set`, which replaces the whole set,
+so every later CLI change there repeats the full list). Do not pin
 `--model` unless it matches the model the engine runs; a mismatch is refused
 by the broker as `403 model_not_allowed`. Set memory writes to **propose** in
 the builder (`/agents?open=<id>` → Knowledge) so a human approves everything
@@ -272,7 +275,7 @@ Follow [`retrospective-loop.md`](retrospective-loop.md). In short:
 | Fire URL answers `404` | Triggers are off (`agents.inbound_triggers.enabled`), the trigger is disabled, or the id is wrong. |
 | `401 bad_signature` | The secret on the trigger differs from the sender's. Rotate it with `agnes agent trigger rotate coder <name> --secret-stdin`. |
 | `401 stale_timestamp` | The instance clock is off by more than five minutes. |
-| The Credentials picker offers no MCP source | The source is not in the agent's connection scope. Re-run step 3's `agnes agent scope set` with every connection and plugin the agent should keep plus this source: `scope set` replaces the whole scope, so listing only the new source drops the rest. |
+| The Credentials picker offers no MCP source | The source is not in the agent's connection scope. Fix it in place: builder → **Credentials** → **Connections in scope** → *Add to scope* for that source (it preserves the rest of the scope). Or re-run step 3's `agnes agent scope set` with every connection and plugin the agent should keep plus this source: `scope set` replaces the whole scope, so listing only the new source drops the rest. |
 | The run says a tool call was denied | The tool is not approved (step 5), or its grant lacks `allow_mutating` (step 2). |
 | Git clone refused with `403 git_repo_not_allowed` | Add the repository to the git credential's `--allow-repo` list. |
 | Git clone refused with `403 git_credential_missing` | No `github.com` git credential on this agent (step 4). |

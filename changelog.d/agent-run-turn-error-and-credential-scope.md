@@ -1,3 +1,12 @@
+### Added
+- **The `/agents` builder can now add an MCP source to an agent's connection
+  scope.** Credentials → **Connections in scope** toggles a source in or out
+  without a CLI round trip; it reads the agent's current scope and writes it
+  back with only that one item changed, so nothing else granted (plugins,
+  tables, data packages, collections, memory domains, Slack channel
+  bindings) is touched. Owner-only, and inert while `connections_mode` is
+  `all`.
+
 ### Fixed
 - **A background agent run whose turn ended on an error is now `failed`, not
   `succeeded`.** A scheduled or triggered run whose engine refused the turn

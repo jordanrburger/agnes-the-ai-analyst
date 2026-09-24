@@ -160,8 +160,10 @@ SHARED = {"id": "ag2", "slug": "their-bot", "owner_user_id": "u2", "card": {"own
 SCENARIOS = {
     "loading": {"agent": MINE},
     # A builder-made agent narrows its connections (connections_mode
-    # 'selected') and the builder has no editor for them: a source outside
-    # the scope would only earn a 409 source_not_in_agent_scope on save.
+    # 'selected'); a source outside the scope would earn a 409
+    # source_not_in_agent_scope on a credential save, so the Credentials
+    # section's own "Connections in scope" panel is what an owner uses to
+    # widen it — no other builder section edits `connection` scope items.
     "conn_scoped": {
         "agent": MINE,
         "set": {
@@ -173,6 +175,29 @@ SCENARIOS = {
     "conn_none": {
         "agent": MINE,
         "set": {"sources": [{"id": "src-gh", "name": "GitHub MCP"}], "connScope": {}, "cred.rows": []},
+    },
+    "conn_all": {
+        # connections_mode='all' — loadSources leaves S.connScope null.
+        "agent": MINE,
+        "set": {"sources": [{"id": "src-gh", "name": "GitHub MCP"}], "connScope": None, "cred.rows": []},
+    },
+    "conn_busy": {
+        "agent": MINE,
+        "set": {
+            "sources": [{"id": "src-lin", "name": "Linear"}, {"id": "src-gh", "name": "GitHub MCP"}],
+            "connScope": {"src-lin": 1},
+            "connBusy": {"src-gh": True},
+            "cred.rows": [],
+        },
+    },
+    "conn_err": {
+        "agent": MINE,
+        "set": {
+            "sources": [{"id": "src-lin", "name": "Linear"}],
+            "connScope": {},
+            "connErr": "Could not update this agent’s connections — try again.",
+            "cred.rows": [],
+        },
     },
     "shared": {"agent": SHARED},
     "pg": {
@@ -461,13 +486,74 @@ class TestCredentials:
     def test_sources_outside_the_connection_scope_are_not_offered(self, rendered):
         body = rendered["conn_scoped"]["bodies"]["credentials"]
         assert '<option value="src-lin">Linear</option>' in body
-        assert "src-gh" not in body
+        # The credential picker's <select> still excludes it — the fix is the
+        # "Connections in scope" panel below (TestConnections), not widening
+        # this dropdown.
+        assert '<option value="src-gh">GitHub MCP</option>' not in body
         assert "1 more is outside this agent’s connection scope" in body
+        assert "under “Connections in scope” above" in body
 
     def test_no_source_in_scope_says_why_the_picker_is_empty(self, rendered):
         body = rendered["conn_none"]["bodies"]["credentials"]
         assert 'data-aa-cred-field="source"' not in body
         assert "1 more is outside this agent’s connection scope" in body
+
+
+class TestConnections:
+    """The "Connections in scope" panel — the fix for the bug this task is
+    about: a `connections_mode='selected'` agent had no UI to grant it an
+    MCP source, only `agnes agent scope set`. Lives inside Credentials (see
+    the module comment above `connectionsPanelHtml`)."""
+
+    def test_in_scope_source_shows_as_in_scope(self, rendered):
+        body = rendered["conn_scoped"]["bodies"]["credentials"]
+        assert "data-aa-conn-panel" in body
+        assert re.search(r'class="ag-tglbtn on" data-aa-conn-toggle="src-lin" data-aa-conn-add="0"', body)
+        assert "✓ In scope" in body
+
+    def test_out_of_scope_source_offers_add(self, rendered):
+        body = rendered["conn_scoped"]["bodies"]["credentials"]
+        assert re.search(r'class="ag-tglbtn" data-aa-conn-toggle="src-gh" data-aa-conn-add="1"', body)
+        assert "+ Add to scope" in body
+
+    def test_mode_all_shows_no_toggles(self, rendered):
+        body = rendered["conn_all"]["bodies"]["credentials"]
+        assert "data-aa-conn-toggle" not in body
+        assert "connection scope is “all”" in body
+
+    def test_a_pending_toggle_is_disabled_and_says_saving(self, rendered):
+        body = rendered["conn_busy"]["bodies"]["credentials"]
+        assert re.search(r'data-aa-conn-toggle="src-gh"[^>]*disabled', body)
+        assert "Saving…" in body
+
+    def test_a_failed_toggle_shows_its_error(self, rendered):
+        body = rendered["conn_err"]["bodies"]["credentials"]
+        assert 'data-aa-err="connections"' in body
+        assert "Could not update this agent’s connections" in body
+
+    def test_toggle_is_in_the_delegated_click_selector(self, module_src):
+        sel = module_src[module_src.index("var CLICK_SEL") : module_src.index(";", module_src.index("var CLICK_SEL"))]
+        assert "[data-aa-conn-toggle]" in sel
+
+    def test_toggle_reads_current_scope_before_writing_it_back(self, module_src):
+        """The PUT replaces the WHOLE scope — this must read the agent's own
+        current scope fresh and only touch the one connection item, never
+        clobber plugins/tables/data packages/collections/memory domains/slack
+        channel bindings already granted."""
+        fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
+        assert "api(idUrl(S.agent, ''))" in fn  # fresh GET of the agent, not the cached S.connScope
+        assert "SCOPE_ITEM_TYPES.indexOf(it.item_type) >= 0" in fn
+        assert "api(idUrl(S.agent, '/scope'), { method: 'PUT'" in fn
+        # audience_class is never sent — omitting it is what preserves a pin.
+        assert "audience_class" not in fn
+
+    def test_toggle_refreshes_credentials_and_approvals_on_success(self, module_src):
+        fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
+        assert "Promise.all([loadSources(g), loadApprovals(g)])" in fn
+
+    def test_toggle_is_a_noop_in_all_mode(self, module_src):
+        fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
+        assert "if (!S || S.connScope === null) return;" in fn
 
 
 class TestExecution:
