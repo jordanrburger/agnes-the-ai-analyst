@@ -40,6 +40,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.chat.structured_output import schema_directive
 from src.repositories import (
     agent_runs_repo,
     agent_schedules_repo,
@@ -388,6 +389,20 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     # `src.repositories.jobs.JobsRepository.enqueue`).
     idempotency_key = f"agent-schedule:{row['id']}:{int(now.timestamp() // 60)}"
     try:
+        # Prompt-steering, exactly as the direct path does it
+        # (`_create_agent_response_impl`, "Prompt-steering (C12)"): the worker
+        # validates the final answer against `response_format` but never adds
+        # the JSON directive itself -- only whoever enqueues the job does.
+        # Without it a schedule's prose answer fails EVERY run with
+        # `schema_validation_failed`. `row["prompt"]` stays what
+        # `agent_runs.prompt` records (`_open_run_for_schedule`): the directive
+        # is transport, not authorship. Inside the `try` so a malformed stored
+        # schema is recorded as `failed_enqueue` like any other dispatch error
+        # rather than escaping after the tick has already been claimed.
+        response_format = row.get("response_format")
+        prompt = row["prompt"]
+        if response_format is not None:
+            prompt = f"{prompt}\n\n{schema_directive(response_format)}"
         job = jobs_repo().enqueue(
             _JOB_KIND,
             {
@@ -395,7 +410,7 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
                 "owner_user_id": agent["owner_user_id"],
                 "owner_email": owner["email"],
                 "agent_id": agent["id"],
-                "prompt": row["prompt"],
+                "prompt": prompt,
                 "metadata": {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]},
                 # The schedule's OWN response_format — was hardcoded to
                 # None, which meant a scheduled run could never request
@@ -404,7 +419,7 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
                 # app/chat/agent_run_close.py::close_agent_run_for_job for
                 # the read-back half: the validated answer this produces
                 # lands in agent_runs.outcome_json.
-                "response_format": row.get("response_format"),
+                "response_format": response_format,
             },
             idempotency_key=idempotency_key,
         )

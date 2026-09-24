@@ -477,6 +477,64 @@ def test_run_due_passes_through_the_schedules_own_response_format(env, owner_cli
     assert job["payload_json"]["response_format"] == _RESPONSE_FORMAT
 
 
+def test_run_due_appends_the_schema_directive_to_a_schedules_prompt(env, owner_client):
+    """A schedule's `response_format` has to steer the MODEL, not only the
+    worker's validator. `_run_agent_response` (app/worker/kinds.py) validates
+    the final answer against `payload["response_format"]` and never adds the
+    JSON directive itself -- only the enqueuer does (`_create_agent_response_impl`,
+    "Prompt-steering (C12)"). Without it a prose answer fails EVERY scheduled
+    run with `schema_validation_failed` (Devin Review on #2760)."""
+    from app.api.agent_schedules import _dispatch_if_due
+    from app.chat.structured_output import schema_directive
+    from src.repositories import agent_schedules_repo, jobs_repo
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    row = dict(agent_schedules_repo().get(created["id"]))
+    row["response_format"] = _RESPONSE_FORMAT
+
+    assert _dispatch_if_due(row, datetime.now(timezone.utc)) is True
+
+    job = jobs_repo().get(agent_schedules_repo().get(created["id"])["last_job_id"])
+    payload = job["payload_json"]
+    assert payload["prompt"] == f"{_VALID_PAYLOAD['prompt']}\n\n{schema_directive(_RESPONSE_FORMAT)}"
+    assert "JSON" in payload["prompt"]
+    # The schema itself still rides along for the worker's validation.
+    assert payload["response_format"] == _RESPONSE_FORMAT
+
+
+def test_run_due_records_the_authored_prompt_not_the_directive(env, owner_client, monkeypatch):
+    """The directive is transport, not authorship: `agent_runs.prompt` keeps
+    the text a person wrote on the schedule, exactly as the direct path
+    records `body.input` (not the directive-suffixed input) -- so the run
+    history reads as what was asked, not as a wall of JSON Schema."""
+    import app.api.agent_schedules as schedules_module
+    from app.api.agent_schedules import _dispatch_if_due
+    from src.repositories import agent_schedules_repo
+
+    opened: list[dict] = []
+
+    class _FakeAgentRunsRepo:
+        def open_run(self, **kw):
+            opened.append(kw)
+
+    monkeypatch.setattr(schedules_module, "agent_runs_repo", lambda: _FakeAgentRunsRepo())
+    # `open_run` succeeding hands off to the reconcile step, which reaches for
+    # the (Postgres-only) real repo -- not what this test is about.
+    monkeypatch.setattr("app.chat.agent_run_close.reconcile_run_with_job", lambda job_id: None)
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    row = dict(agent_schedules_repo().get(created["id"]))
+    row["response_format"] = _RESPONSE_FORMAT
+
+    assert _dispatch_if_due(row, datetime.now(timezone.utc)) is True
+
+    assert len(opened) == 1
+    assert opened[0]["prompt"] == _VALID_PAYLOAD["prompt"]
+    assert "JSON Schema" not in opened[0]["prompt"]
+
+
 def test_run_due_skips_disabled_schedule(admin_client, owner_client):
     created = owner_client.post(
         "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "enabled": False}
