@@ -1038,6 +1038,52 @@ def _granted_store_entity_ids(auth: AuthContext) -> frozenset[str]:
     return granted_store_entity_ids(auth.account_id)
 
 
+def usage_text(active: int, calls: int, installed: int) -> str:
+    """The one-line usage summary a Marketplace card and its table cell print —
+    the same three numbers, in the same order, as the detail page's telemetry
+    chip ("N active · N calls · N installed", last 30 days)."""
+    if not (active or calls or installed):
+        return "No usage yet"
+    return f"{active} active · {calls} call{'s' if calls != 1 else ''} · {installed} installed"
+
+
+def _attach_marketplace_usage(items: list[dict]) -> None:
+    """Give every skill/plugin/agent-template row its 30-day usage.
+
+    Two bulk reads per source at most — the same `invocation_stats` rollup and
+    curated stack counts `GET /api/marketplace/items` already renders its cards
+    from — so the cost is fixed per page, never per row. A source with no row
+    on the page is not read at all. A failed read leaves the rows without a
+    usage line rather than printing zeros that would claim "nobody uses this".
+    """
+    keyed = [row for row in items if row.get("_usage_key")]
+    sources = {row["_usage_key"][0] for row in keyed}
+    stats: dict[str, dict] = {}
+    curated_counts: dict = {}
+    try:
+        from src.repositories import reports_repo
+
+        for source in sources:
+            stats[source] = reports_repo().invocation_stats(source)
+        if "curated" in sources:
+            from app.api.marketplace import _load_curated_stack_counts
+
+            curated_counts = _load_curated_stack_counts()
+    except Exception as e:
+        logger.warning("/library: could not load marketplace usage: %s", e)
+        for row in keyed:
+            row.pop("_usage_key", None)
+        return
+    for row in keyed:
+        source, name, extra = row.pop("_usage_key")
+        stat = stats.get(source, {}).get(name, {}) if name else {}
+        installed = extra if source == "flea" else int(curated_counts.get(extra, 0))
+        active = int(stat.get("distinct_users_30d") or 0)
+        calls = int(stat.get("invocations_30d") or 0)
+        row["usage"] = {"active_30d": active, "calls_30d": calls, "installed": installed}
+        row["usage_text"] = usage_text(active, calls, installed)
+
+
 def _all_store_entities(entity_type: str, uid: str, granted_ids: frozenset[str] = frozenset()) -> list[dict]:
     """EVERY store entity of `entity_type` this caller may see.
 
@@ -1887,6 +1933,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 items[-1]["trust_level"] = "verified"
             else:
                 items[-1]["trust_level"] = "unverified"
+            # Usage is keyed by the invocation name the telemetry rollup
+            # records; the install counter lives on the entity itself.
+            items[-1]["_usage_key"] = ("flea", s.get("synthetic_name") or "", int(s.get("install_count") or 0))
             # Stack membership: the install row, addable and removable by the
             # caller either way — including on their own entity.
             _inst = installed_store.get(s["id"])
@@ -2292,6 +2341,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             row["publisher_kind"] = "organization"
             row["verified"] = False
             row["trust_level"] = "org"
+            row["_usage_key"] = ("curated", pname or "", (mid, pname))
             # Same endpoint both ways: POST subscribes, DELETE unsubscribes
             # (`curated_install` / `curated_uninstall`). The Library's toggle
             # is kind-agnostic — it POSTs/DELETEs whatever the row names.
@@ -2390,6 +2440,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the rail chrome they are the ONLY way to the apps inventory (/apps 302s
     # to that section — see data_apps_list_page), so removing them strands
     # the surface.
+    _attach_marketplace_usage(items)
+
     if _data_apps_nav_enabled() and _sweep_needed("data_app"):
         from app.api.data_apps import _serialize as _da_serialize
         from src.repositories import data_apps_repo
