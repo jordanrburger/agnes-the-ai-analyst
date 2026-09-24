@@ -621,6 +621,14 @@ services:
       # parse. `apps.invalid` is inert: `.invalid` is reserved by RFC 2606 and
       # never resolves, so the vhost exists but nothing can reach it.
       - APPS_SUBDOMAIN_BASE=${APPS_SUBDOMAIN_BASE:-apps.invalid}
+      # Artifacts reader host (the Caddyfile's reader-host site block). Same
+      # `:-` treatment as DOMAIN_ALIAS: unset and empty both land on an inert
+      # loopback address (distinct from the alias default's port), so Caddy
+      # never sees an empty site address. Deliberately NOT mirrored onto the
+      # `app` service: the app reads it from `.env` via env_file, and an
+      # interpolated empty value there would override `artifacts.host` in
+      # instance.yaml.
+      - AGNES_ARTIFACTS_HOST=${AGNES_ARTIFACTS_HOST:-127.0.0.1:8082}
     depends_on:
       app:
         condition: service_healthy

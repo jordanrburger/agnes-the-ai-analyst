@@ -228,6 +228,16 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
+    # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
+    "artifacts_repo",
+    "artifact_comments_repo",
+    "design_systems_repo",
+    # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
+    "artifact_data_repo",
+    "artifact_reads_repo",
+    "artifact_webhooks_repo",
+    "artifact_user_tags_repo",
+    "artifact_watches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
@@ -854,6 +864,41 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
     },
+    # Artifacts — the artifact row, its versions, above-read grants,
+    # quota counters and the blob-deletion outbox
+    # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # app-state tables, no DuckDB backend.
+    "artifacts": {
+        PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
+    },
+    "artifact_comments": {
+        PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
+    },
+    "design_systems": {
+        PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
+    },
+    # Artifacts wave 2 — live-data snapshots, readership and change webhooks
+    # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
+    # brand-new app-state tables, no DuckDB backend.
+    "artifact_data": {
+        PG: ("src.repositories.artifact_data_pg", "ArtifactDataPgRepository"),
+    },
+    "artifact_reads": {
+        PG: ("src.repositories.artifact_reads_pg", "ArtifactReadsPgRepository"),
+    },
+    "artifact_webhooks": {
+        PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
+    },
+    # Personal artifact tags (migration 0156_artifact_user_tags) —
+    # POSTGRES-ONLY, A3 ratchet: brand-new app-state table, no DuckDB backend.
+    "artifact_user_tags": {
+        PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
+    },
+    # Artifact watches (migration 0159_artifact_watches) — POSTGRES-ONLY,
+    # A3 ratchet: brand-new app-state table, no DuckDB backend.
+    "artifact_watches": {
+        PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
+    },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
@@ -1477,6 +1522,54 @@ def export_watermarks_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+# Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; the
+# artifacts REST/reader/CLI/MCP surface lets that propagate to the
+# app-wide typed 501 handler.
+def artifacts_repo() -> Any:
+    """Artifacts metadata (PG-only)."""
+    return _build("artifacts")
+
+
+def artifact_comments_repo() -> Any:
+    """Artifact comment threads + replies (PG-only)."""
+    return _build("artifact_comments")
+
+
+def design_systems_repo() -> Any:
+    """Design systems + versions (PG-only)."""
+    return _build("design_systems")
+
+
+# Artifacts wave 2 (live data, readership, change webhooks) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; the artifacts
+# data/reads/webhooks surface lets that propagate to the app-wide typed 501
+# handler.
+def artifact_data_repo() -> Any:
+    """Stored live-data snapshots, one per (artifact, query) (PG-only)."""
+    return _build("artifact_data")
+
+
+def artifact_reads_repo() -> Any:
+    """Opt-in artifact readership rows (PG-only)."""
+    return _build("artifact_reads")
+
+
+def artifact_webhooks_repo() -> Any:
+    """Per-artifact change webhooks (PG-only)."""
+    return _build("artifact_webhooks")
+
+
+def artifact_user_tags_repo() -> Any:
+    """Private per-user artifact tags (PG-only)."""
+    return _build("artifact_user_tags")
+
+
+def artifact_watches_repo() -> Any:
+    """Readers' subscriptions to an artifact's changes (PG-only)."""
+    return _build("artifact_watches")
 
 
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises

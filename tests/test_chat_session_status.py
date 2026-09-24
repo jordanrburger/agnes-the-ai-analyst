@@ -1,4 +1,4 @@
-"""Per-user session status stream — derivation, publication, transport.
+"""Per-user session status stream — derivation, artifact, transport.
 
 Covers `app/chat/session_status.py` (pure derivation + coordination
 publish/read), the `ChatManager` call sites that publish on every state

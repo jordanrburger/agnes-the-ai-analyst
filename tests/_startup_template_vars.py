@@ -54,6 +54,10 @@ BASE_VARS: dict = {
     "data_apps_enabled": False,
     "data_apps_subdomain_base": "",
     "data_apps_runtime_image": "example/runtime:1",
+    # Artifacts: "" host = the feature is off on this VM (no .env lines).
+    "artifacts_host": "",
+    "artifacts_bucket": "",
+    "artifacts_prefix": "",
     "enable_watchdog": True,
     "cloud_logging_logs_active": True,
     "alert_webhook_url": "",

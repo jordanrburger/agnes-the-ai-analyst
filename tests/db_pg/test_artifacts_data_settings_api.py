@@ -1,0 +1,259 @@
+"""``GET/PUT /api/artifacts/{id}/data-settings``, ``GET .../data`` and
+``POST .../data/refresh`` (Task 4, spec §2.1/§2.3/§6).
+
+Postgres-only by necessity — every ``artifacts*``/``artifact_data`` table
+is PG-only (A3 ratchet); ``seeded_app_both`` skips the DuckDB side, which
+gets its own typed-501 pin in ``tests/test_artifacts_api.py``.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.artifacts.fakes import FakeObjectStore
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def fake_store(monkeypatch) -> FakeObjectStore:
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    return store
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch, fake_store):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+
+
+def _skip_unless_pg(state_backend) -> None:
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+
+
+def _service_account(admin_headers, client, group_ids):
+    r = client.post("/api/admin/service-accounts", json={"name": "svc", "slug": "svc-1"}, headers=admin_headers)
+    assert r.status_code == 201, r.text
+    account_id = r.json()["id"]
+    r2 = client.put(
+        f"/api/admin/service-accounts/{account_id}/artifact-audience",
+        json={"group_ids": group_ids},
+        headers=admin_headers,
+    )
+    assert r2.status_code == 200, r2.text
+    return account_id
+
+
+def _owners_group() -> str:
+    """A group the artifact owner (``analyst1``) is in: the backing account's
+    audience must cover the owner, who reads the artifact with no grant."""
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="owners")
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
+    return group["id"]
+
+
+def test_data_settings_roundtrip(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, tok, admin_tok = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+
+    r = c.get(f"/api/artifacts/{pub['id']}/data-settings", headers=tok)
+    assert r.status_code == 200 and r.json()["data_mode"] == "none"
+
+    account_id = _service_account(admin_tok, c, [_owners_group()])
+    r2 = c.put(
+        f"/api/artifacts/{pub['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["data_mode"] == "shared"
+    assert r2.json()["share_generation"] >= 1
+
+
+def test_data_settings_shared_needs_audience_coverage(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, tok, admin_tok = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="sales-team")
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
+
+    r = c.put(
+        "/api/sharing/artifact/" + pub["id"],
+        json={"group_ids": [group["id"]]},
+        headers=tok,
+    )
+    assert r.status_code == 200, r.text
+
+    account_id = _service_account(admin_tok, c, [])  # empty audience
+    r2 = c.put(
+        f"/api/artifacts/{pub['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert r2.status_code == 409
+    assert r2.json()["detail"]["error"] == "audience_exceeded"
+
+    # Widen the audience — now it's accepted.
+    c.put(
+        f"/api/admin/service-accounts/{account_id}/artifact-audience",
+        json={"group_ids": [group["id"]]},
+        headers=admin_tok,
+    )
+    r3 = c.put(
+        f"/api/artifacts/{pub['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert r3.status_code == 200, r3.text
+
+
+def test_get_data_manifest_and_refresh_enqueue(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+
+    r = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok)
+    assert r.status_code == 200
+    assert r.json()["mode"] == "none"
+    assert r.json()["snapshots"] == {}
+
+    # Same gate as the reader host: no live data, no refresh.
+    r2 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
+    assert r2.status_code == 409, r2.text
+    assert r2.json()["detail"]["error"] == "data_disabled"
+
+
+def test_shared_refresh_enqueues_once_then_honours_the_cadence(state_backend, seeded_app_both, fake_store, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, tok, admin_tok = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    # A refresh needs something to run: an artifact whose head has no
+    # queries.json is refused (``data_disabled``), so publish one with a query.
+    pub = c.post(
+        "/api/artifacts",
+        json={"markdown": "# Dash", "queries": [{"name": "revenue", "sql": "SELECT 1 AS n"}]},
+        headers=tok,
+    ).json()
+    account_id = _service_account(admin_tok, c, [_owners_group()])
+    assert (
+        c.put(
+            f"/api/artifacts/{pub['id']}/data-settings",
+            json={"data_mode": "shared", "data_identity_user_id": account_id},
+            headers=tok,
+        ).status_code
+        == 200
+    )
+    r = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
+    assert r.status_code == 202, r.text
+    # A second call before the job runs dedupes onto it.
+    r2 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
+    assert r2.status_code == 202
+    assert r2.json()["job_id"] == r.json()["job_id"]
+
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts import live_data
+
+    later = datetime.now(UTC) + timedelta(minutes=30)
+    monkeypatch.setattr(live_data.LiveDataService, "next_allowed_at", lambda self, artifact, viewer=None: later)
+    r3 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
+    assert r3.status_code == 429, r3.text
+    assert r3.json()["detail"]["error"] == "refresh_too_soon"
+    assert r3.json()["detail"]["next_allowed_at"]
+
+
+def test_main_origin_data_routes_refuse_outside_the_audience(state_backend, seeded_app_both, fake_store):
+    """``GET /data`` and ``POST /data/refresh`` re-check the audience rule on
+    every call, like the reader host's data token does."""
+    _skip_unless_pg(state_backend)
+    c, tok, admin_tok = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="audit-team")
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash"}, headers=tok).json()
+    assert (
+        c.put(f"/api/sharing/artifact/{pub['id']}", json={"group_ids": [group["id"]]}, headers=tok).status_code == 200
+    )
+    account_id = _service_account(admin_tok, c, [group["id"]])
+    assert (
+        c.put(
+            f"/api/artifacts/{pub['id']}/data-settings",
+            json={"data_mode": "shared", "data_identity_user_id": account_id},
+            headers=tok,
+        ).status_code
+        == 200
+    )
+    assert c.get(f"/api/artifacts/{pub['id']}/data", headers=tok).status_code == 200
+
+    # The admin narrows the account's audience: the data stops.
+    c.put(f"/api/admin/service-accounts/{account_id}/artifact-audience", json={"group_ids": []}, headers=admin_tok)
+    r = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "audience_exceeded"
+    r2 = c.post(f"/api/artifacts/{pub['id']}/data/refresh", headers=tok)
+    assert r2.status_code == 409, r2.text
+    assert r2.json()["detail"]["error"] == "audience_exceeded"
+
+
+def test_get_data_shows_sql_to_editors_only(state_backend, seeded_app_both, fake_store, monkeypatch):
+    # The detail page's Data table expands a query to its SQL; the SQL is
+    # returned only to someone who may manage the artifact.
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    queries = [{"name": "one", "sql": "SELECT 1 AS x", "description": "A constant"}]
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash", "queries": queries}, headers=tok).json()
+    # Not an approved live-data author: viewer mode is refused, typed.
+    r = c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok)
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["error"] == "viewer_data_author_not_approved"
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    r = c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok)
+    assert r.status_code == 200, r.text
+
+    view = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok).json()
+    assert [(q["name"], q.get("sql")) for q in view["queries"]] == [("one", "SELECT 1 AS x")]
+
+
+def test_get_data_hides_sql_below_manage(monkeypatch):
+    # Same route, a reader-level caller: the SQL key never appears. (A plain
+    # ``def`` handler since review #9, so it is called directly.)
+    from app.api import artifacts as api
+
+    class _Live:
+        def manifest_for(self, pub):
+            return {"mode": "viewer", "queries": [{"name": "one"}]}
+
+        def manifest(self, pub):  # pragma: no cover - must not be reached
+            raise AssertionError("SQL looked up for a reader")
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    out = api.get_data(ctx=({"id": "u"}, {"id": "a", "data_mode": "viewer"}, "read"), svc=None)
+    assert out["queries"] == [{"name": "one"}]

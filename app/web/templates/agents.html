@@ -993,7 +993,7 @@
   function knowledgeRows(a) {
     if (!KNOWLEDGE.length) {
       return '<p class="ag-emptyrows">Nothing you can access yet — add data or memory from the ' +
-        '<a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Artifacts</a>.</p>';
+        '<a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Files</a>.</p>';
     }
     return KNOWLEDGE.map(function (k) { return knowledgeRow(a, k, 'pick'); }).join('') +
       '<p class="ag-emptyrows" id="ag-kn-noresults" hidden>Nothing here matches that.</p>';
@@ -1093,7 +1093,7 @@
       title: 'Add data, memory or files',
       sub: 'Everything you can reach. Adding it here never widens what the person talking to the agent may see.',
       search: 'Search data, memory & files…',
-      foot: 'Discover more in the <a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Artifacts</a>.'
+      foot: 'Discover more in the <a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Files</a>.'
     },
     capabilities: {
       title: 'Add a plugin or skill',

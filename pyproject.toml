@@ -263,6 +263,17 @@ server = [
     # path shouldn't rely on another package's transitive pin — declared
     # directly here.
     "cryptography>=42.0.0",
+    # Artifacts (spec 2026-09-15): Markdown rendering for publish-from-
+    # markdown documents, ported from the KBC Artifact Hub. mdit-py-plugins
+    # adds front-matter/anchors/task-list rules on top of the core
+    # markdown-it-py renderer (already core, see [project].dependencies);
+    # linkify-it-py enables markdown-it's optional bare-URL auto-linking
+    # (degrades gracefully to no-op when absent, but Artifacts wants it
+    # on); markdownify (BeautifulSoup-based) powers the HTML→Markdown export
+    # fallback (src/artifacts/export_markdown.py).
+    "mdit-py-plugins>=0.4.0",
+    "linkify-it-py>=2.0.0",
+    "markdownify>=1.2.0",
 ]
 embeddings = [
     # Self-hosted semantic embeddings for Collections retrieval (bge-small).

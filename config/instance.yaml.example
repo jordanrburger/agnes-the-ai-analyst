@@ -2508,6 +2508,80 @@ studio:
 #   # _ACCESS_KEY_ENV, _SECRET_KEY_ENV
 
 
+# --- Artifacts (optional, off by default) ---------------------------------
+#
+# Self-contained HTML/Markdown documents published at a stable link on a
+# DEDICATED host (`artifacts.host`), with versions, comments (Reader /
+# Commenter / Editor roles), passwords and design systems. Blobs live in
+# an S3-compatible bucket (GCS through its S3-interop endpoint works);
+# metadata in Postgres (PG-only feature). Both `host` and
+# `object_store.bucket` are REQUIRED when `enabled: true` — the server
+# refuses to start otherwise. Full reference: docs/artifacts.md.
+#
+# artifacts:
+#   enabled: false                    # env AGNES_ARTIFACTS_ENABLED
+#   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST; a name under your wildcard DNS + TLS
+#   external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
+#   default_visibility: instance      # instance | public
+#   reader_menu_default: true
+#   upload_grace_seconds: 900
+#   summaries:
+#     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
+#     # version is published without an author summary. Sends the document's
+#     # text (capped ~20 KB) to that provider; never overwrites an author
+#     # summary. Off by default.
+#     llm_enabled: false              # env AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED (also /admin/server-config)
+#     # "Generate with AI" in the summary editor (on demand, works whenever a
+#     # server-side model is configured, independent of llm_enabled):
+#     suggest_per_minute: 10          # per-user calls per minute
+#     suggest_timeout_seconds: 60     # whole-call model budget
+#   code_review:
+#     # "Each reader sees their own" (viewer) live data hands the reader's rows
+#     # to the author's script, so each version is security-checked first: a
+#     # deterministic scan plus the server-side LLM (`ai:` block; only the
+#     # document's HTML/code is sent, never data rows). Until a version is
+#     # approved its viewer data is held. Off, or with no model configured,
+#     # an admin approves each version by hand. Shared mode is unaffected.
+#     enabled: true                   # env AGNES_ARTIFACTS_CODE_REVIEW_ENABLED
+#     # model: claude-sonnet-4-5      # overrides the `ai:` block's model for this job only
+#     timeout_seconds: 120            # whole-review budget, all chunks
+#     max_input_chars: 200000         # larger code is not auto-reviewed (held for an admin)
+#     chunk_chars: 60000              # one model call per chunk
+#     rerun_limit: 3                  # an Editor's re-runs of a failed check, per version per window
+#     rerun_window_seconds: 86400
+#     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
+#   object_store:
+#     bucket: my-agnes-artifacts
+#     prefix: agnes/artifacts
+#     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
+#     region: auto
+#     access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+#     secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+#   limits:
+#     max_html_bytes: 31457280
+#     max_versions_per_day: 200
+#     max_comments_per_hour: 100
+#     max_live_versions: 50
+#     max_concurrent_streams: 32
+#     max_exports_per_hour: 20
+#     diff_max_bytes: 2097152
+#   design_systems:
+#     max_bundle_bytes: 2097152
+#     max_per_owner: 20
+#     max_versions: 50
+#     max_versions_per_day: 20
+#     max_tokens: 5000
+#     max_token_depth: 16
+#     max_alias_depth: 32
+#     max_components: 100
+#     max_component_bytes: 65536
+#     max_guidance_bytes: 262144
+#     max_palette: 12
+#     max_description_chars: 500
+#     max_font_links: 4
+#     font_hosts: [fonts.googleapis.com]
+
+
 # --- SharePoint Graph change-notification SUBSCRIPTIONS ---------------------
 # (Lifecycle for the webhook receiver described earlier in this file. Both
 # receiver and lifecycle ride the single `sharepoint.enabled` switch — there

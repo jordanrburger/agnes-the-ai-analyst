@@ -139,6 +139,11 @@
       // but flagged, so the dialog never silently implies access exists.
       var pending = {};
       (out[1].pending_group_ids || []).forEach(function (g) { pending[g] = true; });
+      // Artifacts only (spec §7): group_id -> "contribute"|"manage" ON
+      // TOP OF the plain read grant above. `out[1].levels` is `null` for
+      // every other resource type.
+      var isArtifact = opts.resourceType === 'artifact';
+      var levels = out[1].levels || {};
       els.loading.hidden = true;
       if (!groups.length) {
         els.note.textContent = "You're not in any groups yet, so there's nobody to share with. "
@@ -174,6 +179,23 @@
           pendingHint.className = 'share-dialog__grp-hint';
           pendingHint.textContent = 'pending admin approval';
           label.appendChild(pendingHint);
+        }
+        // Artifacts: a level select next to the checkbox, above the
+        // plain read grant it rides on (app/artifacts/access.py::
+        // LEVEL_ORDER). Not `is_everyone` — a level is a per-group
+        // refinement, and "everyone" already carries only plain read.
+        if (isArtifact && !g.is_everyone) {
+          var levelSelect = document.createElement('select');
+          levelSelect.className = 'share-dialog__level';
+          levelSelect.dataset.groupId = g.id;
+          [['read', 'Reader'], ['contribute', 'Commenter'], ['manage', 'Editor']].forEach(function (pair) {
+            var opt = document.createElement('option');
+            opt.value = pair[0];
+            opt.textContent = pair[1];
+            levelSelect.appendChild(opt);
+          });
+          levelSelect.value = levels[g.id] || 'read';
+          label.appendChild(levelSelect);
         }
         els.groups.appendChild(label);
       });
@@ -237,20 +259,33 @@
 
   function save() {
     if (!current) return;
-    var ids = Array.prototype.slice
-      .call(els.groups.querySelectorAll('input[type=checkbox]'))
-      .filter(function (cb) { return cb.checked; })
-      .map(function (cb) { return cb.value; });
+    var checkboxes = Array.prototype.slice.call(els.groups.querySelectorAll('input[type=checkbox]'));
+    var ids = checkboxes.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
     els.save.disabled = true;
     els.save.textContent = 'Saving…';
     els.err.hidden = true;
     var opts = current;
+    var body = { group_ids: ids };
+    // Artifacts only: `levels` for every CHECKED group whose select
+    // reads above plain "read" — an unchecked group carries no level even
+    // if its select was left elevated, so un-sharing also clears any
+    // contribute/manage grant it held (server "reconcile to this end
+    // state" contract, app/api/sharing.py::_apply_artifact_levels).
+    if (opts.resourceType === 'artifact') {
+      var levels = {};
+      checkboxes.forEach(function (cb) {
+        if (!cb.checked) return;
+        var sel = els.groups.querySelector('select.share-dialog__level[data-group-id="' + cb.value + '"]');
+        if (sel && sel.value && sel.value !== 'read') levels[cb.value] = sel.value;
+      });
+      body.levels = levels;
+    }
 
-    putShareState(opts, { group_ids: ids }).then(function (res) {
+    putShareState(opts, body).then(function (res) {
       if (isDataAppConfirmable(opts.resourceType, res.status, res.data)) {
         return askDataAppConfirm(res.data.detail).then(function (proceed) {
           if (!proceed) return { ok: false, status: res.status, data: res.data, cancelled: true };
-          return putShareState(opts, { group_ids: ids, confirm_broad_share: true });
+          return putShareState(opts, Object.assign({}, body, { confirm_broad_share: true }));
         });
       }
       return res;

@@ -1190,6 +1190,13 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Fixed daily slot, not an interval env var — 06:15 is free (offset
         # from audit-prune 05:30 / retention-prune 05:45 above).
         ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
+        # Artifacts GC (Task 8, spec §6, §18): drains the two-phase
+        # blob-deletion outbox, expires reserved versions whose upload
+        # never landed, and reconciles the bucket against the metadata
+        # database. The route enqueues three worker job kinds and
+        # self-gates on `artifacts.enabled` (a disabled instance's
+        # daily tick is a quiet no-op, not a failed job).
+        ("artifacts-gc", "daily 05:45", "/api/admin/artifacts/gc", "POST", 900),
     ]
 
     # Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B).
