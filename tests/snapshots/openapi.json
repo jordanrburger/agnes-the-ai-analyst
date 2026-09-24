@@ -2572,7 +2572,7 @@
         "type": "object"
       },
       "ConnectorPromptResponse": {
-        "description": "One connector's full setup prompt \u2014 the post-frontmatter SKILL.md\nbody, brand-substituted. Consumed by ``agnes connectors show <slug>``\nso the install prompt can reference connector setup by name instead\nof inlining every body (issue: 76 % of the rendered install prompt\nwas connector bodies the user may never run).",
+        "description": "One connector's full setup prompt \u2014 the post-frontmatter SKILL.md\nbody, brand-substituted. Consumed by ``agnes tools show <slug>``\nso the install prompt can reference connector setup by name instead\nof inlining every body (issue: 76 % of the rendered install prompt\nwas connector bodies the user may never run).",
         "properties": {
           "display_name": {
             "title": "Display Name",

@@ -530,7 +530,7 @@ class TestStackListParity:
 
 
 class TestStackArtefactAddRemoveParity:
-    """``POST/DELETE /api/stack/artefacts/{id}`` ↔ ``agnes stack artefacts add/remove``.
+    """``POST/DELETE /api/stack/artefacts/{id}`` ↔ ``agnes stack collections add/remove``.
 
     Artifacts are NOT resource_grants-gated like data_package/memory_domain
     above — permission is ownership (``file_corpora.created_by``), so the
@@ -568,7 +568,7 @@ class TestStackArtefactAddRemoveParity:
         conn.close()
 
         with _admin_auth_swap(parity_env, parity_env["analyst_token"]):
-            parity_env["run_cli"](["stack", "artefacts", "add", corpus_id])
+            parity_env["run_cli"](["stack", "collections", "add", corpus_id])
 
         conn = get_system_db()
         delta_cli = _snapshot_table(
@@ -610,7 +610,7 @@ class TestStackArtefactAddRemoveParity:
         conn.close()
 
         with _admin_auth_swap(parity_env, parity_env["analyst_token"]):
-            parity_env["run_cli"](["stack", "artefacts", "remove", corpus_id])
+            parity_env["run_cli"](["stack", "collections", "remove", corpus_id])
 
         conn = get_system_db()
         delta_cli = _snapshot_table(

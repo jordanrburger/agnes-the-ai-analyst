@@ -3,9 +3,9 @@
 Block 6).
 
 The paths here are the NEW ones. The old spellings (`agnes admin
-semantic-model …` / `agnes admin semantic-source …`) still work as hidden
-deprecated aliases; that delegation is covered in
-`tests/test_cli_semantic_consolidation.py`, not duplicated here.
+semantic-model …` / `agnes admin semantic-source …`) were hidden aliases for
+one release and are gone; their removal is pinned in
+`tests/test_cli_semantic_consolidation.py`.
 """
 
 from __future__ import annotations

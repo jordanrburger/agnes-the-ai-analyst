@@ -1322,7 +1322,7 @@ authoring-suggestions queue (never an admin-direct write).
   one session/turn/job/user, and the chat-turn thumbs feedback queue. All
   three are admin-only, Postgres-backed only (typed `501
   requires_postgres_backend` on the frozen DuckDB app-state backend), and
-  mirrored by `agnes admin usage llm-cost|llm-calls|feedback`.
+  mirrored by `agnes admin telemetry llm-cost|llm-calls|feedback`.
 ### `/api/admin/conversations/corpus` — Conversation corpus export (evaluation, design 2026-09-08 §3.12)
 
 One COMPLETE record per chat session (every surface), for an evaluation pipeline —
@@ -4354,7 +4354,7 @@ recomputes the whole graph, an operator decision no analyst query needs.
 
 `/api/connectors/{slug}/prompt` returns one connector's full setup prompt
 (the post-frontmatter SKILL.md body, brand-substituted) for slugs the
-manifest lists. Consumed by `agnes connectors show <slug>` so the install
+manifest lists. Consumed by `agnes tools show <slug>` so the install
 prompt can reference connector setup by name instead of inlining every
 body.
 
