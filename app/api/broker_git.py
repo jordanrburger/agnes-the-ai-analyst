@@ -281,6 +281,16 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
             status=502,
         )
         raise HTTPException(status_code=502, detail="git_upstream_unreachable")
+    except BaseException:
+        # Ownership of `client` only transfers to the response/`_close` below
+        # once `send()` returns — an `asyncio.CancelledError` from a client
+        # disconnect or a shutdown DURING `send()` is neither an `httpx.
+        # HTTPError` nor an `OSError`, so it would otherwise skip the close
+        # above and leak the connection pool. Close on ANY exception here,
+        # then re-raise unchanged — cancellation in particular must keep
+        # propagating, never be swallowed.
+        await client.aclose()
+        raise
 
     await asyncio.to_thread(
         _audit,

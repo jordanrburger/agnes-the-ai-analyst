@@ -245,6 +245,52 @@ def test_upstream_auth_failure_is_not_forwarded_verbatim(git_env):
     assert "www-authenticate" not in r.headers
 
 
+def test_a_cancelled_send_still_closes_the_relay_client(git_env, monkeypatch):
+    """``client.send()`` cancelled (a client disconnect, a shutdown) must not
+    leak the httpx client: ownership of it only transfers to the response
+    once ``send()`` returns, so the ``except (httpx.HTTPError, ...)`` branch
+    alone is not enough — ``asyncio.CancelledError`` is neither.
+
+    Calls ``relay_git`` directly (not through the ASGI stack): Starlette's
+    ``BaseHTTPMiddleware`` does not propagate a bare ``CancelledError``
+    predictably (it turns into ``RuntimeError("No response returned.")`` a
+    few frames up), which would make this test about middleware behaviour
+    instead of the client-ownership bug it exists to catch.
+    """
+    closed: list[httpx.AsyncClient] = []
+    orig_aclose = httpx.AsyncClient.aclose
+
+    async def _spy_aclose(self):
+        closed.append(self)
+        return await orig_aclose(self)
+
+    monkeypatch.setattr(httpx.AsyncClient, "aclose", _spy_aclose)
+
+    class _CancellingTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(broker_git, "_UPSTREAM_TRANSPORT", _CancellingTransport())
+
+    tok, agent_id = _seed()
+    git_env.vault.put(agent_id, "github.com", ["acme/app"])
+    row = ticket_repo().resolve(tok)
+
+    class _FakeRequest:
+        method = "GET"
+        headers: dict = {}
+        query_params = {"service": "git-upload-pack"}
+
+    async def _run():
+        await broker_git.relay_git("github.com", "acme", "app", "info/refs", _FakeRequest(), row)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(_run())
+
+    assert len(closed) == 1
+    assert closed[0]._transport is broker_git._UPSTREAM_TRANSPORT
+
+
 # ── refusals ────────────────────────────────────────────────────────────────
 
 
