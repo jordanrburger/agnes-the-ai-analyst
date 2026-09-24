@@ -81,6 +81,7 @@
       connScope: null,   // null = the agent keeps every connection; else {source_id: 1} it may reach
       connBusy: {},      // source_id -> true while a scope PUT for it is in flight
       connErr: '',       // last connection-scope-edit failure, shown under the toggle list
+      connQuery: '',     // "Connections in scope" name filter — survives re-renders
       toolSource: {},    // passthrough tool_id -> source_id
       trig: { rows: null, err: null, form: blankTrigForm(), revealed: null, deliveries: {}, open: {} },
       appr: { data: null, err: null, working: null, busy: false, msg: '', query: '', openAreas: {}, pageByArea: {} },
@@ -924,6 +925,23 @@
     }
   }
 
+  /* Same focus/caret-preserving refresh as `refreshApprovalsSearch`, for the
+     "Connections in scope" name filter — a keystroke re-renders the whole
+     Credentials body (the panel's row list depends on the query), and this
+     is what stops the search box losing focus and caret on every one. */
+  function refreshConnQuery() {
+    var el = document.querySelector('[data-aa-conn-query]');
+    var hadFocus = el && document.activeElement === el;
+    var pos = hadFocus && typeof el.selectionStart === 'number' ? el.selectionStart : null;
+    refresh('credentials');
+    if (!hadFocus) return;
+    var el2 = document.querySelector('[data-aa-conn-query]');
+    if (el2 && typeof el2.focus === 'function') {
+      el2.focus();
+      if (pos != null && typeof el2.setSelectionRange === 'function') el2.setSelectionRange(pos, pos);
+    }
+  }
+
   /* ── Credentials ── */
   function credentialsBody() {
     var c = S.cred;
@@ -945,7 +963,35 @@
      agent without the CLI. It lives here rather than a sixth section
      because Credentials is the panel that already explains, and links to,
      an out-of-scope source — the toggle sits right next to that hint,
-     answering it in place instead of sending the owner elsewhere. */
+     answering it in place instead of sending the owner elsewhere.
+
+     An instance with many MCP sources made the list itself the problem: it
+     is always in-scope sources first (so what the agent already reaches
+     never scrolls off below a long "not yet granted" tail), each block in
+     the name order `loadSources` already sorted, plus — above
+     `CONN_FILTER_THRESHOLD` sources — the builder's own search row
+     (`.ag-toolbar`/`.ag-search`, same pattern as the Agnes-tools search in
+     Unattended approvals) with a live "N of M" count. The filter narrows
+     the whole list, in-scope rows included; a query with no match says so
+     rather than showing nothing silently. `S.connQuery` lives on the
+     per-agent state, so it survives a toggle's re-render. */
+  // Below this many sources a filter is noise, not help.
+  var CONN_FILTER_THRESHOLD = 5;
+
+  function connRow(s, busy) {
+    var on = !!S.connScope[s.id];
+    var isBusy = !!busy[s.id];
+    return '<div class="ag-row">' +
+      '<div class="ag-row-body"><div class="ag-row-name">' + esc(s.name) + '</div></div>' +
+      '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') +
+        '" data-aa-conn-toggle="' + esc(s.id) + '" data-aa-conn-add="' + (on ? '0' : '1') + '"' +
+        (isBusy ? ' disabled' : '') + ' aria-pressed="' + (on ? 'true' : 'false') +
+        '" aria-label="' + (on ? 'Remove' : 'Add') + ' ' + esc(s.name) + ' ' + (on ? 'from' : 'to') +
+        ' this agent’s connection scope">' +
+        (isBusy ? 'Saving…' : (on ? '✓ In scope' : '+ Add to scope')) + '</button>' +
+    '</div>';
+  }
+
   function connectionsPanelHtml() {
     if (S.sources === null) return '';   // still loading — the form below says so once
     var body;
@@ -956,19 +1002,29 @@
       body = '<p class="ag-emptyrows">No MCP source with a usable tool is available to add yet.</p>';
     } else {
       var busy = S.connBusy || {};
-      body = '<div class="ag-rows">' + S.sources.map(function (s) {
-        var on = !!S.connScope[s.id];
-        var isBusy = !!busy[s.id];
-        return '<div class="ag-row">' +
-          '<div class="ag-row-body"><div class="ag-row-name">' + esc(s.name) + '</div></div>' +
-          '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') +
-            '" data-aa-conn-toggle="' + esc(s.id) + '" data-aa-conn-add="' + (on ? '0' : '1') + '"' +
-            (isBusy ? ' disabled' : '') + ' aria-pressed="' + (on ? 'true' : 'false') +
-            '" aria-label="' + (on ? 'Remove' : 'Add') + ' ' + esc(s.name) + ' ' + (on ? 'from' : 'to') +
-            ' this agent’s connection scope">' +
-            (isBusy ? 'Saving…' : (on ? '✓ In scope' : '+ Add to scope')) + '</button>' +
-        '</div>';
-      }).join('') + '</div>' +
+      var connScope = S.connScope;
+      // In-scope sources first (so the ones the owner already granted are
+      // never buried below a long "not yet granted" list), then the rest —
+      // each block keeping the name order `loadSources` already sorted.
+      var inScope = S.sources.filter(function (s) { return !!connScope[s.id]; });
+      var outScope = S.sources.filter(function (s) { return !connScope[s.id]; });
+      var ordered = inScope.concat(outScope);
+
+      var showFilter = S.sources.length > CONN_FILTER_THRESHOLD;
+      var q = (S.connQuery || '').trim().toLowerCase();
+      var shown = q ? ordered.filter(function (s) { return s.name.toLowerCase().indexOf(q) >= 0; }) : ordered;
+
+      var search = showFilter
+        ? '<div class="ag-toolbar aa-appr-search">' +
+          '<input type="search" class="ag-search" data-aa-conn-query value="' + esc(S.connQuery || '') +
+          '" placeholder="Filter connections by name…" autocomplete="off" aria-label="Filter connections by name">' +
+          '<span class="ag-toolcount">' + shown.length + ' of ' + ordered.length + '</span></div>'
+        : '';
+
+      body = search +
+        (shown.length
+          ? '<div class="ag-rows">' + shown.map(function (s) { return connRow(s, busy); }).join('') + '</div>'
+          : '<p class="ag-emptyrows">Nothing matches “' + esc(S.connQuery) + '”.</p>') +
         (S.connErr ? '<div class="ag-sch-err" data-aa-err="connections">' + esc(S.connErr) + '</div>' : '');
     }
     return '<div class="ag-sch-form" data-aa-conn-panel>' +
@@ -1577,6 +1633,7 @@
     if ((v = el.getAttribute('data-aa-rep-field'))) { if (S.cred.replace) S.cred.replace[v] = el.value; return; }
     if ((v = el.getAttribute('data-aa-exec-field'))) { if (S.exec.form) S.exec.form[v] = el.value; return; }
     if (el.hasAttribute('data-aa-appr-query')) { S.appr.query = el.value; refreshApprovalsSearch(); return; }
+    if (el.hasAttribute('data-aa-conn-query')) { S.connQuery = el.value; refreshConnQuery(); return; }
     if ((v = el.getAttribute('data-aa-chip-in'))) {
       var ct = chipTarget(v);
       if (ct) ct.holder[ct.draft] = el.value;

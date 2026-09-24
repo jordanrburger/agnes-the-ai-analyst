@@ -5,7 +5,9 @@
   back with only that one item changed, so nothing else granted (plugins,
   tables, data packages, collections, memory domains, Slack channel
   bindings) is touched. Owner-only, and inert while `connections_mode` is
-  `all`.
+  `all`. In-scope sources always list first; past 5 sources a name filter
+  (the same search row as Unattended approvals, with a live "N of M" count)
+  narrows the whole list and survives a toggle's re-render.
 - **Unattended approvals' ~80-tool Agnes list is grouped, searchable and
   paged instead of one flat list.** MCP-source groups are unchanged; the
   Agnes tools that follow now open with an "Approved" summary of every

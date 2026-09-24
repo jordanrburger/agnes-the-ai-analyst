@@ -199,6 +199,93 @@ SCENARIOS = {
             "cred.rows": [],
         },
     },
+    # Seven sources (over the 5-source filter threshold), already name-sorted
+    # the way loadSources leaves them — Bravo and Foxtrot are in scope.
+    "conn_many": {
+        "agent": MINE,
+        "set": {
+            "sources": [
+                {"id": "src-alpha", "name": "Alpha"},
+                {"id": "src-bravo", "name": "Bravo"},
+                {"id": "src-charlie", "name": "Charlie"},
+                {"id": "src-delta", "name": "Delta"},
+                {"id": "src-echo", "name": "Echo"},
+                {"id": "src-foxtrot", "name": "Foxtrot"},
+                {"id": "src-golf", "name": "Golf"},
+            ],
+            "connScope": {"src-bravo": 1, "src-foxtrot": 1},
+            "cred.rows": [],
+        },
+    },
+    "conn_many_query": {
+        "agent": MINE,
+        "set": {
+            "sources": [
+                {"id": "src-alpha", "name": "Alpha"},
+                {"id": "src-bravo", "name": "Bravo"},
+                {"id": "src-charlie", "name": "Charlie"},
+                {"id": "src-delta", "name": "Delta"},
+                {"id": "src-echo", "name": "Echo"},
+                {"id": "src-foxtrot", "name": "Foxtrot"},
+                {"id": "src-golf", "name": "Golf"},
+            ],
+            "connScope": {"src-bravo": 1, "src-foxtrot": 1},
+            "connQuery": "CHA",  # case-insensitive substring — matches only Charlie
+            "cred.rows": [],
+        },
+    },
+    "conn_many_query_none": {
+        "agent": MINE,
+        "set": {
+            "sources": [
+                {"id": "src-alpha", "name": "Alpha"},
+                {"id": "src-bravo", "name": "Bravo"},
+                {"id": "src-charlie", "name": "Charlie"},
+                {"id": "src-delta", "name": "Delta"},
+                {"id": "src-echo", "name": "Echo"},
+                {"id": "src-foxtrot", "name": "Foxtrot"},
+                {"id": "src-golf", "name": "Golf"},
+            ],
+            "connScope": {"src-bravo": 1, "src-foxtrot": 1},
+            "connQuery": "zzz-no-such-source",
+            "cred.rows": [],
+        },
+    },
+    # A busy toggle plus a query set at once — a re-render triggered by the
+    # in-flight toggle must not lose the typed filter.
+    "conn_many_query_busy": {
+        "agent": MINE,
+        "set": {
+            "sources": [
+                {"id": "src-alpha", "name": "Alpha"},
+                {"id": "src-bravo", "name": "Bravo"},
+                {"id": "src-charlie", "name": "Charlie"},
+                {"id": "src-delta", "name": "Delta"},
+                {"id": "src-echo", "name": "Echo"},
+                {"id": "src-foxtrot", "name": "Foxtrot"},
+                {"id": "src-golf", "name": "Golf"},
+            ],
+            "connScope": {"src-bravo": 1, "src-foxtrot": 1},
+            "connQuery": "cha",
+            "connBusy": {"src-charlie": True},
+            "cred.rows": [],
+        },
+    },
+    # Exactly five sources — at the threshold, so the filter stays hidden.
+    "conn_five": {
+        "agent": MINE,
+        "set": {
+            "sources": [
+                {"id": "src-a", "name": "Alpha"},
+                {"id": "src-b", "name": "Bravo"},
+                {"id": "src-c", "name": "Charlie"},
+                {"id": "src-d", "name": "Delta"},
+                {"id": "src-e", "name": "Echo"},
+            ],
+            "connScope": {},
+            "cred.rows": [],
+        },
+    },
     "shared": {"agent": SHARED},
     "pg": {
         "agent": MINE,
@@ -733,6 +820,86 @@ class TestConnections:
     def test_toggle_is_a_noop_in_all_mode(self, module_src):
         fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
         assert "if (!S || S.connScope === null) return;" in fn
+
+
+class TestConnectionsFilter:
+    """The name filter added to "Connections in scope" — in-scope sources
+    always first, a filter row only past the noise threshold, and the
+    typed query surviving whatever re-render a toggle triggers."""
+
+    def test_in_scope_sources_come_first_each_block_sorted_by_name(self, rendered):
+        body = rendered["conn_many"]["bodies"]["credentials"]
+        # In scope: Bravo, Foxtrot (name order). Then out of scope, name order.
+        order = ["Bravo", "Foxtrot", "Alpha", "Charlie", "Delta", "Echo", "Golf"]
+        positions = [body.index(">" + name + "<") for name in order]
+        assert positions == sorted(positions)
+
+    def test_filter_hidden_at_or_below_the_threshold(self, rendered):
+        body = rendered["conn_five"]["bodies"]["credentials"]
+        assert "data-aa-conn-query" not in body
+
+    def test_filter_shown_above_the_threshold_with_a_count(self, rendered):
+        body = rendered["conn_many"]["bodies"]["credentials"]
+        assert "data-aa-conn-query" in body
+        assert "7 of 7" in body
+
+    def _conn_panel(self, body: str) -> str:
+        """The "Connections in scope" panel's own markup, so an assertion
+        here cannot be satisfied by an unrelated source name that also
+        happens to appear further down in the credential picker's <select>."""
+        start = body.index("data-aa-conn-panel")
+        end = body.index('<div class="ag-rows" data-aa-cred-rows>', start)
+        return body[start:end]
+
+    def test_query_narrows_every_block_and_updates_the_count(self, rendered):
+        body = rendered["conn_many_query"]["bodies"]["credentials"]
+        panel = self._conn_panel(body)
+        assert "1 of 7" in panel
+        assert ">Charlie<" in panel
+        for other in ("Alpha", "Bravo", "Delta", "Echo", "Foxtrot", "Golf"):
+            assert f">{other}<" not in panel
+
+    def test_query_filters_in_scope_rows_too(self, rendered):
+        # "Bravo" and "Foxtrot" are in scope but the query "CHA" matches
+        # neither — the filter narrows everything, not just the "rest" list.
+        # (Both names can legitimately still appear further down the same
+        # Credentials body, in the unrelated "Add a credential" source
+        # picker — this only asserts about the "Connections in scope" panel.)
+        body = rendered["conn_many_query"]["bodies"]["credentials"]
+        panel = self._conn_panel(body)
+        assert 'data-aa-conn-toggle="src-bravo"' not in panel
+        assert 'data-aa-conn-toggle="src-foxtrot"' not in panel
+
+    def test_no_match_says_so(self, rendered):
+        body = rendered["conn_many_query_none"]["bodies"]["credentials"]
+        assert "Nothing matches “zzz-no-such-source”" in body
+        assert "data-aa-conn-toggle" not in body
+
+    def test_query_survives_a_toggle_in_flight(self, rendered):
+        """A toggle re-renders Credentials (busy state, then the reload) —
+        the typed filter must still be applied and visible afterwards."""
+        body = rendered["conn_many_query_busy"]["bodies"]["credentials"]
+        assert "1 of 7" in body
+        assert ">Charlie<" in body
+        assert 'value="cha"' in body
+
+    def test_filter_is_wired_to_a_focus_preserving_input_handler(self, module_src):
+        assert (
+            "if (el.hasAttribute('data-aa-conn-query')) { S.connQuery = el.value; refreshConnQuery(); return; }"
+            in module_src
+        )
+        fn = module_src[
+            module_src.index("function refreshConnQuery") : module_src.index("function refreshConnQuery") + 700
+        ]
+        assert "el2.setSelectionRange(pos, pos)" in fn
+
+    def test_filter_row_reuses_the_builder_search_pattern(self, module_src):
+        fn = module_src[module_src.index("function connectionsPanelHtml") : module_src.index("function credKey")]
+        assert 'class="ag-toolbar' in fn
+        assert 'class="ag-search"' in fn
+        # No dedicated CSS of its own — it reuses the approvals search's
+        # margin utility rather than duplicating it.
+        assert "aa-appr-search" in fn
 
 
 # ─── behavioral: two rapid connection toggles must not race ──────────────────
