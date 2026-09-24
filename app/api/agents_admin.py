@@ -393,7 +393,15 @@ def _serialize(
             # non-owner's `slug` argument as the target's id; report that id
             # here under the same `slug` field so a caller who round-trips
             # this listing into `agent_ask`/`/responses` actually resolves.
-            out["slug"] = out["id"]
+            # EXCEPT the admin-manageable system-agent carve-out
+            # (`may_manage_agent`, e.g. `memory-curator`): that profile is
+            # config-only (no chat runtime ever spawns from it), and the
+            # admin UI/API address it by its well-known slug, not an id — the
+            # substitution would break that management path for no runtime
+            # benefit, since this row is never resolved through
+            # `get_runnable_by_slug` in the first place.
+            if not may_manage_agent(row, uid=uid, is_admin=is_user_admin(uid)):
+                out["slug"] = out["id"]
     if uid is not None and auth is not None:
         # Additive projection (spec §5.7) — one function computes what the
         # web page's own `agentCard`/`agentCounts`/`ownedByHtml` JS derives
