@@ -470,6 +470,19 @@ class TestDevinRoundFour:
             {"name": "orders", "source_type": "snowflake", "query_mode": "local"}, None, sidecar, {"orders": "D"}
         )
         assert foreign["downloaded_at"] is None and foreign["last_checked_at"] is None
+        # A MATERIALIZED row with no source_type is dispatched to BigQuery by
+        # `_run_materialized_pass` (`row.get("source_type") or "bigquery"`),
+        # so its sync_state.last_sync is a BigQuery materialization, not a
+        # Keboola download.
+        bq_legacy = keboola_freshness_fields(
+            {"name": "orders", "query_mode": "materialized"}, {"last_sync": "S"}, sidecar, {"orders": "D"}
+        )
+        assert bq_legacy == {
+            "upstream_changed_at": None,
+            "last_checked_at": None,
+            "last_check_outcome": None,
+            "downloaded_at": None,
+        }
 
     def test_one_changelog_fragment_for_the_feature(self):
         frags = sorted(p.name for p in Path("changelog.d").glob("teag-45-refresh-mode*.md"))

@@ -6509,11 +6509,16 @@ def keboola_freshness_fields(
         "last_check_outcome": None,
         "downloaded_at": None,
     }
-    # Same ownership rule as the sync path's `_is_keboola_row`: an EMPTY
-    # `source_type` is a legacy Keboola row (the column post-dates the
-    # connector), and the sweep still extracts and stamps it as Keboola —
-    # only an explicitly foreign source is refused the fields.
-    if (row.get("source_type") or "keboola").lower() != "keboola":
+    # Same ownership rule as the sync dispatch. An EMPTY `source_type` is a
+    # legacy Keboola row on the extractor path (`_is_keboola_row`: the column
+    # post-dates the connector) — but `_run_materialized_pass` dispatches a
+    # materialized row with no source_type to BigQuery, so there it is NOT
+    # Keboola and its `sync_state.last_sync` is a BigQuery materialization,
+    # never a Keboola download. An explicitly foreign source is refused too.
+    source_type = (row.get("source_type") or "").lower()
+    mode = row.get("query_mode") or "local"
+    legacy_keboola = source_type == "" and mode != "materialized"
+    if source_type != "keboola" and not legacy_keboola:
         return out
     name = row.get("name")
     sc = kb_sidecar.get(name) if name else None
