@@ -396,9 +396,13 @@ Docker on the critical path of every PR.
   the same page twice with a fixed clock, `reducedMotion`, and masked dynamic
   regions and asserts a zero diff — proves determinism before any migration.
   `legacy` renders `/_legacy<path>` (a server-side mirror of the old handler,
-  registered only for paths listed in `web/spa-routes.json`) and `<path>` and
-  compares with the per-page `maxDiffRatio` from `web/gates/pages.json`. The
-  tolerance is a reviewed number in a reviewed file, never a flag.
+  registered only for MIGRATED paths in `web/spa-routes.json` — a route
+  declaring `legacy: false` has no twin, and the gate filters it out rather
+  than compare it against a path nothing serves) and `<path>`, and compares
+  them with the per-page `maxDiffRatio` from `web/gates/pages.json`. That
+  tolerance is a reviewed number in a reviewed file, never a flag. The twin is
+  rendered from the canonical page's manifest entry and never has one of its
+  own — `/_legacy` is excluded from the manifest by construction.
 - **Accessibility** (`@axe-core/playwright`, tags `wcag2a wcag2aa wcag21a
   wcag21aa`). Every violation in that tag set fails, regardless of axe's
   `impact` — impact is recorded on each finding for triage, never used as a
