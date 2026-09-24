@@ -265,6 +265,42 @@ class TestTheIsolationIsNotTakenOnTrust:
 
 
 class TestTheReadinessProbeIsBounded:
+    def test_a_wedged_probe_releases_the_caller(self):
+        """The deadline has to actually bound the WAIT, not just be declared.
+
+        The first version wrapped the worker in `with ThreadPoolExecutor(...)`,
+        whose exit calls `shutdown(wait=True)` — so it waited for exactly the
+        call it was supposed to stop waiting for. It read correctly and did
+        nothing, which is why this measures elapsed time rather than trusting
+        the code to mean what it says.
+        """
+        import threading
+        import time
+
+        from services.apps_runner.api import _exec_with_deadline
+
+        release = threading.Event()
+
+        class _Wedged:
+            def exec_run(self, cmd):
+                release.wait(30)
+                return type("R", (), {"exit_code": 0})()
+
+        started = time.monotonic()
+        try:
+            with pytest.raises(TimeoutError):
+                _exec_with_deadline(_Wedged(), ["true"], 1)
+            elapsed = time.monotonic() - started
+            assert elapsed < 5, f"caller was held {elapsed:.1f}s by a wedged probe"
+        finally:
+            release.set()
+
+    def test_the_probe_pool_is_bounded(self):
+        """A daemon that wedges must not be able to leak a thread per poll."""
+        from services.apps_runner.api import _PROBE_POOL_WORKERS
+
+        assert 0 < _PROBE_POOL_WORKERS <= 8
+
     def test_the_probe_deadline_is_under_the_callers_timeout(self):
         """`exec_run` has no transport timeout of its own, so a wedged daemon
         would hold a worker for the Docker client's full timeout while the

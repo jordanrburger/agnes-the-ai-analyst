@@ -8,6 +8,7 @@ Bound on the internal compose network only; token-gated.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import functools
 import hmac
@@ -15,6 +16,7 @@ import json
 import logging
 import os
 import socket
+import threading
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Header, HTTPException
@@ -411,18 +413,42 @@ _READY_PROBE = [
 _READY_PROBE_DEADLINE_S = 10
 
 
+#: Workers available to readiness probes. Bounded on purpose: a wedged daemon
+#: leaves its thread blocked on a socket read that nothing can cancel, so the
+#: pool is what caps how many such threads can ever exist. Past the bound a
+#: probe simply queues and its caller times out, which reads as "not ready" --
+#: the same answer, without the leak.
+_PROBE_POOL_WORKERS = 4
+_probe_pool: concurrent.futures.ThreadPoolExecutor | None = None
+_probe_pool_lock = threading.Lock()
+
+
+def _probe_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global _probe_pool
+    with _probe_pool_lock:
+        if _probe_pool is None:
+            _probe_pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=_PROBE_POOL_WORKERS, thread_name_prefix="ready-probe"
+            )
+        return _probe_pool
+
+
 def _exec_with_deadline(container, cmd, deadline_s: int):
     """``container.exec_run(cmd)`` that cannot outlive ``deadline_s``.
 
-    docker-py offers no per-call timeout, so run it on a worker and stop
-    waiting. The thread is left to finish on its own -- there is nothing to
-    cancel a blocked socket read with -- but the caller is released, which is
-    what keeps a wedged daemon from consuming the pool one poll at a time.
-    """
-    import concurrent.futures
+    docker-py offers no per-call timeout, so the call runs on a worker and the
+    caller stops waiting. It must NOT be a `with ThreadPoolExecutor(...)`:
+    leaving that block calls `shutdown(wait=True)`, which waits for the very
+    call the deadline exists to stop waiting for -- the deadline would look
+    right and do nothing. (Devin Review on this PR.)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(container.exec_run, cmd).result(timeout=deadline_s)
+    A shared, bounded pool rather than one per call, so a daemon that wedges
+    cannot be made to leak a thread per poll.
+    """
+    try:
+        return _probe_executor().submit(container.exec_run, cmd).result(timeout=deadline_s)
+    except concurrent.futures.TimeoutError as exc:
+        raise TimeoutError(f"readiness probe exceeded {deadline_s}s") from exc
 
 
 def _ready(container) -> bool:
