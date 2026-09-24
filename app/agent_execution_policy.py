@@ -163,6 +163,18 @@ def get_execution_policy() -> ExecutionPolicy:
 _GLOB_CHARS = frozenset("*?[]")
 
 
+def _engine_acceptable_host(host: str) -> bool:
+    """The kai engine's own ``allow_out`` grammar (it refuses the whole
+    ``sandbox_profile`` claim otherwise): a DNS name of at least two labels
+    — at least two after a leading ``*.`` — whose last label carries a
+    letter, so no bare ``*``, no ``*.com``, no single label like
+    ``localhost``, and no IP literal (link-local metadata and RFC 1918
+    included)."""
+    name = host[2:] if host.startswith("*.") else host
+    labels = name.split(".")
+    return len(labels) >= 2 and any(c.isalpha() for c in labels[-1])
+
+
 def _wildcard_covered(suffix: str, pattern: str) -> bool:
     """Whether operator ``pattern`` admits EVERY host of the owner's
     ``*.<suffix>``. Only a pattern that is ``*`` followed by a literal can:
@@ -224,9 +236,11 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
     hosts: list[str] = []
     for raw in raw_hosts:
         host = raw.strip().lower() if isinstance(raw, str) else ""
-        if not _HOST_RE.match(host):
+        if not _HOST_RE.match(host) or not _engine_acceptable_host(host):
             raise ProfileValidationError(
-                "invalid_egress_host", f"{raw!r} is not a hostname (no scheme, port, or path; '*.' prefix allowed)"
+                "invalid_egress_host",
+                f"{raw!r} is not a hostname of at least two labels (no IP literal, scheme, port, or path; "
+                "'*.' prefix allowed before at least two labels)",
             )
         if not _host_allowed(host, policy):
             raise ProfileValidationError(
@@ -296,7 +310,11 @@ def effective_profile(row: dict[str, Any] | None, policy: ExecutionPolicy) -> di
     template = row.get("sandbox_template")
     if template and template not in policy.allowed_templates:
         template = None
-    hosts = [h for h in (row.get("egress_allow") or []) if isinstance(h, str) and _host_allowed(h.lower(), policy)]
+    hosts = [
+        h
+        for h in (row.get("egress_allow") or [])
+        if isinstance(h, str) and _engine_acceptable_host(h.lower()) and _host_allowed(h.lower(), policy)
+    ]
 
     def _clamp(value: Any, ceiling: float) -> Any:
         if value is None:

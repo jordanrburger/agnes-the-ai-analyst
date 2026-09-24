@@ -46,3 +46,8 @@
   operator's allowance.** `*.example.com` is accepted only under an operator
   pattern that admits every such host (`*`, `*.example.com`, `*example.com`,
   or a wider `*.`-suffix), never under `?.example.com` or `api-*.example.com`.
+- **An execution profile's egress host must be one the kai engine accepts**:
+  a DNS name of at least two labels (two after a leading `*.`), never an IP
+  literal, a bare `*`, `*.com` or a single label like `localhost`. Such a
+  host is refused with `invalid_egress_host` and dropped from an already
+  stored profile, instead of making the engine reject the session.

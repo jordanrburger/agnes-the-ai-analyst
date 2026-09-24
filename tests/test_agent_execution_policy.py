@@ -130,7 +130,7 @@ class TestValidateProfile:
     def test_a_wildcard_host_is_accepted_only_inside_an_allowed_wildcard(self):
         assert validate_profile({"egress_allow": ["*.github.com"]}, _POLICY)["egress_allow"] == ["*.github.com"]
         with pytest.raises(ProfileValidationError) as exc:
-            validate_profile({"egress_allow": ["*.com"]}, _POLICY)
+            validate_profile({"egress_allow": ["*.example.com"]}, _POLICY)
         assert exc.value.code == "egress_host_not_allowed"
 
     @pytest.mark.parametrize(
@@ -158,6 +158,17 @@ class TestValidateProfile:
         assert (effective_profile({"egress_allow": [owner]}, policy) or {}).get("egress_allow", []) == (
             [owner] if allowed else []
         )
+
+    @pytest.mark.parametrize("host", ["*", "*.com", "localhost", "140.82.112.3", "169.254.169.254", "*.168.192"])
+    def test_a_host_the_engine_would_refuse_is_invalid(self, host):
+        """The kai engine refuses the whole `sandbox_profile` claim on such a
+        host, so it is refused here, at the owner's write — and dropped from
+        an already-stored profile."""
+        policy = ExecutionPolicy(allowed_egress_hosts=("*",))
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"egress_allow": [host]}, policy)
+        assert exc.value.code == "invalid_egress_host"
+        assert (effective_profile({"egress_allow": [host], "max_turns": 5}, policy) or {}).get("egress_allow") == []
 
     def test_too_many_hosts_is_refused(self):
         policy = ExecutionPolicy(allowed_egress_hosts=("*",))
