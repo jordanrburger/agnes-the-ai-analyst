@@ -63,7 +63,10 @@ def test_audience_counts_instance_wide_and_public_reach_as_everyone(monkeypatch)
     users = _Users()
     monkeypatch.setattr("src.repositories.users_repo", lambda: users)
     monkeypatch.setattr("src.artifacts.audience.everyone_group_id", lambda: "g-all")
-    base = {"id": "p", "data_mode": "shared", "data_identity_user_id": "svc"}
+    # The owner is in g1, so only the GROUP side of the rule varies below.
+    monkeypatch.setattr("src.artifacts.audience._member_group_ids", lambda _uid: {"g1"})
+    monkeypatch.setattr("src.artifacts.audience._is_admin", lambda _groups: False)
+    base = {"id": "p", "data_mode": "shared", "data_identity_user_id": "svc", "owner_user_id": "owner"}
 
     assert audience_ok({**base, "visibility": "instance", "instance_audience": "shared"}, ["g1"]) is True
     assert audience_ok({**base, "visibility": "instance", "instance_audience": "shared"}, ["g2"]) is False
@@ -74,6 +77,113 @@ def test_audience_counts_instance_wide_and_public_reach_as_everyone(monkeypatch)
     users.audience = ["g-all"]  # Everyone covers any sharing
     assert audience_ok({**base, "visibility": "instance", "instance_audience": "everyone"}, ["g2"]) is True
     assert audience_ok({**base, "visibility": "public", "instance_audience": "shared"}, []) is True
+
+
+class _Membership:
+    """Who is in which group, and who is an Admin — mutable mid-test."""
+
+    def __init__(self) -> None:
+        self.groups: dict[str, set[str]] = {"owner": {"sales"}, "fin-owner": {"finance"}}
+
+
+@pytest.fixture
+def membership(monkeypatch) -> _Membership:
+    state = _Membership()
+
+    class _Users:
+        def artifact_audience(self, _uid):
+            return ["finance"]
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    monkeypatch.setattr("src.artifacts.audience.everyone_group_id", lambda: "g-all")
+    monkeypatch.setattr("src.artifacts.audience._member_group_ids", lambda uid: set(state.groups.get(uid, set())))
+    monkeypatch.setattr("src.artifacts.audience._is_admin", lambda groups: "admins" in groups)
+    return state
+
+
+_PRIVATE = {
+    "id": "p",
+    "data_mode": "shared",
+    "data_identity_user_id": "svc",
+    "visibility": "instance",
+    "instance_audience": "shared",
+}
+
+
+def test_an_unshared_artifact_still_answers_for_its_owner(membership):
+    """Finding: the audience was the sharing groups only, so a PRIVATE
+    artifact had an empty audience every account "covered" — a non-Finance
+    owner backing their own draft with a Finance-only account read Finance
+    rows. The owner always reads the artifact, so the owner is audience."""
+    assert audience_ok({**_PRIVATE, "owner_user_id": "owner"}, []) is False
+    assert audience_ok({**_PRIVATE, "owner_user_id": "fin-owner"}, []) is True
+
+
+def test_the_owner_rule_follows_membership_and_ownership_live(membership):
+    """Checked on every call, not only at the settings write: the owner
+    leaving the allowed group, or the artifact passing to an uncovered owner,
+    blocks the data at the next call."""
+    artifact = {**_PRIVATE, "owner_user_id": "fin-owner"}
+    assert audience_ok(artifact, []) is True
+    membership.groups["fin-owner"] = {"sales"}  # left Finance
+    assert audience_ok(artifact, []) is False
+    membership.groups["fin-owner"] = {"finance"}
+    assert audience_ok({**artifact, "owner_user_id": "owner"}, []) is False  # transferred
+
+
+def test_an_admin_owner_and_an_everyone_account_are_covered(membership, monkeypatch):
+    membership.groups["owner"] = {"sales", "admins"}
+    assert audience_ok({**_PRIVATE, "owner_user_id": "owner"}, []) is True
+    membership.groups["owner"] = {"sales"}
+
+    class _Everyone:
+        def artifact_audience(self, _uid):
+            return ["g-all"]
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Everyone())
+    assert audience_ok({**_PRIVATE, "owner_user_id": "owner"}, []) is True
+
+
+def test_an_artifact_without_an_owner_fails_closed(membership):
+    assert audience_ok({**_PRIVATE, "owner_user_id": None}, []) is False
+
+
+def test_an_owner_outside_the_audience_cannot_pick_the_account(state_backend, seeded_app_both, fake_store):
+    """End to end: the settings write refuses a backing account whose
+    audience does not include the owner, and the data route refuses once the
+    owner leaves the covered group after the fact."""
+    _skip_unless_pg(state_backend)
+    c, tok, admin = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    finance = user_groups_repo().create(name="finance-only")
+    account_id = _account_with_audience(c, admin, [finance["id"]], slug="svc-owner")
+    pub = c.post("/api/artifacts", json={"markdown": "# Private"}, headers=tok).json()
+
+    refused = c.put(
+        f"/api/artifacts/{pub['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["error"] == "audience_exceeded"
+
+    user_group_members_repo().add_member("analyst1", finance["id"], source="test")
+    ok = c.put(
+        f"/api/artifacts/{pub['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account_id},
+        headers=tok,
+    )
+    assert ok.status_code == 200, ok.text
+
+    user_group_members_repo().remove_member("analyst1", finance["id"])
+    blocked = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["error"] == "audience_exceeded"
 
 
 # -- integration: sharing API refuses beyond the audience -------------------
@@ -205,9 +315,12 @@ def test_instance_wide_sharing_follows_the_audience_rule(state_backend, seeded_a
         _auth(seeded_app_both["admin_token"]),
     )
     from src.grant_scopes import carrier_group_id
-    from src.repositories import user_groups_repo
+    from src.repositories import user_group_members_repo, user_groups_repo
 
     group = user_groups_repo().create(name="finance-2")
+    # The owner is audience too: the account must cover them before it
+    # covers anybody the artifact is shared with.
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
     everyone = carrier_group_id()
     assert everyone
 

@@ -326,6 +326,11 @@ class ArtifactDataSnapshot(Base):
     truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     #: When a refresh last tried this query, successful or not.
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The artifact's ``share_generation`` this row was produced under. A
+    #: snapshot is served only while it equals the artifact's current value
+    #: and ``refreshed_by`` equals its current backing account, so a change
+    #: of account, data settings or reach retires it in the same write.
+    share_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
 
 class ArtifactRead(Base):

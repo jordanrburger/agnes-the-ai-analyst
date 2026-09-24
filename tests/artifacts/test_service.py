@@ -1231,7 +1231,18 @@ def test_a_remote_table_is_refused_until_the_artifact_allows_it(svc, catalog):
     assert version["queries_key"]
 
 
-def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(svc, catalog, monkeypatch):
+@pytest.fixture
+def owner_in_sales_and_finance(monkeypatch):
+    """The owner is audience too (``src.artifacts.audience.owner_covered``):
+    put ``u1`` in both groups the accounts below may serve, so these tests
+    exercise the SHARING side of the rule."""
+    monkeypatch.setattr("src.artifacts.audience._member_group_ids", lambda uid: {"Sales", "Finance"})
+    monkeypatch.setattr("src.artifacts.audience._is_admin", lambda groups: False)
+
+
+def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
     # Instance-scoped on purpose: a public link reaches Everyone, which no
     # account below may serve (see the next test).
     pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
@@ -1259,7 +1270,9 @@ def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(svc, cat
     assert settings["data_mode"] == "shared" and settings["data_identity_user_id"] == "svc_all"
 
 
-def test_a_public_or_instance_wide_artifact_counts_as_shared_with_everyone(svc, catalog, monkeypatch):
+def test_a_public_or_instance_wide_artifact_counts_as_shared_with_everyone(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
     pub = _create(svc, queries=_QUERIES)  # public + everyone
     monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: _FakeGrants([]), raising=False)
     monkeypatch.setattr(
@@ -1306,7 +1319,9 @@ def test_trashing_bumps_the_share_generation_so_a_restore_does_not_revive_tokens
     assert svc.data_settings(pub["id"])["share_generation"] > before
 
 
-def test_a_partial_data_settings_update_keeps_the_backing_account(svc, catalog, monkeypatch):
+def test_a_partial_data_settings_update_keeps_the_backing_account(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
     pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
     monkeypatch.setattr(
         "src.repositories.users_repo", lambda: _FakeUsers({"svc_all": ["Sales", "Finance"]}), raising=False
@@ -1397,7 +1412,9 @@ def test_a_refused_change_does_not_notify(svc, notified):
 
 
 @pytest.mark.parametrize("first", ["data_settings", "sharing"])
-def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_state(svc, catalog, monkeypatch, first):
+def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_state(
+    svc, catalog, monkeypatch, first, owner_in_sales_and_finance
+):
     """Tenth review: enabling ``shared`` data and widening the sharing each
     validate the audience rule against the other's stored state. Racing,
     both used to pass and commit a combination neither accepts -- the account

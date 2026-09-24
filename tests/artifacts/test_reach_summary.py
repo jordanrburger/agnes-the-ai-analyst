@@ -168,7 +168,8 @@ def test_a_plain_reader_is_not_shown_the_account_or_the_check():
     assert s["checks"] == [] and s["ok"] is None
 
 
-def test_reach_summary_for_names_the_uncovered_groups_through_the_audience_rule(monkeypatch):
+@pytest.mark.parametrize("owner_groups", [["g_fin"]])
+def test_reach_summary_for_names_the_uncovered_groups_through_the_audience_rule(monkeypatch, owner_groups):
     """The gatherer resolves the gap with `uncovered_groups` — the same
     comparison `audience_covers` enforces on every data call."""
     from app.artifacts import reach_summary
@@ -192,6 +193,8 @@ def test_reach_summary_for_names_the_uncovered_groups_through_the_audience_rule(
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
     monkeypatch.setattr("src.repositories.user_groups_repo", lambda: _Groups())
     monkeypatch.setattr(audience, "everyone_group_id", lambda: "g_everyone")
+    monkeypatch.setattr(audience, "_member_group_ids", lambda uid: set(owner_groups))
+    monkeypatch.setattr(audience, "_is_admin", lambda groups: False)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
     monkeypatch.setattr("app.instance_config.get_instance_name", lambda: INSTANCE)
 
@@ -216,3 +219,12 @@ def test_reach_summary_for_names_the_uncovered_groups_through_the_audience_rule(
     assert s["data"]["text"].endswith("That account may serve: Finance.")
     assert s["ok"] is False
     assert s["checks"][0]["text"].startswith("Sales can open this artifact but the account may not serve Sales")
+
+
+def test_an_owner_the_account_may_not_serve_is_a_danger():
+    """The owner reads the artifact with no grant, so the audience rule counts
+    them (`owner_covered`); the card has to say why the numbers are blocked."""
+    s = _summary("private", "shared_ok", owner_uncovered=True)
+    assert s["ok"] is False
+    assert s["checks"][0]["tone"] == "danger"
+    assert "may not serve Alice, who owns this artifact" in s["checks"][0]["text"]
