@@ -565,7 +565,7 @@
       }
     },
     "agents.default": {
-      "text": "Default",
+      "text": "Default agent",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
