@@ -13,8 +13,9 @@
   every run keeps the instance defaults. Saves are audited as
   `agent.execution_profile.update` with the before and after values.
 - **A run budget is enforced at the LLM broker.** Once a chat session's priced
-  spend reaches its agent's `run_budget_usd`, including rows not yet flushed to
-  the ledger, the next completion is refused with
+  spend reaches its agent's `run_budget_usd`, including rows any API replica
+  has priced but not yet flushed to the ledger (a shared per-session counter in
+  the coordination backend), the next completion is refused with
   `429 run_budget_exhausted`. There is no `Retry-After`. The check applies to
   both the native runner and the kai engine.
 - **The profile reaches every sandbox.** The native runner reads the new
