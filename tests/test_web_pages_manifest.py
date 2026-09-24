@@ -245,3 +245,93 @@ def test_undeclared_html_routes_sees_a_page_that_renders_through_a_module_attrib
     app.get("/dashboard")(dashboard)
 
     assert routes_mod.undeclared_html_routes(app) == ["/dashboard"]
+
+
+# ------------------------------------------------- redirect-only aliases (a skip that can age)
+
+
+def _alias_app(dashboard_renders: bool):
+    """An app whose ``/dashboard`` is either an alias or, the day someone changes it, a page."""
+    from fastapi import FastAPI
+    from fastapi.responses import HTMLResponse, RedirectResponse
+
+    app = FastAPI()
+
+    def dashboard_alias():
+        return RedirectResponse(url="/library", status_code=302)
+
+    def dashboard_page():
+        return templates.TemplateResponse("dashboard.html", {})  # noqa: F821
+
+    def library():
+        return HTMLResponse("<p>library</p>")
+
+    dashboard = dashboard_page if dashboard_renders else dashboard_alias
+    for fn in (dashboard, library):
+        fn.__module__ = "app.web.router"
+    # Both declare HTML: an alias inherits the response class of the page it replaced, which is
+    # why the decorator cannot be the evidence here.
+    app.get("/dashboard", response_class=HTMLResponse)(dashboard)
+    app.get("/library", response_class=HTMLResponse)(library)
+    return app
+
+
+def test_redirect_only_paths_reads_the_handler_not_the_declaration(routes_mod) -> None:
+    assert routes_mod.redirect_only_paths(_alias_app(dashboard_renders=False)) == ["/dashboard"]
+    assert routes_mod.redirect_only_paths(_alias_app(dashboard_renders=True)) == []
+
+
+def test_every_recorded_alias_is_still_an_alias(routes_mod, shared_app) -> None:
+    """The real manifest's ``redirectOnly`` entries against the real app."""
+    current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
+    now_renders, newly_alias = routes_mod.redirect_drift(
+        current, routes_mod.redirect_only_paths(shared_app)
+    )
+    assert not now_renders, (
+        f"these paths are recorded as redirect-only but render a page now, while keeping the "
+        f"'skip' that holds them out of both gates: {now_renders}. {FIX}"
+    )
+    assert not newly_alias, f"these paths only redirect now and are not recorded: {newly_alias}. {FIX}"
+
+
+def test_the_app_really_has_aliases_to_classify(routes_mod, shared_app) -> None:
+    """Discrimination: the guard above would pass just as well on a classifier that found none."""
+    aliases = routes_mod.redirect_only_paths(shared_app)
+    assert len(aliases) > 5, aliases
+    current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
+    unskipped = [e["path"] for e in current["pages"] if e.get("redirectOnly") and not e.get("skip")]
+    assert not unskipped, f"a path that only redirects cannot be gated — give it a 'skip': {unskipped}"
+
+
+def test_a_converted_alias_is_a_red_check_rather_than_a_quiet_skip(
+    routes_mod, monkeypatch, tmp_path, capsys
+) -> None:
+    """The finding this flag exists for: the alias grows a template and the URL does not move.
+
+    Drift compares URLs, so it stays green; the entry keeps the ``skip`` that says the path never
+    renders; and a brand-new page is held out of the parity gate and the a11y gate with nothing
+    red anywhere. The classification is what makes the stale skip visible.
+    """
+    import app.main
+
+    manifest = tmp_path / "pages.json"
+    monkeypatch.setattr(routes_mod, "PAGES_JSON", manifest)
+    monkeypatch.setattr(app.main, "create_app", lambda: _alias_app(dashboard_renders=False))
+    assert routes_mod.main(["--write"]) == 0
+    recorded = {p["path"]: p for p in json.loads(manifest.read_text())["pages"]}
+    assert recorded["/dashboard"]["redirectOnly"] is True
+    assert "redirectOnly" not in recorded["/library"]
+
+    # A human adds the skip the alias needs, then someone gives the path a template.
+    recorded["/dashboard"]["skip"] = "Never renders a page: 302 alias for /library."
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "pages": list(recorded.values())}))
+    monkeypatch.setattr(app.main, "create_app", lambda: _alias_app(dashboard_renders=True))
+
+    assert routes_mod.main([]) == 1
+    assert "/dashboard" in capsys.readouterr().err
+
+    # --write clears the flag; the author is told to drop the skip, and the page joins the gates.
+    assert routes_mod.main(["--write"]) == 0
+    after = {p["path"]: p for p in json.loads(manifest.read_text())["pages"]}
+    assert "redirectOnly" not in after["/dashboard"]
+    assert after["/dashboard"]["skip"], "--write owns the classification, never the human's prose"

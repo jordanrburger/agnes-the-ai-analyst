@@ -13,7 +13,8 @@
       "path": "/",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Never renders a page: `/` is the redirect dispatcher (app/web/router.py::index). A signed-out visitor goes to /login; a signed-in one to resolve_post_login_redirect() \u2014 the operator's home_route, or /how-it-works#connect while the account is not yet onboarded. Every target it can choose is gated here under its own path."
+      "skip": "Never renders a page: `/` is the redirect dispatcher (app/web/router.py::index). A signed-out visitor goes to /login; a signed-in one to resolve_post_login_redirect() \u2014 the operator's home_route, or /how-it-works#connect while the account is not yet onboarded. Every target it can choose is gated here under its own path.",
+      "redirectOnly": true
     },
     {
       "path": "/_debug/error-surfaces",
@@ -31,7 +32,8 @@
       "path": "/activity",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Never renders a page: `/activity` is an unconditional 302 alias to `/me/activity` (app/web/router.py::activity_alias), meeting a guess by whoever types the rail's label rather than following its link. It redirects in EITHER `named_browse_destinations` state, so no switch makes it render, and its target is gated here under its own path."
+      "skip": "Never renders a page: `/activity` is an unconditional 302 alias to `/me/activity` (app/web/router.py::activity_alias), meeting a guess by whoever types the rail's label rather than following its link. It redirects in EITHER `named_browse_destinations` state, so no switch makes it render, and its target is gated here under its own path.",
+      "redirectOnly": true
     },
     {
       "path": "/admin",
@@ -58,7 +60,8 @@
       "path": "/admin/agent-prompt",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Permanent (308) alias for /admin/prompts; no page of its own. /admin/prompts is gated directly."
+      "skip": "Permanent (308) alias for /admin/prompts; no page of its own. /admin/prompts is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/admin/agents",
@@ -109,19 +112,22 @@
       "path": "/admin/grants",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Permanent (308) alias for /admin/access; no page of its own. /admin/access is gated directly."
+      "skip": "Permanent (308) alias for /admin/access; no page of its own. /admin/access is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/admin/groups",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Permanent (308) alias for /admin/access; no page of its own. /admin/access is gated directly."
+      "skip": "Permanent (308) alias for /admin/access; no page of its own. /admin/access is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/admin/initial-workspace",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Permanent (308) alias for /admin/prompts?tab=repo; no page of its own. /admin/prompts is gated directly."
+      "skip": "Permanent (308) alias for /admin/prompts?tab=repo; no page of its own. /admin/prompts is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/admin/issues",
@@ -253,7 +259,8 @@
       "path": "/admin/workspace-prompt",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Permanent (308) alias for /admin/prompts; no page of its own. /admin/prompts is gated directly."
+      "skip": "Permanent (308) alias for /admin/prompts; no page of its own. /admin/prompts is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/agents",
@@ -274,13 +281,15 @@
       "path": "/catalog",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Retired name kept as a redirect to /library?scope=available; no page of its own. /library is gated directly."
+      "skip": "Retired name kept as a redirect to /library?scope=available; no page of its own. /library is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/catalog/semantics",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Permanent (308) alias for /semantic-layer?tab=all_metrics; no page of its own. /semantic-layer is gated directly."
+      "skip": "Permanent (308) alias for /semantic-layer?tab=all_metrics; no page of its own. /semantic-layer is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/chat",
@@ -302,7 +311,8 @@
       "path": "/dashboard",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Alias for whatever the operator configured as home_route (AGNES_HOME_ROUTE > instance.home_route), so it redirects and the target varies with the instance's own config. The concrete home pages are gated under their own paths."
+      "skip": "Alias for whatever the operator configured as home_route (AGNES_HOME_ROUTE > instance.home_route), so it redirects and the target varies with the instance's own config. The concrete home pages are gated under their own paths.",
+      "redirectOnly": true
     },
     {
       "path": "/data-packages",
@@ -335,7 +345,8 @@
       "path": "/install",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Alias for /setup; no page of its own. /setup is gated directly."
+      "skip": "Alias for /setup; no page of its own. /setup is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/library",
@@ -394,7 +405,8 @@
       "path": "/me/ai-connector",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Consolidated into /how-it-works#connect and redirects there unconditionally (app/web/router.py::me_ai_connector_page); no page of its own. /how-it-works is gated directly."
+      "skip": "Consolidated into /how-it-works#connect and redirects there unconditionally (app/web/router.py::me_ai_connector_page); no page of its own. /how-it-works is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/me/connections",
@@ -405,7 +417,8 @@
       "path": "/me/cowork",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Legacy alias for /me/ai-connector; no page of its own."
+      "skip": "Legacy alias for /me/ai-connector; no page of its own.",
+      "redirectOnly": true
     },
     {
       "path": "/me/issues",
@@ -417,7 +430,8 @@
       "path": "/me/mcp",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Legacy alias for /me/ai-connector; no page of its own."
+      "skip": "Legacy alias for /me/ai-connector; no page of its own.",
+      "redirectOnly": true
     },
     {
       "path": "/me/memory-mining",
@@ -433,7 +447,8 @@
       "path": "/me/stats",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Permanent (301) alias for /me/activity; no page of its own. /me/activity is gated directly."
+      "skip": "Permanent (301) alias for /me/activity; no page of its own. /me/activity is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/memory",
@@ -455,7 +470,8 @@
       "path": "/profile/sessions",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Permanent (301) alias for /me/activity?tab=sessions; no page of its own. /me/activity is gated directly."
+      "skip": "Permanent (301) alias for /me/activity?tab=sessions; no page of its own. /me/activity is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/semantic-layer",
@@ -492,7 +508,8 @@
       "path": "/stack",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Retired name kept as a redirect to /library?stack=in_stack; no page of its own. /library is gated directly."
+      "skip": "Retired name kept as a redirect to /library?stack=in_stack; no page of its own. /library is gated directly.",
+      "redirectOnly": true
     },
     {
       "path": "/store/examples",

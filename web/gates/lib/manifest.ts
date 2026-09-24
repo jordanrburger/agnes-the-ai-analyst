@@ -17,6 +17,11 @@ export interface PageEntry {
   settleMs?: number
   waitFor?: string
   seed?: string
+  /** Written by scripts/list_web_routes.py, never by hand: the handler behind this path only
+   *  redirects. Every such entry also carries a `skip` saying so, and the generator fails when
+   *  the two stop agreeing — a path that starts rendering a page keeps its URL, so without this
+   *  the stale skip would quietly hold the new page out of both gates. */
+  redirectOnly?: boolean
 }
 
 export interface Manifest {

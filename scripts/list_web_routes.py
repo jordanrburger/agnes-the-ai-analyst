@@ -14,6 +14,10 @@ Key responsibilities:
 - ``undeclared_html_routes(app)``: the same routes seen from the other side — a handler that
   renders HTML while inheriting the app's JSON default is a page no gate can find, so it is
   reported as a failure rather than silently omitted.
+- ``redirect_only_paths(app)``: of those, the ones whose handler only ever redirects. They
+  are listed because their decorator declares HTML, but they render nothing, and each is
+  skipped in the manifest for that reason. ``--write`` records the fact as ``redirectOnly``
+  so the skip's premise stops being unfalsifiable prose.
 - ``--write``: merge those paths into ``web/gates/pages.json``, keeping each
   surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``reason``,
   ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
@@ -148,18 +152,68 @@ def undeclared_html_routes(app: Any) -> list[str]:
     return sorted(paths)
 
 
+def redirect_only_paths(app: Any) -> list[str]:
+    """Sorted listed paths whose handler renders nothing and only redirects.
+
+    The mirror image of ``undeclared_html_routes``: that one catches a page whose decorator
+    hides it from the manifest, this one catches an entry the manifest lists as a page while
+    the handler behind it is an alias. Both read the handler's own source, because the
+    decorator's ``response_class`` is a declaration and these routes' declarations are stale by
+    construction -- an alias inherits the HTML response class of the page it replaced.
+
+    Why record it rather than merely report it: every one of these is skipped in the manifest,
+    each with prose saying it never renders a page. Prose is not checkable, and nothing ages
+    worse than a skip. Give one of these paths a template tomorrow and the URL does not move,
+    so ``drift`` stays green and the recorded ``skip`` keeps the new page out of BOTH gates --
+    an un-gated page that nobody had to argue for. Recording the classification turns that into
+    a red check that names the entry.
+
+    The marker is the construction, not the name: ``RedirectResponse(`` and
+    ``TemplateResponse(`` appear where a response is BUILT, while the ``response_class=``
+    HTMLResponse of the decorator -- which ``inspect.getsource`` hands over along with the
+    body -- is followed by a comma or a closing paren, never by one of its own.
+    """
+    from fastapi.routing import APIRoute
+
+    listed = set(html_page_paths(app))
+    paths: set[str] = set()
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or route.path not in listed:
+            continue
+        if "GET" not in route.methods:
+            continue
+        sources = _rendering_sources(route.endpoint)
+        renders = any(marker in src for src in sources for marker in ("TemplateResponse(", "HTMLResponse("))
+        redirects = any("RedirectResponse(" in src for src in sources)
+        if redirects and not renders:
+            paths.add(route.path)
+    return sorted(paths)
+
+
 def _default_entry(path: str) -> dict[str, Any]:
     return {"path": path, "maxDiffRatio": DEFAULT_MAX_DIFF_RATIO, "masks": []}
 
 
-def merged_manifest(current: dict[str, Any] | None, paths: list[str]) -> dict[str, Any]:
-    """Keep every surviving page's tuning, add new pages with defaults, drop dead ones."""
+def merged_manifest(
+    current: dict[str, Any] | None, paths: list[str], redirect_only: list[str] | None = None
+) -> dict[str, Any]:
+    """Keep every surviving page's tuning, add new pages with defaults, drop dead ones.
+
+    ``redirectOnly`` is the one field this writer OWNS rather than preserves: it is a
+    classification of today's handler, so a stale one is worse than none. It is written where it
+    holds and dropped where it no longer does, which is what lets ``redirect_drift`` treat a
+    disagreement as a finding.
+    """
     current = current or {}
+    aliases = set(redirect_only or [])
     existing = {entry["path"]: entry for entry in current.get("pages", [])}
     pages = []
     for path in paths:
         entry = dict(existing.get(path, {}))
+        entry.pop("redirectOnly", None)
         entry = {**_default_entry(path), **entry, "path": path}
+        if path in aliases:
+            entry["redirectOnly"] = True
         pages.append(entry)
     return {
         "viewport": current.get("viewport", DEFAULT_VIEWPORT),
@@ -173,6 +227,13 @@ def drift(current: dict[str, Any], paths: list[str]) -> tuple[list[str], list[st
     have = {entry["path"] for entry in current.get("pages", [])}
     want = set(paths)
     return sorted(want - have), sorted(have - want)
+
+
+def redirect_drift(current: dict[str, Any], redirect_only: list[str]) -> tuple[list[str], list[str]]:
+    """(entries recorded as aliases that now render, aliases the manifest has not recorded)."""
+    recorded = {entry["path"] for entry in current.get("pages", []) if entry.get("redirectOnly")}
+    live = set(redirect_only)
+    return sorted(recorded - live), sorted(live - recorded)
 
 
 def _shown(path: Path) -> str:
@@ -206,11 +267,14 @@ def main(argv: list[str] | None = None) -> int:
 
     app = create_app()
     paths = html_page_paths(app)
+    aliases = redirect_only_paths(app)
     current = json.loads(PAGES_JSON.read_text(encoding="utf-8")) if PAGES_JSON.exists() else None
 
     if args.write:
         PAGES_JSON.parent.mkdir(parents=True, exist_ok=True)
-        PAGES_JSON.write_text(json.dumps(merged_manifest(current, paths), indent=2) + "\n", encoding="utf-8")
+        PAGES_JSON.write_text(
+            json.dumps(merged_manifest(current, paths, aliases), indent=2) + "\n", encoding="utf-8"
+        )
         print(f"wrote {len(paths)} pages to {_shown(PAGES_JSON)}")
         # An undeclared HTML route is the one page --write cannot fix: it never reaches the
         # manifest, so stopping here would report a count and a clean exit about a page no
@@ -223,6 +287,22 @@ def main(argv: list[str] | None = None) -> int:
     added, removed = drift(current, paths)
     if added or removed:
         print(f"manifest drift — missing: {added}; stale: {removed}; run with --write", file=sys.stderr)
+        return 1
+    now_renders, newly_alias = redirect_drift(current, aliases)
+    if now_renders:
+        print(
+            f"these paths are recorded as redirect-only aliases but their handlers render a page "
+            f"now: {now_renders}; each still carries the 'skip' that says it never renders, which "
+            f"keeps the new page out of both gates — drop the skip and run with --write",
+            file=sys.stderr,
+        )
+        return 1
+    if newly_alias:
+        print(
+            f"these paths only redirect now, so neither gate can render them: {newly_alias}; "
+            f"run with --write and give each a 'skip' saying so",
+            file=sys.stderr,
+        )
         return 1
     if report_undeclared(app):
         return 1

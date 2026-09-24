@@ -95,6 +95,19 @@ class SpaRoute:
     stylesheets: tuple[str, ...] = ()
 
 
+# Every field an entry may carry. A key outside this set is refused rather than
+# ignored: the fields below are the WHOLE contract this file offers, and a key
+# that looks like one it does not have -- ``stylesheet`` for ``stylesheets``, or
+# a field from the plan that was never built, such as a per-route opt-out of the
+# Jinja twin at ``/_legacy<path>`` -- is silently dropped otherwise. The author
+# gets the default behaviour while reading a file that says they asked for
+# something else, and the first symptom is somewhere downstream: the gates
+# visiting a twin the route no longer keeps, a stylesheet the page never loads.
+_ROUTE_KEYS: Final = frozenset(
+    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets"}
+)
+
+
 def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) -> Any:
     """One route field, or the default — never a coercion.
 
@@ -131,6 +144,12 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             raise ValueError(f"spa-routes.json: {where}: entry must be an object")
         if "path" not in raw:
             raise ValueError(f"spa-routes.json: {where}: missing 'path'")
+        unknown = sorted(set(raw) - _ROUTE_KEYS)
+        if unknown:
+            raise ValueError(
+                f"spa-routes.json: {where}: unknown field(s) {unknown}; a route may carry "
+                f"{sorted(_ROUTE_KEYS)}"
+            )
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"spa-routes.json: {where}: guard must be str or null")

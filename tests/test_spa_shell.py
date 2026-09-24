@@ -64,6 +64,12 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "guard": 7}, "guard must be str or null"),
         ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
+        ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
+        # The field the frontend plan discusses but nothing implements: a React page that keeps
+        # no Jinja twin at /_legacy<path>. Accepting the key silently would leave the twin
+        # registered and both legacy gates comparing against it, with the route list saying
+        # otherwise -- so the contract says no, in the one place that can.
+        ({"path": "/x", "spa": True, "legacy": False}, r"unknown field\(s\) \['legacy'\]"),
     ],
 )
 def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, needle: str) -> None:
