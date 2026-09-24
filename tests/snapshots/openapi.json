@@ -76144,6 +76144,66 @@
           "jira-webhooks"
         ]
       }
+    },
+    "/whats-new": {
+      "get": {
+        "description": "Product changelog of the running build, read from the bundled\n``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the\nadmin-authored news surface is on, its published version is pinned on top\nso there is one \"what's new\" destination, not two.",
+        "operationId": "whats_new_page_whats_new_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Whats New Page",
+        "tags": [
+          "web"
+        ]
+      }
     }
   }
 }

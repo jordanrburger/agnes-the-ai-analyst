@@ -3668,6 +3668,9 @@ KNOWN_UNTESTED = {
     # tests/test_web_nav_cowork.py.
     "GET /how-it-works",
     "GET /install",
+    # Changelog reader over the bundled CHANGELOG.md — no app-state read, so
+    # nothing backend-specific. Rendering covered by tests/test_whats_new.py.
+    "GET /whats-new",
     # Logout (#1675): GET renders the CSRF confirm form, POST validates the
     # double-submit token, revokes server-side and clears the cookie. Both
     # verbs are covered behaviourally in tests/test_web_logout.py, and the
