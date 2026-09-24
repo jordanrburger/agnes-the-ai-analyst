@@ -317,6 +317,61 @@ describe('KnowledgeDigestsPage', () => {
     expect(screen.getByText(/Remove "Security"/)).toBeInTheDocument()
   })
 
+  it('leaves a new confirmation usable while an earlier delete is still running', async () => {
+    let finishFirst: ((r: Response) => void) | undefined
+    mount({
+      'DELETE /api/admin/knowledge-digests/d2': () =>
+        new Promise<Response>((resolve) => {
+          finishFirst = resolve
+        }),
+    })
+    await screen.findByText('Operations')
+    const confirm = document.getElementById('confirm-modal') as HTMLElement
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
+    await userEvent.click(document.getElementById('confirm-ok-btn') as HTMLElement)
+    await waitFor(() => expect(document.getElementById('confirm-ok-btn')).toBeDisabled())
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(rowOf('Security')).getByRole('button', { name: 'Delete' }))
+
+    // The request still running is Operations'; it says nothing about Security.
+    expect(document.getElementById('confirm-ok-btn')).toBeEnabled()
+    finishFirst?.(new Response(null, { status: 204 }))
+    await screen.findByText('Digest deleted')
+  })
+
+  it('leaves a new form savable while an earlier save is still running', async () => {
+    let finishFirst: ((r: Response) => void) | undefined
+    mount({
+      'POST /api/admin/knowledge-digests': () =>
+        new Promise<Response>((resolve) => {
+          finishFirst = resolve
+        }),
+      'GET /api/admin/knowledge-digests/d2': () => json(detailOf(OPERATIONS)),
+      'PUT /api/admin/knowledge-digests/d2': () => json(detailOf(OPERATIONS)),
+    })
+    await screen.findByText('Architecture')
+    await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
+    const edit = document.getElementById('edit-modal') as HTMLElement
+    await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
+    await userEvent.type(screen.getByLabelText('Slug'), 'arch')
+    await userEvent.type(screen.getByLabelText('Standing instructions'), 'Keep it current')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+
+    await userEvent.click(within(edit).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
+    await screen.findByDisplayValue('how to keep ops')
+
+    // The request still running is the create's; it says nothing about this form.
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save).toBeEnabled()
+    await userEvent.click(save)
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+
+    finishFirst?.(json({ ...ARCHITECTURE, id: 'd4' }, 201))
+    await screen.findByText('Digest created')
+  })
+
   it('closes a modal on a backdrop click but not on a click inside the card', async () => {
     mount()
     await screen.findByText('Architecture')

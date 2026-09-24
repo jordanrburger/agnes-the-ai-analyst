@@ -140,6 +140,16 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   }, [])
   const closeConfirm = useCallback(() => setDeleting(null), [])
 
+  // Whether the request still running is the one THIS modal asked for. React
+  // Query reports one pending flag per mutation, not per form, and both modals
+  // stay dismissible while a request runs — so an admin who dismisses a slow
+  // save and opens another digest would find the new form's Save disabled by a
+  // request that has nothing to do with it. Comparing the in-flight request's
+  // own claim (and the delete's own id) against what is on screen keeps the
+  // duplicate-submit guard for the modal that asked, and only for that one.
+  const savingThisForm = save.isPending && save.variables?.claim === openRequest.current
+  const deletingThisDigest = remove.isPending && remove.variables === deleting?.id
+
   const items = digests.data ?? []
   const showLoading = digests.isPending || !!digests.error
   const loadingText = digests.error
@@ -200,14 +210,14 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
         open={editOpen}
         editing={editing}
         collections={collections.data ?? []}
-        saving={save.isPending}
+        saving={savingThisForm}
         onClose={closeEdit}
         onSave={onSave}
       />
       <ConfirmDeleteModal
         open={deleting !== null}
         title={deleting?.title ?? ''}
-        deleting={remove.isPending}
+        deleting={deletingThisDigest}
         onClose={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
