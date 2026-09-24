@@ -105,9 +105,60 @@ def get_token() -> Optional[str]:
             return env_token
     token_file = _config_dir() / "token.json"
     if token_file.exists():
+        if _saved_token_belongs_elsewhere():
+            return os.environ.get("AGNES_TOKEN") or None
         data = json.loads(token_file.read_text(encoding="utf-8"))
         return data.get("access_token")
     return os.environ.get("AGNES_TOKEN")
+
+
+# One warning per process: `get_token()` runs on every request.
+_warned_server_mismatch = False
+
+
+def _normalize_server(url: str) -> tuple[str, str, Optional[int], str]:
+    """Compare servers the way HTTP does: case-insensitive scheme/host, default ports."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url.strip())
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port is None:
+        port = {"https": 443, "http": 80}.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port, parts.path.rstrip("/")
+
+
+def _saved_token_belongs_elsewhere() -> bool:
+    """True when ``AGNES_SERVER`` names a server other than the one ``token.json`` was saved for.
+
+    ``token.json`` wins over ``AGNES_TOKEN`` on a laptop, while the server comes
+    from ``AGNES_SERVER`` first — so pointing ``AGNES_SERVER`` at a second
+    instance used to send the first instance's credential to the second
+    instance's host. ``config.yaml``'s ``server`` is the saved token's
+    provenance (every sign-in writes both); with none recorded there is nothing
+    to compare against and the legacy behavior stands.
+    """
+    global _warned_server_mismatch
+    env_server = os.environ.get("AGNES_SERVER")
+    if not env_server:
+        return False
+    saved_server = (load_config() or {}).get("server")
+    if not saved_server or _normalize_server(env_server) == _normalize_server(str(saved_server)):
+        return False
+    if not os.environ.get("AGNES_TOKEN") and not _warned_server_mismatch:
+        _warned_server_mismatch = True
+        import sys
+
+        print(
+            f"agnes: not using the saved sign-in — it belongs to {str(saved_server).rstrip('/')}, "
+            f"but AGNES_SERVER points at {env_server.rstrip('/')}. Set AGNES_TOKEN for that server, "
+            "or give each instance its own AGNES_CONFIG_DIR.",
+            file=sys.stderr,
+        )
+    return True
 
 
 def save_token(token: str, email: str, role: Optional[str] = None):
