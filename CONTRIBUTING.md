@@ -324,8 +324,9 @@ Only needed if your change touches `web/`. Node >= 22 with corepack
 `pnpm --dir web install`. The one command that mirrors CI is
 `pnpm --dir web check` (eslint, prettier check, tsc, vitest, vite build).
 The post-edit hook runs eslint `--fix` + prettier on every edited
-`web/src/**/*.ts(x)` when `web/node_modules` exists and stays silent
-otherwise. Two files are generated and must be committed current, never
+`web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook
+prints a one-line install hint and exits 0, so a checkout that has only ever
+run the Python side never fails an edit over a missing optional toolchain. Two files are generated and must be committed current, never
 hand-edited: `web/src/api/schema.d.ts` (`pnpm --dir web gen:api`) and
 `web/src/routeTree.gen.ts` (any `pnpm --dir web build`/`dev`/`test`). Full
 recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md).
