@@ -18,6 +18,13 @@ const SUBTITLE_HTML =
 
 const QUERY_KEY = ['knowledge-digests'] as const
 
+/** One save as it was submitted: what it writes, and which open form asked. */
+interface SaveRequest {
+  values: DigestFormValues
+  target: DigestDetail | null
+  claim: number
+}
+
 export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   const client = useMemo(() => digestsApi(api), [api])
   const queryClient = useQueryClient()
@@ -26,6 +33,13 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<DigestDetail | null>(null)
   const [deleting, setDeleting] = useState<DigestPreview | null>(null)
+  // Which form-opening request the form on screen belongs to. Every opener —
+  // and every dismissal — claims the next number; a detail GET or a save that
+  // resolves after the user has asked for something else no longer holds the
+  // claim, and whatever it wanted to do to the modal is dropped. Without it a
+  // slow reply opens the wrong digest over whatever the user is already
+  // editing, and a Save then writes to that id.
+  const openRequest = useRef(0)
 
   const digests = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
   const collections = useQuery({ queryKey: ['collections'], queryFn: client.collections })
@@ -41,9 +55,9 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   const save = useMutation({
-    mutationFn: (values: DigestFormValues) =>
-      editing
-        ? client.update(editing.id, {
+    mutationFn: ({ values, target }: SaveRequest) =>
+      target
+        ? client.update(target.id, {
             title: values.title,
             instructions: values.instructions,
             source_corpus_ids: values.source_corpus_ids,
@@ -54,9 +68,15 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
             instructions: values.instructions,
             source_corpus_ids: values.source_corpus_ids,
           }),
-    onSuccess: () => {
-      toast(editing ? 'Digest updated' : 'Digest created', 'success')
-      setEditOpen(false)
+    // Reported for the digest that was submitted, not for whatever is on screen
+    // now: the form stays dismissible while the request runs, so by the time one
+    // save answers the admin may be editing a different digest — or a newer form
+    // may hold unsaved edits that reopening would discard. Only the form that
+    // asked for this save closes. Refreshing the list is about the table, not the
+    // modal, so it happens either way.
+    onSuccess: (_result, { target, claim }: SaveRequest) => {
+      toast(target ? 'Digest updated' : 'Digest created', 'success')
+      if (claim === openRequest.current) setEditOpen(false)
       void invalidate()
     },
     onError: (e: Error) => toast('Save failed: ' + e.message, 'error'),
@@ -87,15 +107,8 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
     if (!values.title) return toast('Title is required', 'error')
     if (!values.instructions) return toast('Instructions are required', 'error')
     if (!editing && !values.slug) return toast('Slug is required', 'error')
-    save.mutate(values)
+    save.mutate({ values, target: editing, claim: openRequest.current })
   }
-
-  // Which form-opening request the modal belongs to. Every opener claims the
-  // next number; a detail GET that resolves after the user has asked for a
-  // different digest — or for the create form — no longer holds the claim and
-  // is dropped. Without it a slow reply opens the wrong digest over whatever
-  // the user is already editing, and a Save then writes to that id.
-  const openRequest = useRef(0)
 
   const openCreate = () => {
     openRequest.current += 1
@@ -118,7 +131,13 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
       },
     )
   }
-  const closeEdit = useCallback(() => setEditOpen(false), [])
+  // Dismissing the form gives up any form-opening request still in flight too:
+  // the admin asked for no modal, and a detail GET that answers afterwards must
+  // not put one back on screen.
+  const closeEdit = useCallback(() => {
+    openRequest.current += 1
+    setEditOpen(false)
+  }, [])
   const closeConfirm = useCallback(() => setDeleting(null), [])
 
   const items = digests.data ?? []

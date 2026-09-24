@@ -338,6 +338,59 @@ describe('KnowledgeDigestsPage', () => {
     expect(confirm).not.toHaveClass('is-open')
   })
 
+  it('keeps a newer form open when an earlier save finishes', async () => {
+    let finishArchitecture: ((r: Response) => void) | undefined
+    mount({
+      'GET /api/admin/knowledge-digests/d1': () => json(detailOf(ARCHITECTURE)),
+      'GET /api/admin/knowledge-digests/d2': () => json(detailOf(OPERATIONS)),
+      'PUT /api/admin/knowledge-digests/d1': () =>
+        new Promise<Response>((resolve) => {
+          finishArchitecture = resolve
+        }),
+    })
+    await screen.findByText('Architecture')
+    const edit = document.getElementById('edit-modal') as HTMLElement
+
+    await userEvent.click(within(rowOf('Architecture')).getByRole('button', { name: 'Edit' }))
+    await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Architecture'))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await userEvent.click(within(edit).getByRole('button', { name: 'Cancel' }))
+
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
+    await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Operations'))
+    await userEvent.type(screen.getByLabelText('Title'), ' rewritten')
+
+    finishArchitecture?.(json(detailOf(ARCHITECTURE)))
+    await screen.findByText('Digest updated')
+
+    expect(edit).toHaveClass('is-open')
+    expect(screen.getByLabelText('Title')).toHaveValue('Operations rewritten')
+  })
+
+  it('does not reopen an edit the admin dismissed while it was loading', async () => {
+    let replyForOperations: ((r: Response) => void) | undefined
+    mount({
+      'GET /api/admin/knowledge-digests/d1': () => json(detailOf(ARCHITECTURE)),
+      'GET /api/admin/knowledge-digests/d2': () =>
+        new Promise<Response>((resolve) => {
+          replyForOperations = resolve
+        }),
+    })
+    await screen.findByText('Architecture')
+    const edit = document.getElementById('edit-modal') as HTMLElement
+
+    await userEvent.click(within(rowOf('Architecture')).getByRole('button', { name: 'Edit' }))
+    await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Architecture'))
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
+    await userEvent.click(within(edit).getByRole('button', { name: 'Cancel' }))
+    expect(edit).not.toHaveClass('is-open')
+
+    replyForOperations?.(json(detailOf(OPERATIONS)))
+    await settle()
+
+    expect(edit).not.toHaveClass('is-open')
+  })
+
   it('shows the legacy failure text when the list request fails', async () => {
     mount({ 'GET /api/admin/knowledge-digests': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
