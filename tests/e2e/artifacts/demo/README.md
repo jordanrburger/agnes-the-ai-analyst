@@ -156,6 +156,7 @@ so allow a few seconds.
 |---|---|
 | `seed.py` | sweeps the instance, creates everything above, prints the summary table |
 | `simulate.py` | changes the demo data; `requery` publishes a changed query set; `new-version` a new travel-policy version |
+| `user_test.py` | runs the product owner's user test (every check id of the plan) with Playwright and writes `results.json` in the checklist's export format plus `summary.txt`: `AGNES_DEMO_PLAN=<checklist.html> .venv/bin/python tests/e2e/artifacts/demo/user_test.py` (seeds first; `--no-seed`, `--only 1,5.4,X`) |
 | `webhook_receiver.py` | prints and verifies webhook deliveries |
 | `demo_common.py` | HTTP + `docker compose exec` helpers, PAT minting, the reader-host client, the in-container data writer |
 | `pages.py` | the artifact pages (test-note box, inline SVG charts, `Agnes.data` / `Agnes.refresh`) |
