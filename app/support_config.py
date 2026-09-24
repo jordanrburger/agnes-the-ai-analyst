@@ -254,6 +254,7 @@ def pinned_intake_url() -> str:
 
         return get_config_endpoint_locks().get(("support", "intake_url"), "")
     except Exception:  # noqa: BLE001 - an unreadable policy is "nothing pinned", as in instance_config
+        _warn_once("pin_unreadable", "could not resolve the support.intake_url endpoint pin; treating it as unpinned")
         return ""
 
 

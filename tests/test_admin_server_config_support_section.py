@@ -280,3 +280,37 @@ def test_the_pin_wins_over_the_environment_variable_and_the_panel_shows_it(seede
     body = _get(seeded_app)
     assert body["sections"]["support"]["intake_url"] == "https://pinned.example.com/x"
     assert body["known_fields"]["support"]["intake_url"]["env_var"] == "AGNES_CONFIG_ENDPOINT_LOCKS"
+
+
+@pytest.mark.parametrize(
+    ("static", "expected"),
+    [
+        ({"intake_url": "http://intake.example.com/x"}, {"intake_url": ""}),
+        ({"intake_url": True}, {"intake_url": ""}),
+        ({"cutover_at": "not-a-date"}, {"cutover_at": ""}),
+        ({"cutover_at": True}, {"cutover_at": ""}),
+        ({"retry_interval": "120"}, {"retry_interval": 120}),
+        ({"retry_interval": 65}, {"retry_interval": 120}),
+        ({"retry_interval": "soon"}, {"retry_interval": 900}),
+    ],
+)
+def test_a_default_is_what_the_runtime_uses_and_never_fails_the_save(seeded_app, monkeypatch, static, expected):
+    """A value the runtime reads (a string number, an off-minute interval) renders as
+    the runtime reads it; one it cannot use renders blank, so posting it back saves."""
+    import app.instance_config as instance_config
+
+    real_get_value = instance_config.get_value
+
+    def fake_get_value(*path, default=None):
+        if path[0] == "support" and len(path) == 2:
+            return static.get(path[1], default)
+        return real_get_value(*path, default=default)
+
+    monkeypatch.setattr(instance_config, "get_value", fake_get_value)
+    monkeypatch.setattr(support_config, "_get_value", fake_get_value)
+    fields = _get(seeded_app)["known_fields"]["support"]
+    for key, value in expected.items():
+        assert fields[key]["default"] == value
+    posted = {key: fields[key]["default"] for key in ("intake_url", "cutover_at", "retry_interval")}
+    assert _post(seeded_app, posted).status_code == 200
+

@@ -970,24 +970,27 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 def _resolve_support_defaults(fields: dict[str, Any]) -> None:
-    """Render each ``support`` leaf's in-force ``instance.yaml`` value as its
-    default. ``collectSection`` posts every rendered leaf, so the registry
-    literal would overwrite a static-only value on the next save of any
-    sibling: a blank ``intake_url`` would switch the mirror off, and a 900
-    would replace the operator's retry cadence."""
+    """Render each ``support`` leaf's in-force value as its default.
+
+    ``collectSection`` posts every rendered leaf, so the registry literal
+    would overwrite a static-only value on the next save of any sibling: a
+    blank ``intake_url`` would switch the mirror off, and a 900 would replace
+    the operator's retry cadence. Each value is read with the parser the
+    runtime uses, and one the runtime cannot use renders blank, so posting it
+    back never fails the save validator.
+    """
     from app.instance_config import get_value
 
     support = fields["support"]
-    for key in ("intake_url", "cutover_at"):
-        support[key]["default"] = str(get_value("support", key, default="") or "").strip()
-    retry = get_value("support", "retry_interval", default=None)
-    if (
-        isinstance(retry, int)
-        and not isinstance(retry, bool)
-        and retry >= _SUPPORT_RETRY_INTERVAL_MIN
-        and not retry % _SUPPORT_RETRY_INTERVAL_MIN
-    ):
-        support["retry_interval"]["default"] = retry
+    url = str(get_value("support", "intake_url", default="") or "").strip()
+    support["intake_url"]["default"] = url if support_config.intake_url_is_usable(url) else ""
+    cutover = str(get_value("support", "cutover_at", default="") or "").strip()
+    try:
+        support_config.parse_cutover(cutover)
+    except ValueError:
+        cutover = ""
+    support["cutover_at"]["default"] = cutover
+    support["retry_interval"]["default"] = support_config.retry_interval_seconds()
 
 
 def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
