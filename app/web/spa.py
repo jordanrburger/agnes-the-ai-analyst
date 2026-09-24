@@ -40,7 +40,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 
 from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand_active
 from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
@@ -221,6 +221,21 @@ def _entry_tags(entry: Any) -> Markup | None:
     return Markup("".join(tags))
 
 
+def dev_server_from_env() -> str | None:
+    """The Vite dev server to load the SPA from, or ``None`` — dev mode only.
+
+    This value decides the origin every SPA page loads its scripts from, and it
+    reaches the process through the environment, which is not an admin-editable
+    surface but is one an operator can be talked into setting. A deployed
+    instance has no Vite server to point at, so outside ``LOCAL_DEV_MODE`` the
+    value has no legitimate meaning and is not read at all — validating it there
+    would still leave a pointable script origin in production.
+    """
+    if not is_local_dev_mode():
+        return None
+    return os.environ.get(DEV_SERVER_ENV) or None
+
+
 def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -> Markup:
     """``<link>``/``<script>`` tags for the bundle — dev server, built manifest, or a visible warning."""
     if dev_server:
@@ -292,7 +307,7 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     # value the shell can actually use replaces the manifest, though: a typo'd
     # one is ignored downstream, and skipping the read for it would hide a built
     # bundle behind the missing-build notice.
-    dev_server = os.environ.get(DEV_SERVER_ENV) or None
+    dev_server = dev_server_from_env()
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
     ctx.update(
         spa_title=route.title or route.path,

@@ -283,6 +283,7 @@ def test_spa_false_route_is_not_mounted(shell_app: TestClient) -> None:
 
 
 def test_dev_server_env_switches_tags(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCAL_DEV_MODE", "1")
     monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
     r = shell_app.get("/admin/widgets")
     assert "http://localhost:5173/static/spa/@vite/client" in r.text
@@ -301,6 +302,7 @@ def test_unreadable_manifest_renders_the_alert_not_a_500(
 
 
 def test_dev_server_does_not_read_the_manifest(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCAL_DEV_MODE", "1")
     monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
 
     def refuse(path: Path | None = None) -> None:
@@ -317,6 +319,7 @@ def test_an_unusable_dev_server_falls_back_to_the_built_bundle(
 ) -> None:
     """The manifest is skipped for the dev server's sake, so a value the shell
     cannot use must not also hide a bundle that is sitting on disk."""
+    monkeypatch.setenv("LOCAL_DEV_MODE", "1")
     monkeypatch.setenv(spa.DEV_SERVER_ENV, "not-a-url")
     r = shell_app.get("/admin/widgets")
     assert r.status_code == 200
@@ -327,3 +330,43 @@ def test_an_unusable_dev_server_falls_back_to_the_built_bundle(
 def test_real_route_list_is_valid() -> None:
     routes = spa.load_spa_routes()
     assert any(r.path == "/admin/knowledge-digests" for r in routes)
+
+
+def test_dev_server_is_ignored_outside_local_dev_mode(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The variable names the origin the page loads its scripts from. A deployed
+    instance has no Vite server to point at, so the value is not read there at
+    all — the built bundle answers, as if it had never been set."""
+    monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert "localhost:5173" not in r.text
+    assert "assets/m.js" in r.text
+
+
+def test_a_route_cannot_go_react_before_the_image_can_serve_it() -> None:
+    """The built bundle is both gitignored and dockerignored, and the Dockerfile
+    has no Node stage, so nothing puts ``app/web/static/spa/`` into the runtime
+    image. That costs nothing while every route in ``spa-routes.json`` is still
+    Jinja and the bundle only has to exist on a developer's disk. The first
+    ``spa: true`` changes it silently: the shell renders and asks for a script
+    the image does not contain. The plan puts the ``node:22-alpine`` stage in
+    the same task as the flip
+    (``docs/superpowers/plans/2026-09-23-frontend-spa-shell-and-pilot.md``); this
+    is what makes forgetting it a red test rather than a white page in
+    production."""
+    repo_root = Path(__file__).resolve().parents[1]
+    flipped = [r.path for r in spa.load_spa_routes() if r.spa]
+    dockerfile = (repo_root / "Dockerfile").read_text()
+    # A proxy for "the image has the bundle", and deliberately a loose one: any
+    # Node stage that writes the bundle's own path satisfies it. It is here to
+    # catch the flip that ships with no build at all, not to dictate the build.
+    builds_the_bundle = "node:" in dockerfile and "static/spa" in dockerfile
+    assert not flipped or builds_the_bundle, (
+        f"{', '.join(flipped)} render the React bundle, but the Dockerfile does not build it "
+        "and app/web/static/spa/ is in .gitignore and .dockerignore — the image would serve "
+        "a shell whose script 404s. Add the node:22-alpine build stage that copies the bundle "
+        "into the runtime image in this same change."
+    )

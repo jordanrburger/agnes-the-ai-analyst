@@ -56,7 +56,10 @@ esac
 # Stamped into every data directory this script creates, and required before it deletes one
 # it did not create itself: AGNES_GATES_DATA_DIR exists to move the server's state somewhere
 # else, and a value naming a directory that is somebody's real state — a home directory, a
-# live DATA_DIR, a mistyped path — must stop the run, not be recursed into.
+# live DATA_DIR, a mistyped path — must stop the run, not be recursed into. It holds the port
+# that stamped it, because the marker's presence alone only rules out a directory this script
+# never made: two ports pointed at the SAME explicit AGNES_GATES_DATA_DIR both find their own
+# marker, and the second `start` deletes the first server's live state underneath it.
 DATA_MARKER=".agnes-gate-data"
 LOCKDIR="$OUT/start-$PORT.lock"
 HELD_LOCK=""
@@ -77,6 +80,16 @@ running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 # the workflow's unconditional cleanup — send SIGTERM to whatever process inherited the number.
 is_ours() { ps -ww -o command= -p "$1" 2>/dev/null | grep -qE -- "app\.main:app.*--port $PORT([^0-9]|\$)"; }
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
+# Is the server this script started on port $1 still alive? The same two questions `running`
+# and `is_ours` ask about our own port, since a pidfile outlives its process and the OS reuses
+# pid numbers — asked here so `reset_data` can tell a stale marker from a live server's.
+other_port_running() {
+  local pidfile="$OUT/uvicorn-$1.pid" pid
+  [ -f "$pidfile" ] || return 1
+  pid="$(cat "$pidfile" 2>/dev/null)" || return 1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  ps -ww -o command= -p "$pid" 2>/dev/null | grep -qE -- "app\.main:app.*--port $1([^0-9]|\$)"
+}
 # Bounded on purpose. A listener that accepts the connection and never answers holds curl
 # open with no deadline of its own, and every timeout below counts iterations rather than
 # seconds — so one stalled probe would hang `start` past the readiness deadline it is
@@ -142,9 +155,21 @@ reset_data() {
     echo "  AGNES_GATES_DATA_DIR=\$(mktemp -d)/gates AGNES_GATES_PORT=$PORT web/gates/serve.sh start" >&2
     exit 1
   fi
+  owner=""
+  [ -e "$DATA/$DATA_MARKER" ] && owner="$(cat "$DATA/$DATA_MARKER" 2>/dev/null || true)"
+  # Anything but a port number is a marker from before this script wrote one: no owner to
+  # protect, and the stamp below adopts the directory for this port.
+  case "$owner" in ''|*[!0-9]*) owner="" ;; esac
+  if [ -n "$owner" ] && [ "$owner" != "$PORT" ] && other_port_running "$owner"; then
+    echo "AGNES_GATES_DATA_DIR points at $DATA, which the server still running on port" >&2
+    echo "$owner is using. \`start\` wipes its data directory, so this run would delete a" >&2
+    echo "live server's state. Give this port its own directory, or stop that server:" >&2
+    echo "  AGNES_GATES_PORT=$owner web/gates/serve.sh stop" >&2
+    exit 1
+  fi
   rm -rf "$DATA"
   mkdir -p "$DATA"
-  : >"$DATA/$DATA_MARKER"
+  echo "$PORT" >"$DATA/$DATA_MARKER"
 }
 
 case "${1:-}" in
