@@ -199,4 +199,9 @@
 0145_chat_sessions_profile
 0146_session_topics
 0147_facet_embedding_model
-0148_sched_response_format
+0148_agent_credentials
+0149_agent_tool_approvals
+0150_agent_triggers
+0151_agent_execution_profiles
+0152_feedback_external_outcome
+0153_sched_response_format

@@ -361,3 +361,35 @@ class TestOperatorWidgetHandOff:
         assert 'id="issue-dialog"' in html
         assert 'data-reporter-email="' in html
         assert 'data-reporter-name="' in html
+
+
+def test_marker_launcher_is_hidden_and_stays_hidden_under_node():
+    """The rail button is the entry point once it hands off to Marker, so
+    Marker's floating launcher is hidden on `load` and re-hidden after every
+    `show` (Marker re-shows it when a capture closes). `markerConfig.silent`
+    only mutes console logging — a browse QA walk found the launcher still
+    visible with it set (2026-09-24)."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    src = (Path(__file__).resolve().parents[1] / "app/web/static/js/issue_report.js").read_text()
+    snippet = src[src.index("  function keepLauncherHidden(m) {") : src.index("  var WIDGET_ERRORS_MAX")]
+    harness = (
+        "var window = {};" + snippet + "var handlers = {}; var hides = 0;"
+        "var m = {on: function (e, f) { (handlers[e] = handlers[e] || []).push(f); },"
+        " hide: function () { hides++; }};"
+        "window.Marker = m; keepLauncherHidden(m);"
+        "handlers.load.forEach(function (f) { f(); }); var afterLoad = hides;"
+        "handlers.show.forEach(function (f) { f(); }); var sync = hides;"
+        "setTimeout(function () { console.log(JSON.stringify({afterLoad: afterLoad, sync: sync, later: hides})); }, 5);"
+    )
+    r = json.loads(subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True).stdout)
+    assert r == {"afterLoad": 1, "sync": 1, "later": 2}
+    assert "keepLauncherHidden(widget());" in src

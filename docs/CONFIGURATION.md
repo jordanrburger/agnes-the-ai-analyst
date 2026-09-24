@@ -155,7 +155,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Product brand string (hero copy, CTAs, setup script) | `AGNES_INSTANCE_BRAND` | `instance.brand` | `Agnes` | `get_instance_brand()` |
 | Short brand for mid-sentence body copy; when it differs from the full brand, the `/home` hero appends "Call me {short}." | `AGNES_INSTANCE_BRAND_SHORT` | `instance.brand_short` | derived (= `instance.brand`) | `get_instance_brand_short()` |
 | Inline `<svg>` logo for the header brand slot | `AGNES_INSTANCE_LOGO_SVG` | `instance.logo_svg` | `""` (text brand) | `get_instance_logo_svg()` |
-| Inline `<svg>` brand MARK for slots a lockup doesn't fit (rail collapsed to 56px) | `AGNES_INSTANCE_LOGO_MARK_SVG` | `instance.logo_mark_svg` | `""` (initial derived from the brand) | `get_instance_logo_mark_svg()` |
+| Inline `<svg>` brand MARK for slots a lockup doesn't fit (rail collapsed to 56px, the chat landing hero). Gradients and filters referenced by `url(#id)` are fine: each render site suffixes the referenced ids, so the copies on one page never resolve to each other | `AGNES_INSTANCE_LOGO_MARK_SVG` | `instance.logo_mark_svg` | `""` (initial derived from the brand) | `get_instance_logo_mark_svg()` |
 | Favicon href (`<link rel="icon">`). A `data:` URI or absolute URL is used as-is; anything else is resolved as a static asset under `app/web/static/` (same cache-busting `static_url()` every other asset gets) | `AGNES_INSTANCE_FAVICON` | `instance.favicon` | `img/agnes-orb.png` (resolved via `static_url()`) | `get_instance_favicon()` |
 | Experience preset — retired (Wave 0, 2026-08) and no longer offered anywhere: the resolver returns `redesign` unconditionally, the switch-registry entry and the `/admin/server-config` field are gone, and a configured key/env is ignored (a value other than `redesign` also logs a one-time startup warning). Still supplies the DEFAULTS of `instance.theme` and `features.stack_auto_membership`; per-knob settings win | `AGNES_INSTANCE_EXPERIENCE` (ignored) | `instance.experience` (ignored) | `redesign` (always) | `get_experience()` |
 | UI theme/palette (`blue`/`navy`/`dark`/`auto`/`paper`) — still a live, independent axis; an explicit choice always wins | `AGNES_INSTANCE_THEME` | `instance.theme` | `paper` (explicit `blue`/`navy`/`dark`/`auto` still wins) | `get_instance_theme()` |
@@ -177,6 +177,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the profile menu's "Start over onboarding" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
+| Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
 | Expose the user-facing MCP connector surface (`/me/ai-connector`, `/mcp-connect`, and the MCP tab of `/how-it-works#connect`, plus their nav/palette entries). `false` hides all of them — for a VPN/intranet-only instance whose cloud-side MCP clients can never reach the endpoint. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
 | Colour/font override block. Recolors both the legacy `--*` variable family AND, for known keys (`primary`, `background`, `surface`, `border`, `text_primary`, `text_secondary`, `success`, `warning`, `error`), the matching design-system `--ds-*` token — so it rebrands the "paper"/"navy"/"dark" surfaces too, not just the pre-redesign chrome. See `THEME_CSS_VAR_MAP` in `app/instance_config.py` for the full key-by-key mapping | — | `theme` | `{}` | `get_theme()` / `get_theme_css_overrides()` |
 
@@ -314,6 +315,17 @@ optionally narrows which chat surfaces are included (empty = every
 surface). Same `observability.content_export` policy gate as the pull
 endpoint — refuses with no outbound request at all, and never advances the
 watermark, when that policy is off or excludes workload `chat`.
+
+### Agent execution policy
+
+Operator bounds on per-agent execution profiles (sandbox template, egress
+hosts, max turns, tool timeout, per-run USD budget). An owner's
+`PUT /api/v1/agents/{agent_id}/execution-profile` is refused `422` above a
+ceiling or outside an allowlist. See [`agents.md`](agents.md).
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD) | `get_agent_execution_config()` |
 
 ### Session analysis (conversation facet extraction)
 

@@ -4,7 +4,7 @@ Mirrors ``src/repositories/agent_schedules.py`` (the DuckDB impl) on the
 ``AgentSchedulesRepository`` public surface. Cross-engine parity is covered
 by ``tests/db_pg/test_agent_schedules_contract.py``.
 
-``response_format`` (``migrations/versions/0148_sched_response_format.py``)
+``response_format`` (``migrations/versions/0153_sched_response_format.py``)
 is the one column this side has and the DuckDB sibling does
 not — a genuine schema change on an existing pre-A3 pair is still
 Postgres-only under the A3 ratchet (``CLAUDE.md`` -> "Dual-backend

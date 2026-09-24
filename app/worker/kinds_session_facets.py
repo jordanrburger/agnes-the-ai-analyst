@@ -38,8 +38,9 @@ it reads as already done. Its verdict would stay stale forever even though
 explicit feedback is reconciliation Rule 1, the highest-precedence signal
 there is. :func:`_sweep_feedback_updates` runs after the main walk on every
 tick (see :data:`FEEDBACK_WATERMARK_NAME`) and re-decides just those rows —
-**reconciled in place, with no LLM call**, because Rule 1 returns before
-rules 2-5 and needs only the rating plus two columns the row already
+**reconciled in place, with no LLM call**, because Rules 1-2 (a human
+thumb, then an external outcome — both ``chat_message_feedback`` rows) return
+before rules 3-6 and need only the rating plus two columns the row already
 carries.
 
 The job is registered unconditionally and no-ops when the feature is off,
@@ -64,7 +65,7 @@ from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import FacetExtractionError, extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import clip_transcript
-from src.session_analysis.reconcile import reconcile_explicit_feedback
+from src.session_analysis.reconcile import reconcile_recorded_feedback
 from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message, already_extracted
 
 logger = logging.getLogger(__name__)
@@ -226,8 +227,78 @@ def _feedback_seen_at(feedback: Any) -> datetime | None:
     return max(stamps) if stamps else None
 
 
+#: ``chat_message_feedback.source`` of a row written by the agent-runs
+#: outcome endpoint rather than by a person (migration 0152).
+EXTERNAL_OUTCOME_SOURCE = "external_outcome"
+
+
+def _is_external_outcome(entry: dict) -> bool:
+    """A row with no ``source`` is a human thumb: every row written before
+    migration 0152 is one, and the column defaults to ``'user'``."""
+    return entry.get("source") == EXTERNAL_OUTCOME_SOURCE
+
+
+def _outcome_run_key(f: dict) -> str:
+    """The run an external-outcome row belongs to. Rows are keyed
+    ``user_id="external:<run_id>:<kind>"`` (``app/api/agent_runtime.py::
+    record_agent_run_outcome``); an older ``external:<kind>`` row has no run
+    and groups under ``""``."""
+    user_id = str(f.get("user_id") or "")
+    parts = user_id.split(":")
+    return parts[1] if len(parts) >= 3 and parts[0] == "external" else ""
+
+
+def _external_outcome_rating(feedback: Any) -> int | None:
+    """The conversation's external-outcome rating, or None when there is none.
+
+    Two rules, because a conversation can hold several agent runs:
+
+    - **within one run, latest wins** — its outcomes are a timeline of one
+      piece of work (merged then reverted did not land; reopened and merged
+      again did), so an older failure must not outvote the outcome that
+      superseded it. Ordered by ``updated_at`` (a re-report of the same kind
+      rewrites that, not ``created_at``); an entry with no usable timestamp
+      orders below every stamped one, and a tie keeps list order;
+    - **across runs, pessimistic** — independent runs are independent pieces
+      of work, and when report time says nothing about which superseded which,
+      one run whose work failed means the conversation did not fully land.
+      The same safe read :func:`_feedback_rating` takes for human thumbs.
+    """
+    if not isinstance(feedback, list) or not feedback:
+        return None
+    latest: dict[str, tuple[datetime, int, int]] = {}
+    floor = datetime.min.replace(tzinfo=UTC)
+    for position, f in enumerate(feedback):
+        if not isinstance(f, dict) or not _is_external_outcome(f):
+            continue
+        verdict = f.get("verdict")
+        if verdict == "up":
+            rating = 1
+        elif verdict == "down":
+            rating = -1
+        else:
+            continue
+        stamp = _parse_ts(f.get("updated_at")) or _parse_ts(f.get("created_at")) or floor
+        if stamp.tzinfo is None:
+            # A naive stamp cannot be compared with an aware one; the
+            # database writes UTC, so read it as UTC rather than raise.
+            stamp = stamp.replace(tzinfo=UTC)
+        candidate = (stamp, position, rating)
+        key = _outcome_run_key(f)
+        best = latest.get(key)
+        if best is None or candidate[:2] >= best[:2]:
+            latest[key] = candidate
+    if not latest:
+        return None
+    return min(entry[2] for entry in latest.values())
+
+
 def _feedback_rating(feedback: Any) -> int | None:
-    """Single rating for the conversation, pessimistic when mixed.
+    """Single HUMAN rating for the conversation, pessimistic when mixed.
+
+    External-outcome rows (``source='external_outcome'``) are skipped here —
+    they are a different signal with their own rung, read by
+    :func:`_external_outcome_rating`.
 
     Any thumbs-down means the conversation did not fully land, even if
     something else in it did — the safe read for a quality signal.
@@ -247,7 +318,7 @@ def _feedback_rating(feedback: Any) -> int | None:
         return None
     ratings = []
     for f in feedback:
-        if not isinstance(f, dict):
+        if not isinstance(f, dict) or _is_external_outcome(f):
             continue
         verdict = f.get("verdict")
         if verdict == "up":
@@ -288,7 +359,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     # errored mid-way and then recovered arrives with last_run_status="ok"
     # and a populated error_types. Passing those through would make
     # `ConversationRecord.has_error` true and hand the conversation to
-    # reconciliation Rule 2 as a technical failure — marking a recovered
+    # reconciliation Rule 3 as a technical failure — marking a recovered
     # conversation failed and understating the success rate. The last call's
     # status is the conversation's outcome; the earlier types are history.
     if last_run_status == "ok" and error_types:
@@ -304,7 +375,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         # "not error" — a session that errored mid-way and then recovered
         # has ``has_error=True`` but ``last_run_status="ok"``, and must NOT
         # be forced into a technical failure here (that is exactly what
-        # ``reconcile.py``'s Rule 2 would do to it).
+        # ``reconcile.py``'s Rule 3 would do to it).
         #
         # The one case this guard exists for is a genuinely incomplete
         # session: ``last_run_status="incomplete"`` with a ``NULL``
@@ -348,6 +419,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         total_tokens=total_tokens,
         total_cost=conv.get("total_cost"),
         primary_model=conv.get("primary_model"),
+        external_outcome_rating=_external_outcome_rating(conv.get("feedback_json")),
     )
 
 
@@ -588,9 +660,7 @@ def run_session_facets(payload: dict) -> dict:
     # `contextvars.copy_context()` is deliberate: one Context object cannot be
     # entered by several threads at once (`RuntimeError: cannot enter context:
     # ... is already entered`), and the pool runs `max_concurrent` of them.
-    parent_labels = {
-        f.name: getattr(current_llm_context(), f.name) for f in fields(current_llm_context())
-    }
+    parent_labels = {f.name: getattr(current_llm_context(), f.name) for f in fields(current_llm_context())}
 
     def _one_in_context(record):
         with llm_context(**parent_labels):
@@ -694,7 +764,7 @@ def _model_failure_fields(row: dict) -> tuple[str, str]:
     stored_type = row.get("llm_failure_type")
     if stored_type is not None:
         return stored_type, row.get("llm_failure_detail") or ""
-    if row.get("success_signal_source") in ("llm_verdict", "explicit_feedback"):
+    if row.get("success_signal_source") in ("llm_verdict", "explicit_feedback", "external_outcome"):
         return row.get("failure_type") or "", row.get("failure_detail") or ""
     return "", ""
 
@@ -736,7 +806,7 @@ def _advance_feedback_cursor(watermarks, position: tuple[datetime, str]) -> None
 
 
 def _reconcile_one(facets_repo, feedback_repo, thread_id: str, row: dict, feedback) -> bool | None:
-    """Apply Rule 1 to one stored row.
+    """Apply Rules 1-2 (human thumb, then external outcome) to one stored row.
 
     ``True`` written, ``False`` nothing to do, ``None`` UNRESOLVED — the row
     kept moving and this thumb has not been shown to be applied anywhere.
@@ -752,16 +822,23 @@ def _reconcile_one(facets_repo, feedback_repo, thread_id: str, row: dict, feedba
     won, rather than assumed benign.
     """
     for _ in range(_RECONCILE_ATTEMPTS):
-        rating = _feedback_rating(feedback)
-        if rating is None:
+        llm_failure_type, llm_failure_detail = _model_failure_fields(row)
+        # Rules 1 and 2 (human thumb, then external outcome) through the one
+        # definition `reconcile` itself uses, so the sweep cannot order them
+        # differently from a fresh extraction.
+        verdict = reconcile_recorded_feedback(
+            _feedback_rating(feedback),
+            _external_outcome_rating(feedback),
+            llm_failure_type,
+            llm_failure_detail,
+        )
+        if verdict is None:
             # Every verdict was withdrawn or unrecognised between the id query
-            # and this read. Rule 1 no longer applies, and re-deciding rules
-            # 2-5 needs the transcript this sweep does not have — so the row
+            # and this read. Rules 1-2 no longer apply, and re-deciding rules
+            # 3-6 needs the transcript this sweep does not have — so the row
             # is left for the next re-extraction to settle. Resolved, not
             # held: there is no thumb left to lose.
             return False
-        llm_failure_type, llm_failure_detail = _model_failure_fields(row)
-        verdict = reconcile_explicit_feedback(rating, llm_failure_type, llm_failure_detail)
         already = (
             row.get("task_succeeded"),
             row.get("failure_category"),
@@ -828,8 +905,8 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
     found nothing, which is the STEADY STATE and exactly when late feedback
     needs catching. Returns the number of rows actually rewritten.
 
-    **Reconciled in place, never re-extracted.** ``reconcile``'s Rule 1
-    returns before rules 2-5 are reached, so a conversation with a rating
+    **Reconciled in place, never re-extracted.** ``reconcile``'s Rules 1-2
+    return before rules 3-6 are reached, so a conversation with a rating
     derives its whole verdict from the rating plus at most the model's
     ``failure_type``/``failure_detail`` — both already stored on the row. The
     transcript has not changed; only the feedback has. Re-extracting would
@@ -837,7 +914,7 @@ def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks) -> int:
     llm call at all and the tick budget above does not apply to it.
 
     **Only a stored ``llm_verdict`` row's failure fields are the model's.**
-    A row decided by Rule 2 stores a failure_type reconciliation DERIVED
+    A row decided by Rule 3 stores a failure_type reconciliation DERIVED
     (``rate_limit_error``), not one the model produced. Feeding that back
     through Rule 1 — which hardcodes ``failure_category="behavioral"`` —
     would store ``rate_limit_error`` / ``behavioral``, the same

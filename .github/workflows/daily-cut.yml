@@ -13,13 +13,13 @@ name: Daily release cut
 # `[Unreleased]` empty on a given day is not an error — the run is a no-op
 # and no PR is opened.
 #
-# Everything after the approval is automatic. This workflow deliberately
-# does NOT arm auto-merge (see the comment after `gh pr create` below);
-# release-cut-approve.yml approves the PR and queues it in the same run,
-# against the exact commit it verified; the merge to main then triggers release.yml's `:stable` image build AND
+# This workflow deliberately does NOT arm auto-merge (see the comment after
+# `gh pr create` below). release-cut-approve.yml approves the PR against the
+# exact commit it verified and starts its parked CI run; a person then queues
+# it, and the merge to main triggers release.yml's `:stable` image build AND
 # tag-release.yml, which creates the vX.Y.Z tag, publishes the GitHub Release
 # and pushes server.json to the MCP registry off the version bump this PR
-# carries. Approving the PR is the one step left to a person — see
+# carries. Queueing the PR is the one step left to a person — see
 # docs/RELEASING.md § What is automatic, and the one step that is not.
 
 on:
@@ -156,7 +156,7 @@ jobs:
 
           # Idempotent: the label may already exist from a previous run.
           gh label create release-cut --color 0e8a16 \
-            --description "Automated daily version bump + CHANGELOG rename — a human approves it; the queue merges it" \
+            --description "Daily version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
             2>/dev/null || true
 
           # GitHub caps a PR body at 65,536 characters. The 0.93.0 cut carried
@@ -190,9 +190,9 @@ jobs:
               }
             '
             echo
-            echo "**Approve this PR — that is the only thing it needs from you.**"
+            echo "**Queue this PR once its checks are green — that is the only thing it needs from you.**"
             echo
-            echo "With \`RELEASE_CUT_APPROVE_TOKEN\` configured, \`release-cut-approve.yml\` approves this PR and queues it against the verified commit; without it, approve it AND run \`gh pr merge --merge --auto\` yourself (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
+            echo "With \`RELEASE_CUT_APPROVE_TOKEN\` configured, \`release-cut-approve.yml\` approves this PR against the verified commit and starts its CI; without it, approve it and click **Approve workflows to run** yourself. Then queue it — **Merge when ready**, or \`gh pr merge <N> --merge\` — once the approval names the current head (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
             echo
             echo "If that automatic run ever fails, the repair is the same command it would have run:"
             echo
@@ -213,11 +213,11 @@ jobs:
           # dismiss reviews on push — so a force-push to this branch after it
           # was approved would inherit both the approval and the instruction,
           # and land content nothing checked (CWE-863). `release-cut-approve.yml`
-          # queues the PR itself, in the same run that verified it, against the
-          # exact commit it verified. A queue entry is pinned to that commit,
-          # so a branch that moves is dropped from the queue rather than
-          # riding a check it never had.
+          # approves the exact commit it verified, and a person queues the PR.
+          # A queue entry is pinned to the commit it was made at, so a branch
+          # that moves is dropped from the queue rather than riding a check it
+          # never had.
           #
-          # Where that workflow has no credential and does nothing, this PR
-          # waits for a human — who is then the one deciding to merge it, with
-          # the diff in front of them.
+          # Where that workflow has no credential and does nothing, the person
+          # also approves it — deciding to merge it with the diff in front of
+          # them.

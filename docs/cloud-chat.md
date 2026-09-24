@@ -535,6 +535,25 @@ by construction and a program, not a person, on the other end, so its
 requests resolve immediately to a deny that explains why rather than
 stalling the caller for 300 s.
 
+**Unattended tool approvals.** That deny makes an unattended agent run
+unable to call any write tool at all, so an agent's owner can pre-approve
+specific tools for it (`agnes agent approvals add <slug> <key>`, `PUT
+/api/v1/agents/{agent_id}/tool-approvals`; keys `tool:<tool_id>`,
+`source:<mcp_source_id>`, `agnes:<foundation_tool>`). The one seam is
+`ChatManager._resolve_if_unattended`, so both providers get it: before the
+deny, `app/chat/tool_approvals.py` maps the card's tool name back to the
+grant keys that could cover it — `mcp__agnes__<source>.<tool>` /
+`mcp__agnes__<tool>` on the native runner (only the `agnes` server, so a
+plugin's same-named tool never inherits the approval), the last `__`
+segment on the kai engine — and, if the owner approved one, answers
+`allow` and audits `chat.approval_auto_allowed`. A segment that could mean
+two tools matches neither. Plan cards and questions are never
+auto-approved, attended sessions never reach this path, and the approval
+skips the card only: `tool_grants`, `allow_mutating` and the agent's
+connection scope are still enforced where the call is forwarded. On the
+DuckDB app-state backend the table does not exist, and the lookup quietly
+finds nothing.
+
 **Question gate (AskUserQuestion).** The agent's AskUserQuestion tool —
 Claude Code's built-in multiple-choice clarifying-question tool — reaches
 the runner through the SDK's `can_use_tool` control channel: the tool's
@@ -912,6 +931,14 @@ Requirements and semantics:
   instance's MCP tool surface (paired with `kai.broker_mcp_enabled`, see
   `docs/feature-flags.md`). `ANTHROPIC_API_KEY` on the Agnes server is still
   required: the engine's LLM traffic rides `/api/broker/anthropic`.
+- **`HOST_BROKER_GIT_URL=<server>/api/broker/git`** is the engine's `git`
+  egress upstream (the git broker for agents — see
+  [`agent-credentials.md`](agent-credentials.md#git-broker)). The
+  `customer-instance` module sets it unconditionally; it is inert until an
+  agent holds a `git` credential, because only then does `/api/kai/tickets`
+  return a `git` ticket (broker scope `kai_git`) and the session JWT's
+  `sandbox_profile` claim carry `git: true` — the flag the engine gates its
+  `https://github.com/` rewrite on.
 - **Session ids are UUIDs.** The engine stores the chat id in a uuid column,
   so engine-backed sessions are created with uuid ids (both the web path and
   the Slack producer path). A conversation created under the docker provider
@@ -1180,8 +1207,60 @@ docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -- -sp
 docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -v -- -spare- # live chats
 ```
 
+**Per-agent sandbox templates (`KAI_SANDBOX_IMAGES`).** An agent's execution
+profile may name a `sandbox_template` (one of `agents.execution.allowed_templates`
+— see [Agent execution profiles](#agent-execution-profiles) below); the engine
+sends it as `templateID`. Without `KAI_SANDBOX_IMAGES` every `templateID` is a
+label and every sandbox runs `KAI_SANDBOX_IMAGE`, as before. With it — a JSON
+object of template name to image, e.g.
+`KAI_SANDBOX_IMAGES={"python-heavy":"<registry>/kai-sandbox-heavy:<tag>"}` — it
+becomes an allowlist: a mapped template runs its image; the default labels
+(empty, `kai-sandbox`, and `KAI_SANDBOX_DEFAULT_TEMPLATE`, default `kai` — set
+it to whatever your engine's `SANDBOX_KEBOOLA_TEMPLATE` is) run
+`KAI_SANDBOX_IMAGE`; anything else is refused `400` before a container starts.
+Warm-pool spares are always `KAI_SANDBOX_IMAGE` containers, so only a
+default-image create adopts one — a mapped template always cold-starts. Every
+image in the map must already be pulled on the host (nothing here pulls it).
+
 **Not in this version:** any persistence beyond the container's own filesystem
 (a host rebuild loses paused sandboxes; the engine recreates them empty).
+
+### Agent execution profiles
+
+An agent's owner can narrow how that agent's runs execute —
+`GET|PUT /api/v1/agents/{agent_id}/execution-profile`,
+`agnes agent profile show|set <slug>` — inside bounds the operator sets in
+`instance.yaml`:
+
+```yaml
+agents:
+  execution:
+    allowed_templates: [python-heavy]     # names an owner may pick
+    allowed_egress_hosts: ["github.com", "*.github.com"]  # globs
+    max_turns_ceiling: 200
+    tool_timeout_s_ceiling: 3600
+    run_budget_usd_ceiling: 50
+```
+
+A value above a ceiling is refused `422` when saved; a ceiling lowered later
+clamps saved profiles at the next run. How each field lands per provider:
+
+| Field | docker provider | kai-agent provider |
+|---|---|---|
+| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker |
+| `max_turns` | runner env `AGNES_MAX_TURNS` → SDK `max_turns` | JWT claim `sandbox_profile.max_turns` |
+| `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
+| `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
+| `egress_allow` | **not supported** — the sandbox's network is `chat.docker_egress_mode`, instance-wide | `sandbox_profile.allow_out` (E2B backend only) |
+
+`chat.docker_images` is a mapping like `docker_image` itself
+(`{python-heavy: agnes-chat-sandbox:heavy}`); the apps-runner's
+`CHAT_SANDBOX_IMAGE_PREFIX` allowlist applies to every entry. The engine
+claim is `{template?, allow_out, max_turns?, tool_timeout_ms?, turn_budget_usd?}`
+— unset limits are omitted, and the whole claim is absent when the agent has
+no profile, so an engine that predates it sees the token it always did. The
+profile table is Postgres-only; on the DuckDB app-state backend the routes
+answer `501` and every enforcement point runs with the instance defaults.
 
 ### Pre-warm — engine wire contract
 

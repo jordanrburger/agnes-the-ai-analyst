@@ -272,7 +272,7 @@ class AgentSchedule(Base):
     last_status: Mapped[str | None] = mapped_column(String, nullable=True)
     last_job_id: Mapped[str | None] = mapped_column(String, nullable=True)
     #: Structured-output request carried on every dispatched job
-    #: (``migrations/versions/0148_sched_response_format.py``) — PG-only,
+    #: (``migrations/versions/0153_sched_response_format.py``) — PG-only,
     #: the DuckDB sibling has no column for it (A3 ratchet, see
     #: ``src/repositories/agent_schedules.py``'s module docstring).
     response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)

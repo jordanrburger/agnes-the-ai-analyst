@@ -256,6 +256,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.approval_decision": AuditEvent(
         "chat.approval_decision", "mutation", "A chat tool-call approval was decided."
     ),
+    "chat.approval_auto_allowed": AuditEvent(
+        "chat.approval_auto_allowed",
+        "mutation",
+        "An unattended agent run's tool-call approval was answered allow by an owner's pre-approval.",
+    ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
@@ -398,6 +403,31 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "mcp_user_secret.read": AuditEvent(
         "mcp_user_secret.read", "read", "An analyst read their own per-user MCP source credential status."
+    ),
+    "agent.credential.set": AuditEvent(
+        "agent.credential.set",
+        "mutation",
+        "An agent owner stored or rotated a credential the agent holds in its own right (binding named, value never).",
+    ),
+    "agent.credential.delete": AuditEvent(
+        "agent.credential.delete",
+        "mutation",
+        "An agent owner removed one of the agent's own credentials.",
+    ),
+    "agent.credential.read": AuditEvent(
+        "agent.credential.read",
+        "read",
+        "An agent's credential bindings were listed (metadata only — values are never returned).",
+    ),
+    "agent.git.fetch": AuditEvent(
+        "agent.git.fetch",
+        "read",
+        "An agent fetched from a git host through the git broker under its own credential (or was refused).",
+    ),
+    "agent.git.push": AuditEvent(
+        "agent.git.push",
+        "mutation",
+        "An agent pushed to a git host through the git broker under its own credential (or was refused).",
     ),
     "datasource.secret.set": AuditEvent(
         "datasource.secret.set", "mutation", "A server-wide datasource vault secret was set/rotated."
@@ -880,6 +910,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent.run_outcome.record": AuditEvent(
+        "agent.run_outcome.record",
+        "mutation",
+        "What became of an agent run's work (a pull request merged, closed, reverted) was reported "
+        "for session analysis and the run's outcome.",
+    ),
     "agent_schedules.delete": AuditEvent(
         "agent_schedules.delete", "mutation", "A scheduled agent invocation was deleted."
     ),
@@ -888,6 +924,36 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
+    ),
+    # Inbound agent triggers (autonomous-coding-agents design §C). Params
+    # carry ids, verifier kind, event type and delivery id — never the
+    # payload, the rendered prompt, or the secret.
+    "agent_trigger.create": AuditEvent(
+        "agent_trigger.create",
+        "mutation",
+        "An owner created an inbound webhook trigger on an agent (its signing secret was shown once).",
+    ),
+    "agent_trigger.update": AuditEvent(
+        "agent_trigger.update", "mutation", "An owner changed an inbound agent trigger's settings."
+    ),
+    "agent_trigger.delete": AuditEvent(
+        "agent_trigger.delete", "mutation", "An owner deleted an inbound agent trigger."
+    ),
+    "agent_trigger.rotate_secret": AuditEvent(
+        "agent_trigger.rotate_secret",
+        "mutation",
+        "An owner replaced an inbound agent trigger's signing secret; the old secret stops verifying at once.",
+    ),
+    "agent_trigger.fire": AuditEvent(
+        "agent_trigger.fire",
+        "system",
+        "A signed inbound delivery was accepted and enqueued an unattended agent run as the agent's owner.",
+    ),
+    "agent_trigger.rejected": AuditEvent(
+        "agent_trigger.rejected",
+        "system",
+        "An inbound agent-trigger delivery was refused (bad signature, stale timestamp, unreadable secret, "
+        "or the trigger's hourly rate limit).",
     ),
     "agent.delete": AuditEvent("agent.delete", "mutation", "An agent profile was deleted."),
     "agent.create": AuditEvent("agent.create", "mutation", "An agent profile was created."),
@@ -899,8 +965,19 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.tool_approvals.update": AuditEvent(
+        "agent.tool_approvals.update",
+        "mutation",
+        "An agent owner changed which tools the agent may run without asking in unattended runs.",
+    ),
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
+    ),
+    "agent.execution_profile.update": AuditEvent(
+        "agent.execution_profile.update",
+        "mutation",
+        "An agent's execution profile (sandbox template, egress hosts, turn/tool-timeout/USD limits) "
+        "was set, replaced or cleared by its owner.",
     ),
     "metadata_cache.refresh_table": AuditEvent(
         "metadata_cache.refresh_table",
@@ -1715,9 +1792,7 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
-    "issue.comment_upload": AuditEvent(
-        "issue.comment_upload", "mutation", "A file was attached to an issue comment"
-    ),
+    "issue.comment_upload": AuditEvent("issue.comment_upload", "mutation", "A file was attached to an issue comment"),
     "issue.comment_upload_delete": AuditEvent(
         "issue.comment_upload_delete",
         "mutation",

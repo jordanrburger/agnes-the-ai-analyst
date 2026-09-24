@@ -338,11 +338,25 @@ POSTURE: dict[str, str] = {
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
+    "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
     "POST /api/v1/agents/run-due": "agent_schedules.run_due.tick",
     "POST /api/v1/agents/{slug}/schedules": "agent_schedules.create",
+    # -- app.api.agent_triggers ------------------------------------------------
+    # The handlers write their own log_safe rows (with the agent id the
+    # middleware cannot derive); the declared action is what those rows use.
+    "POST /api/v1/agents/{slug}/triggers": "agent_trigger.create",
+    "PATCH /api/v1/agents/{slug}/triggers/{trigger_id}": "agent_trigger.update",
+    "DELETE /api/v1/agents/{slug}/triggers/{trigger_id}": "agent_trigger.delete",
+    "POST /api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": "agent_trigger.rotate_secret",
+    # Public, unauthenticated (an external system is the caller) — carries no
+    # user identity, so AuditFallbackMiddleware never fires for it; the
+    # entire audit signal is the handler's own log_safe(user_id=None, ...)
+    # rows (agent_trigger.fire / agent_trigger.rejected), exactly like
+    # "POST /api/webhooks/sharepoint/{connection_id}" above.
+    "POST /api/v1/triggers/{trigger_id}/fire": "agent_trigger.fire",
     # -- app.api.agent_sessions ------------------------------------------------
     "DELETE /api/v1/sessions/{session_id}": "agent.session.delete",
     "POST /api/v1/agents/{slug}/sessions": "agent.session.create",
@@ -364,6 +378,11 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
+    "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
+    "PUT /api/v1/agents/{agent_id}/execution-profile": "agent.execution_profile.update",
+    # -- app.api.agent_credentials ---------------------------------------------
+    "PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": "agent.credential.set",
+    "DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": "agent.credential.delete",
     # -- app.api.authoring_suggestions -----------------------------------------
     "POST /api/admin/authoring-suggestions/{sid}/approve": "authoring_suggestion.approved",
     "POST /api/admin/authoring-suggestions/{sid}/reject": "authoring_suggestion.dynamic",
@@ -378,6 +397,10 @@ POSTURE: dict[str, str] = {
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",
     "POST /api/broker/data-apps": "broker_admin_route_rejected",
     "POST /api/broker/data-apps.git/{slug}/{path:path}": "broker_data_apps_git_rejected",
+    # Git broker for agents (§D). The handler writes its own row
+    # (`agent.git.fetch` for upload-pack, `agent.git.push` for receive-pack,
+    # incl. refusals); the middleware never can — a ticket is no user auth.
+    "POST /api/broker/git/{host}/{owner}/{repo}/{path:path}": "agent.git.push",
     "POST /api/broker/otlp/v1/{signal}": "broker_ticket_scope_mismatch",
     # -- app.api.cache_warmup --------------------------------------------------
     "POST /api/admin/cache-warmup/run": "cache_warmup.run",
@@ -1093,6 +1116,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/jobs/{job_id}": "agent.job_read",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
+    # -- app.api.agent_triggers --
+    # The owner's own trigger config (never the secret) and its delivery
+    # history (ids + statuses, never payloads).
+    "GET /api/v1/agents/{slug}/triggers": "exempt:self",
+    "GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": "exempt:self",
     # -- app.api.agent_sessions --
     "GET /api/v1/sessions/{session_id}": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts": "exempt:self",
@@ -1103,6 +1131,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
+    # The owner's (or an admin's governance) read of one agent's execution
+    # profile — configuration of the same class as GET /api/v1/agents/{agent_id}.
+    "GET /api/v1/agents/{agent_id}/execution-profile": "exempt:self",
+    # -- app.api.agent_credentials -- (secret metadata: a real action, never exempt)
+    "GET /api/v1/agents/{agent_id}/credentials": "agent.credential.read",
     # -- app.api.attachments --
     "GET /api/attachments/{source}/{attachment_id}/download": "attachment.download",
     # -- app.api.authoring_suggestions --
@@ -1112,6 +1146,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/metadata-cache/status": "exempt:noise",
     # -- app.api.broker --
     "GET /api/broker/data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
+    "GET /api/broker/git/{host}/{owner}/{repo}/{path:path}": "agent.git.fetch",
     # -- app.api.cache_warmup --
     "GET /api/admin/cache-warmup/status": "exempt:noise",
     "GET /api/admin/cache-warmup/stream": "exempt:noise",
@@ -1545,6 +1580,7 @@ READ_POSTURE: dict[str, str] = {
     # above, which carry their own posture.
     "GET /admin/issues": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
+    "GET /_legacy/admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
@@ -2087,6 +2123,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # _AGENT_RUN_ACK_REASON).
     "agent_runs": "exempt:self",
     "agent_run_get": "exempt:self",
+    # Thin HTTP self-call onto POST /api/v1/agents/{slug}/runs/{run_id}/outcome,
+    # which writes the same action itself.
+    "agent_run_report_outcome": "agent.run_outcome.record",
     "agent_attention": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",

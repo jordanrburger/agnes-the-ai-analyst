@@ -352,6 +352,93 @@ def check_budget(agent_row: Dict[str, Any], month_total: int) -> Optional[str]:
     return None
 
 
+def run_budget_state(agent_id: str, session_id: Optional[str]) -> Optional[tuple[float, float]]:
+    """``(run_budget_usd, spent_usd)`` for a session whose agent's execution
+    profile sets a per-run budget, else ``None``.
+
+    Agent execution profiles, §E of
+    ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``:
+    a "run" is one chat session, and its spend is what the ``llm_calls``
+    ledger already priced for that session plus whatever this process still
+    buffers. Provider-agnostic because both the native runner and the kai
+    engine reach the model only through this broker.
+
+    Cheap by construction: agents without a profile cost ONE primary-key read;
+    only a profile with a budget pays the (indexed) ledger aggregate. ``None``
+    — silently — on the frozen DuckDB app-state backend, where neither table
+    exists. Any other read failure propagates: a spend cap fails closed.
+    """
+    if not session_id:
+        return None
+    from app.agent_execution_policy import load_effective_profile
+
+    profile = load_effective_profile(agent_id, strict=True)
+    budget = (profile or {}).get("run_budget_usd")
+    if budget is None:
+        return None
+    try:
+        from src.repositories import llm_calls_repo
+
+        spent = llm_calls_repo().session_cost_usd(session_id)
+    except RequiresPostgresBackend:
+        return None
+    spent += usage_accumulator.buffered_session_cost(session_id)
+    # ``ledger + local buffer`` cannot see another replica's unflushed rows;
+    # the shared counter can. It in turn can be evicted, TTL'd or lost with a
+    # coordination restart — the ledger still covers whatever was flushed —
+    # so neither alone is a floor on real spend, and the larger one is.
+    shared = shared_session_spend_usd(session_id)
+    if shared is not None:
+        spent = max(spent, shared)
+    return float(budget), spent
+
+
+#: The shared per-session spend counter outlives any realistic run: a session
+#: still spending after this is covered by the ledger alone (flushed within
+#: seconds), never uncapped.
+RUN_SPEND_TTL_S = 7 * 24 * 3600
+_MICRO_USD = 1_000_000
+
+
+def run_spend_key(session_id: str) -> str:
+    return f"agent-run-spend:{session_id}"
+
+
+def shared_session_spend_usd(session_id: str) -> Optional[float]:
+    """USD priced for ``session_id`` by EVERY replica since the counter was
+    created (``add_call`` increments it at pricing time, before the ledger
+    flush), or ``None`` when the coordination backend is unreachable.
+
+    Outage posture: the budget check then falls back to ``ledger + this
+    process's buffer`` — the pre-counter behaviour, which can overshoot by
+    other replicas' unflushed spend — with a warning, rather than refusing
+    every completion while coordination is down.
+    """
+    try:
+        raw = coordination().kv_get(run_spend_key(session_id))
+    except CoordinationUnavailable:
+        logger.warning(
+            "run spend counter: coordination backend unavailable; session %s budget uses this replica's view only",
+            session_id,
+        )
+        return None
+    if raw is None:
+        return 0.0
+    try:
+        return int(raw) / _MICRO_USD
+    except (TypeError, ValueError):
+        return None
+
+
+def check_run_budget(state: Optional[tuple[float, float]]) -> Optional[str]:
+    """``"run_budget_exhausted"`` once spend has REACHED the budget (``>=``),
+    never before; ``None`` without a budget."""
+    if state is None:
+        return None
+    budget, spent = state
+    return "run_budget_exhausted" if spent >= budget else None
+
+
 def budget_cache_key(agent_id: str, year_month: str) -> str:
     return f"agent-budget:{agent_id}:{year_month}"
 
@@ -443,7 +530,45 @@ class UsageAccumulator:
             return
         with self._lock:
             self._call_rows.append(row)
+        self._incr_run_spend_counter(row)
         self.maybe_flush()
+
+    @staticmethod
+    def _incr_run_spend_counter(row: Dict[str, Any]) -> None:
+        """Best-effort bump of the shared per-session spend counter
+        (:func:`shared_session_spend_usd`) — what lets a per-run budget see
+        the spend another replica has priced but not yet flushed."""
+        session_id = row.get("session_id")
+        if not session_id:
+            return
+        try:
+            micro = int(round(float(row.get("cost_usd") or 0) * _MICRO_USD))
+        except (TypeError, ValueError):
+            return
+        if micro <= 0:
+            return
+        try:
+            coordination().incr(run_spend_key(str(session_id)), amount=micro, ttl_s=RUN_SPEND_TTL_S)
+        except CoordinationUnavailable:
+            logger.warning(
+                "run spend counter: coordination backend unavailable; not incremented for session %s",
+                session_id,
+            )
+
+    def buffered_session_cost(self, session_id: str) -> float:
+        """USD of ``llm_calls`` rows for ``session_id`` still waiting in this
+        process's buffer — the part of a session's spend the ledger cannot
+        see yet. The per-run budget check adds it to the ledger sum so a
+        burst of completions inside one flush interval cannot overshoot."""
+        with self._lock:
+            rows = [r for r in self._call_rows if r.get("session_id") == session_id]
+        total = 0.0
+        for r in rows:
+            try:
+                total += float(r.get("cost_usd") or 0)
+            except (TypeError, ValueError):
+                continue
+        return total
 
     @staticmethod
     def _incr_budget_counter(row: Dict[str, Any], ttl_s: int) -> None:

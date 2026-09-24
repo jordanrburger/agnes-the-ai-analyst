@@ -693,6 +693,11 @@ from app.api.agent_delegation import router as agent_delegation_router  # noqa: 
 from app.api.agent_webhooks import router as agent_webhooks_router  # noqa: E402
 from app.api.agent_memory import router as agent_memory_router  # noqa: E402
 from app.api.agent_schedules import router as agent_schedules_router  # noqa: E402
+from app.api.agent_tool_approvals import router as agent_tool_approvals_router  # noqa: E402
+from app.api.agent_triggers import public_router as agent_triggers_public_router  # noqa: E402
+from app.api.agent_triggers import router as agent_triggers_router  # noqa: E402
+from app.api.agent_execution_profile import router as agent_execution_profile_router  # noqa: E402
+from app.api.agent_credentials import router as agent_credentials_router  # noqa: E402
 from app.api.v2_catalog import router as v2_catalog_router
 from app.api.v2_schema import router as v2_schema_router
 from app.api.v2_sample import router as v2_sample_router
@@ -802,6 +807,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
+from app.web.spa import spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -2204,6 +2210,7 @@ async def lifespan(app):
                     # configured and the idle/lifetime reapers enforce it.
                     provider = DockerSandboxProvider(
                         image=app.state.chat_config.docker_image,
+                        images=app.state.chat_config.docker_images,
                         network=app.state.chat_config.docker_network,
                         mem_limit=app.state.chat_config.docker_mem_limit,
                         cpus=app.state.chat_config.docker_cpus,
@@ -2473,6 +2480,15 @@ async def lifespan(app):
             await close_mcp_sessions()
         except Exception:
             logger.exception("MCP session pool close failed during shutdown (non-fatal)")
+        # The broker's shared keep-alive client for the LLM forward
+        # (app/api/broker.py::_upstream_client) holds pooled upstream
+        # connections on THIS loop; close them while it is still running.
+        try:
+            from app.api.broker import close_upstream_clients
+
+            await close_upstream_clients()
+        except Exception:
+            logger.exception("broker upstream client close failed during shutdown (non-fatal)")
         # Flush buffered OTLP spans while the loop is still up (no-op when
         # export is off) — a BatchSpanProcessor's own atexit hook would run
         # too late for a graceful compose stop.
@@ -3300,6 +3316,11 @@ def create_app() -> FastAPI:
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
+    app.include_router(agent_tool_approvals_router)
+    app.include_router(agent_triggers_router)
+    app.include_router(agent_triggers_public_router)
+    app.include_router(agent_execution_profile_router)
+    app.include_router(agent_credentials_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)
@@ -3535,6 +3556,8 @@ def create_app() -> FastAPI:
     # remediation-program's "one agent model" Track C1 (Task C1.2): v1
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
+
+    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
 
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
@@ -4001,6 +4024,11 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (see app/api/sharepoint_webhooks.py). It can never
         # answer 401/403.
         "/api/webhooks/sharepoint/{connection_id}",
+        # Inbound agent-trigger receiver — an external system is the caller,
+        # admitted by the trigger's own HMAC signature and gated by
+        # agents.inbound_triggers.enabled (404 when off), never a session/PAT
+        # (see app/api/agent_triggers.py). It can never answer 403.
+        "/api/v1/triggers/{trigger_id}/fire",
     }
 )
 

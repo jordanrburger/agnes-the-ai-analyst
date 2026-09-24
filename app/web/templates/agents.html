@@ -120,6 +120,63 @@
      (rendered in JS, the head is hidden there) sits after the columns. */
   .ag-head + .pnote { margin-top: 16px; }
   #ag-builder-view .pnote { margin: 18px 0 0; }
+
+  /* ── Autonomy sections (js/agents_autonomy.js): Triggers · Unattended
+     approvals · Credentials · Execution · Runs. Everything else they wear is
+     the builder shell's own (.ag-row, .ag-field, .ag-tglbtn, .ag-sch-*). */
+  .cc-btn.aa-sm { padding: 3px 10px; font-size: 12.5px; }
+  .ag-row.aa-row-col { flex-direction: column; align-items: stretch; gap: 0; }
+  .aa-row-top { display: flex; align-items: flex-start; gap: 10px; }
+  .aa-row-top .ag-row-body { flex: 1; min-width: 0; }
+  .aa-row-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .aa-muted { color: var(--ds-text-muted); }
+  .aa-mono { font-family: var(--ds-font-mono); font-size: 12px; }
+  .aa-loading { padding: 12px 0; }
+  .aa-err-text { color: var(--ds-accent-danger-ink); }
+  .aa-tone--ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
+  .aa-tone--bad { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
+  .aa-tone--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }
+  .aa-tone--info { color: var(--ds-accent-info-ink); background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line); }
+  .aa-tone--muted { color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
+  .aa-chipset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .ag-field .aa-chipset input.aa-chip-in { width: auto; flex: 1 1 160px; min-width: 120px; padding: 6px 10px; }
+  .aa-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-family: var(--ds-font-mono); color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 1px 4px 1px 9px; }
+  .aa-chip-x { border: 0; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; border-radius: var(--ds-radius-pill); font-family: inherit; }
+  .aa-chip-x:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+  .aa-reveal { margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--ds-accent-warn-line); background: var(--ds-accent-warn-bg); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .aa-reveal-h { margin: 0; font-size: 13.5px; color: var(--ds-accent-warn-ink); }
+  .aa-reveal-b { margin: 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .aa-reveal > .cc-btn { align-self: flex-start; }
+  .aa-copyrow { display: flex; gap: 6px; align-items: center; }
+  .aa-copyrow input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); }
+  .aa-group { margin-bottom: 12px; }
+  .aa-group-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--ds-border); }
+  .aa-group-name { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-secondary); }
+  .aa-link { border: 0; background: none; padding: 0; color: var(--ds-primary); cursor: pointer; font: inherit; text-decoration: underline; }
+  /* Agnes tools: Approved block, search box, and the per-area <details>. */
+  .aa-appr-approved { margin-bottom: 14px; }
+  .aa-appr-search { margin: 10px 0 10px; }
+  .aa-appr-group { margin-bottom: 8px; border: 1px solid var(--ds-border); border-radius: 10px; overflow: hidden; }
+  .aa-appr-group > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--ds-surface-sunken); }
+  .aa-appr-group > summary::-webkit-details-marker { display: none; }
+  .aa-appr-group > summary::before { content: '▸'; margin-right: 6px; color: var(--ds-text-muted); display: inline-block; transition: transform 0.15s ease; }
+  .aa-appr-group[open] > summary::before { transform: rotate(90deg); }
+  .aa-appr-group > summary .aa-group-name { flex: 1; min-width: 0; }
+  .aa-appr-group > summary:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
+  .aa-appr-area-meta { font-size: 12px; font-weight: 400; color: var(--ds-text-muted); }
+  .aa-appr-more { display: flex; justify-content: flex-start; padding-top: 8px; }
+  .aa-appr-group > .ag-rows { padding: 8px 12px; }
+  .aa-inline-form { margin-top: 8px; padding-top: 4px; border-top: 1px dashed var(--ds-border); }
+  .aa-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
+  .aa-table th { text-align: left; font-weight: 600; color: var(--ds-text-muted); padding: 4px 6px; border-bottom: 1px solid var(--ds-border); }
+  .aa-table td { padding: 5px 6px; border-bottom: 1px solid var(--ds-border-light); color: var(--ds-text-primary); }
+  .aa-runs-bar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+  .aa-detail { margin-top: 8px; padding: 10px 12px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 9px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+  .aa-kv { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .aa-kv > span:first-child { min-width: 64px; font-weight: 600; color: var(--ds-text-muted); }
+  .aa-kv--block { flex-direction: column; gap: 4px; }
+  .aa-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--ds-font-mono); font-size: 12px; color: var(--ds-text-primary); max-height: 220px; overflow: auto; }
+  .aa-offscreen { position: fixed; left: -9999px; top: 0; }
 </style>
 {% endblock %}
 
@@ -159,6 +216,11 @@
 {% block page_surface %}
 {# Server-rendered, RBAC-scoped ingredients for the builder. #}
 <script type="application/json" id="ag-knowledge-data">{{ knowledge_sources | tojson }}</script>
+{# Instance switches the autonomy sections (js/agents_autonomy.js) word
+   themselves around. `inbound_triggers_enabled` is exposed by no API — the
+   management routes work either way, only the public fire URL is gated — so
+   the page is the one place an owner learns their fire URL will 404. #}
+<script type="application/json" id="ag-autonomy-config">{{ {'inbound_triggers_enabled': (inbound_triggers_enabled if inbound_triggers_enabled is defined else none)} | tojson }}</script>
 
 <div id="ag-list-view"></div>
 <div id="ag-builder-view" hidden></div>
@@ -170,6 +232,9 @@
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
+{# The owner-only autonomy sections (§H of the autonomous-coding-agents
+   design) — sync for the same reason as builder_shell.js. #}
+<script src="{{ static_url('js/agents_autonomy.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script>
 (function () {
@@ -633,9 +698,13 @@
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
+    AgentAutonomy.KEYS.forEach(function (k) { collapsed[k] = true; });
     schedForm = blankSchedForm();
     loadPlugins().then(renderBuilder);
     loadSchedules(current()).then(renderBuilder);
+    // The autonomy sections refresh their own bodies as each load lands, so
+    // no renderBuilder here — a full re-render would take the caret.
+    AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -648,6 +717,7 @@
   }
   function closeBuilder(opts) {
     resetBuilderPanes();
+    AgentAutonomy.close();
     currentId = null; baseline = null; isNewAgent = false;
     if (!(opts && opts.fromHistory)) {
       // `replaceUrl` is the delete path: the agent is gone, so its entry goes
@@ -1966,6 +2036,7 @@
        "empty slot" everywhere else in this codebase, so the first thing in
        the configuration read as a failed image and cost ~96px before the
        first field. */
+    var autonomy = AgentAutonomy.sectionsHtml(a, 6);
     return section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
       section('knowledge', 2, 'Data & resources', 'what it knows',
@@ -1980,7 +2051,13 @@
       section('schedules', 5, 'Schedules', 'when it runs on its own',
         'Run this agent unattended on a cadence — each schedule sends its own prompt.',
         scheduleSummary(), schedulesBody(a)) +
-      section('boundaries', 6, 'Boundaries', 'set by admin',
+      /* 6–10, owner only: Triggers · Unattended approvals · Credentials ·
+         Execution · Runs (js/agents_autonomy.js). A shared agent's builder is
+         view-and-chat only and every one of those routes is owner-scoped, so
+         the sections are not rendered at all there — Boundaries then takes
+         the next number rather than leaving a gap. */
+      autonomy +
+      section('boundaries', autonomy ? 6 + AgentAutonomy.KEYS.length : 6, 'Boundaries', 'set by admin',
         'Guardrails managed by your workspace admin — you build within them.',
         'Admin-managed', boundariesBody());
   }
@@ -2404,7 +2481,16 @@
       credentials: 'same-origin',
       body: JSON.stringify(payload)
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) {
+        // Say WHY: the server's `detail` (a quota, a missing grant, an
+        // invalid template) is the sentence the owner can act on — a bare
+        // status code is not.
+        return r.json().catch(function () { return {}; }).then(function (body) {
+          var d = body && body.detail;
+          var why = typeof d === 'string' ? d : (d && (d.message || d.error)) || ('HTTP ' + r.status);
+          throw new Error(why);
+        });
+      }
       return r.json();
     }).then(function (created) {
       /* The row is created up front because the conversation and the preview
@@ -2414,7 +2500,9 @@
       openBuilder(created.id, { isNew: true });
     }).catch(function (err) {
       console.error('agents: create failed', err);
-      if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not create the agent: ' + err.message });
+      // Sticky (timeout 0): the click produced nothing else on screen, so a
+      // four-second toast was easy to miss entirely.
+      if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not create the agent: ' + err.message, timeout: 0 });
       renderList();
     }).finally(function () { if (btn) btn.disabled = false; });
   }
@@ -2839,6 +2927,46 @@
     if (!hasPendingWork()) return;
     e.preventDefault();
     e.returnValue = '';   // required by older browsers to show the prompt
+  });
+
+  /* …and once the owner HAS left that way (they confirmed the browser's
+     prompt, or closed the tab), an unsaved placeholder must go with them —
+     the same discard "← All agents" performs. Without this every "+ New
+     agent" abandoned through the rail or a reload stayed on the server as an
+     "Untitled" draft. `keepalive` lets the request outlive the page. A page
+     restored from the back/forward cache comes back without its placeholder,
+     so it returns to the list rather than showing a builder for an agent
+     that no longer exists. */
+  /* Never while a save is in flight: `isNewAgent` clears only when the PUT
+     answers, so leaving mid-save would race a DELETE against the save that
+     is turning this placeholder into a real agent — and could win. On a
+     restore, the agent is dropped from the page only once the server
+     CONFIRMED the delete; a failed or unanswered one leaves a live agent,
+     so the builder stays as it was. */
+  var discardedOnHide = null;
+  var discardConfirmed = false;
+  window.addEventListener('pagehide', function () {
+    if (!isNewAgent || !currentId || saving) return;
+    var id = currentId;
+    discardedOnHide = id;
+    discardConfirmed = false;
+    try {
+      fetch('/api/v1/agents/' + encodeURIComponent(id), {
+        method: 'DELETE', credentials: 'same-origin', keepalive: true
+      }).then(function (r) {
+        if (discardedOnHide === id && (r.ok || r.status === 404)) discardConfirmed = true;
+      }).catch(function () {});
+    } catch (_) { /* a browser refusing keepalive leaves the draft, as before */ }
+  });
+  window.addEventListener('pageshow', function (e) {
+    if (!e.persisted || !discardedOnHide) return;
+    var gone = discardedOnHide;
+    var confirmed = discardConfirmed;
+    discardedOnHide = null;
+    discardConfirmed = false;
+    if (!confirmed) return;
+    agents = agents.filter(function (x) { return x.id !== gone; });
+    if (currentId === gone) closeBuilder({ replaceUrl: true });
   });
 
   /* Enter sends, Shift+Enter opens a line — the convention every chat box on

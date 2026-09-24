@@ -4,10 +4,10 @@
  * The server-side twin is the `kind_glyph(kind)` macro in
  * macros/_catalog_card.html, and this file is a transcription of it rather
  * than a second drawing of the same shapes. It exists because three
- * surfaces render rows in JS (the catalog card runtime, /admin/access, the
- * Library's hydrated drafts) and each was otherwise going to keep its own
- * copy — catalog_card.js already carried one that had fallen six kinds
- * behind the macro, which is the failure this replaces.
+ * surfaces render rows in JS (/admin/access, the Library's hydrated drafts,
+ * and the catalog card's since-retired runtime) and each was otherwise
+ * going to keep its own copy — one had already fallen six kinds behind the
+ * macro, which is the failure this replaces.
  *
  * Keys are the `--ds-kind-*` token names, so a caller that already resolved
  * a kind to its COLOUR has, by construction, resolved it to its GLYPH:

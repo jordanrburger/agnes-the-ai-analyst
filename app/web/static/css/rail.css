@@ -229,7 +229,12 @@ html[data-ui-layout="rail"] .rail-logo {
     position: relative;
 }
 
-html[data-ui-layout="rail"] .rail-logo svg {
+/* `img` as well as `svg`: the operator's brand knobs take pasted HTML, and an
+   `<img src="data:image/svg+xml;base64,…">` is as common a paste as an inline
+   `<svg>`. Sized only as `svg`, an `<img width="76">` rendered at its own size
+   and `.rail-logo`'s clip left a corner of it — a shard, not a logo. */
+html[data-ui-layout="rail"] .rail-logo svg,
+html[data-ui-layout="rail"] .rail-logo img {
     height: 28px;
     width: auto;
     flex-shrink: 0;
@@ -281,10 +286,13 @@ html[data-ui-layout="rail"] .rail-logo-mark {
     pointer-events: none;
 }
 
-html[data-ui-layout="rail"] .rail-logo-mark svg {
+html[data-ui-layout="rail"] .rail-logo-mark svg,
+html[data-ui-layout="rail"] .rail-logo-mark img {
     height: 26px;
     width: 26px;
     flex-shrink: 0;
+    /* A square box; a raster or non-square mark is letterboxed, not stretched. */
+    object-fit: contain;
 }
 
 /* The DERIVED mark — the brand's initial, for an operator who set a lockup but
@@ -1921,6 +1929,20 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         visibility: hidden;
         transition: opacity var(--rail-peek-text-out) var(--ds-ease-standard, ease) 0s,
                     visibility 0s linear var(--rail-peek-text-out);
+    }
+
+    /* ...except the ROW labels' `visibility`. `visibility: hidden` also drops
+       an element from the accessibility tree, so in the collapsed strip every
+       row's link had no name at all for a screen reader browsing the page —
+       only a keyboard focus (which peeks the rail open) restored them. The
+       label is the row's one source for its name (no `aria-label` copy — see
+       the strip-only rule below), so it stays `visible` and the strip hides it
+       by `opacity: 0` alone: it is already squeezed to ~zero width and clipped
+       by its own `overflow: hidden`, and it sits inside its own link, so it
+       can neither show nor take a click that is not the row's. The peek still
+       fades it in by opacity, exactly as before. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {
+        visibility: visible;
     }
 
     /* ...and back, peeked open — ONE rule for the same list the hide above

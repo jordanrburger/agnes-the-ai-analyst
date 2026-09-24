@@ -197,9 +197,9 @@ class TestRedirectsOn:
             "/library?section=data_package": "/data-packages",
             "/library?section=recipe": "/data-packages#recipes",
             "/library?section=memory_domain": "/memory",
-            "/library?section=skill": "/marketplace",
-            "/library?section=plugin": "/marketplace",
-            "/library?section=agent": "/marketplace",
+            "/library?section=skill": "/marketplace?section=skill",
+            "/library?section=plugin": "/marketplace?section=plugin",
+            "/library?section=agent": "/marketplace?section=agent",
             "/library?scope=available": "/marketplace",
         }
         for src, dest in cases.items():
@@ -651,3 +651,112 @@ class TestAuditFollowUps:
     def test_destination_pages_do_not_persist_a_folded_group(self, seeded_app):
         text = _get(seeded_app, "/data-packages").text
         assert "const PERSIST_COLLAPSE = false;" in text
+
+
+@pytest.mark.usefixtures("_named_on")
+class TestQaWalkBackLinks:
+    """Back links and rail state found wrong by the 2026-09-24 browse QA walk
+    of a live instance with the switch on."""
+
+    def test_memory_card_back_link_returns_to_memory(self, seeded_app):
+        dom = _make_domain("qa-back-mem", "QA Back Memory")
+        _grant_everyone("memory_domain", dom)
+        page = _get(seeded_app, "/memory").text
+        # The card no longer claims the reader came from the Library …
+        assert "/memory/d/qa-back-mem?source=library" not in page
+        assert "/memory/d/qa-back-mem?source=memory" in page
+        # … so the detail page's back link returns to /memory, not /library.
+        detail = _get(seeded_app, "/memory/d/qa-back-mem?source=memory").text
+        assert "Back to library" not in detail
+        assert 'href="/memory"' in detail
+
+    def test_memory_card_off_state_keeps_library_source(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        dom = _make_domain("qa-back-mem-off", "QA Back Memory Off")
+        _grant_everyone("memory_domain", dom)
+        assert "/memory/d/qa-back-mem-off?source=library" in _get(seeded_app, "/library").text
+
+    def test_community_item_back_link_opens_community_tab(self, seeded_app):
+        eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Community Skill", verified=False)
+        page = _get(seeded_app, f"/marketplace/flea/{eid}?from=library").text
+        assert 'href="/marketplace?tab=community"' in page
+        assert "All community skills" in page
+
+    def test_verified_item_back_link_opens_verified_tab(self, seeded_app):
+        eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Verified Skill", verified=True)
+        page = _get(seeded_app, f"/marketplace/flea/{eid}").text
+        assert 'href="/marketplace?tab=verified"' in page
+        assert "All verified skills" in page
+
+    def test_off_state_flea_back_link_unchanged(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Off Skill", verified=False)
+        page = _get(seeded_app, f"/marketplace/flea/{eid}").text
+        assert "/marketplace?tab=community" not in page
+        assert 'href="/library?section=skill"' in page
+
+    def test_builder_belongs_to_marketplace(self, seeded_app):
+        page = _get(seeded_app, "/skills?type=skill").text
+        assert '<a class="sk-back" href="/marketplace">← Marketplace</a>' in page
+        rail = _rail(page)
+        assert _is_on(_row(rail, "nav-marketplace"))
+        assert not _is_on(_row(rail, LIBRARY_ID))
+
+    def test_builder_off_state_goes_back_to_library(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        page = _get(seeded_app, "/skills?type=skill").text
+        assert '<a class="sk-back" href="/library">← Library</a>' in page
+
+    def test_section_redirect_opens_the_band(self, seeded_app):
+        page = _get(seeded_app, "/marketplace?section=skill").text
+        assert 'const OPEN_SEC = "skill";' in page
+
+
+class TestCollapsedStripNamesEveryRow:
+    """The user-collapsed 56px strip parked every `.rail-i-label` at
+    `visibility: hidden`, which also drops it from the accessibility tree, so
+    screen readers met a column of unnamed links. The label stays the row's
+    one name source (no `aria-label` copy — tests/test_web_admin_nav.py), so
+    the strip keeps it `visible` and hides it by opacity. The lit row says so
+    to assistive tech with `aria-current="page"` (browse QA walk, 2026-09-24)."""
+
+    def test_collapsed_row_labels_stay_in_the_accessibility_tree(self):
+        css = (Path(__file__).resolve().parents[1] / "app/web/static/css/rail.css").read_text()
+        rule = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {', 1)[1].split("}", 1)[0]
+        assert "visibility: visible" in rule
+        # It must come AFTER the shared hide rule it overrides (same specificity).
+        hide = css.index('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,')
+        assert hide < css.index('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {')
+
+    def test_active_row_carries_aria_current(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+        rail = _rail(_get(seeded_app, "/me/activity").text)
+        assert 'aria-current="page"' in _row(rail, "nav-activity")
+        assert rail.count('aria-current="page"') == 1
+
+
+@pytest.mark.usefixtures("_named_on")
+class TestSectionHandOffOpensTheTabThatHoldsIt:
+    """`/library?section=skill` showed Verified and Community skills together;
+    its redirect to `/marketplace?section=skill` must not land on an empty
+    Verified band when the only skill is Community (Devin Review on #2844)."""
+
+    def _active_tab(self, page: str) -> str:
+        strip = page.split('id="lib-tabs"', 1)[1].split("</div>", 1)[0]
+        for a in re.findall(r"<a\b[^>]*>", strip):
+            if "is-active" in a:
+                return re.search(r'data-own="(\w+)"', a).group(1)
+        raise AssertionError("no active tab")
+
+    def test_community_only_band_opens_community(self, seeded_app):
+        _skill_entity(owner="admin1", owner_name="admin", name="Lonely Community Skill", verified=False)
+        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill").text) == "community"
+
+    def test_band_with_verified_rows_opens_verified(self, seeded_app):
+        _skill_entity(owner="admin1", owner_name="admin", name="Band Verified Skill", verified=True)
+        _skill_entity(owner="admin1", owner_name="admin", name="Band Community Skill", verified=False)
+        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill").text) == "verified"
+
+    def test_explicit_tab_wins(self, seeded_app):
+        _skill_entity(owner="admin1", owner_name="admin", name="Explicit Tab Skill", verified=False)
+        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill&tab=verified").text) == "verified"

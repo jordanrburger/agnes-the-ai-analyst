@@ -12,6 +12,7 @@ are pure-function assertions that need no backend.
 from __future__ import annotations
 
 import json
+from datetime import UTC
 
 import pytest
 
@@ -83,7 +84,7 @@ class TestTheBackfillReadsTheStatusTheJobsTableActuallyWrites:
         assert "'completed'" not in sql
 
     def test_a_successful_job_row_maps_to_a_succeeded_run(self):
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         from scripts.backfill_agent_runs import _row_params
 
@@ -97,7 +98,7 @@ class TestTheBackfillReadsTheStatusTheJobsTableActuallyWrites:
                 "metadata": {"schedule_id": "sch_1"},
                 "result": {"answer": "Reviewed 23 skills. Three are stale.", "session_id": "sess_1"},
             }
-            created_at = datetime(2026, 9, 10, 2, 0, tzinfo=timezone.utc)
+            created_at = datetime(2026, 9, 10, 2, 0, tzinfo=UTC)
             updated_at = created_at + timedelta(seconds=90)
             error = None
 
@@ -209,7 +210,7 @@ class TestAnExhaustedWaitEndsTheRun:
     claim an answer it never received."""
 
     def _closed(self, monkeypatch):
-        import src.repositories as repositories
+        from src import repositories
 
         calls: list[dict] = []
 
@@ -262,6 +263,178 @@ class TestAnExhaustedWaitEndsTheRun:
         assert calls[0]["summary"] == "the report is ready"
 
 
+class TestATurnThatEndedOnAnErrorIsNotASuccess:
+    """Found driving the /agents builder's Runs panel: a trigger fired, the
+    engine refused the turn, the provider emitted an `error` frame then
+    `done` — and the run showed `succeeded` with no answer. An unattended
+    run's owner reads the run row, not the transcript."""
+
+    def _closed(self, monkeypatch):
+        from src import repositories
+
+        calls: list[dict] = []
+
+        class FakeRepo:
+            def close_by_job_id(self, job_id, status, **kw):
+                calls.append({"job_id": job_id, "status": status, **kw})
+                return True
+
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRepo())
+        return calls
+
+    def test_the_sink_keeps_the_last_error_frame(self):
+        import asyncio
+
+        from app.chat.headless import HeadlessSink
+
+        async def drive():
+            sink = HeadlessSink()
+            await sink.send_json({"type": "error", "kind": "engine_error", "message": "engine refused the turn"})
+            await sink.send_json({"type": "done"})
+            return sink
+
+        sink = asyncio.run(drive())
+        assert sink.answer == ""
+        assert sink.error == {"kind": "engine_error", "message": "engine refused the turn"}
+        assert sink.done_event.is_set()
+
+    def test_an_error_with_no_answer_closes_the_run_failed(self, monkeypatch):
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={
+                "answer": "",
+                "session_id": "sess_1",
+                "timed_out": False,
+                "error": {"kind": "engine_error", "message": "engine turn failed: no bearer"},
+            },
+        )
+        assert calls[0]["status"] == "failed"
+        assert calls[0]["error_code"] == "engine_error"
+        assert calls[0]["error_message"] == "engine turn failed: no bearer"
+        assert calls[0]["session_id"] == "sess_1"
+
+    def test_a_failed_turn_job_closes_the_run_with_its_own_kind_and_session(self, monkeypatch):
+        import json as _json
+
+        from app.chat.agent_run_close import close_agent_run_for_job
+        from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+        calls = self._closed(monkeypatch)
+        body = {
+            "code": "run_budget_exhausted",
+            "message": "budget spent",
+            "session_id": "sess_9",
+            "usage": {"input": 5},
+        }
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"}, "failed", error=TURN_FAILED_ERROR_PREFIX + _json.dumps(body)
+        )
+        assert calls[0]["status"] == "failed"
+        assert calls[0]["error_code"] == "run_budget_exhausted"
+        assert calls[0]["error_message"] == "budget spent"
+        assert calls[0]["session_id"] == "sess_9"
+        assert calls[0]["tokens_input"] == 5
+
+    def test_an_error_the_turn_recovered_from_still_succeeds(self, monkeypatch):
+        # e.g. a crashed runner respawned and answered after all.
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={"answer": "done", "session_id": "s", "error": {"kind": "subprocess_crashed", "message": "x"}},
+        )
+        assert calls[0]["status"] == "succeeded"
+        assert calls[0]["error_code"] is None
+
+    def test_the_worker_handler_carries_the_error_only_without_an_answer(self, monkeypatch):
+        import asyncio
+        import threading
+
+        from app.chat import agent_usage, headless
+        from app.chat import manager as chat_manager
+        from app.worker import kinds
+
+        loop = asyncio.new_event_loop()
+        t = threading.Thread(target=loop.run_forever, daemon=True)
+        t.start()
+        try:
+            err = {"kind": "engine_error", "message": "boom"}
+            outcomes = iter(
+                [
+                    {"chat_id": "c1", "answer": "", "timed_out": False, "error": err},
+                    {"chat_id": "c2", "answer": "hi", "timed_out": False, "error": err},
+                ]
+            )
+
+            async def fake_one_shot(manager, **kw):
+                return next(outcomes)
+
+            monkeypatch.setattr(chat_manager, "get_current_chat_manager", lambda: object())
+            monkeypatch.setattr(chat_manager, "get_current_chat_loop", lambda: loop)
+            monkeypatch.setattr(headless, "run_one_shot", fake_one_shot)
+            monkeypatch.setattr(agent_usage, "usage_for_session", lambda a, c: {})
+            monkeypatch.setattr(kinds, "_flush_usage_accumulator", lambda: None)
+            payload = {"mode": "fresh", "owner_email": "o@x", "agent_id": "a1", "prompt": "p"}
+            # No answer: the job FAILS, with the engine's kind and the session.
+            with pytest.raises(RuntimeError) as exc:
+                kinds._run_agent_response(payload)
+            body = str(exc.value)
+            assert body.startswith(kinds.TURN_FAILED_ERROR_PREFIX)
+            parsed = json.loads(body[len(kinds.TURN_FAILED_ERROR_PREFIX) :])
+            assert parsed["code"] == "engine_error" and parsed["message"] == "boom" and parsed["session_id"] == "c1"
+            # An answer despite the error frame: the job completes normally.
+            assert "error" not in kinds._run_agent_response(payload)
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            t.join(timeout=5)
+
+
+class TestAStructuredOutputRunKeepsTheEngineError:
+    def test_a_failed_structured_turn_reports_the_engine_error_not_a_schema_error(self, monkeypatch):
+        import asyncio
+        import threading
+
+        from app.chat import agent_usage, headless
+        from app.chat import manager as chat_manager
+        from app.worker import kinds
+
+        loop = asyncio.new_event_loop()
+        t = threading.Thread(target=loop.run_forever, daemon=True)
+        t.start()
+        try:
+            err = {"kind": "run_budget_exhausted", "message": "budget spent"}
+
+            async def fake_one_shot(manager, **kw):
+                return {"chat_id": "c1", "answer": "", "timed_out": False, "error": err}
+
+            monkeypatch.setattr(chat_manager, "get_current_chat_manager", lambda: object())
+            monkeypatch.setattr(chat_manager, "get_current_chat_loop", lambda: loop)
+            monkeypatch.setattr(headless, "run_one_shot", fake_one_shot)
+            monkeypatch.setattr(agent_usage, "usage_for_session", lambda a, c: {})
+            monkeypatch.setattr(kinds, "_flush_usage_accumulator", lambda: None)
+            payload = {
+                "mode": "fresh",
+                "owner_email": "o@x",
+                "agent_id": "a1",
+                "prompt": "p",
+                "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}},
+            }
+            with pytest.raises(RuntimeError) as exc:
+                kinds._run_agent_response(payload)
+            assert str(exc.value).startswith(kinds.TURN_FAILED_ERROR_PREFIX)
+            assert '"code": "run_budget_exhausted"' in str(exc.value)
+            assert kinds.SCHEMA_VALIDATION_ERROR_PREFIX not in str(exc.value)
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            t.join(timeout=5)
+
+
 class TestADispatchFailureNeverStrandsARun:
     """The run row is opened BEFORE dispatch, so anything raising between
     that open and a terminal write owns a row with no job id — no worker
@@ -305,9 +478,8 @@ class TestADispatchFailureNeverStrandsARun:
             raise AssertionError("there is no run row to close")
 
         monkeypatch.setattr(runtime, "agent_runs_repo", never)
-        with pytest.raises(RuntimeError):
-            with runtime._abandon_run_on_dispatch_failure(None):
-                raise RuntimeError("boom")
+        with pytest.raises(RuntimeError), runtime._abandon_run_on_dispatch_failure(None):
+            raise RuntimeError("boom")
 
 
 class TestReconciliationCoversTheWholeBindingWindow:
@@ -316,7 +488,7 @@ class TestReconciliationCoversTheWholeBindingWindow:
     states the job can already be in by then, not only the terminal one."""
 
     def _repos(self, monkeypatch, job_status, *, payload=None):
-        import src.repositories as repositories
+        from src import repositories
 
         marked: list[str] = []
         closed: list[dict] = []

@@ -231,6 +231,7 @@ def test_unreachable_upstream_is_an_error_row(otel_broker, otel_exporter, ledger
             raise httpx.ConnectError("upstream down")
 
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _Unreachable)
+    monkeypatch.setattr(broker_mod, "_connect_retry_delay", lambda: 0.0)
     tok = ticket_repo().mint("chat_ledger_unreachable", "main", ttl_seconds=60)
     r = _post(
         otel_broker,
@@ -240,13 +241,18 @@ def test_unreachable_upstream_is_an_error_row(otel_broker, otel_exporter, ledger
     )
     assert r.status_code == 503
     usage_accumulator.flush()
-    (row,) = ledger
-    assert row["status"] == "error" and row["error_type"] == "ConnectError"
-    assert row["http_status"] is None and row["cost_usd"] == 0.0
+    # A failed connect is re-dialled once, and BOTH attempts are rows: the
+    # re-dial must not hide a flaky egress from the ledger. Only the final
+    # one carries the completion's span.
+    assert len(ledger) == 2, ledger
+    for row in ledger:
+        assert row["status"] == "error" and row["error_type"] == "ConnectError"
+        assert row["http_status"] is None and row["cost_usd"] == 0.0
 
     (span,) = otel_exporter.get_finished_spans()
     assert span.status.status_code.name == "ERROR"
-    assert row["trace_id"] == format(span.context.trace_id, "032x")
+    traced = [row for row in ledger if row["trace_id"]]
+    assert [row["trace_id"] for row in traced] == [format(span.context.trace_id, "032x")]
 
 
 def test_ledger_rows_are_written_even_when_export_is_off(e2e_env, shared_app, monkeypatch, ledger):
