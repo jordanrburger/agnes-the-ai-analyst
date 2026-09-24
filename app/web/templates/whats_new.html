@@ -40,7 +40,11 @@
 .wn-tag--breaking { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); border: 1px solid var(--ds-accent-danger-line); }
 .wn-tag--removed { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); }
 
-.wn-fixes > summary { cursor: pointer; font-size: 13.5px; color: var(--ds-text-secondary); padding: 6px 0; }
+.wn-fixes { border-top: 1px solid var(--ds-border-light); margin-top: 4px; }
+.wn-fixes > summary { list-style: none; cursor: pointer; display: flex; gap: 8px; font-size: 13.5px; color: var(--ds-text-secondary); padding: 8px 0 2px; }
+.wn-fixes > summary::-webkit-details-marker { display: none; }
+.wn-fixes > summary::before { content: "›"; color: var(--ds-text-muted); flex: 0 0 10px; transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
+.wn-fixes[open] > summary::before { transform: rotate(90deg); }
 .wn-fixes > summary:hover { color: var(--ds-text-primary); }
 
 .wn-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; font-size: 14px; color: var(--ds-text-muted); }
@@ -49,7 +53,7 @@
 /* Changes past the preview, and sections that start past it, stay hidden
    until the release's "Show N more" button expands it. */
 .wn-version:not(.is-expanded) .wn-over { display: none; }
-.wn-more { display: block; width: 100%; margin-top: 10px; padding: 8px 12px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border-light); border-radius: var(--ds-radius-btn); color: var(--ds-text-secondary); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.wn-more { display: block; width: 100%; margin: 10px 0 6px; padding: 8px 12px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border-light); border-radius: var(--ds-radius-btn); color: var(--ds-text-secondary); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .wn-more:hover { color: var(--ds-text-primary); border-color: var(--ds-border); }
 .wn-more:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .wn-empty { color: var(--ds-text-muted); padding: 40px 0; text-align: center; }
@@ -73,6 +77,12 @@
   </div>
   {%- endif %}
 </li>
+{%- endmacro %}
+
+{% macro more_button(total) -%}
+{% if total > preview %}
+<button type="button" class="wn-more" data-wn-more aria-expanded="false">Show {{ total - preview }} more {{ 'change' if total - preview == 1 else 'changes' }}</button>
+{% endif %}
 {%- endmacro %}
 
 {% block content %}
@@ -108,16 +118,19 @@
     </div>
   {% endif %}
     {#- The first PREVIEW changes of a release show; the rest wait behind a
-        "Show N more" button. Fixes are already one collapsed line and do not
-        count. -#}
-    {% set ns = namespace(n=0) %}
+        "Show N more" button placed right under the last change, so it sits
+        directly below the list it grows. Fixes are already one collapsed line
+        after it and do not count. -#}
+    {% set total = v.sections | rejectattr('collapsed') | map(attribute='entries') | map('length') | sum %}
+    {% set ns = namespace(n=0, more_done=false) %}
     {% for s in v.sections %}
+    {% if s.collapsed and not ns.more_done %}{{ more_button(total) }}{% set ns.more_done = true %}{% endif %}
     {% set first = ns.n %}
     {% if not s.collapsed %}{% set ns.n = ns.n + (s.entries | length) %}{% endif %}
     <div class="wn-section{% if not s.collapsed and first >= preview %} wn-over{% endif %}">
       {% if s.collapsed %}
       <details class="wn-fixes">
-        <summary>+ {{ s.entries | length }} {{ 'fix' if s.entries | length == 1 else 'fixes' }}</summary>
+        <summary>{{ s.entries | length }} {{ 'fix' if s.entries | length == 1 else 'fixes' }}</summary>
         <ul class="wn-list">{% for e in s.entries %}{{ entry_row(e) }}{% endfor %}</ul>
       </details>
       {% else %}
@@ -125,10 +138,8 @@
       <ul class="wn-list">{% for e in s.entries %}{{ entry_row(e, 'Removed' if s.is_removed else None, first + loop.index0 >= preview) }}{% endfor %}</ul>
       {% endif %}
     </div>
-    {% if loop.last and ns.n > preview %}
-    <button type="button" class="wn-more" data-wn-more aria-expanded="false">Show {{ ns.n - preview }} more {{ 'change' if ns.n - preview == 1 else 'changes' }}</button>
-    {% endif %}
     {% endfor %}
+    {% if not ns.more_done %}{{ more_button(total) }}{% endif %}
   </article>
   {% else %}
   <div class="wn-empty">No release notes are bundled with this build.</div>
@@ -154,8 +165,6 @@
       var open = card.classList.toggle('is-expanded');
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
       btn.textContent = open ? 'Show less' : label;
-      // Moving the button to the end keeps it under the list it controls.
-      card.appendChild(btn);
       if (!open) card.scrollIntoView({ block: 'start' });
     });
   });

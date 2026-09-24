@@ -172,7 +172,9 @@ def parse(text: str) -> list[Version]:
     order = {name: i for i, name in enumerate(SECTION_ORDER)}
     for v in versions:
         v.sections = [s for s in v.sections if s.entries]
-        v.sections.sort(key=lambda s: order.get(s.name, len(order)))
+        # Collapsed sections (fixes) always close the release, so the page's
+        # "Show N more" button can sit between the changes and them.
+        v.sections.sort(key=lambda s: (s.collapsed, order.get(s.name, len(order))))
     return [v for v in versions if v.sections]
 
 
