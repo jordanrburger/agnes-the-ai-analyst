@@ -24,6 +24,7 @@ POST /api/chat/uploads
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import tempfile
@@ -35,12 +36,20 @@ from pydantic import BaseModel
 
 from app.auth.access import require_resource_access
 from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
-from app.chat.workdir import UPLOADS_DIRNAME, _safe_email_dir, user_uploads_dir
+from app.chat.workdir import _safe_email_dir, user_uploads_dir
 from app.corpus_ingest import create_single_file_artefact
+from app.instance_config import get_instance_brand_short
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
-from src.chat_upload_types import GENERIC_CONTENT_TYPES as _GENERIC_CONTENT_TYPES
-from src.chat_upload_types import accepted_extensions, is_accepted
+from src.chat_upload_types import (
+    SNIFFABLE_EXTENSIONS,
+    accepted_extensions,
+    content_signature_ok,
+    describe_sniffed_mismatch,
+    describe_unsupported,
+    extension_of,
+    is_accepted,
+)
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -175,6 +184,36 @@ def _derive_table_name(stem: str) -> str:
     if clean and clean[0].isdigit():
         clean = "t_" + clean
     return clean or "upload"
+
+
+# Plural noun per upload kind, for the "Supported for …" half of a rejection.
+_KIND_NOUNS: dict[str, str] = {"data": "data files", "image": "images", "document": "documents"}
+
+# Extension -> actionable next step, for the handful of unsupported shapes
+# (TEAG-213) where "supported for documents: doc, docx, …" is worse advice
+# than just saying what to do.
+_ACTIONABLE_HINTS: dict[str, str] = {
+    "heic": "Export as JPG or PNG and try again.",
+    "heif": "Export as JPG or PNG and try again.",
+}
+
+
+def _rejection_detail(kind: UploadKind, safe_name: str, *, sniff_label: str | None = None) -> str:
+    """Plain-language 415 detail for an unsupported or content-mismatched
+    upload — no ``kind=``, no "rename the file", in the reader's own words.
+
+    ``sniff_label`` is set when a magic-byte check (not the extension) is
+    what caught this (a HEIC renamed to ``.jpg``, an executable renamed to
+    ``.pdf``): it names what the bytes actually look like, in place of
+    whatever the claimed extension says.
+    """
+    brand = get_instance_brand_short()
+    label = sniff_label or describe_unsupported(safe_name)
+    supported = f"Supported for {_KIND_NOUNS[kind.value]}: {', '.join(accepted_extensions(kind.value))}."
+    if label is None:
+        return f"{brand} can't read this kind of file yet. {supported}"
+    action = _ACTIONABLE_HINTS.get(extension_of(safe_name))
+    return f"{brand} can't read {label} yet. {action or supported}"
 
 
 async def _stream_to_temp(file: UploadFile) -> tuple[Path, int]:
@@ -326,32 +365,44 @@ def _engine_provider_active(request: Request) -> bool:
     return getattr(cfg, "provider", "") == "kai-agent"
 
 
-def _mid_conversation_delivery_warning(request: Request, size_bytes: int) -> str | None:
-    """Warn the user, at upload time, when a file cannot ride an engine turn.
+async def _mid_conversation_delivery_warning(request: Request, size_bytes: int, chat_id: str | None) -> str | None:
+    """Warn the user, at upload time, when a file cannot ride an engine turn
+    into a sandbox that is ALREADY RUNNING for this conversation.
 
     TEAG-95: on the kai-agent engine provider, a file already in the
     workspace reaches a sandbox that is already running ONLY as a turn `file`
     part, capped at `MAX_TURN_UPLOAD_BYTES` (`app/chat/sandbox_uploads.py`) —
     a fresh sandbox instead pulls the whole workspace tarball (a much larger
     budget), so the same file uploaded to start a NEW conversation ships
-    fine. This endpoint has no `chat_id` (uploads land in the user's
-    workspace, not a specific session — see the module docstring), so it
-    cannot tell whether the conversation the user is about to attach this to
-    already has a live sandbox. Rather than add a route or a parameter for
-    that (out of scope for this fix — see the module docstring and the
-    linked issue), this warns whenever the engine provider is active AND the
-    file is over the ceiling, worded conditionally ("if you're continuing a
-    conversation") so it is not a false claim on a fresh one. The docker
-    provider bind-mounts uploads live and is never warned about.
+    fine.
+
+    TEAG-213: the caller passes `chat_id` when it has one (a brand-new,
+    never-opened chat has none yet). Real liveness is checked via the
+    existing cross-process routing lease (`app.chat.routing.owner_of`) — the
+    same primitive `app/api/chat.py` already uses for cross-process kill
+    routing — rather than re-derived here: a chat can have message history
+    with no sandbox currently live (idle, or the runner exited), in which
+    case the next turn just spawns a fresh one and a large file is fine, so
+    "has this chat started" is not the same question as "is a sandbox live
+    for it right now". No lease (unclaimed, or the coordination backend is
+    unreachable) means no warning — a backend hiccup must never manufacture a
+    false one. The docker provider bind-mounts uploads live and is never
+    warned about.
     """
     if size_bytes <= MAX_TURN_UPLOAD_BYTES:
         return None
     if not _engine_provider_active(request):
         return None
+    if not chat_id:
+        return None
+    from app.chat import routing
+
+    owner = await asyncio.to_thread(routing.owner_of, chat_id)
+    if owner is None:
+        return None
     return (
-        f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB. If you're "
-        "adding it to a conversation that's already running, it can't reach the "
-        "sandbox there — start a new conversation to use it."
+        f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB and can't reach "
+        "this conversation's running sandbox — start a new conversation to use it."
     )
 
 
@@ -368,6 +419,7 @@ async def chat_upload(
     kind: UploadKind = Form(...),
     register_as_table: bool = Form(False),
     table_name: str | None = Form(None),
+    chat_id: str | None = Form(None),
     user: dict = Depends(require_chat_access),
 ) -> ChatUploadResponse:
     """Upload a file into your chat workspace.
@@ -383,6 +435,10 @@ async def chat_upload(
             it in-session.  Does NOT mutate the server admin table_registry.
         table_name: Optional name for the registered table.  Defaults to the
             filename stem (sanitized).
+        chat_id: The conversation this upload is destined for, when the
+            client already has one (TEAG-213). Never required — uploads
+            still land in the per-user workspace regardless — it only feeds
+            ``delivery_warning`` below.
 
     Returns:
         workspace_path: Workspace-relative path of the uploaded file.
@@ -419,28 +475,12 @@ async def chat_upload(
     # same `.rtf` uploaded for one user and 415'd for the next (#2592).
     ct = (file.content_type or "").split(";")[0].strip().lower()
     if not is_accepted(kind.value, ct, safe_name):
-        # Names the actual reason and what IS accepted, in extensions rather
-        # than raw MIME strings — a wrong type, an oversized file, and a bad
-        # filename used to read alike once this reached the client (#2492).
-        # Which reason is honest depends on what the browser said: a type it
-        # never identified is not the ground for the refusal, the extension
-        # is, so naming `application/octet-stream` would send the reader
-        # looking for a fix that does not exist.
-        if ct in _GENERIC_CONTENT_TYPES:
-            reason = (
-                f"'{safe_name}' is not a file kind='{kind.value}' accepts. "
-                "Your browser did not identify its type, so its extension decides."
-            )
-        else:
-            reason = f"Content type '{ct}' is not allowed for kind='{kind.value}'."
-        raise HTTPException(
-            status_code=415,
-            detail=(
-                f"{reason} "
-                f"Accepted for kind='{kind.value}': {', '.join(accepted_extensions(kind.value))}. "
-                "Rename the file or choose the correct kind."
-            ),
-        )
+        # Plain language, not a stack trace: names what's wrong (a known
+        # unsupported shape gets a specific name, e.g. "HEIC photos") and what
+        # IS accepted, in extensions — never the internal `kind=` value or
+        # "rename the file", which used to describe the bypass this same
+        # change closes below rather than a real fix (TEAG-213).
+        raise HTTPException(status_code=415, detail=_rejection_detail(kind, safe_name))
 
     # --- validate register_as_table semantics ------------------------------
     if register_as_table and kind != UploadKind.data:
@@ -453,6 +493,27 @@ async def chat_upload(
 
     # --- stream file to temp ------------------------------------------------
     tmp_path, size_bytes = await _stream_to_temp(file)
+
+    # --- reject empty files, and confirm image/PDF content by its own bytes -
+    # (TEAG-213). Both checks need the file's actual bytes, which don't exist
+    # until after streaming — the checks above only ever looked at the
+    # filename and the browser-declared content type, so renaming a file was
+    # enough to pass them. Sniffing is deliberately narrow to images and PDF
+    # (see ``SNIFFABLE_EXTENSIONS``); other document formats are unaffected.
+    if size_bytes == 0:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=415,
+            detail=f"{get_instance_brand_short()} can't read an empty file. Check the export and try again.",
+        )
+    if extension_of(safe_name) in SNIFFABLE_EXTENSIONS:
+        head = tmp_path.read_bytes()[:64]
+        if not content_signature_ok(safe_name, head):
+            tmp_path.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=415,
+                detail=_rejection_detail(kind, safe_name, sniff_label=describe_sniffed_mismatch(head)),
+            )
 
     dest: Path | None = None  # set once the temp file is moved into place
     try:
@@ -543,11 +604,7 @@ async def chat_upload(
                 "query it there directly, or re-upload as CSV/Parquet to register it."
             )
         else:
-            hint = (
-                f"File '{safe_name}' is in your workspace uploads folder, "
-                f"reachable from a chat session as '{UPLOADS_DIRNAME}/{safe_name}' "
-                "relative to the working directory."
-            )
+            hint = f"Added '{safe_name}'. {get_instance_brand_short()} can read it in this conversation."
         if artefact_slug:
             hint += " Saved to your Artifacts."
 
@@ -560,7 +617,7 @@ async def chat_upload(
             resolved_table_name,
         )
 
-        delivery_warning = _mid_conversation_delivery_warning(request, size_bytes)
+        delivery_warning = await _mid_conversation_delivery_warning(request, size_bytes, chat_id)
 
         return ChatUploadResponse(
             filename=safe_name,
