@@ -668,10 +668,11 @@ theme:
 
 # --- Data source ---
 #
-# PINNING A CREDENTIAL ENDPOINT (#2515). Four of the URL fields below and
-# under `auth:` are where a server-held credential is SENT — the Keboola
-# Storage token, the Keboola OAuth client secret, the Databricks PAT — and
-# they are editable in /admin/server-config, so an admin could otherwise
+# PINNING A CREDENTIAL ENDPOINT (#2515). Five URL fields — four below and
+# under `auth:`, plus `support.intake_url` — are where a server-held
+# credential is SENT: the Keboola Storage token, the Keboola OAuth client
+# secret, the Databricks PAT and the support intake secret. They are
+# editable in /admin/server-config, so an admin could otherwise
 # point one at a host they control and collect a secret this file only ever
 # shows as `${VAR}`. Where the value is a fact about the deployment rather
 # than a knob, pin it from the environment:
@@ -679,12 +680,13 @@ theme:
 #   AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com,\
 #                                auth.keboola.stack_url=https://connection.example.com,\
 #                                auth.keboola.oauth_host=https://connection.example.com,\
-#                                data_source.databricks.host=https://dbc-xxxx.cloud.databricks.com"
+#                                data_source.databricks.host=https://dbc-xxxx.cloud.databricks.com,\
+#                                support.intake_url=https://intake.example.com/agnes"
 #
 # A pinned leaf wins over anything in this file or the admin overlay, the
 # editor renders it read-only ("Set by deployment (Terraform)") and refuses a
 # save that touches it (409 field_locked_by_deployment). OPT-IN — those are
-# the only four lockable paths, and an instance that sets nothing behaves
+# the only five lockable paths, and an instance that sets nothing behaves
 # exactly as it did before. The pin follows the endpoint rather than the
 # file: a `source_connections` row (/admin/connections) whose `stack_url` /
 # `host` contradicts it is refused on save, and any attempt to reach an

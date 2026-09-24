@@ -247,9 +247,23 @@ def _secret(env_name: str) -> str:
     return value
 
 
+def pinned_intake_url() -> str:
+    """The deployment's ``AGNES_CONFIG_ENDPOINT_LOCKS`` pin for ``support.intake_url``, or ``""``."""
+    try:
+        from src.orchestrator_security import get_config_endpoint_locks
+
+        return get_config_endpoint_locks().get(("support", "intake_url"), "")
+    except Exception:  # noqa: BLE001 - an unreadable policy is "nothing pinned", as in instance_config
+        return ""
+
+
 def intake_url() -> str:
-    """Where this instance sends its reports and replies. Empty = outbound off."""
-    return _setting(_ENV_INTAKE_URL, "intake_url")
+    """Where this instance sends its reports and replies. Empty = outbound off.
+
+    A deployment pin wins over ``AGNES_SUPPORT_INTAKE_URL`` too: the intake
+    secret is sent here, and the pin is what bounds where it may go.
+    """
+    return pinned_intake_url() or _setting(_ENV_INTAKE_URL, "intake_url")
 
 
 def intake_url_is_usable(url: str) -> bool:
@@ -568,7 +582,7 @@ def outbound_is_untouched() -> bool:
     """
     return not any(
         (
-            _setting(_ENV_INTAKE_URL, "intake_url"),
+            intake_url(),
             _resolve_secret(_ENV_INTAKE_SECRET)[0],
             _setting(_ENV_CUTOVER_AT, "cutover_at"),
         )
