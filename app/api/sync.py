@@ -479,13 +479,21 @@ def _run_materialized_pass(
     registry = table_registry_repo()
     state = sync_state_repo()
 
-    summary = {"materialized": [], "skipped": [], "errors": []}
+    # `skipped_unchanged`: the `on_change` Keboola rows Storage proved
+    # unchanged this pass (also listed in `skipped` with reason
+    # `unchanged_upstream`); `_run_sync` folds them into the job result's
+    # tally next to the extractor path's.
+    summary = {"materialized": [], "skipped": [], "errors": [], "skipped_unchanged": []}
     # Per-connection-id cache of KeboolaStorageClient instances.
     # Keyed by connection_id (str) or None for the global/instance token.
     # A single client is shared across all rows that share the same
     # connection_id — requests.Session inside it reuses the HTTP keep-alive
     # pool across rows, same as the old single-client pattern.
     keboola_clients: dict = {}
+    # The stack URL each cached client was built for — the change check
+    # binds its records to stack + project, and only the URL says which.
+    keboola_urls: dict = {}
+    kb_change_check = _KeboolaMaterializedChangeCheck(kb_output_dir)
 
     # Targeted-trigger filter. Compare against both id and name so an admin
     # who passes either form (the registry id slug, or the human-friendly
@@ -551,7 +559,8 @@ def _run_materialized_pass(
         # recent `last_sync` and the table's parquet would never be
         # rematerialized. `row` IS the registry row, so the resolver takes
         # the id branch and refuses a row that says it is not ours.
-        last = (fetch_sync_state_row_for_registry_row(row, state.get_table_state) or {}).get("last_sync")
+        state_row = fetch_sync_state_row_for_registry_row(row, state.get_table_state) or {}
+        last = state_row.get("last_sync")
         last_iso = last.isoformat() if last else None
         # Per-table schedule wins; fall through to AGNES_DEFAULT_SYNC_SCHEDULE
         # (operator override), then to ``every 1h`` (OSS-historical default).
@@ -601,7 +610,18 @@ def _run_materialized_pass(
                         url=sc_url,
                         token=sc_token,
                     )
+                    keboola_urls[conn_id] = sc_url
                 keboola_access = keboola_clients[conn_id]
+                # TEAG-45: an `on_change` row passed `is_table_due` above on
+                # purpose — THIS is where "did it change" is decided for a
+                # materialized row. A targeted trigger bypasses it, as it
+                # bypasses `_drop_unchanged_keboola_rows`.
+                if not explicitly_targeted:
+                    unchanged = kb_change_check.unchanged(row, state_row, keboola_access, keboola_urls.get(conn_id))
+                    if unchanged is not None:
+                        summary["skipped"].append({"table": ref_name, "reason": "unchanged_upstream"})
+                        summary["skipped_unchanged"].append(unchanged)
+                        continue
                 kb_output_dir.mkdir(parents=True, exist_ok=True)
                 from connectors.keboola.extractor import (
                     materialize_query as kb_materialize_query,
@@ -629,6 +649,7 @@ def _run_materialized_pass(
                     storage_client=keboola_access,
                     output_dir=kb_output_dir,
                 )
+                kb_change_check.record_extracted(row, keboola_access, keboola_urls.get(conn_id))
                 # Normalize Keboola materialize_query output to the shape the
                 # BQ branch uses for downstream sync_state updates. KB returns
                 # {table_id, path, rows, bytes, md5}; map to
@@ -1318,7 +1339,13 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             identity = resolve_connection_identity(client.verify_token, url)
             if identity is None:
                 continue
-            upstream = fetch_upstream_change_times(client.list_tables, [tc["bucket"] for tc in group])
+            # Only a bucket Storage actually answered for gets its rows
+            # stamped "checked": the listing stops at the first failure and
+            # a row in an unlisted bucket was observed by nobody.
+            listed_buckets: set[str] = set()
+            upstream = fetch_upstream_change_times(
+                client.list_tables, [tc["bucket"] for tc in group], listed_buckets=listed_buckets
+            )
             group_skipped = select_unchanged(
                 group,
                 upstream,
@@ -1333,7 +1360,7 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             checks = {}
             for tc in group:
                 name = tc.get("name")
-                if not name:
+                if not name or tc.get("bucket") not in listed_buckets:
                     continue
 
                 times = upstream.get(keboola_table_id(tc) or "")
@@ -1359,6 +1386,136 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             ", ".join(sorted(s["table"] for s in skipped)),
         )
     return skipped
+
+
+class _KeboolaMaterializedChangeCheck:
+    """The ``on_change`` gate for Keboola MATERIALIZED rows in
+    :func:`_run_materialized_pass` — the materialized twin of
+    :func:`_drop_unchanged_keboola_rows`, which only ever sees the rows the
+    extractor subprocess is about to receive. Without it an ``on_change``
+    materialized row (the wizard's default *Whole table* registration) passed
+    ``is_table_due`` on every sweep and was re-exported every cycle.
+
+    Same rule, same sidecar (``extracts/keboola/change_detection.json``):
+    skip when Storage's newest stamp is older than the last export by
+    :data:`~connectors.keboola.change_detection.SKIP_SAFETY_MARGIN`, the
+    parquet is still on disk, and the recorded fingerprint (bound to the
+    connection's stack + project) matches the row as it stands. The export
+    time is ``sync_state.last_sync``, which materialized rows OWN — the
+    orchestrator never re-stamps it for them (``_update_sync_state``) — so it
+    is as trustworthy here as ``_meta.extracted_at`` is for local rows.
+    Storage is asked once per bucket per pass; a bucket whose listing failed
+    is neither skipped nor stamped as checked. Fail-open throughout: any
+    error means "materialize"."""
+
+    def __init__(self, kb_output_dir: Path) -> None:
+        self._data_dir = kb_output_dir
+        self._extract_dir = kb_output_dir.parent
+        self._checked_at_iso = datetime.now(UTC).isoformat()
+        # Per connection_id: the resolved identity (None = could not
+        # resolve), the upstream stamps seen so far, the buckets asked for
+        # and the buckets Storage actually answered for.
+        self._identity: dict = {}
+        self._upstream: dict = {}
+        self._attempted: dict = {}
+        self._listed: dict = {}
+        self._fingerprints: dict[str, str] | None = None
+
+    @staticmethod
+    def _is_on_change(row: dict) -> bool:
+        from src.scheduler import classify_schedule
+
+        return classify_schedule(row.get("sync_schedule")) == "on_change"
+
+    def _identity_for(self, conn_id, client, url: str | None) -> str | None:
+        if conn_id not in self._identity:
+            from connectors.keboola.change_detection import resolve_connection_identity
+
+            self._identity[conn_id] = resolve_connection_identity(client.verify_token, url) if url else None
+        return self._identity[conn_id]
+
+    def _upstream_for(self, conn_id, client, bucket: str) -> tuple[dict, bool]:
+        """``(upstream stamps for the connection, whether `bucket` was listed)``."""
+        from connectors.keboola.change_detection import fetch_upstream_change_times
+
+        upstream = self._upstream.setdefault(conn_id, {})
+        attempted = self._attempted.setdefault(conn_id, set())
+        listed = self._listed.setdefault(conn_id, set())
+        if bucket not in attempted:
+            attempted.add(bucket)
+            upstream.update(fetch_upstream_change_times(client.list_tables, [bucket], listed_buckets=listed))
+        return upstream, bucket in listed
+
+    def unchanged(self, row: dict, state_row: dict, client, url: str | None) -> dict | None:
+        """The skip record for ``row`` when Storage proves it unchanged since
+        its last export, else ``None`` (materialize). Stamps the check in the
+        sidecar when the row's bucket was listed."""
+        name = row.get("name")
+        bucket = row.get("bucket")
+        if not name or not bucket or not self._is_on_change(row):
+            return None
+        try:
+            from connectors.keboola.change_detection import (
+                _as_utc,
+                keboola_table_id,
+                read_extraction_fingerprints,
+                record_change_checks,
+                select_unchanged,
+            )
+
+            exported_at = _as_utc((state_row or {}).get("last_sync"))
+            if exported_at is None:
+                return None
+            failed_names = {name} if (state_row or {}).get("status") == "error" else set()
+            if self._fingerprints is None:
+                self._fingerprints = read_extraction_fingerprints(self._extract_dir)
+            conn_id = row.get("connection_id")
+            identity = self._identity_for(conn_id, client, url)
+            if identity is None:
+                return None
+            upstream, listed = self._upstream_for(conn_id, client, bucket)
+            if not listed:
+                return None
+            skipped = select_unchanged(
+                [row],
+                upstream,
+                {name: exported_at},
+                failed_names,
+                data_present=lambda n: (self._data_dir / f"{n}.parquet").exists(),
+                fingerprints=self._fingerprints,
+                connection_identity=identity,
+            )
+            times = upstream.get(keboola_table_id(row) or "")
+            record_change_checks(
+                self._extract_dir,
+                {
+                    name: {
+                        "checked_at": self._checked_at_iso,
+                        "upstream_changed_at": times.newest.isoformat() if times and times.newest else None,
+                        "outcome": "skipped" if skipped else None,
+                    }
+                },
+            )
+            return skipped[0] if skipped else None
+        except Exception:
+            logger.exception("keboola change detection (materialized) failed for %s — materializing", name)
+            return None
+
+    def record_extracted(self, row: dict, client, url: str | None) -> None:
+        """After a successful export of an ``on_change`` row: record the
+        fingerprint the next sweep's check compares against."""
+        if not self._is_on_change(row):
+            return
+        try:
+            from connectors.keboola.change_detection import write_extraction_fingerprints
+
+            identity = self._identity_for(row.get("connection_id"), client, url)
+            if identity is None:
+                return
+            write_extraction_fingerprints(self._extract_dir, [row], connection_identity=identity)
+            self._fingerprints = None  # re-read lazily on the next check
+        except Exception:
+            logger.exception("keboola change detection (materialized): recording %s failed", row.get("name"))
 
 
 def _keboola_connection_identity(url: str, token: str) -> str | None:
@@ -1956,6 +2113,7 @@ def _run_sync(
                 if mat_conn is not None:
                     mat_conn.close()
             mat_summary_result = mat_summary
+            skipped_unchanged.extend(mat_summary.get("skipped_unchanged") or [])
             skipped_count = len(mat_summary["skipped"])
             in_flight_count = sum(1 for s in mat_summary["skipped"] if s.get("reason") == "in_flight")
             print(

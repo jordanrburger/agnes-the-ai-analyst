@@ -14,4 +14,7 @@
   per-table freshness sidecar (`extracts/keboola/change_detection.json`) now
   also records when each `on_change` table was last checked and what
   upstream reported — the source of the *Upstream changed* / *Last checked*
-  columns on `/admin/sync`.
+  columns on `/admin/sync`. The check covers `query_mode='materialized'`
+  Keboola rows too (the wizard's default *Whole table* registration), keyed
+  on the row's own last export time; a bucket whose Storage listing failed
+  leaves its rows unstamped rather than showing a check that never happened.

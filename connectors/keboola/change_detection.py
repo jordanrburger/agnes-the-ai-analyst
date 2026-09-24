@@ -200,12 +200,18 @@ def read_extracted_at(extract_db_path: Path) -> dict[str, datetime]:
 def fetch_upstream_change_times(
     list_tables: Callable[[str], Iterable[dict]],
     bucket_ids: Iterable[str],
+    listed_buckets: set[str] | None = None,
 ) -> dict[str, UpstreamChangeTimes]:
     """``table_id -> UpstreamChangeTimes`` from one Storage listing per
     bucket. The first failed listing ends the loop — an unreachable stack
     would otherwise cost one HTTP timeout per bucket before the fail-open
     extraction even starts — and every bucket not listed is simply absent,
-    so all its rows stay in the pass."""
+    so all its rows stay in the pass.
+
+    ``listed_buckets``, when given, receives the id of every bucket whose
+    listing SUCCEEDED (an empty bucket included). The result alone cannot
+    tell an empty bucket from a failed one, and a caller stamping "checked
+    at" must stamp only tables Storage actually answered for."""
     out: dict[str, UpstreamChangeTimes] = {}
     pending = sorted(set(bucket_ids))
     for i, bucket_id in enumerate(pending):
@@ -219,6 +225,8 @@ def fetch_upstream_change_times(
                 len(pending) - i,
             )
             break
+        if listed_buckets is not None:
+            listed_buckets.add(bucket_id)
         for table in listing:
             table_id = table.get("id")
             if not table_id:

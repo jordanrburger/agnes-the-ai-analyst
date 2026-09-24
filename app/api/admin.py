@@ -6517,6 +6517,11 @@ def _read_registry():
         t["last_checked_at"] = sc.get("last_checked_at") if sc else None
         t["last_check_outcome"] = sc.get("last_check_outcome") if sc else None
         downloaded_at = kb_downloaded_at.get(name) if name else None
+        if downloaded_at is None and t.get("query_mode") == "materialized" and t.get("source_type") == "keboola":
+            # A materialized row has no `_meta.extracted_at`; its export time
+            # is `sync_state.last_sync`, which the materialized pass owns and
+            # the orchestrator never re-stamps (`_update_sync_state`).
+            downloaded_at = ls
         t["downloaded_at"] = downloaded_at.isoformat() if hasattr(downloaded_at, "isoformat") else downloaded_at
 
     packaged: set = set()

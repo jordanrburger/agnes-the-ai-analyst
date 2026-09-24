@@ -8819,7 +8819,13 @@
                     } catch (e) { failed++; }
                 }
                 if (failed) {
+                    // Keep the reminder: the tables that did not update are
+                    // still on every-sweep, and the admin retries from here
+                    // instead of having to start a new session to see it.
                     showToast(failed + ' of ' + stale.length + ' table(s) could not be updated.', 'error');
+                    applyBtn.disabled = false;
+                    loadAdminTablesLayout();
+                    return;
                 }
                 sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY, '1');
                 host.hidden = true;

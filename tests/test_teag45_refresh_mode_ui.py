@@ -277,3 +277,39 @@ class TestRegisterFormTemplateContract:
     def test_wizard_defaults_keboola_local_to_on_change(self):
         js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
         assert "refreshMode.value = 'on_change'" in js
+
+
+class TestDevinRoundOne:
+    """Regressions from the first review round on #2773."""
+
+    def test_wizard_whole_table_payload_carries_the_refresh_choice(self):
+        """Whole table (the default Keboola mode) registers `materialized`; its
+        payload must carry `sync_schedule` like the other two branches, or the
+        chosen `manual`/`on_change` silently became the hourly fallback."""
+        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
+        whole = js.index(
+            "query_mode: 'materialized', bucket: row.bucket, source_table: row.sourceTable,\n          server_only: s.serverOnly,\n        });"
+        )
+        assert "base.sync_schedule = s.syncSchedule;" in js[:whole], (
+            "set on `base` before the Whole table branch returns it"
+        )
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [("", 15), ("900", 15), ("60", 1), ("15m", 15), ("0", 15), ("-5", 15), ("30", 1), ("7200", 120)],
+    )
+    def test_sync_cycle_hint_never_raises_on_a_bad_interval(self, monkeypatch, raw, expected):
+        from app.web.router import _sync_cycle_minutes_for_display
+
+        monkeypatch.setenv("SCHEDULER_DATA_REFRESH_INTERVAL", raw)
+        assert _sync_cycle_minutes_for_display() == expected
+
+    def test_nudge_survives_a_partial_bulk_failure(self):
+        html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
+        apply_block = html[html.index("applyBtn.onclick = async function()") :]
+        apply_block = apply_block[: apply_block.index("var dismissBtn")]
+        # The dismiss marker is written only after the `failed` early return.
+        assert apply_block.index("applyBtn.disabled = false;") < apply_block.index(
+            "sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY"
+        )
+        assert "return;" in apply_block[: apply_block.index("sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY")]

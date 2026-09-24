@@ -8536,9 +8536,24 @@ async def admin_tables(
         # Agnes actually checks Keboola Storage rather than a made-up
         # number. Display only — the scheduler reads the same env var
         # itself; see `services/scheduler/__main__.py`.
-        sync_cycle_minutes=max(1, int(os.environ.get("SCHEDULER_DATA_REFRESH_INTERVAL", 15 * 60)) // 60),
+        sync_cycle_minutes=_sync_cycle_minutes_for_display(),
     )
     return templates.TemplateResponse(request, "admin_tables.html", ctx)
+
+
+def _sync_cycle_minutes_for_display(default_seconds: int = 15 * 60) -> int:
+    """Minutes between two cadence sweeps, for hint text only. The scheduler
+    validates ``SCHEDULER_DATA_REFRESH_INTERVAL`` itself and falls back on a
+    bad value; a malformed setting must not make this page 500 over a
+    sentence, so it falls back the same way."""
+    raw = os.environ.get("SCHEDULER_DATA_REFRESH_INTERVAL", "").strip()
+    try:
+        seconds = int(raw) if raw else default_seconds
+    except ValueError:
+        seconds = default_seconds
+    if seconds <= 0:
+        seconds = default_seconds
+    return max(1, seconds // 60)
 
 
 @router.get("/admin/extraction", response_class=HTMLResponse)

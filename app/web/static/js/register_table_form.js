@@ -202,7 +202,11 @@
           if (s.kbStrategy !== 'incremental') p.where_filters = s.kbWhereFilters;
           return p;
         }
-        // whole
+        // whole — `base.sync_schedule` was set above, so the refresh choice
+        // (on_change / manual / an expression) reaches the row exactly as it
+        // does for the Filtered export and Direct branches. Whole table is
+        // the wizard's default Keboola mode, so dropping it here would have
+        // sent every new table onto the hourly materialization fallback.
         return Object.assign(base, {
           query_mode: 'materialized', bucket: row.bucket, source_table: row.sourceTable,
           server_only: s.serverOnly,

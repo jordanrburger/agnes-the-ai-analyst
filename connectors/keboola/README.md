@@ -94,6 +94,16 @@ with `merge=True` and the skipped table keeps its parquet, `_meta` row and
 view exactly like a not-due sibling. The job result lists them under
 `skipped_unchanged`.
 
+A `query_mode='materialized'` row on `on_change` (the wizard's default
+*Whole table* registration) gets the same check inside the materialized pass
+(`_KeboolaMaterializedChangeCheck`): materialized rows never reach `run()`,
+and their export time is `sync_state.last_sync` — which the materialized
+pass owns and the orchestrator never re-stamps — rather than
+`_meta.extracted_at`. Same sidecar, same fingerprint binding, same fail-open
+rule, and Storage is still asked once per bucket per pass. A bucket whose
+listing failed leaves its rows unstamped: `Last checked` only ever names a
+check Storage actually answered.
+
 The comparison deliberately uses `_meta.extracted_at`, not
 `sync_state.last_sync`: the orchestrator re-stamps `last_sync` on every
 rebuild for every table still in `_meta`, so it records when the views were

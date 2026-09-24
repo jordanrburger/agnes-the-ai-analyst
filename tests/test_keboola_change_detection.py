@@ -288,6 +288,21 @@ class TestFetchUpstreamChangeTimes:
         assert set(out) == {"in.c-a.t"}
         assert out["in.c-a.t"].newest == T0
 
+    def test_listed_buckets_names_only_the_buckets_storage_answered_for(self):
+        """The result cannot tell an empty bucket from a failed one; the
+        caller stamping "checked at" needs the buckets that were LISTED —
+        an empty listing included, a failed or never-attempted one not."""
+
+        def list_tables(bucket_id):
+            if bucket_id == "in.c-bad":
+                raise RuntimeError("timeout")
+            return []  # an empty bucket is a successful listing
+
+        listed: set[str] = set()
+        out = cd.fetch_upstream_change_times(list_tables, ["in.c-a", "in.c-bad", "in.c-z"], listed_buckets=listed)
+        assert out == {}
+        assert listed == {"in.c-a"}
+
 
 class TestFingerprintFile:
     def test_roundtrip_merges_and_is_atomic(self, tmp_path):
@@ -417,12 +432,16 @@ class _FakeStorageClient:
 
     listing: ClassVar[list[dict]] = []
     calls: ClassVar[list[str]] = []
+    # When set, every bucket listing fails the way an unreachable stack does.
+    listing_fails: ClassVar[bool] = False
 
     def __init__(self, *, url, token, session=None):
         assert url and token, "the parent must resolve a credential before asking Storage"
 
     def list_tables(self, bucket_id=None):
         type(self).calls.append(bucket_id)
+        if type(self).listing_fails:
+            raise RuntimeError("timeout")
         return list(type(self).listing)
 
     # The project the fake credential reaches; a test repoints it to prove
@@ -484,6 +503,7 @@ def harness(tmp_path, monkeypatch):
 
     _FakeStorageClient.listing = []
     _FakeStorageClient.calls = []
+    _FakeStorageClient.listing_fails = False
     _FakeStorageClient.project_id = 4242
     monkeypatch.setattr("connectors.keboola.storage_api.KeboolaStorageClient", _FakeStorageClient)
 
@@ -547,6 +567,28 @@ def test_nothing_changed_means_no_extractor_run_at_all(harness):
     assert harness == []
     assert len(sink["skipped_unchanged"]) == 3
     assert sink["synced_tables"] == []
+
+
+def test_a_failed_listing_extracts_everything_and_stamps_no_check(harness, tmp_path):
+    """Storage unreachable: fail open (every due table extracts) AND record
+    nothing — a `checked_at` for a bucket nobody listed would tell the admin
+    a check happened that did not."""
+    extract_dir = tmp_path / "data" / "extracts" / "keboola"
+    cd.record_change_checks(
+        extract_dir,
+        {"kbc_orders": {"checked_at": "2026-09-22T08:00:00+00:00", "upstream_changed_at": None, "outcome": None}},
+    )
+    _FakeStorageClient.listing_fails = True
+    sink: dict = {}
+
+    assert sync_module._run_sync(tables=None, result_sink=sink) is True
+
+    assert len(harness) == 1
+    assert sorted(harness[0]["tables"]) == sorted(_SURFACE)
+    assert sink["skipped_unchanged"] == []
+    status = cd.read_table_status(extract_dir)
+    assert status["kbc_orders"]["checked_at"] == "2026-09-22T08:00:00+00:00", "the earlier stamp is preserved"
+    assert status["kbc_customers"].get("checked_at") is None, "no listing, no check stamp"
 
 
 def test_everything_changed_keeps_the_full_sweep_prune(harness):
