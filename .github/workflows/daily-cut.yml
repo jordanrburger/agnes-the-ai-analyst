@@ -156,7 +156,7 @@ jobs:
 
           # Idempotent: the label may already exist from a previous run.
           gh label create release-cut --color 0e8a16 \
-            --description "Automated daily version bump + CHANGELOG rename — a human approves it; the queue merges it" \
+            --description "Daily version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
             2>/dev/null || true
 
           # GitHub caps a PR body at 65,536 characters. The 0.93.0 cut carried

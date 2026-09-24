@@ -235,6 +235,20 @@ jobs:
             fi
 
             base_ref=$(jq -r '.baseRefName' <<<"$pr")
+            # A cut only ever targets the default branch; retargeted, its CI
+            # would run another branch's workflow definitions.
+            if [ "$base_ref" != "$default_branch" ]; then
+              echo "::error::#$n targets $base_ref, not $default_branch."
+              if [ -n "$ours_id" ]; then
+                if dismiss "Withdrawn: this PR no longer targets $default_branch, and only a cut into $default_branch is approved automatically."; then
+                  echo "#$n: dismissed review $ours_id"
+                else
+                  echo "::error::#$n: COULD NOT dismiss review $ours_id."
+                  failed=1
+                fi
+              fi
+              continue
+            fi
             git fetch --quiet origin "$base_ref" "$head_sha" || {
               echo "::error::#$n: could not fetch $base_ref / $head_sha."
               failed=1; continue
@@ -246,8 +260,9 @@ jobs:
 
             # Distinguish "ran and said no" (exit 1) from "could not run"
             # (exit 2 or a crash): only the first is a verdict.
+            rc=0
             verdict=$(python3 scripts/ci/verify_release_cut.py \
-                        --base "$base_sha" --head "$head_sha" 2>&1); rc=$?
+                        --base "$base_sha" --head "$head_sha" 2>&1) || rc=$?
             if [ "$rc" -gt 1 ]; then
               echo "::error::#$n: the verifier could not run (exit $rc):"
               printf '%s\n' "$verdict"

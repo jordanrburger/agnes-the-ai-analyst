@@ -14,3 +14,9 @@
   failed and was logged as "checks likely still running". The attempt is
   removed rather than granted: queue the cut with `gh pr merge <N> --merge`
   once its checks are green and the approval names the current head.
+- **A cut that stops verifying now actually loses its automatic approval.**
+  The verifier's exit status was read after an unguarded command
+  substitution, so under `set -e` a rejection ended the whole poll before
+  the withdrawal ran — leaving the approval standing and skipping every
+  later cut. A cut retargeted away from `main` is now refused and its
+  approval withdrawn, since its CI would run another branch's workflows.
