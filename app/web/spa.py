@@ -41,7 +41,7 @@ from markupsafe import Markup, escape
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
-from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand_active
+from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand
 from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
@@ -53,6 +53,14 @@ STATIC_DIR: Final = Path(__file__).resolve().parent / "static"
 MANIFEST_PATH: Final = STATIC_DIR / "spa" / ".vite" / "manifest.json"
 SPA_ENTRY: Final = "src/main.tsx"
 SPA_PUBLIC_BASE: Final = "/static/spa/"
+# Deliberately an environment variable, not an ``instance.yaml`` key: this
+# points the shell's script tags at a Vite dev server on the developer's own
+# machine and is meaningless on a deployed instance. The live-config rule in
+# CLAUDE.md exists so an OPERATOR can change a setting without a restart —
+# making this one admin-editable would hand an admin a knob that redirects the
+# page's module imports to another origin, which is a surface to close, not to
+# open. It is read on every render all the same, so a developer who exports it
+# needs no restart either.
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
@@ -278,10 +286,16 @@ def brand_tokens_css() -> str:
     paint the React body paper on an instance whose chrome renders blue, navy
     or dark. Gated, the design system tracks `<html data-theme>` as it does on
     every other page.
+
+    ONE resolution answers both the gate and the values. An operator can
+    rewrite the brand file while the server runs, so a second `get_brand()`
+    can hand back the fallback after the gate saw an operator brand — which is
+    the ungated case above, wearing the gate's approval.
     """
-    if not is_operator_brand_active():
+    brand = get_brand()
+    if not is_operator_brand(brand):
         return ""
-    return brand_spa_tokens_css(get_brand())
+    return brand_spa_tokens_css(brand)
 
 
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
