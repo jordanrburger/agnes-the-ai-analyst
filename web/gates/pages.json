@@ -374,7 +374,7 @@
       "path": "/marketplace",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Retired name kept as a redirect to /library?scope=available; no page of its own. /library is gated directly."
+      "seed": "library-connected"
     },
     {
       "path": "/marketplace/format-guide",

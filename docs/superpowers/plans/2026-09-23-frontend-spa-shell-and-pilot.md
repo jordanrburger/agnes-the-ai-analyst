@@ -3685,7 +3685,10 @@ file with a note saying what the dependency is. Two things read it:
 **Flipping a page adds an entry** (step 7 of *Adding a page*). **Deleting the
 Jinja template removes it**, in the same commit — which makes the file the
 migration's burn-down list. A React page that never had a Jinja head is not a
-mirror: give it `"legacy": false` in `web/spa-routes.json` instead.
+mirror: give it `"legacy": false` in `web/spa-routes.json` instead — a key step
+8 below adds. Until it lands, `load_spa_routes` refuses it as an unknown field
+rather than dropping it silently, so the recipe is unusable before then and
+fails loudly, not quietly.
 
 ## Building a new feature while the migration is running
 
@@ -3695,7 +3698,7 @@ in, and the migration order ends up set by the feature backlog.
 
 | The work | Build it | Its gate |
 |---|---|---|
-| A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head | a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. **Not** pixel parity: there is no prior rendering to compare with |
+| A brand-new page | React. `"spa": true, "legacy": false` (the second key from step 8 — before that step lands, `load_spa_routes` refuses it) — no `/_legacy` twin, no mirror entry, one head | a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. **Not** pixel parity: there is no prior rendering to compare with |
 | A change to an already-flipped page | Both heads, one change | parity gate + the twin notice |
 | A change to a page still on Jinja | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |
 | A feature that really wants the React head first | Flip the page as its own PR, then build the feature on top | the flip carries the parity gate; the feature carries the new-page gates |
