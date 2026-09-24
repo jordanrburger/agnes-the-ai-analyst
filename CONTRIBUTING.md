@@ -248,6 +248,7 @@ mirror is missing.
 | New or changed plain-hex `--ds-*` token in the `paper` block of `design-tokens.css` | regenerate `config/brands/agnes-paper.json` (`python scripts/brand_from_tokens.py`) | BLOCKING | `tests/test_brand_from_tokens.py::test_committed_default_brand_is_fresh` |
 | Parameter-free GET HTML route added/removed under `app/web/` | `web/gates/pages.json` (`.venv/bin/python scripts/list_web_routes.py --write`) — a new page is gated or the manifest test fails | BLOCKING | `tests/test_web_pages_manifest.py` |
 | Template or design-system CSS change under `app/web/templates/`, `app/web/static/css/` | the parity selftest stays green (mask a live element, never widen `maxDiffRatio`), the a11y allowlist `web/gates/a11y-allowlist.json` only shrinks | BLOCKING | `frontend-gates` workflow (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts`) + `tests/test_design_system_contract.py` via the post-edit hook |
+| New state-panel kind in `macros/_state.html`, new AG-UI event type in `app/api/agent_sse.py`, new `nav_style` option, or new `data-theme` palette | `config/schemas/ui-vocabulary.json` enum + the design spec that owns the vocabulary | BLOCKING | `tests/test_ui_vocabulary_contract.py` |
 
 ### Parity enforcement reality
 

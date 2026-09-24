@@ -44,6 +44,7 @@ import os
 import random
 import time
 import uuid
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
@@ -274,6 +275,101 @@ _ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 # though isolation/auth are correct). Use a generous read timeout while keeping
 # connect/write/pool bounded so a dead upstream still fails fast.
 _ANTHROPIC_TIMEOUT = httpx.Timeout(connect=15.0, read=600.0, write=60.0, pool=15.0)
+
+# Keep-alive pool for the LLM forward. The forward used to build a fresh
+# ``httpx.AsyncClient`` per request, so every completion paid a new TCP + TLS
+# handshake AND took a new source port on the egress NAT. On an instance behind
+# a NAT gateway with a small per-VM port allocation (64 is a common default,
+# each port held ~2 min after close) the engine's burst of ~20 parallel calls at
+# the start of a turn exhausted the ports: new SYNs were dropped and a fifth of
+# the calls died as a 15 s ConnectTimeout.
+#
+# - ``max_keepalive_connections=32``: a turn opens with a burst of ~20 parallel
+#   calls; 32 idle connections cover one burst plus a second concurrent turn.
+#   Keeping a connection idle never costs more NAT ports than closing it --
+#   a closed connection holds its port for the NAT's TIME_WAIT anyway.
+# - ``keepalive_expiry=240``: longer than the ~2 min a NAT keeps a CLOSED
+#   connection's port reserved. With a shorter expiry the pool gives its
+#   connections up while their ports are still held, and the next burst has to
+#   dial fresh ones into an exhausted NAT: measured on a live instance, an
+#   expiry of 60 s left a burst 130 s later as badly off as no pool at all. The
+#   upstream keeps an idle connection open for well over 5 min (measured) and
+#   closes it cleanly; a connection it closed anyway is detected on checkout and
+#   replaced, so staying below its idle close only saves a reconnect.
+# - ``max_connections=None``: no cap on concurrent connections, exactly as
+#   before. A completion streams for minutes, so a cap would queue unrelated
+#   users' calls behind long answers and fail them with PoolTimeout.
+_UPSTREAM_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=32, keepalive_expiry=240.0)
+
+# One client per event loop: an httpx pool's connections and locks belong to
+# the loop that opened them. Production runs one loop per process, so this is
+# one client per process; a caller that runs each call under ``asyncio.run``
+# (the test suite) gets a fresh one per loop instead of a pool bound to a loop
+# that no longer exists. The client holds no per-upstream state -- timeout and
+# TLS config are the same for Anthropic, Vertex and the dispatcher, and httpx
+# pools per origin -- so one client serves all three.
+#
+# A plain dict, pruned of closed loops on every lookup, rather than a
+# WeakKeyDictionary: a pooled connection's transport references its loop, so
+# the client (the value) would keep its own key alive and a short-lived loop's
+# pool and sockets would never be released.
+_upstream_clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
+
+
+def _upstream_client() -> httpx.AsyncClient:
+    """The process-wide keep-alive client for the LLM forward, created lazily.
+
+    Never ``aclose()`` it on a request path -- close the RESPONSE, which hands
+    the connection back to the pool. The lifespan closes it at shutdown
+    (:func:`close_upstream_clients`)."""
+    loop = asyncio.get_running_loop()
+    for stale in [lp for lp in _upstream_clients if lp.is_closed()]:
+        # Its loop is gone, so it cannot be awaited closed; dropping the last
+        # reference lets its sockets be collected instead of held forever.
+        del _upstream_clients[stale]
+    client = _upstream_clients.get(loop)
+    if client is None or getattr(client, "is_closed", False):
+        client = httpx.AsyncClient(timeout=_ANTHROPIC_TIMEOUT, limits=_UPSTREAM_LIMITS)
+        _upstream_clients[loop] = client
+    return client
+
+
+async def close_upstream_clients() -> None:
+    """Close the running loop's shared LLM-forward client (app shutdown)."""
+    client = _upstream_clients.pop(asyncio.get_running_loop(), None)
+    if client is not None:
+        await client.aclose()
+
+
+# A connect that failed never put a byte of the request on the wire, so
+# re-dialling is safe. ONE retry: a single NAT or DNS hiccup should not fail a
+# chat turn, but an upstream that is really down must still surface as the
+# typed 503 within about two connect timeouts, not after a long hidden stall.
+# Nothing that fails later -- a write, a read, a protocol error -- is replayed:
+# the upstream may already be processing, and billing, the request.
+_CONNECT_RETRY_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)
+_MAX_CONNECT_RETRIES = 1
+_CONNECT_RETRY_BASE_DELAY_SEC = 0.25
+
+
+def _connect_retry_delay() -> float:
+    """Jittered pause before re-dialling, so a burst of calls that hit the
+    same NAT stall together do not re-dial in lockstep."""
+    return _CONNECT_RETRY_BASE_DELAY_SEC + random.uniform(0.0, 0.5)
+
+
+# How much of an upstream 4xx error message the broker logs. The ledger keeps
+# only the status code, so without the provider's own message a refused call
+# (a malformed conversation, an unknown model) was undiagnosable after the
+# fact. Only the error's ``type`` and ``message`` are logged, never the
+# request, which carries the conversation.
+_UPSTREAM_ERROR_LOG_MAX_CHARS = 300
+# A provider can quote part of the request back in its error message (a bad
+# field value, a snippet of content). Anything quoted is replaced before the
+# message is logged, so what remains is the provider's own wording: field
+# paths, limits, codes. Three single-character negated classes, so the scan is
+# linear in the message length.
+_QUOTED_SPAN_RE = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`')
 
 # Upstream statuses worth one more attempt before the caller sees a failure.
 # ONLY 429: the provider rejected the request without processing it (a Vertex
@@ -1636,7 +1732,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # the upstream request to the end of the forward (stream end or buffered
     # read), so it measures the provider, not this instance's own gates.
     forward_started = time.monotonic()
-    client = httpx.AsyncClient(timeout=_ANTHROPIC_TIMEOUT)
+    # The shared keep-alive client (see ``_UPSTREAM_LIMITS``), never closed here.
+    client = _upstream_client()
     # Completion timing (app/chat/turn_usage.py::add_turn_timing): measured
     # from HERE — the first attempt's send, after every gate — to the last
     # upstream byte, so a retried 429 counts as the wait the caller really
@@ -1653,7 +1750,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # reusable, and the previous response is closed before the retry so the
     # connection returns to the pool.
     attempt = 0
+    connect_retries = 0
     while True:
+        attempt_started = time.monotonic()
+        redial = False
         try:
             upstream_req = client.build_request(
                 request.method,
@@ -1667,7 +1767,38 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 headers=headers,
                 params=request.query_params,
             )
-            resp = await client.send(upstream_req, stream=True)
+            try:
+                resp = await client.send(upstream_req, stream=True)
+            except _CONNECT_RETRY_ERRORS as exc:
+                # Nothing reached the upstream yet (see _CONNECT_RETRY_ERRORS).
+                # The second failure falls through to the typed 503 below.
+                if connect_retries >= _MAX_CONNECT_RETRIES:
+                    raise
+                connect_retries += 1
+                redial = True
+                logger.warning(
+                    "broker: %s connect to %s failed (%s) after %.1fs; re-dialling once",
+                    upstream_label,
+                    outbound_path,
+                    type(exc).__name__,
+                    time.monotonic() - attempt_started,
+                )
+                # The failed attempt keeps its own ledger row, exactly as a
+                # call that failed outright does: re-dialling must not make a
+                # flaky egress look healthy in `llm_calls`. No span ids -- the
+                # completion's span describes the call's final outcome.
+                if completion_context is not None:
+                    _record_completion(
+                        context=completion_context,
+                        span=None,
+                        upstream=upstream_label,
+                        model_requested=requested_model,
+                        usage=None,
+                        status_code=None,
+                        latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                        summary=_otel.CompletionSummary(),
+                        error=exc,
+                    )
         except httpx.TransportError as exc:
             # The upstream (Anthropic / dispatcher / Vertex) could not be
             # reached AT ALL — connection refused, DNS failure, or a connect
@@ -1683,8 +1814,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             # banner (#884's own precedent, extended to "never got a response
             # at all"). Not retried by this loop — a genuine connection
             # failure rarely clears within the loop's own short backoff, and
-            # the typed 503 already tells the caller to retry on its own.
-            await client.aclose()
+            # the typed 503 already tells the caller to retry on its own --
+            # except a failed CONNECT, which the inner handler re-dials once.
+            # The shared client is NOT closed: other calls are using it.
             from app.chat.readiness import record_llm_runtime_failure
 
             diag = record_llm_runtime_failure(request.app.state, None, str(exc))
@@ -1730,7 +1862,6 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 headers={"Retry-After": "30"},
             ) from exc
         except BaseException as _exc:
-            await client.aclose()
             if completion_context is not None:
                 # A call that never returned is still a call: a zero-cost
                 # error row, so a burst of them shows up in the ledger
@@ -1753,23 +1884,40 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     workload=completion_context.workload if completion_context is not None else None,
                 )
             raise
-        if resp.status_code not in _RETRYABLE_UPSTREAM_STATUSES or attempt >= _MAX_UPSTREAM_RETRIES:
+        retried_resp: httpx.Response | None = None
+        if redial:
+            delay = _connect_retry_delay()
+        elif resp.status_code not in _RETRYABLE_UPSTREAM_STATUSES or attempt >= _MAX_UPSTREAM_RETRIES:
             break
-        delay = _retry_after_seconds(resp, attempt)
-        await resp.aclose()
-        attempt += 1
-        logger.info(
-            "broker: upstream %s on %s — retry %s/%s in %.2fs",
-            resp.status_code,
-            outbound_path,
-            attempt,
-            _MAX_UPSTREAM_RETRIES,
-            delay,
-        )
+        else:
+            delay = _retry_after_seconds(resp, attempt)
+            retried_resp = resp
+            attempt += 1
+            logger.info(
+                "broker: upstream %s on %s — retry %s/%s in %.2fs",
+                resp.status_code,
+                outbound_path,
+                attempt,
+                _MAX_UPSTREAM_RETRIES,
+                delay,
+            )
         try:
+            if retried_resp is not None:
+                # Drain the (small) 429 body before closing: httpcore returns
+                # a connection to the pool only once its response was read in
+                # full, so closing it unread would re-dial -- and take a new
+                # NAT port -- on every rate-limit retry. The close is in a
+                # ``finally`` because the drain is a cancellation point: a
+                # caller walking away mid-body must still release the
+                # connection, and the handler below records the call.
+                try:
+                    await retried_resp.aread()
+                except Exception:  # noqa: BLE001 - a body that will not read just costs the connection
+                    logger.debug("broker: could not drain a 429 body before retrying", exc_info=True)
+                finally:
+                    await retried_resp.aclose()
             await asyncio.sleep(delay)
         except BaseException as _exc:
-            await client.aclose()
             if completion_context is not None:
                 # A call that never returned is still a call: a zero-cost
                 # error row, so a burst of them shows up in the ledger
@@ -1882,8 +2030,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # leaves this False and the timing below unrecorded.
                 state["exhausted"] = True
             finally:
+                # Returns the connection to the shared pool; the client stays open.
                 await resp.aclose()
-                await client.aclose()
                 body = bytes(collected)
                 # Parsed ONCE for all three consumers below (budget ledger,
                 # call record, span) — the same figures, by construction. An
@@ -1987,7 +2135,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         await resp.aread()
     finally:
         await resp.aclose()
-        await client.aclose()
+
+    if 400 <= resp.status_code < 500:
+        _log_upstream_client_error(resp, upstream=upstream_label, path=outbound_path)
 
     # Surface an actionable operator diagnostic for LLM-credential failures.
     # An auth (401/403) or credit-exhaustion (400) response otherwise reaches
@@ -2087,6 +2237,40 @@ def _anthropic_error_message(resp: httpx.Response) -> str:
         return resp.text[:500]
     except Exception:
         return ""
+
+
+def _log_upstream_client_error(resp: httpx.Response, *, upstream: str, path: str) -> None:
+    """Log why the provider refused a call: its error ``type`` and ``message``,
+    truncated, plus the provider's request id for a support ticket.
+
+    The ledger row carries only the status code, which left every 400 a
+    mystery after the fact. Only the provider's own error object is read --
+    never the request (it carries the conversation) and never headers (the
+    outbound ones carry the credential) -- and any span the provider quoted
+    from the request is redacted (``_QUOTED_SPAN_RE``). Never raises."""
+    try:
+        err_type = ""
+        message = ""
+        try:
+            body = resp.json()
+            err = body.get("error") if isinstance(body, dict) else None
+            if isinstance(err, dict):
+                err_type = str(err.get("type") or err.get("status") or "")
+                message = str(err.get("message") or "")
+        except Exception:  # noqa: BLE001 - not JSON; fall back to the raw text
+            message = resp.text
+        message = _QUOTED_SPAN_RE.sub("<redacted>", " ".join(message.split()))[:_UPSTREAM_ERROR_LOG_MAX_CHARS]
+        logger.warning(
+            "broker: upstream %s refused %s with %s: type=%s message=%r request_id=%s",
+            upstream,
+            path,
+            resp.status_code,
+            err_type or "-",
+            message,
+            resp.headers.get("request-id") or resp.headers.get("x-request-id") or "-",
+        )
+    except Exception:
+        logger.debug("broker: could not log the upstream error body", exc_info=True)
 
 
 def _record_completion_timing(session_id: str, started: float, first_byte_at: float) -> None:
