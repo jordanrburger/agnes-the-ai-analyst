@@ -8,7 +8,7 @@ The snapshot was first recorded at the card-projection switch-over (commit
 reproduced the old render, with the ONE deliberate fix (review Important 1):
 a shared **default** agent keeps its owner label. It was RE-RECORDED on
 2026-09-24 when the card was redesigned — status pill out of the header, a
-meta line under the name, facts-only footer, Delete behind the row menu — so
+meta line under the name, a three-slot icon-and-number footer, Delete behind the row menu — so
 from that point it pins the redesigned card, and a6's "Owned by Dana" remains
 the case it guards. Re-record deliberately (the `rendered` fixture below is
 the recorder), never to clear a red run you did not mean.
@@ -81,6 +81,10 @@ def rendered() -> dict:
             extract_function(builder_shell_src, "esc"),
             extract_var(template_src, "SURFACE_DEFS"),
             extract_var(template_src, "AVA_SVG"),
+            # `FACT_ICONS` is rendered by the `ico` macro at template time, so
+            # the raw source holds Jinja, not JavaScript; the snapshot records
+            # the slots with empty icons and pins everything around them.
+            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '' };",
             extract_function(template_src, "cardOf"),
             extract_function(template_src, "plannedSurfaces"),
             extract_function(template_src, "agentCounts"),

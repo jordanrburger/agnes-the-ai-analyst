@@ -48,16 +48,18 @@ def test_a_non_base_surface_says_planned_never_on(markup):
 
 def test_the_summary_and_the_card_count_only_the_surface_that_runs(markup):
     """The builder's summary names web chat as the one surface that runs. The
-    CARD does not name it at all any more: it is true of every agent, so on a
-    card it said nothing — the footer carries only the facts that differ
-    (counts, schedules, planned surfaces), and a planned surface is still
-    "planned", never "on"."""
+    CARD does not name it at all: it is true of every agent, so on a card it
+    said nothing. The card's footer is three fixed slots — knowledge, tools,
+    schedules — plus planned surfaces only when there are any, and a planned
+    surface is still "planned", never "on"."""
     assert "'Web chat' + (planned ? ' · ' + planned + ' planned' : '')" in _fn(markup, "surfaceSummary")
     counts = _fn(markup, "agentCounts")
     assert "' · web chat'" not in counts, "the card restates a fact true of every agent"
-    assert "planned" in counts
+    for key in ("'knowledge'", "'tools'", "'schedules'", "'planned'"):
+        assert key in counts, f"the {key} slot is gone from the card footer"
+    assert "if (planned)" in counts, "planned surfaces are a slot only when there are any"
     assert "' surface'" not in counts
-    assert "if (c.knowledge)" in counts and "if (c.tools)" in counts, "zero counts must not earn a token"
+    assert "is-zero" in counts, "a zero must stay visible, muted — not vanish"
 
 
 # ─── tone chips announce their state ─────────────────────────────────────────

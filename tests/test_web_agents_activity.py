@@ -826,7 +826,7 @@ class TestTheCardKnowsAboutSchedules:
         js = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
         body = js[js.index("function agentCounts") :]
         body = body[: body.index("\n  }\n")]
-        assert "schedule" in body and "c.schedules" in body
+        assert "'schedules'" in body and "c.schedules" in body
 
 
 class TestTheAttentionTrailEnds:
