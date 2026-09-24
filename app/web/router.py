@@ -19,6 +19,7 @@ import jinja2
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from app.api.me_debug import (
     _decoded_claims,
@@ -260,6 +261,50 @@ def _store_display_name(name: str | None) -> str:
 
 
 templates.env.filters["store_display_name"] = _store_display_name
+
+
+_SVG_ID_RE = re.compile(r"""\bid\s*=\s*(["'])([^"']+)\1""")
+
+
+def _svg_scope(svg: str | None, scope: str) -> Markup:
+    """Suffix every ``id`` an operator-supplied inline SVG declares, and every
+    reference to it (``url(#id)``, ``href="#id"``), with *scope*.
+
+    The instance's brand mark renders at more than one site on one page (the
+    chat hero and the rail's collapsed strip), and a document holds one
+    element per id: a ``fill="url(#grad)"`` in the visible copy resolved to
+    the gradient inside the HIDDEN copy and painted nothing. Scoping per site
+    keeps each copy self-contained without giving up inline SVG (an ``<img>``
+    would lose ``currentColor``). Trusted-operator markup, same as the ``safe``
+    it replaces — this only renames, never sanitises.
+    """
+    if not svg:
+        return Markup("")
+    # Only ids something in the markup points at: those are the ones a
+    # duplicate breaks, and leaving the rest alone keeps e.g. a root `id` an
+    # operator's own CSS might target.
+    referenced = set(re.findall(r"""url\(\s*["']?#([^"')\s]+)""", svg))
+    referenced |= set(re.findall(r"""\bhref\s*=\s*["']#([^"']+)["']""", svg))
+    ids = {m.group(2) for m in _SVG_ID_RE.finditer(svg)} & referenced
+    if not ids:
+        return Markup(svg)
+    suffix = f"--{scope}"
+    alt = "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
+    out = re.sub(
+        rf"""(\bid\s*=\s*["'])({alt})(["'])""",
+        lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
+        svg,
+    )
+    out = re.sub(rf"""(url\(\s*["']?#)({alt})(["']?\s*\))""", lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}", out)
+    out = re.sub(
+        rf"""(\bhref\s*=\s*["']#)({alt})(["'])""",
+        lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
+        out,
+    )
+    return Markup(out)
+
+
+templates.env.filters["svg_scope"] = _svg_scope
 
 
 _EXTERNAL_URL_PREFIXES: Final = ("http://", "https://", "//", "data:")

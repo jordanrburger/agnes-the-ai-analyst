@@ -156,7 +156,7 @@
                    header uses. Empty default keeps the OSS vendor-neutral:
                    no logo renders unless an operator sets one. #}
                 {% if config.LOGO_SVG %}
-                <div class="login-card-logo">{{ config.LOGO_SVG | safe }}</div>
+                <div class="login-card-logo">{{ config.LOGO_SVG | svg_scope('login') }}</div>
                 {% endif %}
                 <h2>Sign In</h2>
                 <p class="login-description">

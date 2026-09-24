@@ -218,9 +218,9 @@
                logo's own box, which is why nothing here moves when the rail
                opens (see the `.rail-logo-mark` block in rail.css). #}
             {% if config.LOGO_SVG %}
-            <span class="rail-logo-full">{{ config.LOGO_SVG | safe }}</span>
+            <span class="rail-logo-full">{{ config.LOGO_SVG | svg_scope('rail-full') }}</span>
             <span class="rail-logo-mark" aria-hidden="true">
-                {%- if config.LOGO_MARK_SVG %}{{ config.LOGO_MARK_SVG | safe }}
+                {%- if config.LOGO_MARK_SVG %}{{ config.LOGO_MARK_SVG | svg_scope('rail-mark') }}
                 {%- else %}<span class="rail-logo-mono">{{ (instance_brand or config.INSTANCE_NAME or 'Agnes') | trim | first | upper }}</span>
                 {%- endif %}
             </span>
