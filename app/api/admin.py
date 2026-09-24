@@ -2351,6 +2351,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mobile behaviour applies either way."
             ),
         },
+        # Named browse destinations — Marketplace, Data Packages, Memory and
+        # Activity center as their own rail rows/pages instead of Library
+        # bands / a hidden profile-menu page. Resolved by
+        # `app/instance_config.py::get_named_browse_destinations_enabled()`.
+        "named_browse_destinations": {
+            "kind": "bool",
+            "default": _flag_default("instance", "named_browse_destinations", False),
+            "hint": (
+                "Named browse destinations instead of a single Library. Off "
+                "(default): the rail and /library render exactly as they do "
+                "today. Wins over library.rail_bands when both are on."
+            ),
+        },
         # Deployment display name — page titles, email subjects, and the
         # /login <h1> + <title> an install agent reads to verify operator
         # identity before trusting the instance (#2329). Left unset, the app
@@ -2434,6 +2447,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "chat space.</p>'. Rendered with | safe — admin trust "
                 "boundary (link target is operator-controlled). Empty "
                 "value hides the block."
+            ),
+        },
+        # /me/activity's cross-user leaderboard + team roll-up. Off by
+        # default — see the `activity_leaderboard` switch in
+        # app/switches.py for why. Resolved via `switch_value()`, not a
+        # dedicated get_*() accessor.
+        "activity_leaderboard": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Add a top-10 leaderboard and per-team participation panel to the "
+                "bottom of /me/activity, ranked by active days in the selected "
+                "period. Off by default: it names colleagues and their teams."
             ),
         },
     },

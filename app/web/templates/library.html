@@ -179,6 +179,11 @@
                    empty-section hiding — not a second one that would have to
                    be kept in step with all three. #}
                 data-tab="{{ c.tab }}"
+                {# A destination's trust tabs (Marketplace) send BOTH tabs'
+                   rows and pre-hide the other tab's, so the first paint and
+                   the engine's first apply() agree — the same reason the
+                   out-of-tab sections above render `hidden`. #}
+                {% if c.prehidden %}hidden{% endif %}
                 {# The type's WORDS, on the row. The table has no Type column any
                    more, but the grid card still names the kind on its metadata
                    line, and a card is projected from its row — so the label has to
@@ -670,7 +675,7 @@
    Table is the default view; the toolbar's view toggle switches to a card grid
    projected client-side from the same rows (shared .fbar-view/.fbar-grid
    component, same control as My Stack). #}
-{% block title %}Library — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{{ destination.label if destination else "Library" }} — {{ config.INSTANCE_NAME }}{% endblock %}
 {% block container_modifier %}container--wide{% endblock %}
 
 {% block body_attrs %}class="library-page"{% endblock %}
@@ -699,6 +704,13 @@
   (function () {
     try {
       if (localStorage.getItem('lib-view') === 'grid') {
+        document.documentElement.dataset.libView = 'grid';
+      } else if (localStorage.getItem('lib-view') === null
+                 && {{ 'true' if (destination and destination.default_view == 'grid') else 'false' }}) {
+        // No STORED preference yet — a destination page (or the on-state
+        // Library) defaults to the grid (`defaultView` on the toolbar's
+        // `view` config, see the bootstrap below); a stored 'table' still
+        // wins over it, same as a stored preference always won.
         document.documentElement.dataset.libView = 'grid';
       }
     } catch (e) { /* private mode — fall through to the table, as before */ }
@@ -2189,6 +2201,20 @@
          deliberately NOT handled here: it only opens and scrolls to one
          band, every other row stays on screen, so naming it here would
          claim a filtered view this page does not actually have. #}
+      {# A named destination (Marketplace, Data packages, Memory, or the
+         on-state Library — `app/web/browse_destinations.py`) is a REAL
+         narrowing: its `library_sections` below hold ONLY its own kinds, so
+         its heading can say so truthfully — unlike `?section=` on the
+         unnarrowed page, which only opens and scrolls one band (see the note
+         below this branch). `destination` is absent both when the switch is
+         off AND is never set for a bare unnarrowed `/library` hit, so this
+         branch changes nothing about `/library`'s own heading in either of
+         those cases — `tests/test_web_library_entry_heading.py` keeps
+         holding for it. #}
+      {% if destination %}
+      <h1 class="page-title">{{ destination.h1 }}</h1>
+      <p class="page-lede">{{ destination.lede }}</p>
+      {% else %}
       {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
       {# The three rail rows (Marketplace, Data Packages, Memory) and the two
          scope entries are FIVE doors into one page. Every one of them has to
@@ -2239,6 +2265,7 @@
       <p class="page-lede">Everything here is what your agents can draw on. Your admin decides
         what data you can reach; you choose what your agents can do with it.</p>
       {% endif %}
+      {% endif %}{# /destination #}
       {# The count line. `#lib-item-count` is the element the filter engine
          rewrites, so it moved here whole rather than being duplicated. #}
     </div>
@@ -2274,7 +2301,11 @@
    sitting among rows whose whole point is that you chose them, reads as a
    member of a set it is not in. Stated up here as a page-level truth, it needs
    no stack control and no filter to make sense of. #}
-{% if library_definitions %}
+{# A named destination shows the Definitions strip only when it is the data
+   destination — metrics and glossary terms are about governed data, not about
+   skills or memory (`show_definitions` in app/web/browse_destinations.py).
+   Unnarrowed /library keeps it, as before. #}
+{% if library_definitions and (destination is none or destination.show_definitions) %}
 {{ definitions_strip(library_definitions) }}
 {% endif %}
 
@@ -2349,6 +2380,11 @@
      entirely when there are none — drafts are rare and a permanently empty
      section is noise on a page that already carries five kinds. Filled by
      library.js from the builder's own storage key. #}
+  {# Browser-local skill/plugin/agent drafts belong where those are built —
+     Marketplace's "+ Build", or the unnarrowed Library — not on Data
+     packages or Memory, which hold neither (review of #2756).
+     `renderDrafts` null-guards the host, so omitting it is safe. #}
+  {% if destination is none or "build" in destination.add_menu %}
   <div class="lib-drafts" id="lib-drafts" hidden>
     <div class="lib-drafts__head">
       <h2 class="lib-drafts__title">Unfinished drafts</h2>
@@ -2356,6 +2392,7 @@
     </div>
     <div class="lib-drafts__rows" id="lib-drafts-rows"></div>
   </div>
+  {% endif %}{# /drafts host #}
 
 
   {# ── The browsing block ─────────────────────────────────────────────
@@ -2375,7 +2412,7 @@
          field with no landmark of its own is unreachable by landmark navigation. #}
       <div class="fbar__search" role="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
-        <input type="search" id="lib-search" placeholder="Search library…" autocomplete="off" aria-label="Search library">
+        <input type="search" id="lib-search" placeholder="Search {{ (destination.label | lower) if destination else 'library' }}…" autocomplete="off" aria-label="Search {{ (destination.label | lower) if destination else 'library' }}">
       </div>
   
       {# Filter menu — CATEGORIES, each revealing its options in a secondary
@@ -2417,7 +2454,7 @@
            what a screen reader announces on a <button> that is also
            `title`-explained. #}
         <button type="button" class="fbar-filter__btn" id="lib-filter-btn" disabled aria-disabled="true"
-                title="Nothing to filter yet — filters appear once your library holds a few items">
+                title="Nothing to filter yet — filters appear once this page holds a few items">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
           Filter
         </button>
@@ -2531,7 +2568,7 @@
          Jinja condition: the view is a client-side, persisted choice, so the
          server can't know which one to render. #}
       <div class="fbar-select" id="lib-sortwrap" hidden>
-        <select id="lib-sort" aria-label="Sort library" class="ds-dropdown-native">
+        <select id="lib-sort" aria-label="Sort {{ (destination.label | lower) if destination else 'library' }}" class="ds-dropdown-native">
           <option value="added_desc">Recently added</option>
           <option value="added_asc">Oldest first</option>
           <option value="name_asc">Name A–Z</option>
@@ -2548,7 +2585,7 @@
            `dropdown` macro for the pattern. #}
         {{ ds.dropdown(
           id='lib-sort-dd', target='lib-sort',
-          aria_label='Sort library', selected='added_desc',
+          aria_label='Sort ' ~ ((destination.label | lower) if destination else 'library'), selected='added_desc',
           options=[
             {'value': 'added_desc', 'label': 'Recently added'},
             {'value': 'added_asc', 'label': 'Oldest first'},
@@ -2564,6 +2601,9 @@
   
       {# Table ⇄ grid toggle. Default is table; the choice persists in
          localStorage. Same shared control as My Stack. #}
+      {# Nothing to switch between on an empty page — a live toggle that does
+         nothing reads as broken. #}
+      {% if library_items %}
       <div class="fbar-view" role="group" aria-label="View">
         <button type="button" class="fbar-view__btn is-active" data-view="table" aria-label="Table view" aria-pressed="true" title="Table view">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
@@ -2572,6 +2612,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect></svg>
         </button>
       </div>
+      {% endif %}{# /library_items — view toggle #}
   
       {# Every "add something" path lives behind ONE primary button + chevron, so
          the page carries a single call to action however many kinds the Library
@@ -2584,10 +2625,25 @@
          the /store/new upload wizard because a plugin is a zip bundle rather
          than a markdown body; the builder absorbs that difference internally,
          so the menu no longer has to. #}
+      {# Per destination, the menu offers only what lands on THIS page
+         (`add_menu` in app/web/browse_destinations.py): building a skill on the
+         Data packages page would drop the result somewhere the reader is not.
+         Unnarrowed /library (`destination` is none) keeps the whole menu. A
+         destination with nothing to add (Memory) has no button at all. #}
+      {% set _add = destination.add_menu if destination is not none else none %}
+      {# What THIS reader can actually see in the menu: `source`/`package`/`apps`
+         are admin doors, `agent` needs agent profiles on. A member on Data
+         packages has nothing to create, so no button — a button that opens an
+         empty menu is worse than none. #}
+      {% set _ws_keys = (("source", "package", "tools") if user.is_admin else ()) + (("apps",) if (user.is_admin and data_apps_enabled()) else ()) + ("build",) %}
+      {% set _me_keys = ("upload",) + (("agent",) if can_agent_profiles else ()) %}
+      {% set _ws_any = _add is none or (_add | select("in", _ws_keys) | list) %}
+      {% set _me_any = _add is none or (_add | select("in", _me_keys) | list) %}
+      {% if _add is none or _ws_any or _me_any %}
       <div class="lib-new">
         <button type="button" class="cc-btn cc-btn--primary lib-new__btn" id="lib-new-btn"
                 aria-haspopup="true" aria-expanded="false">
-          <span>+ Add</span>
+          <span>{{ destination.add_label if destination else "+ Add" }}</span>
           <svg class="lib-new__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         {# The menu follows the TAB. "+ Add" used to offer one list wherever you
@@ -2614,13 +2670,14 @@
            plugin, an agent template or a data package reaches other people, while
            an uploaded file is private until it is shared. #}
         <div class="lib-new__group">
-            <div class="lib-new__cap">Create for the workspace</div>
+            {% if _ws_any %}<div class="lib-new__cap">Create for the workspace</div>{% endif %}
             {% if user.is_admin %}
             {# The two "connect" doors come first: New data package and Publish
                external apps both depend on one of these existing already (on a
                fresh instance New data package's table picker is empty until a
                source is connected), so the input a builder needs precedes the
                delivery built from it. #}
+            {% if _add is none or "source" in _add %}
             <a class="lib-new__item" href="/admin/data-sources?add=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
               <span>Connect a source<small>Warehouse, BigQuery, Databricks, files</small></span>
@@ -2630,33 +2687,39 @@
                /admin/mcp-sources materializes discovered tools into the table
                registry or exposes them as passthrough lookups, which is data. If
                that reading wins later, this row moves and nothing else does. #}
+            {% endif %}{# /source #}
+            {% if _add is none or "tools" in _add %}
             <a class="lib-new__item" href="/admin/mcp-sources/new" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v6M5.5 7.5l4 3M18.5 7.5l-4 3M12 21v-6" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5"/></svg>
               <span>Connect a tool server<small>Tools an agent can call{% if data_apps_enabled() %}, and any apps it lists{% endif %}</small></span>
             </a>
+            {% endif %}{# /tools #}
             {# A data package is the unit governed data reaches analysts through,
                so authoring one is an instance decision. Opens the same shared
                drawer /admin/data-packages does. Ordered after "Connect a
                source" / "Connect a tool server" — a package depends on having
                something connected first. #}
+            {% if _add is none or "package" in _add %}
             <button type="button" class="lib-new__item" role="menuitem" data-new-package>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/></svg>
               <span>New data package<small>Governed tables analysts can query</small></span>
             </button>
+            {% endif %}{# /package #}
             {# Two doors to the same room ON PURPOSE, because they are two
                errands: publishing apps while you connect the server that lists
                them is the MCP builder's last section, and publishing from a
                server connected weeks ago starts here. Both drive one panel. #}
-            {% if data_apps_enabled() %}
+            {% if data_apps_enabled() and (_add is none or "apps" in _add) %}
             <a class="lib-new__item" href="/admin/linked-apps" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18" /></svg>
               <span>Publish external apps<small>Apps a connected server lists, cataloged here</small></span>
             </a>
             {% endif %}{# data apps off → the flow cannot complete, so it is not offered #}
             {% endif %}
+            {% if _add is none or "build" in _add %}
             <a class="lib-new__item" href="/skills?type=skill" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.2l5.9-.9z" stroke-linejoin="round"/></svg>
-              <span>Build a skill<small>A recipe an agent loads on demand</small></span>
+              <span>Build a skill<small>Instructions an agent loads on demand</small></span>
             </a>
             <a class="lib-new__item" href="/skills?type=plugin" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>
@@ -2674,19 +2737,22 @@
               <span>Build an agent template<small>A role others build their own agent from</small></span>
             </a>
             {% endif %}
-            <div class="lib-new__sep"></div>
-            <div class="lib-new__cap">Just for you</div>
+            {% endif %}{# /build #}
+            {% if _ws_any and _me_any %}<div class="lib-new__sep"></div>{% endif %}
+            {% if _me_any %}<div class="lib-new__cap">Just for you</div>{% endif %}
+            {% if _add is none or "upload" in _add %}
             <button type="button" class="lib-new__item" role="menuitem" data-new-upload>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
               <span>Upload a file<small>Yours alone, and your agents can search it</small></span>
             </button>
+            {% endif %}{# /upload #}
             {# The agent a user configures for themselves — same blast-radius tier
                as an uploaded file: personal until shared. `?new=1` lands the
                /agents page straight in the builder on a fresh agent (TCRD-281).
                Same `can_agent_profiles` gate as the topnav dropdown, rail row
                and how_it_works.html: with it off, /agents redirects home, so
                the door must not be advertised. #}
-            {% if can_agent_profiles %}
+            {% if can_agent_profiles and (_add is none or "agent" in _add) %}
             <a class="lib-new__item" href="/agents?new=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01" stroke-linecap="round"/></svg>
               <span>Build an agent<small>An assistant configured for your own use</small></span>
@@ -2696,6 +2762,7 @@
   
         </div>
       </div>
+      {% endif %}{# /_add #}
     </div>
       </div>
 
@@ -2724,7 +2791,7 @@
 
      No engine change came with the move; the markup simply stopped
      contradicting what the code already did. #}
-    {% if library_tabs %}
+    {% if library_tabs and not destination %}
     {# `.fbar-seg__btn` stays on the buttons: filter_toolbar.js's segment engine
        binds to that class, and it is a wire hook, not a look. The LOOK comes
        from `.tab-strip` around them — the same strip People, Access and Data
@@ -2751,6 +2818,26 @@
         <span>{{ t.label }}</span>
         <span class="fbar-seg__n" data-seg-count="{{ t.key }}">{{ t.count }}</span>
       </button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if destination and destination.tabs %}
+    {# A destination's OWN tab strip — Marketplace's Verified/Community.
+       It IS the `#lib-tabs` segmented control the filter engine drives (rows
+       carry the trust tab in `data-tab`, see `_render_library`), so search,
+       the badge counts and the "N more in <other tab>" notice work across
+       both halves exactly as they do for Knowledge/Capabilities. Each button
+       is still an `<a>` to `?tab=<key>` — the "every tab stays a URL" rule
+       `app/web/admin_nav.py` documents — so middle-click, a copied link and
+       a no-script load all land on the right tab; with scripts, the click is
+       intercepted and the URL kept in step (`syncTabUrl` below). #}
+    <div class="tab-strip lib-tabs" id="lib-tabs" role="radiogroup" aria-label="{{ destination.label }}" data-url-param="tab">
+      {% for t in destination.tabs %}
+      <a class="fbar-seg__btn{% if t.active %} is-active{% endif %}" href="{{ t.href }}"
+         data-own="{{ t.key }}" role="radio" aria-checked="{{ 'true' if t.active else 'false' }}">
+        <span>{{ t.label }}</span>
+        <span class="fbar-seg__n" data-seg-count="{{ t.key }}">{{ t.count }}</span>
+      </a>
       {% endfor %}
     </div>
     {% endif %}
@@ -2807,7 +2894,7 @@
   {# `hidden` on a section whose tab is not the active one — see the note on
      the count below. Written AFTER `data-lib-sec` so the attribute order the
      section-order guard matches on is untouched. #}
-  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}
+  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% endif %}
            style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft);">
     {# The band is the block host of the shared component (`.fbar-groupband`),
        sticky at the top of its own section so the group you are reading stays
@@ -2935,6 +3022,26 @@
     <h3>Your library couldn’t be loaded</h3>
     <p>Nothing could be read just now, so this list is empty — but your library may not be. Reload to try again; if it keeps happening, tell an admin.</p>
     <button type="button" class="cc-btn cc-btn--primary" onclick="window.location.reload()">Reload</button>
+    {% elif destination and destination.empty %}
+    {# A destination's own empty copy — Marketplace/Data packages/Memory,
+       none of which had a bespoke branch before they existed as pages.
+       Checked BEFORE the Library-wide ungranted branch below: that copy
+       offers "Upload a file", which lands in the Library, not on this page,
+       and the destination copy already says how its rows reach a member
+       (through a grant) and what the admin does about it (Devin Review on
+       #2756). The
+       on-state Library destination sets no `empty` (see
+       `app/web/browse_destinations.py::LIBRARY_NARROW`), so it falls
+       through to the generic branch below unchanged. #}
+    <h3>{{ destination.empty.title }}</h3>
+    <p>{{ destination.empty.body_admin if (destination.empty.body_admin and user.is_admin) else destination.empty.body }}</p>
+    {% if destination.empty.actions %}
+    <div class="lib-empty__actions">
+      {% for a in destination.empty.actions if (not a.admin_only) or user.is_admin %}
+      <a class="cc-btn{% if loop.first %} cc-btn--primary{% endif %}" href="{{ a.href }}">{{ a.label }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
     {% elif library_grantable_exists %}
     {# The same lesson one step further in. This page is grant-scoped and NOT
        admin god-mode, so "nothing is listed" has two causes that used to share
@@ -3561,6 +3668,9 @@
     const explains = !!(visEl && visEl.hasAttribute('data-share-info'));
     const visibility = row.dataset.visibility || 'private';
     const access = document.createElement(editable || explains ? 'button' : 'span');
+    // The welcome tour's Share step rings this control in card view (the
+    // row's `data-share` badge is hidden there) — see tour.js `share`.
+    if (editable) access.setAttribute('data-card-share', '1');
     access.className = 'fbar-card__access'
       + (editable ? ' fbar-card__access--editable' : ' fbar-card__access--fixed');
     if (access.tagName === 'BUTTON') access.type = 'button';
@@ -3783,8 +3893,12 @@
       view: {
         buttons: '.fbar-view__btn', tableWrap: '.lib-tablewrap',
         grid: '.fbar-grid', storageKey: 'lib-view', card: buildCard,
+        // A destination page's own default — 'table' everywhere else, same
+        // as before this option existed. A stored preference still wins
+        // (filter_toolbar.js).
+        defaultView: '{{ destination.default_view if destination else "table" }}',
       },
-      onApply: () => { syncChildren(); markGroupEnd(); refreshItemCount(); refreshTabCounts(); refreshOptionCounts(); refreshStackCount(); syncEmptyState(); syncCrossTab(); },
+      onApply: () => { syncChildren(); markGroupEnd(); refreshItemCount(); refreshTabCounts(); refreshOptionCounts(); refreshStackCount(); syncEmptyState(); syncCrossTab(); syncTabUrl(); },
     });
 
     // The engine's segment value starts at the `all` wildcard, which is not a
@@ -3793,8 +3907,29 @@
     // Selecting the active button drives the engine through its own click
     // handler, so the tab, the pressed state and the first `apply()` cannot
     // disagree the way a second source of truth would let them.
+    // Bound BEFORE the bootstrap click below, which is itself a click on
+    // one of these links.
+    // A strip whose buttons are LINKS (the Marketplace's Verified/Community,
+    // `data-url-param`): a plain click is the engine's in-place switch and
+    // must not also navigate; a modified click (new tab, new window) is a
+    // real navigation and must not also switch this page — stopping the
+    // event in the capture phase keeps it from reaching the engine's own
+    // button handler. The address bar follows the active segment on every
+    // apply() (`syncTabUrl`), so reload, share and the back button land on
+    // the tab the reader is looking at.
+    const linkStrip = document.querySelector('#lib-tabs[data-url-param]');
+    if (linkStrip) {
+      linkStrip.addEventListener('click', (ev) => {
+        const a = ev.target.closest('a.fbar-seg__btn');
+        if (!a || !linkStrip.contains(a)) return;
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) { ev.stopPropagation(); return; }
+        ev.preventDefault();
+      }, true);
+    }
+
     const activeTab = document.querySelector('#lib-tabs .fbar-seg__btn.is-active');
     if (activeTab) activeTab.click();
+
 
     // The engine's first apply() has now run applyView(), so `hidden` is
     // authoritative on both containers. Retire the pre-paint attribute: its
@@ -4060,6 +4195,22 @@
       badge.textContent = String(base.filter(r => r.getAttribute('data-tab') === key).length);
     });
   }
+  //: The URL names the open tab when the strip asks for it (`data-url-param`,
+  //: the Marketplace's Verified/Community). replaceState, not pushState: a
+  //: tab switch is a view of the same page, not a place to go back to.
+  function syncTabUrl() {
+    const strip = document.getElementById('lib-tabs');
+    const param = strip && strip.getAttribute('data-url-param');
+    if (!param || !window.history || !window.history.replaceState) return;
+    const seg = strip.querySelector('.fbar-seg__btn.is-active');
+    const key = seg && seg.getAttribute('data-own');
+    if (!key) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get(param) === key) return;
+    url.searchParams.set(param, key);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
+
   //: How many matches the OTHER tab is holding — what the empty state offers
   //: when this one has none.
   function otherTabHit() {
@@ -4170,8 +4321,15 @@
   //    anything at all. A band the caller has closed stays closed — the
   //    preference still persists, only the untouched default flipped.
   const COLLAPSE_KEY = 'lib-collapsed';
+  // A named destination page never REMEMBERS a folded group. With one group
+  // on the page, a fold stored by accident made every later visit read as an
+  // empty Library ("18 items", nothing below) — the group itself can still
+  // be folded for this visit. The unnarrowed Library keeps its preference.
+  const PERSIST_COLLAPSE = {{ 'false' if destination else 'true' }};
   let collapsed = {};
-  try { collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}') || {}; } catch (_) { collapsed = {}; }
+  if (PERSIST_COLLAPSE) {
+    try { collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}') || {}; } catch (_) { collapsed = {}; }
+  }
   const isCollapsed = (key) => (key in collapsed ? !!collapsed[key] : false);
   //    Keyed off the toggle's own `data-sec-toggle` value: the group element is
   //    the single host of both views, and the key is what the persisted state is
@@ -4191,7 +4349,9 @@
     const key = head.dataset.secToggle;
     if (!key) return;
     collapsed[key] = !isCollapsed(key);
-    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch (_) { /* private mode */ }
+    if (PERSIST_COLLAPSE) {
+      try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch (_) { /* private mode */ }
+    }
     applyCollapsed();
   });
   applyCollapsed();

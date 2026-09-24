@@ -965,6 +965,30 @@ def get_rail_library_bands_enabled() -> bool:
     return bool(switch_value("rail_library_bands"))
 
 
+def get_named_browse_destinations_enabled() -> bool:
+    """Whether the rail draws Marketplace, Data Packages, Memory and Activity
+    center as their own named pages instead of Library bands / a hidden
+    profile-menu page.
+
+    Off by default: the rail and ``/library`` render exactly as they do
+    today, and the three sections stay Library bands (or, with
+    ``rail_library_bands`` also on, rail rows that open a band). On, the
+    rail draws four extra rows — Marketplace, Data Packages, Memory, and
+    Activity center — each its own page (``/marketplace``, ``/data-packages``,
+    ``/memory``, ``/me/activity``), Library narrows to just ``files`` and
+    ``data_app``, and ``rail_library_bands``'s three rows are suppressed (this
+    switch wins — see ``app/web/browse_destinations.py``).
+
+    Resolution: ``AGNES_NAMED_BROWSE_DESTINATIONS`` env >
+    ``instance.named_browse_destinations`` in instance.yaml > ``False`` —
+    delegated to the ``named_browse_destinations`` entry in
+    :data:`app.switches.SWITCHES`.
+    """
+    from app.switches import switch_value
+
+    return bool(switch_value("named_browse_destinations"))
+
+
 def get_home_automode_visibility() -> bool:
     """Whether /home renders the "Step 3 — turn on auto-accept mode"
     install-block. /home recommends launching with

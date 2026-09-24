@@ -750,6 +750,17 @@ class LibraryQuery:
 
     tab: str | None = None
     section: str | None = None
+    #: A NAMED-BROWSE-DESTINATION narrowing (`app/web/browse_destinations.py`)
+    #: — the set of section keys this page is allowed to hold at all, applied
+    #: to `library_sections`/`library_tabs` (what the web route renders), not
+    #: only to the API's per-request `tabs[].sections[]`. Empty means no
+    #: narrowing — every section the caller is authorized to see, exactly
+    #: today's behavior. Distinct from `section` (singular): that one selects
+    #: ONE section within an unnarrowed page (a detail page's "back" link,
+    #: `?section=` on `/library`); this one changes what the PAGE ITSELF is
+    #: (a destination's own URL holds only its own kinds). Validated against
+    #: `_SECTION_ORDER`, same as `section`.
+    sections: tuple[str, ...] = ()
     query: str = ""
     filters: tuple[str, ...] = ()
     sort: str | None = None
@@ -1126,6 +1137,8 @@ def _validate_query(query: LibraryQuery) -> None:
     it."""
     _validate_tab(query.tab)
     _validate_section(query.section)
+    for section in query.sections:
+        _validate_section(section)
     for token in query.filters:
         _validate_filter_token(token)
     _validate_sort(query.sort)
@@ -2706,7 +2719,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # is what makes tab switching share one code path with search, the
         # facets and the empty-section hiding instead of growing a second one.
         c["tab"] = _SECTION_TAB.get(c["type_key"], _TAB_KNOWLEDGE)
-        grouped.setdefault(c["type_key"], []).append(c)
+        # `query.sections` is the NAMED-BROWSE-DESTINATION narrowing — which
+        # sections this PAGE holds at all (empty = every section, today's
+        # behavior). Applied here, at the one place a row joins `grouped`
+        # (the source `library_sections`/`library_tabs`/
+        # `library_grantable_exists` are all built from), so a destination
+        # page's bands, tab counts and "is there anything grantable" aggregate
+        # all agree on the same narrowed set without a second filter anywhere
+        # downstream. Distinct from `query.section` (singular), which narrows
+        # the API's per-request `tabs[].sections[]` instead (see `_by_section`
+        # below) and never touches this dict.
+        if not query.sections or c["type_key"] in query.sections:
+            grouped.setdefault(c["type_key"], []).append(c)
         # ── Structured blocks (additive; spec 5.1) ──────────────────────
         # The template keeps reading the flat keys above unchanged; these are
         # NEW keys alongside them so an API/CLI caller gets one honest shape
@@ -2868,10 +2892,20 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _tab_counts[_sec["tab"]] = _tab_counts.get(_sec["tab"], 0) + _sec["count"]
     library_tabs = [{"key": k, "label": lbl, "count": _tab_counts.get(k, 0)} for k, lbl in _TAB_LABELS]
 
+    #: A destination's narrowing also scopes THIS aggregate — without it, a
+    #: caller on `/memory` with no memory domains granted would read "nothing
+    #: has been shared with you yet" off an unrelated data package or plugin
+    #: existing elsewhere in the (unnarrowed) Library, which is not a true
+    #: statement about the page they are looking at.
+    def _sec_in_scope(key: str) -> bool:
+        return not query.sections or key in query.sections
+
     library_grantable_exists = False
     if not library_sections:
-        library_grantable_exists = bool(pkg_slugs) or bool(dom_counts)
-        if not library_grantable_exists:
+        library_grantable_exists = (_sec_in_scope("data_package") and bool(pkg_slugs)) or (
+            _sec_in_scope("memory_domain") and bool(dom_counts)
+        )
+        if not library_grantable_exists and _sec_in_scope("plugin"):
             try:
                 from src.repositories import marketplace_plugins_repo
 

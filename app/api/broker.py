@@ -72,6 +72,7 @@ from app.api.broker_vertex import (
     vertex_upstream_base,
 )
 from app.auth.access import is_user_admin, mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
@@ -81,6 +82,7 @@ from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_logs_response, scrub_logs, scrub_traces
 from src.agent_scope_intersection import agent_is_passthrough
+from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
     agents_repo,
@@ -152,6 +154,32 @@ def _dependant_calls(dependant: Any) -> set:
     return calls
 
 
+def _route_depends_on(app: Any, method: str, path: str, dependency: Any) -> bool:
+    """True if ANY app route matching ``method`` + ``path`` has ``dependency``
+    anywhere in its dependant tree — fail-closed over every match, see
+    ``_route_requires_admin``."""
+    m = method.upper()
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        if m not in (route.methods or set()):
+            continue
+        if not route.path_regex.match(path):
+            continue
+        if dependency in _dependant_calls(route.dependant):
+            return True
+    return False
+
+
+def _route_requires_session_token(app: Any, method: str, path: str) -> bool:
+    """True if ``method`` + ``path`` resolves to a route gated by
+    ``Depends(require_session_token)`` — the routes that mint durable
+    credentials (PATs, agent PATs, setup codes). The replay identity is a
+    chat-session credential, which that dependency refuses anyway; the broker
+    refuses first so the sandbox never reaches the handler."""
+    return _route_depends_on(app, method, path, require_session_token)
+
+
 def _route_requires_admin(app: Any, method: str, path: str) -> bool:
     """True if the concrete ``method`` + ``path`` resolves to an app route
     gated by ``Depends(require_admin)``.
@@ -166,17 +194,7 @@ def _route_requires_admin(app: Any, method: str, path: str) -> bool:
     order (a non-admin catch-all like ``/{full_path:path}`` registered before
     the real admin route must not shadow the gate) — the safe direction.
     """
-    m = method.upper()
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
-        if m not in (route.methods or set()):
-            continue
-        if not route.path_regex.match(path):
-            continue
-        if require_admin in _dependant_calls(route.dependant):
-            return True
-    return False
+    return _route_depends_on(app, method, path, require_admin)
 
 
 def _normalize_broker_path(raw: Any) -> httpx.URL:
@@ -501,6 +519,15 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # subprocess has no admin commands, so its narrower ticket keeps the
     # pre-existing full refusal — least privilege over symmetry (Devin
     # review on this PR).
+    if _route_requires_session_token(request.app, method, match_path):
+        log_safe(
+            action="broker_session_route_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail="interactive_session_required")
+
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
     admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
     if is_admin_route and not admin_read_allowed:
