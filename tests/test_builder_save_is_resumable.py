@@ -948,9 +948,11 @@ def _lister_edit_script(tool_id: str, tail: str, *, registered_tools: str | None
     `<source>__<name>`, but a source registered any other way carries whatever
     its registrar chose, and editing one is the same page.
     """
+    # `registerTool` sends the upstream name as the exposed name; a CLI row carries whatever it was given.
+    exposed = "get_data_apps" if tool_id.endswith("__get_data_apps") else "keboola_get_data_apps"
     tools = registered_tools or (
         "[{ tool_id: " + json.dumps(tool_id) + ", original_name: 'get_data_apps',"
-        " exposed_name: 'keboola_get_data_apps', description: 'lists apps', mutating: false, enabled: true }]"
+        " exposed_name: '" + exposed + "', description: 'lists apps', mutating: false, enabled: true }]"
     )
     return (
         _HARNESS
@@ -973,6 +975,10 @@ installFetch({
     { name: 'search', description: 'find', read_only: true },
     { name: 'list_data_apps', description: 'apps hosted upstream', read_only: true },
   ] } },
+  // Only the source's own rows exist. A PUT to an id that is not one of them answers what the API
+  // answers, so a read through a rebuilt `<source>__<name>` fails on screen here as it did live.
+  'PUT /api/admin/mcp-tools/s7__get_data_apps': { status: 404, body: { detail: 'mcp_tool_not_found' } },
+  'PUT /api/admin/mcp-tools/s7__list_data_apps': { status: 404, body: { detail: 'mcp_tool_not_found' } },
   ['PUT /api/admin/mcp-tools/' + encodeURIComponent(TOOL_ID)]: { status: 200, body: {} },
   'POST /api/admin/mcp-sources/s7/materialize': { status: 200, body: { linked_projection: {
     created: 1, updated: 0, skipped: 0, columns: ['id', 'url', 'name'], projection_map: null,
@@ -996,7 +1002,7 @@ window.AgnesMcpBuilder.open({ mount, editSourceId: 's7', dataAppsEnabled: true }
     "tool_id",
     [
         "s7.keboola_get_data_apps",  # the `agnes admin mcp` CLI: <source>.<exposed name>
-        "0f6c2c9e5f3a4b1c8d7e6f5a4b3c2d1e",  # the API minting one
+        "0f6c2c9e-5f3a-4b1c-8d7e-6f5a4b3c2d1e",  # the API minting one (uuid4)
         "s7__get_data_apps",  # what this builder registers — must not regress
     ],
     ids=["cli", "api-minted", "builder-made"],
@@ -1146,3 +1152,146 @@ def test_a_lister_picked_in_the_chooser_survives_an_unrelated_toggle():
     assert res["materialize"] == {"tool_id": "s7.list_data_apps", "lister": True}, (
         f"the admin's pick was replaced by the top-ranked lister: {res['materialize']}"
     )
+
+
+def test_editing_does_not_offer_a_lister_whose_row_is_disabled():
+    """A disabled row is skipped by the materialize step, so a Read through it
+    reports an upstream with no apps. Switching the tool on in Tools changes the
+    draft, not the row — the section stays away until the edit is saved."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-tool': 'get_data_apps' });     // Off -> On in the draft
+  for (let i = 0; i < 4; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    offered: mount.innerHTML.indexOf('Apps this server lists') >= 0,
+    enabledInDraft: mount.innerHTML.indexOf('data-mcp-tool="get_data_apps"') >= 0,
+  }));
+""",
+            registered_tools=(
+                "[{ tool_id: 's7.get_data_apps', original_name: 'get_data_apps', description: 'lists apps',"
+                " mutating: false, enabled: false }]"
+            ),
+        )
+    )
+    assert res["enabledInDraft"], "the harness never rendered the tool toggle, so this measured nothing"
+    assert not res["offered"], "the section was offered over a row the materialize step will skip"
+
+
+def _create_two_listers_script(tail: str) -> str:
+    """Register a source whose server lists two apps-listers, only one of which
+    arrives switched on (the other declares no read-only hint), then run `tail`.
+
+    Save registers what is switched on at that moment. The Tools section stays
+    editable afterwards, so what is switched on later says nothing about which
+    tools have a row.
+    """
+    return (
+        _HARNESS
+        + _load(SHELL, APPS_PANEL, MCP)
+        + r"""
+installFetch({
+  'POST /api/admin/mcp-sources/preview-introspect': { status: 200, body: { tools: [
+    { name: 'get_data_apps', description: 'apps hosted upstream', read_only: true },
+    { name: 'list_data_apps', description: 'the same list, unannotated' },
+  ] } },
+  'GET /api/admin/groups': { status: 200, body: [{ id: 'g1', name: 'Analysts' }] },
+  'POST /api/admin/mcp-sources': [{ status: 201, body: { id: 's1' } }],
+  // Only what Save POSTed exists on the server.
+  'PUT /api/admin/mcp-tools/s1__list_data_apps': { status: 404, body: { detail: 'mcp_tool_not_found' } },
+  'POST /api/admin/mcp-sources/s1/materialize': { status: 200, body: { linked_projection: {
+    created: 1, updated: 0, skipped: 0, columns: ['id', 'url', 'name'], projection_map: null,
+  } } },
+  'GET /api/data-apps?kind=linked&source=s1': { status: 200, body: { apps: [
+    { id: 'app-a', name: 'Churn', slug: 'kbc-a' },
+  ] } },
+});
+window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: true });
+(async () => {
+  await flush();
+  fire('input', { 'data-mcp-field': 'name', value: 'keboola' });
+  fire('input', { 'data-mcp-field': 'url', value: 'https://mcp.example.com/sse' });
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 8; i++) await flush();
+  fire('click', { 'data-mcp-openpick': '1' });
+  for (let i = 0; i < 8; i++) await flush();
+  fire('click', { 'data-mcp-pick': 'g1' });
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { id: 'mcp-save' });
+  for (let i = 0; i < 14; i++) await flush();
+"""
+        + tail
+        + r"""
+})();
+"""
+    )
+
+
+def test_a_lister_switched_on_after_register_is_not_read_through():
+    """It has no row: Save registered only what was on at that moment. Following
+    the Tools toggles must not move Read onto a tool that was never POSTed — the
+    same `mcp_tool_not_found`, reached from the create page."""
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  const registeredTools = CALLS.filter((c) => c === 'POST /api/admin/mcp-tools').length;
+  fire('click', { 'data-mcp-tool': 'get_data_apps' });     // the registered one, Off
+  fire('click', { 'data-mcp-tool': 'list_data_apps' });    // the unregistered one, On
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { 'data-la-read': '1' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    registeredTools,
+    toolPuts: CALLS.filter((c) => c.indexOf('PUT /api/admin/mcp-tools/') === 0),
+    html: mount.innerHTML,
+  }));
+"""
+        )
+    )
+    assert res["registeredTools"] == 1, f"the fixture should register exactly one tool: {res['registeredTools']}"
+    assert "PUT /api/admin/mcp-tools/s1__list_data_apps" not in res["toolPuts"], (
+        f"Read went through a tool Save never registered: {res['toolPuts']}"
+    )
+    assert "mcp_tool_not_found" not in res["html"], "the read failed on screen"
+
+
+def test_the_chooser_does_not_list_a_lister_that_has_no_row():
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  fire('click', { 'data-mcp-tool': 'list_data_apps' });    // On, but never registered
+  for (let i = 0; i < 4; i++) await flush();
+  process.stdout.write(JSON.stringify({ html: mount.innerHTML }));
+"""
+        )
+    )
+    # One candidate is stated, not chosen; two would put both ids in a <select>.
+    assert "Reading with <code>get_data_apps</code>" in res["html"], "the registered lister is not offered at all"
+    assert "s1__list_data_apps" not in res["html"], "the chooser offers a lister that was never registered"
+
+
+def test_saving_again_registers_the_lister_and_only_then_offers_it():
+    """The other half: once Save has POSTed the tool it has a row, and the
+    section may read through it."""
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  fire('click', { 'data-mcp-tool': 'list_data_apps' });
+  for (let i = 0; i < 4; i++) await flush();
+  const before = mount.innerHTML.indexOf('s1__list_data_apps') >= 0;
+  fire('click', { id: 'mcp-save' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    before,
+    after: mount.innerHTML.indexOf('s1__list_data_apps') >= 0,
+    bodies: BODIES['POST /api/admin/mcp-tools'] || [],
+  }));
+"""
+        )
+    )
+    assert res["before"] is False, "offered before it was registered"
+    assert any(b.get("tool_id") == "s1__list_data_apps" for b in res["bodies"]), (
+        f"the second Save did not register the newly switched-on tool: {res['bodies']}"
+    )
+    assert res["after"] is True, "a tool Save registered is not offered to read through"

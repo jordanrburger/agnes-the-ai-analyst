@@ -303,7 +303,8 @@
      so a source that lists no apps never sees it. */
   var appsPanel = null;
 
-  /* The registry id a lister is read through, or '' when there is none yet.
+  /* The registry id a lister is read through, or '' when it has no row that a
+     read can go through.
 
      A tool THIS builder registers carries `<source>__<name>` — `registerTool`
      supplies it. Editing a source registered another way is different: the id
@@ -311,12 +312,19 @@
      `<source>.<exposed name>`, the API mints one when none is given), so an
      edit reads it off the row `openEdit` loaded. Rebuilding it from the name
      answered `mcp_tool_not_found` for every such source, on a button labelled
-     "Read the app list". A tool the edit is only ADDING has no row to read
-     through until Save, hence ''. */
+     "Read the app list".
+
+     '' is also the answer for a tool that has no row YET — one the edit is only
+     adding, or one switched on in Tools after Register, since the Tools section
+     stays editable and `draft.enabled` no longer says what Save registered —
+     and for a row that is disabled, which the materialize step skips (the read
+     would report an upstream with no apps). */
   function listerToolId(name) {
-    if (!editing) return savedId ? savedId + '__' + name : '';
-    var row = editing.tools.filter(function (t) { return t.name === name; })[0];
-    return row ? row.tool_id : '';
+    if (editing) {
+      var row = editing.tools.filter(function (t) { return t.name === name; })[0];
+      return row && row.enabled ? row.tool_id : '';
+    }
+    return savedId && registeredNames[name] ? savedId + '__' + name : '';
   }
 
   function listerTools() {
@@ -328,9 +336,13 @@
     // Ranked best-first, and a tool that writes is not in the list at all —
     // the panel owns that judgement so both hosts make the same one (#2154).
     var found = window.LinkedAppsPanel.listerCandidates(on);
-    // An edit can only read what is already registered; offering the section
-    // for a lister that is not would fail on the first click.
-    return editing ? found.filter(function (c) { return listerToolId(c.name); }) : found;
+    /* Once the source exists, only a lister with a row to read through is
+       offered; offering the section for one that has none would fail on the
+       first click. Before Register nothing is registered and the section shows
+       its "register first" prompt instead. */
+    return (editing || savedId)
+      ? found.filter(function (c) { return listerToolId(c.name); })
+      : found;
   }
   function hasLister() { return DATA_APPS_ENABLED && listerTools().length > 0; }
 
@@ -441,6 +453,9 @@
      retry above unreachable even once the row was correct. */
 
   var savedId = null;
+  /* The tool names Save has registered on this page. On a create page they are
+     the only listers the apps section can read through once the source exists. */
+  var registeredNames = {};
   /* True once the row exists. The builder used to leave the page the instant
      it did; it now stays when there are apps to catalogue, because that work
      needs the registered source and used to be a second builder. */
@@ -648,7 +663,9 @@
         if (!wanted.length) return null;
         return Promise.all(wanted.map(function (t) {
           return registerTool(savedId, t);
-        })).catch(function (e) {
+        })).then(function () {
+          wanted.forEach(function (t) { registeredNames[t.name] = true; });
+        }).catch(function (e) {
           throw new Error('Registered, but adding the tools failed: ' + e.message);
         });
       })

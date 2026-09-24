@@ -4,8 +4,9 @@
   id the builder gives a tool it registers itself, so it only worked for sources
   registered that way. A source registered with the `agnes admin mcp` CLI or the
   API keeps the id its registrar chose, and editing it now reads through that
-  row. A lister the edit is only adding, and so has no row yet, no longer offers
-  the section until Save has registered it.
+  row. The section is offered only for a lister that has a row a read can go
+  through: one the page is only adding, one switched on after Register, and one
+  whose row is disabled have none until they are saved.
 - **The apps section follows the Tools toggles.** Switching off the lister it was
   reading through, or re-checking the connection so that the server no longer
   lists it, now moves "Read the app list" to the next lister instead of
