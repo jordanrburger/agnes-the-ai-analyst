@@ -145,7 +145,9 @@ class CreateScheduleRequest(BaseModel):
     #: (`app/api/agent_runtime.py`) — `{"type": "json_schema", "schema":
     #: {...}}`. Carried on every dispatched job so a scheduled run's
     #: validated answer can be persisted to `agent_runs.outcome_json` and
-    #: read back by a LATER run of the same schedule.
+    #: read back by a LATER run of the same schedule. Postgres-only (A3
+    #: ratchet): on a DuckDB-backed instance the repository refuses a
+    #: non-null value with the typed 501.
     response_format: Optional[Dict[str, Any]] = None
 
 

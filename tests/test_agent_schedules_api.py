@@ -240,31 +240,47 @@ def test_create_schedule_without_response_format_defaults_to_none(owner_client):
     assert resp.json()["response_format"] is None
 
 
-def test_create_schedule_accepts_response_format(owner_client):
+def test_create_schedule_with_response_format_is_a_typed_501_on_duckdb(owner_client, duckdb_backend_pinned):
+    """`agent_schedules.response_format` is Postgres-only (A3 ratchet): a
+    DuckDB-backed instance must refuse it with the typed 501, never accept it
+    and drop it — the schedule would run unvalidated while looking configured.
+    The PG round-trip half of this contract lives in
+    tests/db_pg/test_agent_schedules_contract.py."""
     resp = owner_client.post(
         "/api/v1/agents/briefing-bot/schedules",
         json={**_VALID_PAYLOAD, "response_format": _RESPONSE_FORMAT},
     )
-    assert resp.status_code == 201
+    assert resp.status_code == 501
     body = resp.json()
-    assert "response_format" in body
-    # `agent_schedules` is a frozen pre-A3 DuckDB<->PG pair (this test's
-    # `shared_app` is DuckDB-backed) — there is no column to persist
-    # `response_format` into on this backend, so it is honestly reported
-    # back as None rather than claiming something was stored that wasn't.
-    # The PG round-trip half of this contract lives in
-    # tests/db_pg/test_agent_schedules_contract.py.
-    assert body["response_format"] is None
+    assert body["error"] == "requires_postgres_backend"
+    assert body["feature"] == "agent_schedules.response_format"
+    # Nothing half-configured was left behind.
+    assert owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"] == []
 
 
-def test_patch_schedule_accepts_response_format(owner_client):
+def test_patch_schedule_with_response_format_is_a_typed_501_and_changes_nothing(owner_client, duckdb_backend_pinned):
     created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
     resp = owner_client.patch(
         f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
-        json={"response_format": _RESPONSE_FORMAT},
+        json={"prompt": "changed", "response_format": _RESPONSE_FORMAT},
+    )
+    assert resp.status_code == 501
+    assert resp.json()["error"] == "requires_postgres_backend"
+    unchanged = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    assert unchanged["prompt"] == _VALID_PAYLOAD["prompt"]
+    assert unchanged["response_format"] is None
+
+
+def test_patch_schedule_with_a_null_response_format_is_accepted_on_duckdb(owner_client, duckdb_backend_pinned):
+    """An explicit null is a "clear", not a request for structured output — it
+    must not trip the Postgres-only refusal."""
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
+        json={"prompt": "changed", "response_format": None},
     )
     assert resp.status_code == 200
-    # Same honest-no-op contract as create() on this (DuckDB) backend.
+    assert resp.json()["prompt"] == "changed"
     assert resp.json()["response_format"] is None
 
 

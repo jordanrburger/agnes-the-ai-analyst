@@ -15,12 +15,16 @@ concurrency, no row lock needed).
 NOTE (A3 PG-first ratchet): ``response_format`` is a Postgres-only column
 (``migrations/versions/0153_sched_response_format.py`` — this
 DuckDB ladder is frozen at v124 and does not gain it). ``create()``/
-``update()`` still accept the parameter, because a shared API handler
-(``app/api/agent_schedules.py``) calls both repos identically, but this
-backend silently drops it rather than raising, and every read honestly
-reports ``response_format: None`` rather than claim something was stored
-that wasn't. See ``src/repositories/agent_schedules_pg.py`` for the PG-only
-pair and ``CLAUDE.md`` -> "Dual-backend discipline".
+``update()`` take the parameter because a shared API handler
+(``app/api/agent_schedules.py``) calls both repos identically, but a
+NON-NULL value raises the typed ``RequiresPostgresBackend`` (the app-wide
+handler answers ``501``) rather than being accepted and dropped: a schedule
+that silently lost its requested schema would run unvalidated while still
+looking configured. An absent or explicit-``None`` value is a no-op (nothing
+to store, nothing to clear), and every read reports ``response_format:
+None``, which is the truth on this backend. See
+``src/repositories/agent_schedules_pg.py`` for the PG-only pair and
+``CLAUDE.md`` -> "Dual-backend discipline".
 """
 
 from __future__ import annotations
@@ -29,6 +33,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import duckdb
+
+from src.repository_errors import RequiresPostgresBackend
 
 _UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled"})
 
@@ -64,16 +70,16 @@ class AgentSchedulesRepository:
         enabled: bool = True,
         response_format: Optional[Dict[str, Any]] = None,
     ) -> None:
+        # `response_format` has no column on this backend (module docstring's A3
+        # note): refuse BEFORE the INSERT, so nothing is created that would run
+        # without the schema the caller asked for.
+        if response_format is not None:
+            raise RequiresPostgresBackend("agent_schedules.response_format")
         # last_run_at is stamped at creation so the cadence anchors here: a
         # brand-new row is NOT immediately due (is_table_due treats "never
         # run" as always-due, and an unattended agent run spends tokens — the
         # catch-up-on-create surprise a data sync tolerates is wrong for
         # agents; Devin Review on #1404). First fire = next cadence tick.
-        #
-        # `response_format` is accepted-but-dropped here — see the module
-        # docstring's A3 note. `del` documents that it is deliberately
-        # unused rather than leaving a silent no-op parameter.
-        del response_format
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO agent_schedules
@@ -118,10 +124,12 @@ class AgentSchedulesRepository:
 
     def update(self, id: str, **fields: Any) -> None:
         # `response_format` is a real, whitelisted field on the PG sibling
-        # but has no column here (see the module docstring's A3 note) — pop
-        # it BEFORE the whitelist check so a PATCH that sets it alongside a
-        # real column (e.g. `prompt`) is a safe partial no-op instead of
-        # raising and dropping the whole update.
+        # but has no column here (see the module docstring's A3 note). A
+        # non-null value is refused up front — before any other field is
+        # applied, so a refused PATCH changes nothing — and an explicit null
+        # (a "clear") is the no-op it is on a backend that never stores one.
+        if fields.get("response_format") is not None:
+            raise RequiresPostgresBackend("agent_schedules.response_format")
         fields.pop("response_format", None)
         bad = set(fields) - _UPDATABLE
         if bad:

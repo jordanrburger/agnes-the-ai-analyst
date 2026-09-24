@@ -502,7 +502,9 @@ def _close_sync_run(
     ``response_format`` handling (never the raw/invalid shape — the caller
     only passes it when validation actually succeeded) and lands in
     ``agent_runs.outcome_json``, the durable state a LATER scheduled run of
-    the same agent can read back.
+    the same agent can read back. A validated JSON ``null`` answer records
+    no outcome (``close_run`` treats ``None`` as absent) — documented in
+    ``docs/api-reference.md``.
     """
     ok = status_code == 200
     cost = measured_cost_usd(agent["id"], run_result.get("chat_id"))

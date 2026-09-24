@@ -211,32 +211,41 @@ def test_unique_name_per_agent_enforced_at_the_db_layer(repo):
 # ---------------------------------------------------------------------------
 # response_format — PG-only column on this frozen pre-A3 pair: a scheduled
 # run had no way to request structured output, so nothing durable survived
-# between two runs of the same schedule. DuckDB accepts-but-drops the
-# parameter rather than raising, and honestly reports it back as None.
+# between two runs of the same schedule. The frozen DuckDB ladder has no
+# column for it, so it REFUSES a non-null value with the typed
+# RequiresPostgresBackend — never accept-and-drop, which would leave a
+# schedule that looks configured but runs unvalidated — and reads back None.
 # ---------------------------------------------------------------------------
 
 _A_RESPONSE_FORMAT = {"type": "json_schema", "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}
 
 
-def test_create_with_response_format_round_trips_on_pg_and_is_dropped_on_duckdb(repo):
+def _is_duckdb(repo) -> bool:
     from src.repositories.agent_schedules import AgentSchedulesRepository
 
-    repo.create(
-        id="s1",
-        agent_id="a1",
-        name="morning",
-        schedule="daily 07:00",
-        prompt="p",
-        response_format=_A_RESPONSE_FORMAT,
-    )
-    row = repo.get("s1")
-    if isinstance(repo, AgentSchedulesRepository):
-        # DuckDB app-state is frozen (A3) — no column to persist this into;
-        # the parameter must be accepted (never raise) but the read must
-        # never claim something was stored that wasn't.
-        assert row.get("response_format") is None
+    return isinstance(repo, AgentSchedulesRepository)
+
+
+def test_create_with_response_format_round_trips_on_pg_and_is_refused_on_duckdb(repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    kwargs = {
+        "id": "s1",
+        "agent_id": "a1",
+        "name": "morning",
+        "schedule": "daily 07:00",
+        "prompt": "p",
+        "response_format": _A_RESPONSE_FORMAT,
+    }
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend) as excinfo:
+            repo.create(**kwargs)
+        assert excinfo.value.feature == "agent_schedules.response_format"
+        # Refused BEFORE the INSERT — no half-configured schedule is left behind.
+        assert repo.get("s1") is None
     else:
-        assert row["response_format"] == _A_RESPONSE_FORMAT
+        repo.create(**kwargs)
+        assert repo.get("s1")["response_format"] == _A_RESPONSE_FORMAT
 
 
 def test_create_without_response_format_is_none_on_both_backends(repo):
@@ -245,46 +254,48 @@ def test_create_without_response_format_is_none_on_both_backends(repo):
 
 
 def test_get_by_name_and_list_also_carry_response_format(repo):
-    from src.repositories.agent_schedules import AgentSchedulesRepository
-
-    repo.create(
-        id="s1",
-        agent_id="a1",
-        name="morning",
-        schedule="daily 07:00",
-        prompt="p",
-        response_format=_A_RESPONSE_FORMAT,
-    )
-    expected = None if isinstance(repo, AgentSchedulesRepository) else _A_RESPONSE_FORMAT
-    assert repo.get_by_name("a1", "morning")["response_format"] == expected
-    assert repo.list_for_agent("a1")[0]["response_format"] == expected
-    assert repo.list_enabled()[0]["response_format"] == expected
+    stored = None if _is_duckdb(repo) else _A_RESPONSE_FORMAT
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p", response_format=stored)
+    assert repo.get_by_name("a1", "morning")["response_format"] == stored
+    assert repo.list_for_agent("a1")[0]["response_format"] == stored
+    assert repo.list_enabled()[0]["response_format"] == stored
 
 
-def test_update_response_format_is_a_safe_noop_on_duckdb_and_round_trips_on_pg(repo):
-    """An update setting ONLY response_format must not raise on either
-    backend — DuckDB has no column for it (safe no-op), PG persists it."""
-    from src.repositories.agent_schedules import AgentSchedulesRepository
+def test_update_response_format_round_trips_on_pg_and_is_refused_on_duckdb(repo):
+    from src.repository_errors import RequiresPostgresBackend
 
     repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
-    repo.update("s1", response_format=_A_RESPONSE_FORMAT)  # must not raise
-    row = repo.get("s1")
-    if isinstance(repo, AgentSchedulesRepository):
-        assert row.get("response_format") is None
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend):
+            repo.update("s1", response_format=_A_RESPONSE_FORMAT)
+        assert repo.get("s1")["response_format"] is None
     else:
+        repo.update("s1", response_format=_A_RESPONSE_FORMAT)
+        assert repo.get("s1")["response_format"] == _A_RESPONSE_FORMAT
+
+
+def test_a_refused_response_format_update_changes_nothing_else(repo):
+    """The DuckDB refusal happens before any field is applied, so a PATCH that
+    pairs `response_format` with a real field is all-or-nothing there; PG
+    applies both."""
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend):
+            repo.update("s1", prompt="new prompt", response_format=_A_RESPONSE_FORMAT)
+        assert repo.get("s1")["prompt"] == "p"
+    else:
+        repo.update("s1", prompt="new prompt", response_format=_A_RESPONSE_FORMAT)
+        row = repo.get("s1")
+        assert row["prompt"] == "new prompt"
         assert row["response_format"] == _A_RESPONSE_FORMAT
 
 
-def test_update_response_format_alongside_a_real_field_does_not_drop_the_real_field(repo):
-    """DuckDB silently dropping response_format must not take the rest of
-    the PATCH down with it."""
-    from src.repositories.agent_schedules import AgentSchedulesRepository
-
-    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
-    repo.update("s1", prompt="new prompt", response_format=_A_RESPONSE_FORMAT)
-    row = repo.get("s1")
-    assert row["prompt"] == "new prompt"
-    if isinstance(repo, AgentSchedulesRepository):
-        assert row.get("response_format") is None
-    else:
-        assert row["response_format"] == _A_RESPONSE_FORMAT
+def test_update_with_a_null_response_format_never_raises_and_leaves_none(repo):
+    """An explicit null is a "clear": it removes a stored format on PG and is
+    a no-op on DuckDB, which never held one — neither raises."""
+    stored = None if _is_duckdb(repo) else _A_RESPONSE_FORMAT
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p", response_format=stored)
+    repo.update("s1", response_format=None)
+    assert repo.get("s1")["response_format"] is None

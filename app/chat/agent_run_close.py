@@ -217,7 +217,9 @@ def close_agent_run_for_job(
         # sits AFTER every `run_status` reclassification above (a
         # wait_exhausted or turn-error run is `failed` and must not carry an
         # outcome): the outcome follows the FINAL status, never an
-        # intermediate one.
+        # intermediate one. A validated JSON `null` answer arrives as
+        # `parsed=None` and, like an absent outcome, records nothing
+        # (documented in docs/api-reference.md).
         outcome = result.get("parsed") if run_status == "succeeded" else None
 
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
