@@ -107,6 +107,9 @@ _CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 #: `_CONCURRENCY_CAP_ERROR_PREFIX` above. The remainder of the string (after
 #: this prefix) is a JSON object — see `_serialize_error` below.
 _SCHEMA_VALIDATION_ERROR_PREFIX = "schema_validation_failed: "
+#: Duplicated from `app/worker/kinds.py::TURN_FAILED_ERROR_PREFIX`, same JSON
+#: body contract as the schema-validation prefix above.
+_TURN_FAILED_ERROR_PREFIX = "turn_failed: "
 
 _DEFAULT_TIMEOUT_S = 120
 _MIN_TIMEOUT_S = 1
@@ -284,11 +287,12 @@ def _serialize_error(raw_error: str | None) -> Any:
     falls back to the raw string rather than raising."""
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
-    if raw_error is not None and raw_error.startswith(_SCHEMA_VALIDATION_ERROR_PREFIX):
-        try:
-            return json.loads(raw_error[len(_SCHEMA_VALIDATION_ERROR_PREFIX) :])
-        except (ValueError, TypeError):
-            return raw_error
+    for prefix in (_SCHEMA_VALIDATION_ERROR_PREFIX, _TURN_FAILED_ERROR_PREFIX):
+        if raw_error is not None and raw_error.startswith(prefix):
+            try:
+                return json.loads(raw_error[len(prefix) :])
+            except (ValueError, TypeError):
+                return raw_error
     return raw_error
 
 
@@ -299,21 +303,11 @@ def _serialize_job(job: dict) -> dict:
     def _iso(v: Any) -> str | None:
         return v.isoformat() if v is not None else None
 
-    status = _PUBLIC_STATUS_MAP.get(job["status"], job["status"])
-    error = _serialize_error(job.get("error"))
-    if status == "completed" and isinstance(result, dict) and result.get("error") and not result.get("answer"):
-        # The job ran to completion but its turn ended on an engine error
-        # with no answer (`_run_agent_response` returns it with `error` so
-        # the run record, session id and usage survive) — the same outcome
-        # the run record calls `failed`, so the job must not read as a
-        # success to a client that only polls its status.
-        status = "failed"
-        error = result["error"]
     return {
         "id": job["id"],
-        "status": status,
+        "status": _PUBLIC_STATUS_MAP.get(job["status"], job["status"]),
         "result": result,
-        "error": error,
+        "error": _serialize_error(job.get("error")),
         "created_at": _iso(job.get("created_at")),
         "finished_at": _iso(job.get("finished_at")),
     }

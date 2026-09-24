@@ -63,6 +63,29 @@ def parse_schema_validation_error(error: str) -> Optional[dict]:
     }
 
 
+def parse_turn_failed_error(error: str) -> Optional[dict]:
+    """The structured body behind a ``turn_failed`` job error (an engine
+    error with no answer, ``app/worker/kinds.py::TURN_FAILED_ERROR_PREFIX``),
+    or ``None`` for any other error or a malformed payload."""
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    idx = error.find(TURN_FAILED_ERROR_PREFIX)
+    if idx == -1:
+        return None
+    try:
+        payload = json.loads(error[idx + len(TURN_FAILED_ERROR_PREFIX) :])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "session_id": payload.get("session_id"),
+        "usage": payload.get("usage") or {},
+        "code": payload.get("code"),
+        "message": payload.get("message"),
+    }
+
+
 def measured_cost_usd(agent_id: Optional[str], session_id: Optional[str]) -> Optional[float]:
     """The turn's measured USD cost, or ``None`` if it cannot be measured.
 
@@ -126,6 +149,15 @@ def close_agent_run_for_job(
                 result = {**parsed, **result}
                 error_code = "schema_validation_failed"
                 error_message = str(parsed.get("message") or error or job.get("error"))
+            else:
+                # The job's turn ended on an engine error with no answer
+                # (`TURN_FAILED_ERROR_PREFIX`): the error's own kind and the
+                # session/usage the turn spent, not a generic `job_failed`.
+                failed_turn = parse_turn_failed_error(str(error or job.get("error")))
+                if failed_turn is not None:
+                    result = {**failed_turn, **result}
+                    error_code = str(failed_turn.get("code") or "turn_failed")
+                    error_message = str(failed_turn.get("message") or error_code)
 
         usage = result.get("usage") or {}
         session_id = result.get("session_id") or result.get("chat_id")

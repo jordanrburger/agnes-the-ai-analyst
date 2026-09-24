@@ -55,6 +55,9 @@
 - **An external outcome reported while an agent run is still active is no
   longer erased when the run closes** with its own structured output; run
   history keeps both, as the session-feedback row already did.
-- **`GET /api/v1/jobs/{id}` reports `failed` for a background agent job
-  whose turn ended on an engine error with no answer**, with that error as
-  `error`, instead of `completed`; the run record already said `failed`.
+- **A background agent job whose turn ended on an engine error with no
+  answer now fails**, instead of completing with an empty answer: `GET
+  /api/v1/jobs/{id}` reads `failed` with a structured error (`code` = the
+  engine's kind, `message`, `session_id`, `usage`), the `job.failed`
+  webhook fires rather than `job.completed`, and `agnes agent ask` names the
+  kind. The run record keeps the session and the tokens spent.
