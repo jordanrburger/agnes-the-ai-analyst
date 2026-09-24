@@ -23,8 +23,8 @@ asyncio.run() per the project convention (no pytest-asyncio).
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -130,7 +130,7 @@ class FakeEngine(httpx.AsyncBaseTransport):
         #: When set, POST /approval blocks until the test releases it — the
         #: window in which the world can move on under a timeout task that is
         #: mid-await.
-        self.approval_gate: "asyncio.Event | None" = None
+        self.approval_gate: asyncio.Event | None = None
         self.approvals: list[dict] = []
         #: Per-turn scripts, consumed in order. Each: {"status": int,
         #: "body": dict}, {"raise": exc} or
@@ -1235,6 +1235,43 @@ def test_session_token_is_reminted_when_expiring():
         assert len(calls) == 1  # 12 h of runway — no re-mint
 
     asyncio.run(_run_long())
+
+
+def test_session_token_is_reminted_when_the_sandbox_profile_changes():
+    """A cached token with 12 h of runway left must not survive an operator
+    lowering an execution ceiling or an owner editing the agent's profile —
+    the effective claim must be current on the very next turn, not merely on
+    the next mint the JWT's own expiry would have triggered anyway."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
+        calls: list = []
+        fingerprints = ["profile-v1", "profile-v1", "profile-v2"]
+
+        def _fp(chat_id: str) -> str:
+            return fingerprints.pop(0)
+
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory(calls),  # 12h ttl — expiry alone would never re-mint
+            profile_fingerprint=_fp,
+            transport=engine,
+        )
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "one"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "two"})  # unchanged fingerprint
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "three"})  # profile just changed
+        await _drain_until_done(handle)
+        await handle.kill()
+        assert len(calls) == 2  # first mint, then the re-mint once the claim changed
+        assert engine.chat_requests[0]["auth"] == "Bearer tok-1"
+        assert engine.chat_requests[1]["auth"] == "Bearer tok-1"  # unchanged claim → cache reused
+        assert engine.chat_requests[2]["auth"] == "Bearer tok-2"  # changed claim → re-minted
+
+    asyncio.run(_run())
 
 
 # ---------------------------------------------------------------------------

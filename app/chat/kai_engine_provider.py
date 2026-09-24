@@ -116,12 +116,12 @@ import httpx
 # `workdir` owns where a caller's uploads live, so the writer, the docker
 # provider's symlink and this provider cannot drift onto three directories.
 from app.chat import runner, sandbox_uploads
-from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
 
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
 # the same cross-provider imports docker_provider.py already makes, so all
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
+from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +222,15 @@ def _default_mint(user_email: str, session_id: str) -> tuple[str, int]:
     from app.api.kai import mint_engine_session_token
 
     return mint_engine_session_token(user_email, session_id)
+
+
+def _default_profile_fingerprint(session_id: str) -> str:
+    """The session's current ``sandbox_profile`` claim fingerprint, via the
+    host wiring's own helper. Late import for the same reason as
+    ``_default_mint`` (tests inject a fake fingerprint fn)."""
+    from app.api.kai import sandbox_profile_fingerprint
+
+    return sandbox_profile_fingerprint(session_id)
 
 
 class _FrameReader(_StreamReaderAdapter):
@@ -336,6 +345,7 @@ class KaiEngineHandle:
         user_email: str,
         base_url: str,
         mint: Callable[[str, str], tuple[str, int]],
+        profile_fingerprint: Callable[[str], str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
         question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
@@ -349,12 +359,19 @@ class KaiEngineHandle:
         self._user_email = user_email
         self._base_url = base_url.rstrip("/")
         self._mint = mint
+        self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
         self._approval_timeout_seconds = approval_timeout_seconds
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
         self._token: str | None = None
         self._token_expires_at = 0
+        #: The fingerprint (``sandbox_profile`` claim, stably serialized) the
+        #: CURRENT ``self._token`` was minted with. ``None`` only until the
+        #: first mint — ``self._token`` being ``None`` already forces that
+        #: mint regardless, so the sentinel never needs to compare equal to a
+        #: real fingerprint.
+        self._token_profile_fingerprint: str | None = None
         self._client = httpx.AsyncClient(
             transport=transport,
             timeout=httpx.Timeout(
@@ -398,14 +415,14 @@ class KaiEngineHandle:
         self._uploads_dir = uploads_dir
         #: name -> stamp for uploads this handle has put in the sandbox,
         #: recorded only once the engine ACCEPTED the turn carrying them.
-        self._delivered_uploads: "dict[str, tuple[int, int, int]]" = {}
+        self._delivered_uploads: dict[str, tuple[int, int, int]] = {}
         #: name -> stamp for uploads this handle has already told the agent it
         #: could not deliver. Said once per file, not once per turn: the scan
         #: is over the whole uploads directory, so an unreported file would
         #: have gone on steering every later answer back to a deck nobody
         #: asked about again. A re-upload is a new stamp and is worth saying
         #: again.
-        self._reported_undeliverable: "dict[str, tuple[int, int, int]]" = {}
+        self._reported_undeliverable: dict[str, tuple[int, int, int]] = {}
         self._main_task = asyncio.create_task(self._main_loop())
 
     # --- SandboxHandle contract ------------------------------------------
@@ -468,18 +485,37 @@ class KaiEngineHandle:
     # --- auth --------------------------------------------------------------
 
     async def _bearer(self) -> str:
-        """The session JWT, re-minted when its remaining life gets short.
+        """The session JWT, re-minted when its remaining life gets short OR
+        the ``sandbox_profile`` claim it carries has gone stale.
 
         The mint is synchronous repo work (the ``kai_session`` credential row),
         so it runs off the event loop. Re-minting never revokes the previous
         token — both stay valid to their own ``exp``, the same coexistence the
         external ``/api/kai/sessions`` consumers rely on.
+
+        The session JWT lives up to 12 h (``_SESSION_TTL_SECONDS``) and is
+        reused turn over turn with only a 15-minute refresh margin — nowhere
+        near tight enough for an operator lowering an
+        ``agents.execution.*_ceiling`` or an owner editing the agent's
+        execution profile to reach an open session's NEXT turn, only its next
+        token refresh up to 12 h later. So every turn re-checks the current
+        claim fingerprint (one cheap repo read, same one the mint itself would
+        do) and forces a re-mint the moment it differs from the one the cached
+        token carries — the profile the engine sees is never staler than one
+        turn old, cache or no cache.
         """
         now = int(time.time())
         token = self._token
-        if token is None or self._token_expires_at - now < _TOKEN_REFRESH_MARGIN_SECONDS:
+        current_fingerprint = await asyncio.to_thread(self._profile_fingerprint, self._chat_id)
+        stale = (
+            token is None
+            or self._token_expires_at - now < _TOKEN_REFRESH_MARGIN_SECONDS
+            or current_fingerprint != self._token_profile_fingerprint
+        )
+        if stale:
             minted, self._token_expires_at = await asyncio.to_thread(self._mint, self._user_email, self._chat_id)
             self._token = minted
+            self._token_profile_fingerprint = current_fingerprint
             return minted
         return token
 
@@ -1118,7 +1154,7 @@ class KaiEngineHandle:
         state = self._turn_state
         return state is not None and request_id in state.pending_questions
 
-    def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list, list]":
+    def _attachment_parts(self, text: str) -> tuple[list[dict], str, list, list]:
         """``(file parts, the text to send, the entries the parts carry, the
         entries the text reports as undeliverable)`` — the mid-session half of
         chat-upload delivery.
@@ -1174,7 +1210,7 @@ class KaiEngineHandle:
                 self._chat_id,
                 ", ".join(e.name for e in ship),
             )
-        unreported: "list" = []
+        unreported: list = []
         if archived is not None:
             # Said in the message, not only in a log: the composer's line
             # already named the path, and an agent that cannot find it looks
@@ -1620,10 +1656,12 @@ class KaiEngineProvider:
         *,
         base_url: str,
         mint: Callable[[str, str], tuple[str, int]] | None = None,
+        profile_fingerprint: Callable[[str], str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._mint = mint or _default_mint
+        self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
         self._transport = transport
         #: Latched once the engine answers 404 to a pre-warm: this build does
         #: not speak the route, and it will not start to without a redeploy
@@ -1640,7 +1678,7 @@ class KaiEngineProvider:
         #: therefore left one row behind per composer focus — ~120 an hour for
         #: a conversation someone keeps clicking into. Reusing the token makes
         #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
-        self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
+        self._prepare_tokens: dict[str, tuple[str, int]] = {}
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Path | None = None) -> KaiEngineHandle:
         try:
@@ -1675,6 +1713,7 @@ class KaiEngineProvider:
             user_email=user_email,
             base_url=self._base_url,
             mint=self._mint,
+            profile_fingerprint=self._profile_fingerprint,
             transport=self._transport,
             approval_timeout_seconds=timeout,
             question_timeout_seconds=question_timeout,
@@ -1785,7 +1824,7 @@ class KaiEngineProvider:
             return False
         try:
             token = await self._prepare_bearer(chat_id, user_email)
-        except Exception:  # noqa: BLE001 - a pre-warm never surfaces its own failure
+        except Exception:
             logger.debug("kai engine prepare: could not mint a session token", exc_info=True)
             return False
         try:
@@ -1801,7 +1840,7 @@ class KaiEngineProvider:
                     headers={"Authorization": f"Bearer {token}"},
                     json={},
                 )
-        except Exception:  # noqa: BLE001 - see the docstring: never raises
+        except Exception:
             logger.debug("kai engine prepare: request failed for %s", chat_id, exc_info=True)
             return False
         if resp.status_code == 404:
