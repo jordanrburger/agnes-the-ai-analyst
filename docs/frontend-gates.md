@@ -283,8 +283,16 @@ kinds, and each entry says which it is:
 
 ## The accessibility allowlist only shrinks
 
-`web/gates/a11y-allowlist.json` is the recorded baseline — 541 findings
-across 62 pages. From then on:
+`web/gates/a11y-allowlist.json` is the recorded baseline — 573 findings
+across 65 pages, as of the last re-record. Those two numbers move with every
+recording pass, so read them from the file rather than from here when it
+matters:
+
+```bash
+python3 -c "import json;d=json.load(open('web/gates/a11y-allowlist.json'))['pages'];print(len(d),'pages',sum(map(len,d.values())),'findings')"
+```
+
+From then on:
 
 - a **new** finding fails the gate — fix the page;
 - an allowlist entry whose finding **disappeared** fails the gate — delete
@@ -323,18 +331,17 @@ What the baseline is made of:
 
 | Cause | Entries |
 |---|---|
-| The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 281 |
-| The theme's primary `#0284c7` (4.1:1 on white) on button fills and links | 183 |
-| Semantic status colours (success/warning/danger) just under 4.5:1 on their tinted grounds | 38 |
+| The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 303 |
+| The theme's primary `#0284c7` (4.1:1 on white) on button fills and links | 195 |
+| Semantic status colours (success/warning/danger) just under 4.5:1 on their tinted grounds | 42 |
 | Third-party CodeMirror internals | 18 |
 | Scrollable regions with no keyboard focus target | 11 |
-| The shared nav rail's icon-only links and user-menu button, unnamed while the rail is collapsed | 7 |
-| Everything else — one link distinguished by colour alone, one `role="tablist"` whose children are plain buttons, one deliberately nested control inside a `<summary>` | 3 |
+| Everything else — the shared nav rail's icon-only user-menu button, one link distinguished by colour alone, one `role="tablist"` whose children are plain buttons, one deliberately nested control inside a `<summary>` | 4 |
 
 Nearly all of it is three design-token decisions and one third-party
-widget, not 541 page bugs: change the contrast of the primary, muted and
-status tokens once and the allowlist loses 500-odd entries in a single
-commit. Name an `aria-label` on the shared rail item and seven more go.
+widget, not 573 page bugs: change the contrast of the primary, muted and
+status tokens once and the allowlist loses 540-odd entries in a single
+commit.
 
 ## Adding a page
 

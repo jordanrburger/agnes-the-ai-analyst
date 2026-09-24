@@ -152,15 +152,21 @@ kill_and_wait() {
   return 0
 }
 
+# Take pid $1 down and forget it — but only in that order, and only if the first part worked.
+# The pidfile is the sole record of WHICH pid holds the port, and `serve.sh stop` is the only
+# command that can act on it. Dropping it for a process that is still there turns a recoverable
+# failure into an occupied port nothing has a handle on, so a failed takedown keeps the file and
+# says so through its exit status. Both callers go through here because both owe that promise.
+stop_pid_and_clear() {
+  kill_and_wait "$1" || return 1
+  rm -f "$PIDFILE"
+}
+
 # Do not leave a server we started behind: a live pid that never answers health is exactly
 # the state the `running` guard above exists for, and the next `start` would inherit it.
-# The pidfile is removed only after the process is actually gone — removing it first left
-# `serve.sh stop` with nothing to act on while the server still held the port, so the failure
-# this function reports could not be cleaned up by the one command that exists to do it.
 give_up() {
   echo "$1" >&2
-  kill_and_wait "$2" || true
-  rm -f "$PIDFILE"
+  stop_pid_and_clear "$2" || true
   tail -40 "$LOG" >&2 || true
   exit 1
 }
@@ -365,22 +371,32 @@ case "${1:-}" in
     reset_data
     (
       cd "$ROOT"
-      # Every variable that decides WHERE the app state lives is pinned, not inherited.
-      # This server runs with LOCAL_DEV_MODE=1 — no authentication, every request an admin —
-      # and DATA_DIR alone does not contain it: STATE_DIR overrides ${DATA_DIR}/state,
-      # CONFIG_DIR overrides ./config, and DATABASE_URL/AGNES_DB_URL switch app state to
-      # Postgres wholesale. A shell that exported any of them for a real instance handed this
-      # unauthenticated server that instance's state, secrets vault included. Pinned to the
-      # disposable directory this script created, an exported value cannot reach it; emptying
-      # the two database URLs selects the DuckDB app-state backend inside $DATA.
+      # The server is handed an environment this script ENUMERATES, not the one it inherited.
+      # It runs with LOCAL_DEV_MODE=1 — no authentication, every request an admin — so anything
+      # the caller exported for a real instance would reach it unguarded. Pinning the few
+      # variables that were known to matter was the wrong shape for that: the app resolves
+      # dozens of AGNES_* settings, its vault and OAuth encryption keys, a coordination backend
+      # and a Redis URL straight from the environment, and the list grows with the app. `env -i`
+      # inverts the default, so a variable nobody thought of here is absent rather than silently
+      # in force, and one added to the app tomorrow needs no change here to stay out. Carried
+      # over is only what a process needs to run at all; every setting below is set outright,
+      # DATABASE_URL and AGNES_DB_URL among them by their absence, which is what selects the
+      # DuckDB app-state backend inside $DATA. The signing key is generated per start rather
+      # than taken from the caller — a disposable server on a disposable data directory has no
+      # reason to share a real instance's secret.
+      CARRY=(PATH="$PATH" HOME="$HOME")
+      for inherited in TMPDIR LANG LC_ALL; do
+        if [ -n "${!inherited:-}" ]; then CARRY+=("$inherited=${!inherited}"); fi
+      done
+      nohup env -i "${CARRY[@]}" \
       LOCAL_DEV_MODE=1 TESTING=1 \
       AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 AGNES_NEWS_ENABLED=1 AGNES_STUDIO_ENABLED=1 \
       AGNES_AGENT_PROFILES_ENABLED=1 AGNES_MCP_CONNECTOR_UI_ENABLED=1 \
       AGNES_CHAT_ENABLED=1 AGNES_CONTRIBUTE_SKILL_ENABLED=1 AGNES_STORE_MODERATION_ENABLED=1 \
       AGNES_NAMED_BROWSE_DESTINATIONS=1 \
-      JWT_SECRET_KEY="${JWT_SECRET_KEY:-$(openssl rand -hex 32)}" DATA_DIR="$DATA" \
-      STATE_DIR="$DATA/state" CONFIG_DIR="$ROOT/config" DATABASE_URL= AGNES_DB_URL= \
-      nohup "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
+      JWT_SECRET_KEY="$(openssl rand -hex 32)" DATA_DIR="$DATA" \
+      STATE_DIR="$DATA/state" CONFIG_DIR="$ROOT/config" \
+      "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
       echo $! >"$PIDFILE"
     )
     PID="$(cat "$PIDFILE")"
@@ -416,8 +432,7 @@ case "${1:-}" in
         # told to stop still listening, and refuses with "port 8100 already has something
         # listening on it" — accurate, unhelpful, and indistinguishable from someone else's
         # server. Wait for the process to go, so "stopped" describes what the next command finds.
-        if ! kill_and_wait "$STOP_PID"; then
-          rm -f "$PIDFILE"
+        if ! stop_pid_and_clear "$STOP_PID"; then
           exit 1
         fi
         echo "stopped"

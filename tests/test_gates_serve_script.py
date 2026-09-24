@@ -211,7 +211,7 @@ def idle_venv(tmp_path) -> Path:
     binder = tmp_path / "idle-venv" / "bin"
     binder.mkdir(parents=True)
     uvicorn = binder / "uvicorn"
-    uvicorn.write_text('#!/bin/sh\necho $$ > "$AGNES_TEST_STUB_PIDFILE"\nexec sleep 120\n')
+    uvicorn.write_text('#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 120\n')
     uvicorn.chmod(0o755)
     return binder.parent
 
@@ -229,7 +229,7 @@ def recording_venv(tmp_path) -> Path:
     uvicorn = binder / "uvicorn"
     uvicorn.write_text(
         "#!/bin/sh\n"
-        'printf "%s\\n%s\\n" "$PWD" "$DATA_DIR" >"$AGNES_TEST_STUB_RECORD"\n'
+        'printf "%s\\n%s\\n" "$PWD" "$DATA_DIR" >"$0.record"\n'
         "echo 'ERROR: [Errno 48] Address already in use' >&2\n"
         "exit 1\n"
     )
@@ -379,12 +379,12 @@ def test_a_stalled_health_endpoint_cannot_hang_start(stalled_port, tmp_path, liv
 
 def test_a_server_that_never_becomes_healthy_is_not_left_running(free_port, tmp_path, idle_venv) -> None:
     """Timing out and walking away is what creates the live-but-unhealthy state above."""
-    stub_pidfile = tmp_path / "stub.pid"
+    stub_pidfile = idle_venv / "bin" / "uvicorn.pid"
     result = run_start(
         free_port,
         tmp_path,
         venv=idle_venv,
-        extra={"AGNES_TEST_STUB_PIDFILE": str(stub_pidfile), "AGNES_GATES_READY_TIMEOUT": "3"},
+        extra={"AGNES_GATES_READY_TIMEOUT": "3"},
     )
     assert result.returncode != 0, result.stdout
     pid = int(stub_pidfile.read_text().strip())
@@ -551,14 +551,14 @@ def test_a_relative_data_dir_names_one_directory_not_two(free_port, tmp_path, re
     to be empty on every run accumulated instead, and the marker guard protected a directory
     nothing was using.
     """
-    record = tmp_path / "record"
+    record = recording_venv / "bin" / "uvicorn.record"
     run_start(
         free_port,
         tmp_path,
         venv=recording_venv,
         data_dir=False,
         cwd=tmp_path,
-        extra={"AGNES_GATES_DATA_DIR": "gate-data", "AGNES_TEST_STUB_RECORD": str(record)},
+        extra={"AGNES_GATES_DATA_DIR": "gate-data"},
     )
 
     assert record.exists(), "the stub uvicorn never ran, so the script never got as far as handing it a DATA_DIR"
@@ -800,9 +800,14 @@ def test_stop_says_so_when_even_sigkill_did_not_free_the_port(free_port, tmp_pat
     entirely — and the caller, believing the port free, starts again and is told someone else
     is serving it. `stop` now waits for the pid to go and reports a failure when it does not,
     which is the one answer that lets the caller tell "try again" from "look at pid N".
+
+    The same failure must also leave the pidfile alone. It is the only record of which pid holds
+    the port, and this command is the only thing that can act on it, so deleting it on the way
+    out would take away the retry the caller is being told to make. `start`'s timeout path gives
+    up through the same helper and inherits the guarantee.
     """
     parent, pid = _unreapable_lookalike(free_port)
-    planted_pidfile(free_port, pid)
+    pidfile = planted_pidfile(free_port, pid)
     try:
         result = run_serve(
             "stop",
@@ -815,6 +820,8 @@ def test_stop_says_so_when_even_sigkill_did_not_free_the_port(free_port, tmp_pat
         assert "stopped" not in result.stdout, result.stdout + result.stderr
         assert "survived SIGKILL" in result.stderr, result.stdout + result.stderr
         assert str(pid) in result.stderr, "the failure has to name the pid to look at"
+        assert pidfile.exists(), "the pid still holding the port was left with nothing naming it"
+        assert pidfile.read_text().strip() == str(pid), pidfile.read_text()
     finally:
         _reap(pid)
         parent.kill()
@@ -858,13 +865,16 @@ def test_a_start_will_not_bury_a_corpse_another_start_is_already_burying(
 
 @pytest.fixture
 def wedged_venv(tmp_path) -> Path:
-    """A virtualenv whose `uvicorn` never binds the port AND never answers SIGTERM."""
+    """A virtualenv whose `uvicorn` never binds the port AND never answers SIGTERM.
+
+    It records its own pid beside itself rather than at a path named by an environment
+    variable: `start` hands the server an enumerated environment, so a stub that needed
+    something inherited to work would be testing an environment no real server is given.
+    """
     binder = tmp_path / "wedged-venv" / "bin"
     binder.mkdir(parents=True)
     uvicorn = binder / "uvicorn"
-    uvicorn.write_text(
-        "#!/bin/sh\ntrap '' TERM\necho $$ > \"$AGNES_TEST_STUB_PIDFILE\"\nwhile :; do sleep 1; done\n"
-    )
+    uvicorn.write_text('#!/bin/sh\ntrap \'\' TERM\necho $$ > "$0.pid"\nwhile :; do sleep 1; done\n')
     uvicorn.chmod(0o755)
     return binder.parent
 
@@ -880,21 +890,16 @@ def test_giving_up_on_a_wedged_server_frees_the_port_before_start_returns(
     the pidfile on its way out. That left the one state nothing could clear: the port occupied,
     and `serve.sh stop` with no pidfile to act on.
     """
-    stub_pidfile = tmp_path / "wedged.pid"
     result = run_start(
         free_port,
         tmp_path,
         venv=wedged_venv,
-        extra={
-            "AGNES_TEST_STUB_PIDFILE": str(stub_pidfile),
-            "AGNES_GATES_READY_TIMEOUT": "3",
-            "AGNES_GATES_STOP_TIMEOUT": "2",
-        },
+        extra={"AGNES_GATES_READY_TIMEOUT": "3", "AGNES_GATES_STOP_TIMEOUT": "2"},
     )
 
     assert result.returncode != 0, result.stdout
     assert "ignored SIGTERM" in result.stderr, result.stdout + result.stderr
-    pid = int(stub_pidfile.read_text().strip())
+    pid = int((wedged_venv / "bin" / "uvicorn.pid").read_text().strip())
     try:
         with pytest.raises(OSError):
             os.kill(pid, 0)  # gone by the time `start` returned, not merely signalled
@@ -905,49 +910,68 @@ def test_giving_up_on_a_wedged_server_frees_the_port_before_start_returns(
 
 @pytest.fixture
 def env_recording_venv(tmp_path) -> Path:
-    """A stub uvicorn that records the state-locating variables it was handed."""
+    """A stub uvicorn that records, beside itself, the environment it was handed."""
     binder = tmp_path / "env-venv" / "bin"
     binder.mkdir(parents=True)
     uvicorn = binder / "uvicorn"
-    uvicorn.write_text(
-        "#!/bin/sh\n"
-        'printf "DATA_DIR=%s\\nSTATE_DIR=%s\\nCONFIG_DIR=%s\\nDATABASE_URL=%s\\nAGNES_DB_URL=%s\\n" '
-        '"$DATA_DIR" "$STATE_DIR" "$CONFIG_DIR" "$DATABASE_URL" "$AGNES_DB_URL" '
-        '>"$AGNES_TEST_STUB_RECORD"\n'
-        "exit 1\n"
-    )
+    uvicorn.write_text("#!/bin/sh\nexport -p >\"$0.env\"\nexit 1\n")
     uvicorn.chmod(0o755)
     return binder.parent
 
 
-def test_the_gate_server_never_inherits_a_real_instances_state(free_port, tmp_path, env_recording_venv) -> None:
-    """This server runs unauthenticated, so where its state lives cannot be the caller's choice.
+def _recorded_env(venv: Path) -> dict[str, str]:
+    """Parse the stub's `export -p` dump into the environment the server actually got."""
+    handed: dict[str, str] = {}
+    for line in (venv / "bin" / "uvicorn.env").read_text().splitlines():
+        line = line.removeprefix("export ").removeprefix("declare -x ")
+        name, sep, value = line.partition("=")
+        if sep:
+            handed[name] = shlex.split(value)[0] if value else ""
+    return handed
 
-    `start` sets LOCAL_DEV_MODE=1 — no login, every request an admin — and used to pin only
-    DATA_DIR. STATE_DIR overrides ${DATA_DIR}/state, CONFIG_DIR overrides ./config, and
-    DATABASE_URL/AGNES_DB_URL move app state to Postgres wholesale, so a shell that had exported
-    any of them for a real instance handed that instance's state, secrets vault included, to a
-    server with no authentication in front of it.
+
+def test_the_gate_server_never_inherits_a_real_instances_state(free_port, tmp_path, env_recording_venv) -> None:
+    """This server runs unauthenticated, so its whole environment is enumerated, not inherited.
+
+    `start` sets LOCAL_DEV_MODE=1 — no login, every request an admin — and used to pin only the
+    handful of variables somebody had thought of, passing the rest of the caller's environment
+    straight through. That is the wrong default for a server with no authentication in front of
+    it: the app reads its vault key, its OAuth encryption key, a coordination backend and a Redis
+    URL from the environment too, and the set grows with the app. Nothing arrives now unless this
+    script puts it there.
     """
-    record = tmp_path / "env.txt"
     result = run_start(
         free_port,
         tmp_path,
         venv=env_recording_venv,
         extra={
-            "AGNES_TEST_STUB_RECORD": str(record),
             "STATE_DIR": "/somebody/elses/state",
             "CONFIG_DIR": "/somebody/elses/config",
             "DATABASE_URL": "postgresql://user:pw@prod/agnes",
             "AGNES_DB_URL": "postgresql://user:pw@prod/agnes",
+            "AGNES_VAULT_KEY": "a-real-instances-vault-key",
+            "AGNES_OAUTH_ENC_KEY": "a-real-instances-oauth-key",
+            "AGNES_COORDINATION_BACKEND": "redis",
+            "AGNES_REDIS_URL": "redis://prod/0",
+            "AGNES_BOOTSTRAP_TOKEN": "a-real-instances-bootstrap-token",
+            "ANTHROPIC_API_KEY": "a-real-key",
         },
     )
 
     assert result.returncode != 0, result.stdout
-    handed = dict(line.split("=", 1) for line in record.read_text().splitlines())
+    handed = _recorded_env(env_recording_venv)
     data = Path(handed["DATA_DIR"])
     assert data == tmp_path / "data", handed
     assert Path(handed["STATE_DIR"]) == data / "state", handed
     assert Path(handed["CONFIG_DIR"]) == REPO / "config", handed
-    assert handed["DATABASE_URL"] == "", handed
-    assert handed["AGNES_DB_URL"] == "", handed
+    for hostile in (
+        "DATABASE_URL",
+        "AGNES_DB_URL",
+        "AGNES_VAULT_KEY",
+        "AGNES_OAUTH_ENC_KEY",
+        "AGNES_COORDINATION_BACKEND",
+        "AGNES_REDIS_URL",
+        "AGNES_BOOTSTRAP_TOKEN",
+        "ANTHROPIC_API_KEY",
+    ):
+        assert not handed.get(hostile), f"{hostile} reached the unauthenticated server: {handed}"
