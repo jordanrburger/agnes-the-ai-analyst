@@ -98,6 +98,53 @@ def test_contribute_stamps_assigned_by_on_the_grant(e2e_env):
     assert matching[0]["assigned_by"] == "tester@test"
 
 
+def test_grant_write_is_id_based_not_name_based(e2e_env, monkeypatch):
+    """TCRD-269 item 2: the group name is resolved to an id exactly once,
+    up front — the grant-write step itself (``ensure_grant`` via
+    ``_grant_plugin_to_group_id``) never re-resolves a name, mirroring every
+    other grant-issuing call site."""
+    from src.repositories.user_groups import UserGroupsRepository
+
+    calls = []
+    original = UserGroupsRepository.get_by_name
+
+    def counting_get_by_name(self, name):
+        calls.append(name)
+        return original(self, name)
+
+    monkeypatch.setattr(UserGroupsRepository, "get_by_name", counting_get_by_name)
+
+    contribute_skill(_SKILL, registered_by="tester@test", grant_group="Admin")
+
+    # Resolved once — not once per internal grant-write step, and not
+    # re-resolved by whatever writes the grant row.
+    assert calls == ["Admin"]
+
+
+def test_grant_writes_by_id_and_skips_a_bespoke_name_lookup(e2e_env):
+    """`_grant_plugin_to_group_id` — the actual write — takes an id and
+    performs no name lookup of its own."""
+    from src.repositories import resource_grants_repo, user_groups_repo
+    from src.skill_contribution import CONTRIBUTED_MARKETPLACE_SLUG, _grant_plugin_to_group_id
+
+    admin = user_groups_repo().get_by_name("Admin")
+    _grant_plugin_to_group_id(admin["id"], "some-plugin", assigned_by="tester@test")
+
+    grants = resource_grants_repo().list_for_groups([admin["id"]])
+    matching = [
+        g
+        for g in grants
+        if g["resource_type"] == "marketplace_plugin"
+        and g["resource_id"] == f"{CONTRIBUTED_MARKETPLACE_SLUG}/some-plugin"
+    ]
+    assert matching and matching[0]["assigned_by"] == "tester@test"
+
+
+def test_unknown_group_leaves_skill_published_but_ungranted(e2e_env):
+    res = contribute_skill(_SKILL, registered_by="tester@test", grant_group="Nonexistent Group")
+    assert res["granted_group"] is None
+
+
 def test_contribute_is_idempotent(e2e_env):
     from src.repositories import marketplace_plugins_repo
 

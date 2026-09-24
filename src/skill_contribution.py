@@ -137,26 +137,36 @@ def _upsert_manifest_entry(repo_root: Path, plugin_name: str, description: str) 
     manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def _grant_to_group(group_name: str, plugin_name: str, assigned_by: str | None = None) -> bool:
-    """Grant the plugin to a group so it appears in the served marketplace.
+def _resolve_group_id(group_name: str) -> str | None:
+    """Resolve an admin-chosen group NAME to its id, once, up front.
 
-    Returns False (and logs) when the group does not exist — the skill is
-    still on disk and cached, just not visible to anyone until granted.
+    Every other grant-issuing call site (``POST /api/admin/grants`` and
+    everything that wraps ``ensure_grant``) already receives a ``group_id``
+    and never re-resolves a name at write time. Contributing a skill is the
+    one place an admin picks a group by its human-readable name (the web
+    form's ``<select>`` and the CLI both send ``grant_group`` as a name, and
+    that boundary is worth keeping — a name is what a person types/reads),
+    so the name->id translation has to happen somewhere. It belongs here,
+    once, rather than fused into the grant-write step below.
     """
-    from src.repositories import resource_grants_repo, user_groups_repo
+    from src.repositories import user_groups_repo
 
     group = user_groups_repo().get_by_name(group_name)
-    if not group:
-        logger.warning("contribute: group %r not found; skill left ungranted", group_name)
-        return False
+    return group["id"] if group else None
+
+
+def _grant_plugin_to_group_id(group_id: str, plugin_name: str, assigned_by: str | None = None) -> None:
+    """Write the grant. Purely id-based, mirroring ``ensure_grant`` itself
+    and every other surface that calls it — no name lookup happens here."""
+    from src.repositories import resource_grants_repo
+
     resource_grants_repo().ensure_grant(
-        group_id=group["id"],
+        group_id=group_id,
         resource_type="marketplace_plugin",
         resource_id=f"{CONTRIBUTED_MARKETPLACE_SLUG}/{plugin_name}",
         assigned_by=assigned_by,
         source=GRANT_SOURCE,
     )
-    return True
 
 
 def contribute_skill(
@@ -191,6 +201,15 @@ def contribute_skill(
         raise SkillContributionError(f"Could not derive a valid plugin name from {raw_name!r}.")
     description = (fm.get("description") or "").strip() or f"Contributed skill: {raw_name}"
 
+    # Resolve the group NAME to an id up front — a single lookup, outside
+    # the marketplace lock, that leaves the grant-write step below purely
+    # id-based like every other grant-issuing call site. A miss still
+    # publishes the skill; it is just left ungranted (same contract as
+    # before).
+    group_id = _resolve_group_id(grant_group)
+    if group_id is None:
+        logger.warning("contribute: group %r not found; skill left ungranted", grant_group)
+
     # Serialize the disk write + manifest read-modify-write + cache refresh
     # under the same process-wide lock the nightly sync uses (src.marketplace._lock),
     # so two concurrent contributions — or a contribution racing a sync — can't
@@ -223,7 +242,9 @@ def contribute_skill(
         plugin_count = _refresh_plugin_cache(CONTRIBUTED_MARKETPLACE_SLUG)
 
         # 5. Grant so it shows up in the served feed + browse page.
-        granted = _grant_to_group(grant_group, plugin_name, assigned_by=registered_by)
+        if group_id is not None:
+            _grant_plugin_to_group_id(group_id, plugin_name, assigned_by=registered_by)
+        granted = group_id is not None
 
     detail_url = f"/marketplace/curated/{CONTRIBUTED_MARKETPLACE_SLUG}/{plugin_name}"
     skill_url = f"{detail_url}/skill/{plugin_name}"
