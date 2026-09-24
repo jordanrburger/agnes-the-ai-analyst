@@ -17,7 +17,7 @@ import type { Plugin as PostcssPlugin, Rule } from 'postcss'
    it. `#agnes-spa` is the mount point; `.tailwindcss-preflight` is the Radix
    portal div, which lives outside the mount and needs the same tokens. `:host`
    is left alone — it addresses a shadow root, never the legacy document. */
-const SCOPE = '#agnes-spa, .tailwindcss-preflight'
+export const SCOPE = '#agnes-spa, .tailwindcss-preflight'
 
 const DESIGN_PACKAGE = '@keboola/design'
 

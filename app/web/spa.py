@@ -137,10 +137,25 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
     return routes
 
 
-def read_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any] | None:
-    if not path.exists():
+def read_manifest(path: Path | None = None) -> dict[str, Any] | None:
+    """The built bundle's manifest, or ``None`` when there is no usable one.
+
+    Missing, half-written and malformed all mean the same thing — no finished
+    build — and none of them is a server fault, so each one fails soft into the
+    visible notice rather than a 500 on every SPA page.
+    """
+    path = path or MANIFEST_PATH
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.warning("SPA manifest unreadable at %s: %s", path, exc)
+        return None
+    if not isinstance(manifest, dict):
+        log.warning("SPA manifest at %s is not an object", path)
+        return None
+    return manifest
 
 
 def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -> Markup:
@@ -208,11 +223,14 @@ def brand_tokens_css() -> str:
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
+    # The dev server serves its own assets, so a built manifest is neither read
+    # nor needed there — a stale or missing one must not decide the tags.
+    dev_server = os.environ.get(DEV_SERVER_ENV) or None
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
         spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
-        spa_asset_tags=asset_tags(read_manifest(), os.environ.get(DEV_SERVER_ENV) or None),
+        spa_asset_tags=asset_tags(None if dev_server else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
     template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"

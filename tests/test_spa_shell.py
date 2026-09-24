@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,9 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 from app.web import spa
+
+# Captured before any fixture stubs it out, so a test can put the real one back.
+REAL_READ_MANIFEST = spa.read_manifest
 
 ADMIN_USER = {"id": 7, "email": "admin@example.com", "name": "Ada", "is_admin": True}
 PLAIN_USER = {"id": 8, "email": "user@example.com", "name": None, "is_admin": False}
@@ -83,6 +87,26 @@ def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest
     monkeypatch.setattr(spa, "get_brand", lambda: object())
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
     assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
+
+
+def test_read_manifest_missing_file_is_no_bundle(tmp_path: Path) -> None:
+    assert spa.read_manifest(tmp_path / "nope.json") is None
+
+
+def test_read_manifest_half_written_file_is_no_bundle(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A build killed mid-write leaves truncated JSON. Every SPA page reads this
+    file, so raising here would 500 the lot of them instead of showing the notice."""
+    p = tmp_path / "manifest.json"
+    p.write_text('{"src/main.tsx": {"file": "assets/m')
+    with caplog.at_level(logging.WARNING):
+        assert spa.read_manifest(p) is None
+    assert str(p) in caplog.text
+
+
+def test_read_manifest_non_object_is_no_bundle(tmp_path: Path) -> None:
+    p = tmp_path / "manifest.json"
+    p.write_text("[]")
+    assert spa.read_manifest(p) is None
 
 
 def test_asset_tags_from_manifest() -> None:
@@ -198,6 +222,30 @@ def test_spa_false_route_is_not_mounted(shell_app: TestClient) -> None:
 def test_dev_server_env_switches_tags(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
     r = shell_app.get("/admin/widgets")
+    assert "http://localhost:5173/static/spa/@vite/client" in r.text
+
+
+def test_unreadable_manifest_renders_the_alert_not_a_500(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bad = tmp_path / "manifest.json"
+    bad.write_text("{")
+    monkeypatch.setattr(spa, "MANIFEST_PATH", bad)
+    monkeypatch.setattr(spa, "read_manifest", REAL_READ_MANIFEST)
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert 'role="alert"' in r.text
+
+
+def test_dev_server_does_not_read_the_manifest(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
+
+    def refuse(path: Path | None = None) -> None:
+        raise AssertionError("read the built manifest while the dev server was configured")
+
+    monkeypatch.setattr(spa, "read_manifest", refuse)
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
     assert "http://localhost:5173/static/spa/@vite/client" in r.text
 
 

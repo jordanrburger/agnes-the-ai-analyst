@@ -3,12 +3,13 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import postcss from 'postcss'
 import { describe, expect, it } from 'vitest'
-import { scopeDesignTokensPostcss, scopeRootSelector } from './scope-design-tokens'
+import { SCOPE, scopeDesignTokensPostcss, scopeRootSelector } from './scope-design-tokens'
 
 const require_ = createRequire(import.meta.url)
 const DESIGN_CSS = require_.resolve('@keboola/design/styles/compiled')
 // Vitest's root is web/, so the legacy sheet sits one level up.
 const LEGACY_CSS = resolve(process.cwd(), '../app/web/static/css/design-tokens.css')
+const BRANDING_PY = resolve(process.cwd(), '../app/branding.py')
 
 const run = (css: string, from: string) =>
   postcss([scopeDesignTokensPostcss()]).process(css, { from }).css
@@ -20,6 +21,18 @@ describe('scopeRootSelector', () => {
 
   it('keeps :host, which addresses a shadow root and never the legacy document', () => {
     expect(scopeRootSelector(':root,:host')).toBe('#agnes-spa, .tailwindcss-preflight, :host')
+  })
+})
+
+describe('the server’s mirror of SCOPE', () => {
+  it('matches what app/branding.py outranks', () => {
+    // An operator brand's tokens are emitted by the shell for these same two
+    // elements and have to win against this block. app/branding.py can only
+    // write a heavier selector if it knows which one it is up against, so the
+    // string lives in both places and is pinned from both sides.
+    expect(readFileSync(BRANDING_PY, 'utf8')).toContain(
+      `SPA_DESIGN_TOKEN_SELECTOR: Final = "${SCOPE}"`,
+    )
   })
 })
 
