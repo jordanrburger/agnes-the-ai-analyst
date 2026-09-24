@@ -181,14 +181,19 @@
           <th>Table</th>
           <th>Source</th>
           <th>Status</th>
-          <th>Last sync</th>
+          <th>Refresh</th>
+          <th>Upstream changed</th>
+          <th>Downloaded</th>
+          <th>Last checked</th>
+          <th>Views rebuilt</th>
           <th>Rows</th>
           <th>Size</th>
           <th>Error</th>
+          <th></th>
         </tr>
       </thead>
       <tbody id="sync-tbody">
-        <tr><td colspan="7" class="sync-blank">Loading…</td></tr>
+        <tr><td colspan="12" class="sync-blank">Loading…</td></tr>
       </tbody>
     </table>
   </div>
@@ -239,13 +244,33 @@ function fmtSize(bytes) {
 function fmtDate(s) {
   if (!s) return "—";
   const d = new Date(s);
-  if (isNaN(d)) return s;
+  // Callers interpolate the result into innerHTML: a value that is not a
+  // date is shown verbatim, so it must be escaped like any other text.
+  if (isNaN(d)) return esc(s);
   const now = new Date();
   const diff = Math.floor((now - d) / 1000);
   if (diff < 60) return diff + "s ago";
   if (diff < 3600) return Math.floor(diff / 60) + "m ago";
   if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
   return d.toLocaleDateString();
+}
+
+// The chip text for a table's `refresh_mode` (TEAG-45 Part 1c). `scheduled`
+// shows the actual `sync_schedule` expression rather than a generic word —
+// that's the one value an operator actually needs to read at a glance.
+const REFRESH_MODE_LABEL = {
+  on_change: "when changed",
+  manual: "manual",
+  always: "every sweep",
+  remote: "live (remote)",
+};
+
+function refreshChip(r) {
+  const mode = r.refresh_mode || "always";
+  // `effective_sync_schedule` is what the sweep runs — for a materialized
+  // row with no stored schedule that is the hourly default, not "every sweep".
+  if (mode === "scheduled") return esc(r.effective_sync_schedule || r.sync_schedule || "scheduled");
+  return REFRESH_MODE_LABEL[mode] || esc(mode);
 }
 
 function renderTable() {
@@ -266,7 +291,7 @@ function renderTable() {
   }
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="sync-blank">${ft ? "No matches." : "No tables registered."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="12" class="sync-blank">${ft ? "No matches." : "No tables registered."}</td></tr>`;
     return;
   }
 
@@ -278,14 +303,23 @@ function renderTable() {
     // Classes, not inline `var(--legacy, #hex)` styles: every one of those
     // carried a raw hex fallback, so a cell that failed to resolve its token
     // fell back to the light theme's ink on whatever surface it sat on.
+    // Any row the extractor can (re)download on request — including a
+    // `manual` table that has never been downloaded, which is exactly when
+    // the button is most needed. Only `remote` rows have nothing to fetch.
+    const hasData = (r.query_mode || "local") !== "remote";
     tr.innerHTML = `
       <td><a class="sync-name" href="/admin/tables">${esc(r.id)}</a></td>
       <td class="sync-sub">${esc(r.source_type || "—")}${r.bucket ? " · " + esc(r.bucket) : ""}</td>
       <td><span class="status-pill ${pillClass}">${esc(status)}</span></td>
+      <td class="sync-sub">${refreshChip(r)}</td>
+      <td class="sync-sub">${fmtDate(r.upstream_changed_at)}</td>
+      <td class="sync-sub">${fmtDate(r.downloaded_at)}</td>
+      <td class="sync-sub">${fmtDate(r.last_checked_at)}</td>
       <td class="sync-sub">${fmtDate(r.last_sync)}</td>
       <td class="sync-num">${r.rows != null ? Number(r.rows).toLocaleString() : "—"}</td>
       <td class="sync-num">${fmtSize(r.file_size_bytes)}</td>
       <td>${r.last_sync_error ? `<span class="error-cell" title="${esc(r.last_sync_error)}">${esc(r.last_sync_error)}</span>` : ""}</td>
+      <td>${hasData ? `<button type="button" class="btn btn-secondary btn-sm sync-download-now" data-id="${esc(r.id)}">Download now</button>` : "—"}</td>
     `;
     tbody.appendChild(tr);
   }
@@ -477,6 +511,43 @@ document.getElementById("trigger-btn").addEventListener("click", async () => {
 document.getElementById("table-search").addEventListener("input", e => {
   filterText = e.target.value;
   renderTable();
+});
+
+// Per-row "Download now" — the same `/api/sync/trigger` the toolbar button
+// uses, scoped to one table id, then followed through the page's existing
+// job-tracking path (`lastJobId` + `checkStatus`) so its outcome lands in
+// the same run summary / error banner a full sweep would.
+document.getElementById("sync-tbody").addEventListener("click", async e => {
+  const btn = e.target.closest(".sync-download-now");
+  if (!btn) return;
+  const id = btn.getAttribute("data-id");
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/sync/trigger", {
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tables: [id] }),
+    });
+    if (r.ok || r.status === 202) {
+      const body = await r.json().catch(() => ({}));
+      toast("Download started for " + id, "success");
+      lastJobId = body.job_id || null;
+      await checkStatus();
+    } else if (r.status === 409) {
+      const body = await r.json().catch(() => ({}));
+      const jobId = body.detail && body.detail.job_id;
+      toast(jobId ? "Sync already running (job " + jobId + ")" : "Sync already running", "");
+      if (jobId) lastJobId = jobId;
+      await checkStatus();
+    } else {
+      const d = await r.json().catch(() => ({}));
+      toast("Download failed: " + (d.detail || r.statusText), "error");
+    }
+  } catch (err) {
+    toast("Download failed: " + err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // One polling chain owns initial loading and subsequent refreshes.

@@ -48,6 +48,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`leak-matrix.md`](leak-matrix.md) — persona × resource leak sweep against a live instance (`scripts/leak_matrix.py`)
 - [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
+- [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity

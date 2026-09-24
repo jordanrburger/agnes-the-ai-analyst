@@ -803,6 +803,35 @@ _PLAN_COPY = _ApprovalCopy(
 )
 
 
+def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
+    """The ``approval_resolved`` frame, with the tool id when there is one.
+
+    EVERY emission builds it here so no path can quietly lose the id the
+    others carry — they were separate literals once and had already drifted.
+
+    ``remembered`` marks a resolution that closes a call nobody was asked
+    about, because an earlier "allow for session" already covered it; the
+    engine provider has used the same flag since #2161.
+    """
+    frame = {
+        "type": "approval_resolved",
+        "request_id": request_id,
+        "decision": decision,
+        # Literal key for the drift guard, like the others; dropped when
+        # false so an ordinary resolution keeps exactly the shape it had.
+        "remembered": remembered,
+        # Literal key, deleted when empty — `tests/test_agent_sse.py`'s
+        # emitter/mapper drift guard parses this module's AST and sees
+        # literal keys only, so a field added by assignment reads to it as
+        # one the mapper invents (spec Decision 8).
+        "tool_use_id": tool_use_id,
+    }
+    for optional in ("remembered", "tool_use_id"):
+        if not frame[optional]:
+            del frame[optional]
+    return frame
+
+
 @dataclass(frozen=True, slots=True)
 class _ApprovalRequest:
     """One tool call suspended on a human, as both the card and the model
@@ -830,6 +859,13 @@ class _ApprovalRequest:
     #: never the tool name, so a second tool that proposes a plan needs no
     #: client change.
     plan: str = ""
+    #: The CLI's id for the tool call being gated. The SDK hands it to the
+    #: PreToolUse callback and the runner used to drop it, which is why NO
+    #: decision taken in the native runner was ever recorded on a
+    #: transcript row: the manager pairs a resolution with its buffered
+    #: `tool_call` on exactly this id, and `appr-…` request ids match
+    #: nothing (#2161 fixed the engine path only).
+    tool_use_id: str = ""
 
 
 class ApprovalGate:
@@ -994,7 +1030,7 @@ class ApprovalGate:
         """
         tool_name = str(input_data.get("tool_name") or "")
         try:
-            return await self._check(tool_name, input_data.get("tool_input") or {})
+            return await self._check(tool_name, input_data.get("tool_input") or {}, str(tool_use_id or ""))
         except asyncio.CancelledError:
             # Turn cancellation, not a gate failure — must stay cancellation
             # or the SDK never learns the call was abandoned.
@@ -1014,7 +1050,7 @@ class ApprovalGate:
                 "has the traceback) rather than retrying.",
             )
 
-    async def _check(self, tool_name: str, tool_input: dict) -> dict:
+    async def _check(self, tool_name: str, tool_input: dict, tool_use_id: str = "") -> dict:
         """Unguarded body of :meth:`check` — see it for the fail-closed wrap.
 
         A dispatch over :func:`classify_tool` and nothing else. Every arm
@@ -1033,7 +1069,7 @@ class ApprovalGate:
             case ToolGate.PLAN_ENTRY:
                 return self._check_plan_entry()
             case ToolGate.PLAN:
-                return await self._check_plan_exit(tool_input)
+                return await self._check_plan_exit(tool_input, tool_use_id)
 
         # COMMAND / MCP / UNKNOWN: the workspace file hook runs FIRST for
         # all three. It is the operator's policy surface and a `deny` it
@@ -1048,12 +1084,12 @@ class ApprovalGate:
             return _hook_output("deny", reason or "Denied by workspace policy.")
         match gate:
             case ToolGate.MCP:
-                return await self._check_mcp_tool(tool_name, tool_input)
+                return await self._check_mcp_tool(tool_name, tool_input, tool_use_id)
             case ToolGate.UNKNOWN:
-                return await self._check_unknown_tool(tool_name, tool_input)
+                return await self._check_unknown_tool(tool_name, tool_input, tool_use_id)
         if decision != "ask":
             return {}
-        return await self._check_command(tool_input, reason)
+        return await self._check_command(tool_input, reason, tool_use_id)
 
     async def _file_hook_verdict(self, tool_name: str, tool_input: dict) -> tuple[str, str]:
         """Run the workspace hook off the event loop; ``(decision, reason)``."""
@@ -1062,7 +1098,7 @@ class ApprovalGate:
             (verdict or {}).get("permissionDecisionReason") or ""
         )
 
-    async def _check_command(self, tool_input: dict, reason: str) -> dict:
+    async def _check_command(self, tool_input: dict, reason: str, tool_use_id: str = "") -> dict:
         """A `Bash` command the workspace hook flagged ``ask``."""
         command = str(tool_input.get("command", ""))
         return await self._round_trip(
@@ -1080,6 +1116,7 @@ class ApprovalGate:
                 # #1145).
                 session_key=command,
                 copy=_COMMAND_COPY,
+                tool_use_id=tool_use_id,
             )
         )
 
@@ -1108,7 +1145,7 @@ class ApprovalGate:
             "and do it.",
         )
 
-    async def _check_plan_exit(self, tool_input: dict) -> dict:
+    async def _check_plan_exit(self, tool_input: dict, tool_use_id: str = "") -> dict:
         """`ExitPlanMode` — always a human decision (#2693).
 
         The CLI's own permission check for this tool is an unconditional
@@ -1162,10 +1199,11 @@ class ApprovalGate:
                 # Whole, not sliced: over-length was refused above, so what
                 # the card shows is what the tool will run.
                 plan=plan,
+                tool_use_id=tool_use_id,
             )
         )
 
-    async def _check_unknown_tool(self, tool_name: str, tool_input: dict) -> dict:
+    async def _check_unknown_tool(self, tool_name: str, tool_input: dict, tool_use_id: str = "") -> dict:
         """A builtin this table does not classify — ask, and say so.
 
         Fail closed, the same direction the MCP allowlist fails. The class
@@ -1197,10 +1235,11 @@ class ApprovalGate:
                 ),
                 session_key=f"{tool_name} {arguments}",
                 copy=_UNKNOWN_COPY,
+                tool_use_id=tool_use_id,
             )
         )
 
-    async def _check_mcp_tool(self, tool_name: str, tool_input: dict) -> dict:
+    async def _check_mcp_tool(self, tool_name: str, tool_input: dict, tool_use_id: str = "") -> dict:
         """Approval verdict for one ``mcp__<server>__<tool>`` call, AFTER the
         file hook has had its say (a hook ``deny`` never reaches here).
 
@@ -1227,6 +1266,7 @@ class ApprovalGate:
                 # next one with different arguments.
                 session_key=f"{tool_name} {arguments}",
                 copy=_MCP_COPY,
+                tool_use_id=tool_use_id,
             )
         )
 
@@ -1239,6 +1279,22 @@ class ApprovalGate:
         varies through ``req.copy``.
         """
         if req.session_key and req.session_key in self._session_approved:
+            # Cardless, but NOT silent. No request was raised, so there is
+            # nothing to draw — yet this call still ran on a human's earlier
+            # decision, and without a resolution frame its tool row is the
+            # one row in the turn that looks ungated. `remembered` is how a
+            # reader tells "you approved this one" from "you approved the
+            # one it was cached from"; the engine provider has emitted
+            # exactly this for the same case since #2161 (Devin review on
+            # #2726).
+            self._emit(
+                _resolved_frame(
+                    f"appr-remembered-{uuid.uuid4().hex[:12]}",
+                    "allow_session",
+                    req.tool_use_id,
+                    remembered=True,
+                )
+            )
             return _hook_output("allow", "approved by user for this session")
         # Every outcome template sees the same fields, so a new class
         # cannot find one of them missing.
@@ -1278,9 +1334,15 @@ class ApprovalGate:
             # by assignment reads to it as a field nobody writes (spec
             # Decision 8 — the same trap `remembered` fell into).
             "plan": req.plan,
+            # Same literal-then-delete shape, and optional for the same
+            # reason: the fake-agent path and an SDK that hands the hook no
+            # id have none, and a null would make the manager's "did this
+            # pair with a tool row" check meaningless.
+            "tool_use_id": req.tool_use_id,
         }
-        if not frame["plan"]:
-            del frame["plan"]
+        for optional in ("plan", "tool_use_id"):
+            if not frame[optional]:
+                del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
         # what makes the request answerable: once it leaves this process the
         # answer can come back at any moment, and `resolve()` drops a decision
@@ -1310,13 +1372,7 @@ class ApprovalGate:
             # the request stayed in pending_approvals and the card came back
             # on every reconnect with buttons that did nothing (review
             # finding on #1145).
-            self._emit(
-                {
-                    "type": "approval_resolved",
-                    "request_id": request_id,
-                    "decision": "cancelled",
-                }
-            )
+            self._emit(_resolved_frame(request_id, "cancelled", req.tool_use_id))
             raise
         finally:
             # Must be a finally, not just the timeout branch: cancellation
@@ -1334,13 +1390,7 @@ class ApprovalGate:
             # happened, before the frame clients render and the transcript's
             # tool row is stamped from (Devin review on #2724).
             outcome = "allow"
-        self._emit(
-            {
-                "type": "approval_resolved",
-                "request_id": request_id,
-                "decision": outcome,
-            }
-        )
+        self._emit(_resolved_frame(request_id, outcome, req.tool_use_id))
         if outcome in ("allow", "allow_session"):
             if self.stop_signal is not None:
                 self.stop_signal.record_human_response()

@@ -432,7 +432,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
             assert gone_js not in js, f"dead picker code left behind: {gone_js}"
         # The retired composer footer row stays retired.
         assert ".cloud-chat-composer-foot {" not in css, "the footer row is back"
-        assert ".rdb-context {" not in re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        assert ".rdb-context {" not in re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
 
     def test_the_identity_IS_the_switcher(self):
         """The agent's name is the page's heading AND the control that changes
@@ -994,8 +994,12 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         """The `/chat?agent=` deep link and a starter chip both open a session
         within the same tick as the `/api/v1/agents` fetch."""
         js = self._js()
-        idx_await = js.index("await _agentsLoaded;\n    const agent = _agentById(_currentAgentId);")
-        assert idx_await > 0
+        # Not a single concatenated literal: TEAG-158/Devin Review on #2814
+        # inserted a generation check + the skeleton's clear between the
+        # await and the lookup, so only the ORDER is load-bearing here.
+        idx_await = js.index("await _agentsLoaded;")
+        idx_lookup = js.index("const agent = _agentById(_currentAgentId);")
+        assert 0 < idx_await < idx_lookup
 
 
 class TestTheSessionListSaysWhoAnswered:
@@ -1192,14 +1196,12 @@ class TestAnUncommittedPickDoesNotOutliveItsLanding:
         js = self._js()
         start = js.index("function _clearPendingAgent() {")
         body = js[start : js.index("\n}\n", start) + 3]
-        script = "\n".join(
-            [
-                "let _pendingAgentSlug = 'revenue';",
-                "let _pendingAgentId = 'agt_1';",
-                body,
-                "_clearPendingAgent();",
-                "console.log(JSON.stringify([_pendingAgentSlug, _pendingAgentId]));",
-            ]
+        script = (
+            "let _pendingAgentSlug = 'revenue';\n"
+            "let _pendingAgentId = 'agt_1';\n"
+            f"{body}\n"
+            "_clearPendingAgent();\n"
+            "console.log(JSON.stringify([_pendingAgentSlug, _pendingAgentId]));"
         )
         out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=True)
         assert json.loads(out.stdout) == [None, None]

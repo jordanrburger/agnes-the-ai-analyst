@@ -55,7 +55,7 @@ def _ready_case() -> str:
 
 
 def _load_and_render_body() -> str:
-    return _slice(_chat(), "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {", "\n}\n")
+    return _slice(_chat(), "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {", "\n}\n")
 
 
 def _reconcile_block() -> str:

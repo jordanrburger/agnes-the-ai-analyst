@@ -1938,6 +1938,17 @@
             ],
             "title": "Description"
           },
+          "downloaded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloaded At"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1973,6 +1984,17 @@
             "title": "Query Mode",
             "type": "string"
           },
+          "refresh_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Mode"
+          },
           "source_type": {
             "anyOf": [
               {
@@ -1994,6 +2016,17 @@
               }
             ],
             "title": "Sync Strategy"
+          },
+          "upstream_changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Changed At"
           }
         },
         "required": [
