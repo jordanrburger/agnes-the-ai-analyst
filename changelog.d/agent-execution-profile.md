@@ -19,7 +19,9 @@
   `429 run_budget_exhausted`. There is no `Retry-After`. The check applies to
   both the native runner and the kai engine.
 - **The profile reaches every sandbox.** The native runner reads the new
-  `AGNES_MAX_TURNS` and a per-agent `AGNES_PER_TOOL_CALL_SECONDS`. The docker
+  `AGNES_MAX_TURNS` and a per-agent `AGNES_PER_TOOL_CALL_SECONDS`; its SDK
+  cannot time one tool call, so there the tool timeout is a per-turn wall-clock
+  allowance (timeout × the turn's tool-call budget). The docker
   provider picks the template's image from the new `chat.docker_images`
   mapping. The kai engine's session JWT carries a `sandbox_profile` claim
   `{template, allow_out, max_turns, tool_timeout_ms, turn_budget_usd}`, and

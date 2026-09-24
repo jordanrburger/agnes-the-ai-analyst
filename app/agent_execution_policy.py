@@ -321,7 +321,14 @@ def load_effective_profile(agent_id: str | None, *, strict: bool = False) -> dic
 def runner_env_overrides(profile: dict[str, Any] | None) -> dict[str, str]:
     """Env the native runner reads (``app/chat/runner.py``): ``AGNES_MAX_TURNS``
     and a per-agent ``AGNES_PER_TOOL_CALL_SECONDS``. Empty without a profile,
-    so the instance-wide ``chat.per_tool_call_seconds`` stays in force."""
+    so the instance-wide ``chat.per_tool_call_seconds`` stays in force.
+
+    ``tool_timeout_s`` is NOT a per-tool-call limit on the native runner: the
+    Claude Agent SDK dispatches tools internally and exposes no per-call hook,
+    so the runner enforces it as a per-TURN wall-clock allowance —
+    ``tool_timeout_s × AGNES_TOOL_CALLS_PER_TURN`` — interrupting a turn that
+    runs past it. Only the kai engine (``engine_claim``'s ``tool_timeout_ms``)
+    times each tool call individually."""
     if not profile:
         return {}
     env: dict[str, str] = {}

@@ -774,13 +774,17 @@
             hostsAllowed.map(function (h) { return '<code>' + esc(h) + '</code>'; }).join(' ') + '</span></div>'
       : '<div class="ag-field"><span>Extra egress hosts</span><div class="ag-readonly">None</div>' +
           '<span class="ag-hint">Your admin allows no extra egress.</span></div>';
-    var num = function (field, label, value, ceiling, unit) {
+    var num = function (field, label, value, ceiling, unit, hint) {
       return '<label class="ag-field"><span>' + esc(label) + ' <em>— at most ' + esc(String(ceiling)) + (unit ? ' ' + esc(unit) : '') + '</em></span>' +
-        '<input type="text" inputmode="decimal" data-aa-exec-field="' + field + '" value="' + esc(value) + '" placeholder="Instance default" autocomplete="off"></label>';
+        '<input type="text" inputmode="decimal" data-aa-exec-field="' + field + '" value="' + esc(value) + '" placeholder="Instance default" autocomplete="off">' +
+        (hint ? '<span class="ag-hint">' + esc(hint) + '</span>' : '') + '</label>';
     };
     return tpl + hosts +
       num('maxTurns', 'Max turns per message', f.maxTurns, pol.max_turns_ceiling, '') +
-      num('toolTimeout', 'Tool timeout', f.toolTimeout, pol.tool_timeout_s_ceiling, 'seconds') +
+      // The native runner's SDK cannot time one tool call, so there the value
+      // becomes a per-turn wall-clock allowance (value x tool-call budget).
+      num('toolTimeout', 'Tool timeout', f.toolTimeout, pol.tool_timeout_s_ceiling, 'seconds',
+        'Per tool call on the kai engine; a per-turn allowance on the native runner.') +
       num('budget', 'Run budget', f.budget, pol.run_budget_usd_ceiling, 'USD') +
       effectiveHtml() +
       '<div class="ag-sch-err" data-aa-err="execution"' + (e.msg ? '' : ' hidden') + '>' + esc(e.msg) + '</div>' +

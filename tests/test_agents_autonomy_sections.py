@@ -444,6 +444,10 @@ class TestExecution:
         assert "<code>*.github.com</code>" in body
         assert "api.github.com" in body
 
+    def test_the_tool_timeout_says_what_each_engine_enforces(self, rendered):
+        body = rendered["loaded"]["bodies"]["execution"]
+        assert "Per tool call on the kai engine; a per-turn allowance on the native runner." in body
+
     def test_a_clamped_value_is_disclosed(self, rendered):
         body = rendered["loaded"]["bodies"]["execution"]
         assert "tightened the bounds" in body and "max turns → 50" in body
