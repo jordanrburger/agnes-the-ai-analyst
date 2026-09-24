@@ -2227,17 +2227,6 @@ class TestRailChatsDestination:
         rendered = onboarding.split("data-rail-popover-collapse", 1)[1].split("</div>", 1)[0]
         assert "addEventListener" not in rendered
 
-    def test_the_hidden_state_is_styled_not_guessed(self):
-        """Both halves of the flag live in rail.css: the card goes when it is
-        set, and the menu entry arrives. Miss the second rule and the way back
-        is permanently invisible — the card would be unrecoverable."""
-        css = (Path(__file__).resolve().parents[1] / "app/web/static/css/rail.css").read_text()
-        skipped = 'html[data-ui-layout="rail"][data-setupchain-skipped="1"]'
-        assert f"{skipped} .rail-setupchain {{" in css
-        assert f"{skipped} .rail-restart-setupchain {{" in css
-        # Hidden by DEFAULT, or it offers to restore a card already on screen.
-        assert 'html[data-ui-layout="rail"] .rail-restart-setupchain {\n    display: none;' in css
-
     def test_a_finished_chain_hands_the_slot_back(self, web_client, admin_cookie, monkeypatch):
         """Once the instance is set up the admin is also a user, and the
         analyst steps become things that can actually succeed. The row is not
@@ -2260,46 +2249,66 @@ class TestRailChatsDestination:
             _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
 
 
-    def test_the_admin_chain_is_a_count_not_a_card(self, web_client, admin_cookie, monkeypatch):
-        """The instance setup chain left the rail. It is a count on the Admin
-        row — the destination that owns it.
+    def test_the_admin_chain_is_a_launcher_that_opens_its_steps(self, web_client, admin_cookie, monkeypatch):
+        """The instance setup chain is a card in the slot, like Getting started:
+        a row that names the task and carries how much is left, and a panel
+        beside the column with every step, each linking to the admin page that
+        does it, plus one door to the whole chain on /admin.
 
-        Five tests were deleted to write this one, and they were good tests: they
-        pinned the chain card taking the journey slot, its per-browser dismissal,
-        the way back from that dismissal, the two cards being a switch rather
-        than a stack, and "skip" and "collapse" meaning different things. All of
-        that machinery existed to make a second progress card share one slot with
-        the first. There is no second card now, so there is nothing to switch,
-        dismiss or restore, and a test for each would be a test with no subject.
+        It was a plain link to /admin for one build. /admin does render the
+        chain better than a popover can, but a link moved you off the page you
+        were on just to LOOK at the list; with one card in the slot for
+        everyone, an admin's card can open the way a member's does.
 
-        What replaced it is smaller and says more. /admin already renders the
-        same six steps with live instance state, a call to action each, and the
-        diagnostics the rail could never fit; the rail's job is to say how much
-        is left and let the number move as the work lands."""
+        What did NOT come back with it: the dismissal. No "Skip setup", no
+        per-browser flag, no pre-paint script, no "Show setup checklist" entry
+        to undo it. The card leaves on its own when the chain completes."""
         self._enable_chat(web_client, monkeypatch)
         import app.web.router as _router
 
         monkeypatch.setitem(
             _router.templates.env.globals,
             "admin_setup_rail",
-            lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
+            lambda: {
+                "done": 2,
+                "total": 6,
+                "remaining": 4,
+                "complete": False,
+                "steps": [
+                    {"label": "Connect a source", "done": True, "failed": False, "href": "/admin/data-sources"},
+                    {"label": "Choose the tables", "done": False, "failed": False, "href": "/admin/tables"},
+                    {"label": "Invite people", "done": False, "failed": True, "href": "/admin/users"},
+                ],
+            },
         )
-        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        page = web_client.get("/library", cookies=admin_cookie).text
+        rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
-        # The count rides on a row that NAMES the task…
-        assert 'class="rail-i rail-setup"' in rail
+        # The launcher: a button (not a link), naming the task, carrying the count.
+        toggle = rail.split('id="rail-setupchain-toggle"', 1)
+        assert len(toggle) == 2, "no launcher"
+        assert 'class="rail-i rail-setup"' in toggle[0][-200:]
         assert ">Finish setup<" in rail
         assert ">4</span>" in rail
         assert 'aria-label="Finish setup — 4 steps left"' in rail
-        # …and never as a bare numeral on the Admin row, which is the shape it
-        # had for one build. A digit beside a navigation item means unread mail
-        # everywhere else in software, so it could not say what it counted, and
-        # it decorated a permanent destination with a temporary condition.
+        assert 'aria-controls="rail-setupchain-panel"' in rail
+        assert 'id="railSetupChain"' in rail
+
+        # The panel: every step, its state, its own destination; then the door.
+        panel = rail.split('id="rail-setupchain-panel"', 1)[1]
+        assert "2 done · 4 left" in panel
+        assert 'href="/admin/data-sources"' in panel and "Connect a source" in panel
+        assert 'href="/admin/tables"' in panel
+        assert "could not check" in panel, "a step whose check raised must say so"
+        assert 'href="/admin">Open setup on Admin' in panel
+        assert "data-rail-popover-collapse" in panel
+        assert "rail_setupchain.js" in page, "the popover is not wired"
+
+        # The count never rides on the Admin row.
         admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
         assert "rail-i-count" not in admin_row, "the count must not ride on Admin"
-        assert "setup step" not in admin_row
-        # …and the card, its dismissal and its restore entry are all gone.
-        for gone in ("railSetupChain", "rail-setupchain", "data-setupchain-skip", "rail-restart-setupchain"):
+        # No dismissal, no way back from one.
+        for gone in ("data-setupchain-skip", "rail-restart-setupchain", "agnes.setupchain.skipped", "Skip setup"):
             assert gone not in rail, gone
 
     def test_the_slot_holds_one_occupant_and_setup_comes_first(self, web_client, admin_cookie, monkeypatch):

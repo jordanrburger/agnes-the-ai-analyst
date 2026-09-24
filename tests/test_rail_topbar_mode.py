@@ -577,10 +577,12 @@ class TestAdminSetupProgressStaysReachableInTheBar:
         offenders = [sel for sel in hidden if re.search(r"\.rail-setup(?![\w-])|\.rail-i-count(?![\w-])", sel)]
         assert not offenders, f"the setup row or its count is hidden in the bar: {offenders}"
 
-    def test_the_setup_row_carries_its_count_and_destination(self):
+    def test_the_setup_row_carries_its_count_and_its_steps(self):
         src = RAIL_TEMPLATE.read_text()
         at = src.index('class="rail-i rail-setup"')
-        row = src[at : src.index("</a>", at)]
+        row = src[at : src.index("</button>", at)]
         assert "rail-i-count" in row, "the row has no count — in the bar it would name the job but not how much is left"
         assert "_setup_chain.remaining" in row
-        assert 'href="/admin"' in row, "the row must lead to the page that renders the chain in full"
+        panel = src[src.index('id="rail-setupchain-panel"') : src.index("</ul>", at)]
+        assert "_setup_chain.steps" in panel, "the launcher opens onto nothing"
+        assert 'href="/admin"' in src[at:], "the panel must lead to the page that renders the chain in full"

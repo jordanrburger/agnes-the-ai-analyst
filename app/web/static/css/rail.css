@@ -4046,8 +4046,38 @@ html[data-ui-layout="rail"] .rail-overflow {
    adding an affordance would cost the list a line of height. */
 html[data-ui-layout="rail"] .rail-setupchain-head {
     display: flex;
-    justify-content: flex-end;
-    margin: -2px -2px -4px;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 9px 8px;
+}
+html[data-ui-layout="rail"] .rail-setupchain-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-setupchain-sub {
+    font-size: 12px;
+    color: var(--ds-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+html[data-ui-layout="rail"] .rail-setupchain-head .cloud-chat-journey-iconbtn {
+    margin-left: auto;
+    align-self: center;
+}
+/* One door to the whole chain on /admin — a quiet footer link, not a button:
+   the steps above are the actions, this is where they live. */
+html[data-ui-layout="rail"] .rail-setupchain-all {
+    display: block;
+    margin-top: 4px;
+    padding: 8px 9px 4px;
+    border-top: 1px solid var(--ds-border);
+    font-size: 12px;
+    color: var(--ds-text-muted);
+    text-decoration: none;
+}
+html[data-ui-layout="rail"] .rail-setupchain-all:hover,
+html[data-ui-layout="rail"] .rail-setupchain-all:focus-visible {
+    color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .rail-setupchain-list {
     list-style: none;
@@ -4100,57 +4130,6 @@ html[data-ui-layout="rail"] .rail-setupchain-note {
     white-space: nowrap;
 }
 
-/* ── Hidden by its own "Skip setup" ──────────────────────────────────────
-   The attribute is written by the inline script in `_app_rail.html`, before
-   first paint, and by rail_setupchain.js on the click itself. Two rules, one
-   flag: the card goes, and the profile-menu entry that brings it back
-   arrives — an entry offering to restore a checklist already on screen names
-   no action, so it is absent until there is something to restore.
-
-   `display: none` and not the `.is-complete` treatment the analyst row uses:
-   that one is a genuine completion, whereas this card is being HIDDEN while
-   its steps are still outstanding, and the difference has to survive an
-   admin re-reading the CSS later.
-
-   Both selectors keep the sheet's `html[data-ui-layout="rail"]` scope, like
-   every other rule in this file — the whole sheet must stay inert under a
-   non-rail layout, and `test_rail_css_rules_are_scoped_to_activation` holds
-   that line. It costs nothing here and buys the specificity the second rule
-   needs anyway, to beat `.app-user-menu-item`'s own `display: block` in
-   style-custom.css. */
-/* ── The analyst card, dismissed ──────────────────────────────────────────
-   "I do not want to see this" is a display preference, not a claim about what
-   the caller has done, so it is a per-browser flag rather than a write to the
-   journey record.
-
-   This card used to be dismissed by writing all six milestones `true`, which
-   made a dismissal indistinguishable from a completion in
-   `user_journey_state` — the record the journey API and the rail's first paint
-   read back as what the caller has done. The flag moved here so the record can
-   tell the difference.
-
-   Failing toward SHOWING the card if storage throws: a checklist that
-   reappears is a smaller harm than progress that was never made.
-   `js/chat_onboarding.js` owns the write; the inline script in
-   `_app_rail.html` stamps it before first paint so a dismissed card never
-   flashes. */
-html[data-ui-layout="rail"][data-journey-skipped="1"] .rail-getstarted:not(.rail-setupchain) {
-    display: none;
-}
-
-html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-setupchain {
-    display: none;
-}
-html[data-ui-layout="rail"] .rail-restart-setupchain {
-    display: none;
-}
-html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-restart-setupchain {
-    /* `flex`, not `block`: the entry moved from the account menu (where
-       `.app-user-menu-item` is a block) into the `?` menu, whose rows are flex
-       — restoring it as a block would have made the one row in that menu that
-       does not align with the rest. */
-    display: flex;
-}
 
 /* No slot-switching rule any more. `[data-chain-alternate]` marked the analyst
    row as the STANDBY occupant of a slot two cards shared, and hid it while the

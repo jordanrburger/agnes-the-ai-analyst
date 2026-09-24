@@ -304,20 +304,6 @@ def test_restart_from_the_menu_closes_it_and_reveals_the_row():
     assert 'classList.add("is-open")' in body
 
 
-def test_the_setup_chain_restore_closes_the_menu_the_same_way():
-    """`rail_setupchain.js`'s "Show setup checklist" is the chain's mirror of the
-    entry above, and it carried the identical bug: `stopPropagation()` plus a
-    hand-rolled `#userMenuPanel` close, both written when the entry lived in the
-    account menu. Same fix, asserted in the same place so the two cannot drift."""
-    from pathlib import Path
-
-    js = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "rail_setupchain.js").read_text()
-    body = js.split('getElementById("rail-restart-setupchain")', 1)[1]
-    assert "window.railMenu.closeAll()" in body
-    assert 'getElementById("userMenuPanel")' not in body
-    assert "stopPropagation()" in body
-
-
 def test_both_restore_toasts_name_the_menu_the_entry_is_actually_in():
     """A toast that names the wrong menu is worse than one that names none: it
     sends the reader to open the account dropdown and find nothing. Both of these

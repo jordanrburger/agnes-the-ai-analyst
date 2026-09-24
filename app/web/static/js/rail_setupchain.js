@@ -1,149 +1,22 @@
-/* Skip / restore for the admin setup chain in the rail.
+/* The admin "Finish setup" card in the rail: popover wiring only.
  *
- * The chain (`#railSetupChain`, `_app_rail.html`) is the admin counterpart of
- * the analyst onboarding card, and this file gives it the pair of controls the
- * analyst card already has: a quiet "hide" in the panel, and a way back in the
- * `?` menu once hidden.
+ * The card (`#railSetupChain`, _app_rail.html) reuses the Getting started
+ * card's anatomy — a `.rail-i` launcher and a `.rail-getstarted-panel` beside
+ * the column — and so needs the same click / outside-click / Escape handling.
+ * That lives once, in rail_popover.js; this module only asks for it, because
+ * the card carries its own ids (so chat_onboarding.js, which owns the analyst
+ * card by id, never writes analyst numbers over the admin chain) and the shared
+ * helper is wired per pair of elements.
  *
- * Why it is not chat_onboarding.js's job. That module owns the analyst journey:
- * six per-user booleans behind /api/chat/journey, where "Skip onboarding" means
- * WRITE ALL SIX TRUE and the card then retires because it is genuinely
- * finished. This chain has no such state to write. Its six steps are readings
- * of the INSTANCE — is a source connected, is every table in a package, has
- * anyone been invited — recomputed server-side on every render
- * (`resolve_setup_rail`), so there is no flag whose flip would make them read
- * done, and inventing one would be a checklist lying about the instance.
- *
- * So "hide" here means exactly that, and the dismissal is a per-BROWSER
- * preference in localStorage — the same shelf the rail's collapse state and
- * chat_onboarding.js's nudge dismissal use. Two consequences worth stating,
- * because both are deliberate:
- *
- *   · It does not follow the admin to another browser. Acceptable: the thing
- *     being remembered is "I have read this list", not an instance fact, and
- *     the instance facts are all still on /admin where the work is.
- *   · Storage being unavailable (private mode, a cleared profile) fails toward
- *     SHOWING the chain, never toward hiding it. A setup checklist that
- *     reappears is a small annoyance; one that vanishes because a write failed
- *     silently is a half-configured instance nobody is being told about.
- *
- * The no-flash half of this lives in `_app_rail.html`: a synchronous inline
- * script reads the same key before the card paints and sets the same attribute
- * this file toggles. This module is `defer`red and only handles the clicks, so
- * a dismissed card is never briefly visible on a page load.
+ * Nothing else. The card has no dismissal — it leaves on its own when the
+ * chain completes — so the "Skip setup" flag, the pre-paint script and the
+ * "Show setup checklist" restore entry this file used to wire are gone with
+ * the design that needed them.
  */
 (function () {
   "use strict";
-
-  var KEY = "agnes.setupchain.skipped";
-  var ATTR = "data-setupchain-skipped";
-
-  // Every storage touch is wrapped: `localStorage` THROWS on access (not just
-  // returns null) in a Safari private window and under a "block all site data"
-  // policy, and an exception here would take the rest of the rail's scripts
-  // with it.
-  function store(skipped) {
-    try {
-      if (skipped) localStorage.setItem(KEY, "1");
-      else localStorage.removeItem(KEY);
-    } catch (e) {
-      /* Unwritable storage: the attribute below still applies for THIS page, so
-         the click is not ignored — it just will not survive a reload, which is
-         the honest outcome and the safe direction (the chain comes back). */
-    }
-  }
-
-  function apply(skipped) {
-    if (skipped) document.documentElement.setAttribute(ATTR, "1");
-    else document.documentElement.removeAttribute(ATTR);
-  }
-
-  function toast(msg) {
-    if (window.showToast) window.showToast(msg, { type: "success" });
-  }
-
-  // ── The panel's open/close behaviour ────────────────────────────────────
-  // The chain reuses `.rail-getstarted` for its look but carries its own ids,
-  // which is exactly why it needs this call: the analyst card's click / Escape
-  // / outside-click wiring is bound by id in rail_history.js, so the chain had
-  // hover-reveal and nothing else — previewable, never openable, never
-  // collapsible. Same function, same behaviour, both cards.
   var card = document.getElementById("railSetupChain");
   var toggle = document.getElementById("rail-setupchain-toggle");
-  var setChainOpen = window.railPopover
-    ? window.railPopover.wire(card, toggle, null)
-    : null;
-
-  // ── Hide ────────────────────────────────────────────────────────────────
-  // Says where it went, for the same reason the analyst card's skip does: the
-  // click removes the card, and the route back is a profile-menu entry the
-  // reader has had no reason to notice (it is hidden until this very moment).
-  var skipBtn = document.querySelector("[data-setupchain-skip]");
-  if (skipBtn) {
-    skipBtn.addEventListener("click", function () {
-      store(true);
-      apply(true);
-      // "the ? menu", not "your profile menu" — the restore entry moved there
-      // with the rest of product help, and a toast naming the wrong menu sends
-      // the reader to the account dropdown to find nothing.
-      toast("Setup checklist hidden — bring it back from the ? menu");
-    });
-  }
-
-  // ── The other half of the switch ────────────────────────────────────────
-  // "Start over onboarding" (chat_onboarding.js) resets the ANALYST journey,
-  // and for an admin mid-chain that card is the slot's standby occupant — so
-  // the reset landed and nothing appeared. Setting the same flag the hide
-  // button sets is what reveals it: chain out, analyst row in, one card in the
-  // slot throughout.
-  //
-  // A second listener on that button rather than a branch inside
-  // chat_onboarding.js, because the flag is this module's state and that module
-  // does not load on every page this one does. Both handlers fire — the other
-  // one's `stopPropagation` stops the event bubbling, not its siblings — and it
-  // then pins the analyst panel open, which now finds a card to open.
-  var restartOnboarding = document.getElementById("rail-restart-onboarding");
-  var standby = document.querySelector(".rail-getstarted[data-chain-alternate]");
-  if (restartOnboarding && standby) {
-    restartOnboarding.addEventListener("click", function () {
-      store(true);
-      apply(true);
-    });
-  }
-
-  // ── Restore ─────────────────────────────────────────────────────────────
-  // Mirrors chat_onboarding.js's "Start over onboarding": close the menu the
-  // caller is looking at — whichever it is — then pin the card's panel OPEN, so
-  // the checklist they were told exists is on screen rather than merely
-  // un-hidden somewhere below.
-  var restoreBtn = document.getElementById("rail-restart-setupchain");
-  if (restoreBtn) {
-    restoreBtn.addEventListener("click", function (e) {
-      // `stopPropagation` stays, and is load-bearing for a reason that has
-      // nothing to do with the menu: rail_popover.js closes a pinned card on any
-      // document click landing outside it, and this click lands in a menu, not in
-      // the card. Let it bubble and the popover this handler just pinned open is
-      // shut again by the time the frame paints. (Verified by removing it: the
-      // menu closed correctly and the checklist never appeared.)
-      //
-      // What it must NOT do is stand in for closing the menu. It used to, by
-      // hiding `#userMenuPanel` by id — right while this entry lived in the
-      // account menu, wrong the moment the sidebar IA pass moved it to the `?`:
-      // it hid a panel that was not open while the one that WAS stayed put, so
-      // the checklist painted on top of the still-open menu. Two cards over each
-      // other. Ask the module that owns the rail's menus instead.
-    e.stopPropagation();
-      store(false);
-      apply(false);
-      if (window.railMenu) window.railMenu.closeAll();
-
-      // Pin the panel open through the popover's OWN setter, not by setting
-      // `.is-open` here: that path also clears `.is-closed` (which otherwise
-      // beats the CSS reveal and leaves the panel invisible) and moves
-      // aria-expanded with it. Setting the class by hand is how the card ended
-      // up pinned open with no way to collapse it again.
-      if (setChainOpen) setChainOpen(true);
-      toast("Setup checklist restored");
-    });
-  }
+  if (!card || !toggle || !window.railPopover) return;
+  window.railPopover.wire(card, toggle, null);
 })();

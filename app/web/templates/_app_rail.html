@@ -1163,66 +1163,78 @@
        what keep that script off the chain: every lookup there is guarded
        (`if (count)`, `if (ringFill)`), so it finds nothing and leaves this
        row alone rather than writing analyst numbers over admin ones. #}
-    {# The admin setup chain is NOT a card here any more — it is a count on the
-       Admin row above (`_setup_chain.remaining`).
+    {# ── Finish setup ─────────────────────────────────────────────────────
+       Admin-only, and only while the instance has setup left. A launcher, not
+       a link: the row names the job and carries how much of it is left, and a
+       click opens the steps BESIDE the column — the same anatomy and the same
+       popover as Getting started — with each step linking to the admin page
+       that does it, and a footer link to the whole chain on /admin.
 
-       It rendered as a launcher plus a popover listing six labels and arrows,
-       and it could only ever be a worse copy of something one click away:
-       /admin renders the same six steps with the instance's live state ("3
-       tables are registered", "2 people · 2 groups"), a call to action per
-       step, and the diagnostics that actually matter ("1 package is shared with
-       nobody — invisible to analysts"). Nothing the rail version said was said
-       better here, and it cost the column its loudest element to say it.
+       It was a plain link to /admin for one build, on the argument that /admin
+       renders the chain better than a popover could (it does: live instance
+       state, a call to action per step, diagnostics). But a link moves you off
+       the page you were on just to LOOK at the list, and since the slot holds
+       one card for everyone now, an admin's card can open the way a member's
+       does. The page is one click further, for when you mean to do the work.
 
-       What the rail owes an admin is a SIGNAL, not a checklist: how much is
-       left, visible from wherever they are, moving as they work. That is a
-       count on the destination it points at. See `.rail-admin` above, and
-       `resolve_setup_rail` for where the number comes from.
+       No dismissal and no restore entry: the card leaves on its own when the
+       chain completes (the slot hands over to Getting started), and a count
+       that is already quiet needs no way to hide it. That is the difference
+       from the card this replaces, which had "Skip setup", a per-browser flag,
+       a pre-paint script and a menu entry to undo it all.
 
-       Going with it: the per-browser "Skip setup" flag and its pre-paint
-       script. A count that is already quiet needs no dismissal, and a
-       dismissible signal for work that still has to happen is how the old card
-       ended up with a second menu entry to bring it back. #}
+       The count can genuinely reach zero: all six steps (connect a source,
+       choose tables, group tables, invite people, share a package, simulate a
+       person) are things an admin actually does, so this row has a real end
+       state rather than being an indicator that lives forever.
 
-{# ── Finish setup ─────────────────────────────────────────────────────────
-   Admin-only, and only while the instance has setup left. A TASK row, not a
-   destination: it names the job, carries how much of it is left, and is gone
-   the moment the chain completes.
+       Deliberately OUTSIDE the `onboarding_enabled()` gate below. That switch
+       is the operator's kill switch for the ANALYST walkthrough, and silencing
+       that must never silence an admin's own instance setup — two audiences,
+       two jobs, one switch that owns only the first.
 
-   It replaces a bare count that sat on the Admin row. That count could not say
-   what it counted — a numeral beside a nav item reads as unread mail
-   everywhere else in software — and it decorated a permanent destination with
-   a temporary condition. Naming the task fixes both: "3" means nothing next to
-   "Admin" and means one obvious thing next to "Finish setup".
-
-   The count can genuinely reach zero: all six steps (connect a source, choose
-   tables, group tables, invite people, share a package, simulate a person) are
-   things an admin actually does, so this row has a real end state rather than
-   being an indicator that lives forever. That check is the point — an
-   unfinishable counter is the exact bug removed from the analyst checklist.
-
-   Deliberately OUTSIDE the `onboarding_enabled()` gate below. That switch
-   is the operator's kill switch for the ANALYST walkthrough, and silencing
-   that must never silence an admin's own instance setup — two audiences,
-   two jobs, one switch that owns only the first. It sat inside the gate
-   for one run and tests/test_onboarding_switch.py caught it.
-
-   It leads to /admin, which renders the chain in full: each step's state, its
-   link, and what it unblocks. The rail carries the prompt, the destination
-   carries the work. #}
+       Same wrapper classes as Getting started (`rail-getstarted`) so the
+       panel geometry, the strip fly-out and the topbar placement are one set
+       of rules; its own ids and `rail-setupchain` so chat_onboarding.js never
+       writes analyst numbers over it. rail_setupchain.js wires the popover. #}
 {% if _setup_pending %}
-<a class="rail-i rail-setup" href="/admin"
-   aria-label="Finish setup — {{ _setup_chain.remaining }} step{{ 's' if _setup_chain.remaining != 1 else '' }} left">
-    {# A checklist, not a second cog. The row sits directly under Admin, and
-       two gear-shaped glyphs in adjacent rows say "settings" twice instead of
-       telling them apart — this one is a list of things still to do, and the
-       ticked first line is what says so at 18px. #}
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 6.5 1.8 1.8L8 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 7h10M3 12.5h5m3 0h10M3 18h5m3 0h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-    <span class="rail-i-label">Finish setup</span>
-    {# aria-hidden: the row's own label above already speaks the number in a
-       sentence, so announcing the bare digit again would just say "3" twice. #}
-    <span class="rail-i-count" aria-hidden="true">{{ _setup_chain.remaining }}</span>
-</a>
+<div class="rail-getstarted rail-setupchain" id="railSetupChain">
+    <button type="button" class="rail-i rail-setup" id="rail-setupchain-toggle"
+            aria-expanded="false" aria-controls="rail-setupchain-panel"
+            aria-label="Finish setup — {{ _setup_chain.remaining }} step{{ 's' if _setup_chain.remaining != 1 else '' }} left">
+        {# A checklist, not a second cog: two gear-shaped glyphs in adjacent
+           rows say "settings" twice. This one is a list of things still to do,
+           and the ticked first line is what says so at 18px. #}
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 6.5 1.8 1.8L8 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 7h10M3 12.5h5m3 0h10M3 18h5m3 0h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span class="rail-i-label">Finish setup</span>
+        {# aria-hidden: the row's own label already speaks the number in a
+           sentence, so announcing the bare digit again would just say "3" twice. #}
+        <span class="rail-i-count" aria-hidden="true">{{ _setup_chain.remaining }}</span>
+    </button>
+    <div class="rail-getstarted-panel" id="rail-setupchain-panel" role="region" aria-label="Setup steps">
+        <div class="rail-setupchain-head">
+            <span class="rail-setupchain-title">Finish setup</span>
+            <span class="rail-setupchain-sub">{{ _setup_chain.done }} done · {{ _setup_chain.remaining }} left</span>
+            <button type="button" class="cloud-chat-journey-iconbtn" data-rail-popover-collapse
+                    title="Collapse" aria-label="Collapse setup steps">&#8964;</button>
+        </div>
+        <ul class="rail-setupchain-list">
+            {% for st in _setup_chain.steps %}
+            <li class="rail-setupchain-step{% if st.done %} is-done{% endif %}{% if st.failed %} is-failed{% endif %}">
+                <a href="{{ st.href }}">
+                    <span class="rail-setupchain-mark" aria-hidden="true">{% if st.done %}&#10003;{% elif st.failed %}!{% else %}&#8594;{% endif %}</span>
+                    <span class="rail-setupchain-label">{{ st.label }}</span>
+                    {% if st.failed %}<span class="rail-setupchain-note">could not check</span>{% endif %}
+                </a>
+            </li>
+            {% endfor %}
+        </ul>
+        {# The whole chain, with live state and a call to action per step, is
+           on /admin. One door to it from here, for when looking turns into
+           doing. #}
+        <a class="rail-setupchain-all" href="/admin">Open setup on Admin &#8594;</a>
+    </div>
+</div>
 
     {# …or Getting started. Never both — `elif`, and that is the whole point.
 
@@ -1607,9 +1619,11 @@
   }
 </script>
 {% endif %}
-{# No rail_setupchain.js. It wired two controls — the card's "Skip setup" and
-   the menu's "Show setup checklist" — and both went with the card: the chain is
-   a count on the Admin row now, and a count needs neither a dismissal nor a way
-   to undo one. The module and its CSS are left in the tree rather than deleted
-   in this change, so restoring the card is a revert rather than a rewrite. #}
+{# The Finish setup card's popover wiring — click / outside-click / Escape
+   through the same shared `window.railPopover` the Getting started card uses.
+   Loaded only when the card renders (`_setup_pending`), after rail_popover.js
+   above; it no-ops without its two elements either way. #}
+{% if _setup_pending %}
+<script src="{{ static_url('js/rail_setupchain.js') }}" defer></script>
+{% endif %}
 {% endif %}
