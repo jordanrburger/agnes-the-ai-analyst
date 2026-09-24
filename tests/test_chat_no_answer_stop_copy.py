@@ -24,6 +24,7 @@ import pytest
 from app.chat.runner import TURN_STOPPED_NO_ANSWER
 
 CHAT_ERRORS_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat_errors.js"
+CHAT_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat.js"
 
 
 def _node() -> str:
@@ -163,3 +164,66 @@ class TestTheButtonIsWired:
         assert 'if (m.role === "user") _retireNoteAction();' in body, (
             "a user bubble no longer withdraws the resume offer"
         )
+
+
+def _run_chat_js_snippet(script: str):
+    """Execute a plain (non-module) script against `node`. Used for pure
+    helpers sliced out of chat.js — the whole module cannot be imported
+    outside a browser DOM (test_chat_facts_rendering_ui.py's precedent)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available — the client-copy test needs a runtime")
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, f"node failed:\n{out.stderr}"
+    return out.stdout
+
+
+def _interrupted_reason_fn() -> str:
+    js = CHAT_JS.read_text()
+    start = js.index("function _isInterruptedRow(m) {")
+    end = js.index("/** A message from history.")
+    return js[start:end]
+
+
+class TestReloadInterruptedRowReadsTheReason:
+    """`_interruptedReason` is the pure lookup the reload note (below) keys
+    its copy on — extracted and run without a DOM, same precedent as
+    test_chat_facts_rendering_ui.py."""
+
+    def test_reads_the_reason_off_the_interrupted_marker(self):
+        script = (
+            _interrupted_reason_fn()
+            + """
+            process.stdout.write(JSON.stringify([
+              _interruptedReason({tool_calls: [{interrupted: true, reason: "human_input_timeout"}]}),
+              _interruptedReason({tool_calls: [{interrupted: true, reason: "idle_ttl"}]}),
+              _interruptedReason({tool_calls: [{tool: "Bash"}]}),
+              _interruptedReason({tool_calls: null}),
+              _interruptedReason({}),
+            ].map(v => v === undefined ? null : v)));
+            """
+        )
+        assert json.loads(_run_chat_js_snippet(script)) == ["human_input_timeout", "idle_ttl", None, None, None]
+
+
+class TestReloadRendersTheSameNoAnswerCopy:
+    """The bug (#2834 / TEAG-215): a question/approval nobody answered ends
+    the turn on the server's own `TURN_STOPPED_NO_ANSWER` sentence live, but
+    a RELOAD used to show the generic "this answer was interrupted" note
+    instead — the reload path never looked at *why* the row was interrupted,
+    only whether it was. Pinned structurally (the branch builds a DOM node,
+    which this repo has no jsdom to execute) — same trade-off
+    test_chat_facts_rendering_ui.py documents for DOM-building helpers.
+    """
+
+    def test_the_interrupted_note_branches_on_the_timeout_reason(self):
+        js = CHAT_JS.read_text()
+        start = js.index('if (m.role === "assistant" && _isInterruptedRow(m)) {')
+        body = js[start : js.index("nodes.push(note);", start) + len("nodes.push(note);")]
+        assert '_interruptedReason(m) === "human_input_timeout"' in body
+        assert 'chatErrorCopy(m.content, "human_input_timeout")' in body, (
+            "the reload note must reuse the server's own centralized copy, not author a third version of it"
+        )
+        # The generic note is still the fallback for every OTHER interrupted
+        # reason (idle_ttl, ws_disconnect, a server restart, ...).
+        assert "This answer was interrupted before it finished." in body
