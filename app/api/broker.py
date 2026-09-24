@@ -82,6 +82,7 @@ from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_logs_response, scrub_logs, scrub_traces
 from src.agent_scope_intersection import agent_is_passthrough
+from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
     agents_repo,
@@ -519,15 +520,12 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # pre-existing full refusal — least privilege over symmetry (Devin
     # review on this PR).
     if _route_requires_session_token(request.app, method, match_path):
-        try:
-            audit_repo().log(
-                action="broker_session_route_rejected",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-                result="denied",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            action="broker_session_route_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
         raise HTTPException(status_code=403, detail="interactive_session_required")
 
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
