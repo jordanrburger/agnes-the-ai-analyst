@@ -210,6 +210,7 @@
     font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
     background: var(--ds-primary); color: var(--ds-text-inverse);
 }
+.act-lb-tie { font-size: 12px; font-weight: 400; color: var(--ds-text-muted); }
 .act-lb-note { margin: 0; padding: 12px 18px; font-size: 12px; color: var(--ds-text-muted); border-top: 1px solid var(--ds-border); }
 .act-team-label { margin: 6px 0 12px; font-size: 11px; font-weight: 650; color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .act-team-list { display: flex; flex-direction: column; gap: 10px; }
@@ -280,7 +281,9 @@
 {% set _max = (series | map(attribute=key) | max) or 1 %}
 {% set _n = series | length %}
 <div class="act-chart{% if short %} act-chart--short{% endif %}{% if _n > 31 %} act-chart--dense{% endif %}" id="act-chart-{{ uid }}" data-unit="{{ unit }}">
-  <div class="act-chart__y" aria-hidden="true"><span>{{ _max }}</span><span>{{ (_max / 2) | round(0, 'ceil') | int }}</span><span>0</span></div>
+  {# The middle tick sits at exactly half height, so it is labelled only when
+   half the maximum is a whole count — rounding 0.5 up printed "1, 1, 0". #}
+  <div class="act-chart__y" aria-hidden="true"><span>{{ _max }}</span><span>{% if _max is divisibleby 2 %}{{ (_max // 2) | int }}{% endif %}</span><span>0</span></div>
   <div class="act-chart__bars" role="img" aria-label="{{ unit | capitalize }} per day over the last {{ _n }} days; daily numbers are in the table that follows.">
     {% for d in series %}
     {% set _v = d[key] %}
@@ -504,7 +507,7 @@
       <div class="dsec-head">
         <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
         <div class="dsec-grow">
-          <h3 id="act-lb-h">The top 10</h3>
+          <h3 id="act-lb-h">The top 10{% if (activity_leaderboard.top_count or 0) > 10 %} <span class="act-lb-tie">· {{ activity_leaderboard.top_count }} people, ties share a rank</span>{% endif %}</h3>
           <div class="dsec-sub">A little consistency goes a long way. Ranked by active days; ties share a rank.</div>
         </div>
       </div>
@@ -589,7 +592,7 @@
       <p>Every session, what it cost, the data it read and your workspace syncs — the last {{ period_days }} days, newest first.</p>
     </div>
   </div>
-  <section class="dsec act-record" aria-labelledby="act-record-h">
+  <section class="dsec act-record" id="act-record" aria-labelledby="act-record-h">
     <div class="dsec-head">
       <span class="dsec-ico">{{ ico.icon('rows', 14) }}</span>
       <h3 id="act-record-h" class="act-record-label">View</h3>
@@ -603,7 +606,7 @@
            role="tab" data-view="{{ v }}" id="tab-{{ v }}"
            aria-selected="{{ 'true' if v == activity_view else 'false' }}"
            aria-controls="panel-{{ v }}"
-           href="/me/activity?days={{ period_days }}&view={{ v }}">{{ _view_labels[v] }}</a>
+           href="/me/activity?days={{ period_days }}&view={{ v }}#act-record">{{ _view_labels[v] }}</a>
         {% endfor %}
       </nav>
     </div>
@@ -1131,6 +1134,23 @@
 
     const initial = root.dataset.view;
     activate(initial && loaders[initial] ? initial : 'sessions', false);
+
+    // A new period is a full page load (every block is server-drawn for it),
+    // and a reader who changed it from half-way down the page used to land
+    // back at the top. Carry the scroll position across that one reload.
+    const SCROLL_KEY = 'agnes.activity.periodScroll';
+    document.querySelectorAll('.act-period a').forEach((a) => {
+        a.addEventListener('click', () => {
+            try { sessionStorage.setItem(SCROLL_KEY, String(window.scrollY)); } catch (_) { /* storage off */ }
+        });
+    });
+    try {
+        const y = sessionStorage.getItem(SCROLL_KEY);
+        if (y !== null) {
+            sessionStorage.removeItem(SCROLL_KEY);
+            window.scrollTo(0, parseInt(y, 10) || 0);
+        }
+    } catch (_) { /* storage off — the page opens at the top, as before */ }
 
     // Back / Forward: open the view the restored URL names, without writing
     // another history entry. The first entry carries no state, so it falls
