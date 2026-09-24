@@ -10,3 +10,9 @@
   to its owner's.** An undecryptable value, a ciphertext bound to another
   row, or a failed lookup now fails the call under the agent's identity
   instead of forwarding the owner's or the shared credential.
+- **A passthrough MCP call on an agent's session no longer runs with the
+  owner's authority when the agent cannot be resolved.** A failed session
+  lookup now answers `503 agent_identity_unavailable` instead of gating the
+  call as the owner, admin short-circuit included.
+- **A structured-output background run that the engine refused reports the
+  engine's error** (e.g. `run_budget_exhausted`), not `schema_validation_failed`.

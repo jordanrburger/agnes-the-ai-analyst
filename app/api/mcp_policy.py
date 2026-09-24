@@ -206,6 +206,14 @@ def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthorit
     return CallerAuthority(user_id=base.user_id, is_admin=False, agent_id=str(agent_id), restricted=True)
 
 
+class AgentIdentityUnavailable(Exception):
+    """A forward carries an agent's session (``chat_session_id``) but the
+    agent behind it could not be resolved. Raised instead of returning
+    ``None``: ``None`` means "no agent", which would gate the call as the
+    owner — their full grants and admin short-circuit — for a caller that is
+    in fact an agent."""
+
+
 def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -> Optional[str]:
     """The agent whose OWN credentials (``agent_credentials``) a forward made
     by ``caller`` should use, or ``None`` — the one helper every forward path
@@ -225,9 +233,11 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
       server-minted, and the owner check keeps a session of someone else's
       agent from lending that agent's credential.
 
-    A co-session principal, a co-session row, a session with no agent, a
-    deleted agent or any lookup failure → ``None``: the forward then uses the
-    pre-existing credential chain, unchanged.
+    A co-session principal, a co-session row, a session with no agent, or a
+    deleted agent → ``None``: the forward then uses the pre-existing
+    credential chain, unchanged. A lookup that FAILS raises
+    :class:`AgentIdentityUnavailable` — fail closed, since the session may
+    well be an agent's and ``None`` would restore the owner's authority.
     """
     from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
 
@@ -255,9 +265,11 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
         if str(agent.get("owner_user_id")) != str(user_id):
             return None
         return str(agent_id)
-    except Exception:
-        logger.warning("credential_agent_id: session %s lookup failed", chat_session_id, exc_info=True)
-        return None
+    except Exception as exc:
+        logger.warning(
+            "credential_agent_id: session %s lookup failed — refusing the call", chat_session_id, exc_info=True
+        )
+        raise AgentIdentityUnavailable(chat_session_id) from exc
 
 
 def connection_scope_ids(authority: CallerAuthority) -> Optional[frozenset]:

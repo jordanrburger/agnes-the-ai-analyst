@@ -35,6 +35,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api.mcp_policy import (
+    AgentIdentityUnavailable,
     GrantDenied,
     MutatingNotAllowed,
     PerUserCredentialMissing,
@@ -161,6 +162,16 @@ def _visible_passthrough_tools(user: Any) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_agent_or_503(user: dict, request: Request) -> Optional[str]:
+    """The agent a passthrough call runs for (see ``credential_agent_id``).
+    A lookup failure is a retryable 503 — never a silent fall back to the
+    owner's authority."""
+    try:
+        return credential_agent_id(user, chat_session_id=getattr(request.state, "chat_session_id", None))
+    except AgentIdentityUnavailable:
+        raise HTTPException(status_code=503, detail="agent_identity_unavailable") from None
+
+
 @router.get("/tools", response_model=List[PassthroughToolDTO])
 async def list_passthrough_tools(
     request: Request,
@@ -174,7 +185,7 @@ async def list_passthrough_tools(
     passthrough agent's owner JWT with a ``chat_session_id`` claim) lists
     under the same restricted authority the call seam gates with.
     """
-    agent_id = credential_agent_id(user, chat_session_id=getattr(request.state, "chat_session_id", None))
+    agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
     # Index sources once so each tool can resolve its source name cheaply.
     source_names: Dict[str, str] = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
@@ -210,7 +221,7 @@ async def invoke_passthrough_tool(
     # transport so both seams agree on whose credential rides. Resolved
     # BEFORE the gate: once an agent is known the call is gated as that agent
     # (restricted, never the owner's admin short-circuit).
-    agent_id = credential_agent_id(user, chat_session_id=getattr(request.state, "chat_session_id", None))
+    agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
     if not authority.user_id:
         # A restricted principal with no single owner (co-session) — nothing

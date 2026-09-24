@@ -366,6 +366,44 @@ class TestATurnThatEndedOnAnErrorIsNotASuccess:
             t.join(timeout=5)
 
 
+class TestAStructuredOutputRunKeepsTheEngineError:
+    def test_a_failed_structured_turn_reports_the_engine_error_not_a_schema_error(self, monkeypatch):
+        import asyncio
+        import threading
+
+        from app.chat import agent_usage, headless
+        from app.chat import manager as chat_manager
+        from app.worker import kinds
+
+        loop = asyncio.new_event_loop()
+        t = threading.Thread(target=loop.run_forever, daemon=True)
+        t.start()
+        try:
+            err = {"kind": "run_budget_exhausted", "message": "budget spent"}
+
+            async def fake_one_shot(manager, **kw):
+                return {"chat_id": "c1", "answer": "", "timed_out": False, "error": err}
+
+            monkeypatch.setattr(chat_manager, "get_current_chat_manager", lambda: object())
+            monkeypatch.setattr(chat_manager, "get_current_chat_loop", lambda: loop)
+            monkeypatch.setattr(headless, "run_one_shot", fake_one_shot)
+            monkeypatch.setattr(agent_usage, "usage_for_session", lambda a, c: {})
+            monkeypatch.setattr(kinds, "_flush_usage_accumulator", lambda: None)
+            payload = {
+                "mode": "fresh",
+                "owner_email": "o@x",
+                "agent_id": "a1",
+                "prompt": "p",
+                "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}},
+            }
+            out = kinds._run_agent_response(payload)
+            assert out["error"] == err
+            assert "parsed" not in out
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            t.join(timeout=5)
+
+
 class TestADispatchFailureNeverStrandsARun:
     """The run row is opened BEFORE dispatch, so anything raising between
     that open and a terminal write owns a row with no job id — no worker

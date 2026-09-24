@@ -1204,7 +1204,12 @@ def _run_agent_response(payload: dict) -> dict:
     # finalizes straight to `'failed'`, matching C13 ("the job goes failed
     # with the same structured error").
     response_format = payload.get("response_format")
-    if response_format is not None and not run_result["timed_out"]:
+    # A turn that ended on an `error` frame with no answer failed in the
+    # engine (refused, runner crashed, a budget cap). Report THAT error —
+    # validating its empty answer against the schema would misreport it as
+    # `schema_validation_failed` and lose the reason.
+    turn_failed = bool(run_result.get("error")) and not run_result["answer"]
+    if response_format is not None and not run_result["timed_out"] and not turn_failed:
         # Validation applies to FINAL answers only. A timed-out leg's
         # answer is empty/partial by definition — validating it would fail
         # the job as schema_validation_failed and misreport a healthy
@@ -1247,7 +1252,7 @@ def _run_agent_response(payload: dict) -> dict:
     # A turn that ended on an `error` frame (engine refused it, runner
     # crashed, a budget cap) with no answer: carried so the run row can
     # say `failed` instead of an empty `succeeded` (app/chat/agent_run_close.py).
-    if run_result.get("error") and not run_result["answer"]:
+    if turn_failed:
         out["error"] = run_result["error"]
     return out
 
@@ -1650,6 +1655,8 @@ def _run_next_action_mining(payload: dict) -> dict:
     from app.worker.kinds_next_action_mining import run_next_action_mining
 
     return run_next_action_mining(payload)
+
+
 def _run_session_topics_assign(payload: dict) -> dict:
     """``session-topics-assign`` — embed pending facet text, assign it to the
     nearest centroid of the active clustering run, and decide whether a
