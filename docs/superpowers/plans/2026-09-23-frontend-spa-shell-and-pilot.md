@@ -3791,6 +3791,13 @@ under `/_legacy` and no page test is re-pointed at it (steps 5 and 6), and
 there is no second head to mirror (step 7). What remains is: type the API
 (1), add the route entry (2), write the page (4), add a shell test and run the
 gates (the tail of 6).
+
+It also owes one step a flip never does: a new page is a **new route**, and
+both the selftest and the a11y gate iterate `web/gates/pages.json`. Run
+`.venv/bin/python scripts/list_web_routes.py --write` and commit the manifest,
+or the page is in neither run — `tests/test_web_pages_manifest.py` fails the
+PR rather than letting it land ungated. Flipping a page changes no route, so
+its manifest entry is already there.
 ```
 
 ```markdown
