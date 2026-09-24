@@ -25,7 +25,7 @@ test_chat_session_url_sync.py — there is no headless browser in CI.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -107,8 +107,8 @@ def _seat_live(
         user_email="u@x",
         state=SessionState.ACTIVE,
         handle=cast(Any, FakeHandle()),
-        started_at=datetime.now(timezone.utc),
-        last_activity=last_activity or datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=last_activity or datetime.now(UTC),
         sinks=sinks if sinks is not None else [],
     )
     live.turn_in_flight = turn_in_flight
@@ -236,7 +236,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=True, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.ACTIVE
@@ -249,7 +249,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=False, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.PAUSED
@@ -277,7 +277,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=True, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.ACTIVE
@@ -976,7 +976,10 @@ class TestConcurrentOpensCannotClobberEachOther:
             "/** Put the newest message in view.",
         )
         assert "const gen = _openGeneration;" in body
-        assert body.count("gen !== _openGeneration") == 2, "both the success and the error path"
+        # The success path, the error path, and (TEAG-158/Devin Review on
+        # #2814) a third check after `await _agentsLoaded` — the empty-
+        # history branch's own await, which a newer open can also outlive.
+        assert body.count("gen !== _openGeneration") == 3, "success, error, and post-_agentsLoaded"
         # The check sits between the fetch and any rendering.
         fetch = body.index("history = await api(")
         first_render = body.index("renderMessage(m)")

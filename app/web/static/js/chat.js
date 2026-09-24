@@ -597,7 +597,6 @@ function _paintHistoryLoading() {
   if (!host) return;
   const wrap = document.createElement("div");
   wrap.className = "cloud-chat-history-loading";
-  wrap.setAttribute("aria-hidden", "true");
   // Deliberately its own markup rather than reused .msg/.msg-bubble nodes:
   // the rail layout restyles those per-role (avatars dropped, assistant
   // bubbles go transparent/full-width, user bubbles get a forced solid
@@ -605,12 +604,22 @@ function _paintHistoryLoading() {
   // override could win cleanly. Shaped to match what rail actually draws
   // instead: assistant turns as plain text lines, one user pill on the
   // right — see chat.css's ``.cloud-chat-history-loading`` rules.
+  //
+  // #chat-messages is `aria-live="polite"` (chat.html), which is what a
+  // sighted reader gets for free from the shimmer and what a screen-reader
+  // user got NONE of before this: the whole wrap used to be aria-hidden, so
+  // the only accessible content during a switch was silence (Devin Review
+  // on #2814) — the exact complaint this ticket is about, just for a
+  // population who never saw the bug report because they can't see a
+  // spinner either way. The bars stay aria-hidden (decorative); the status
+  // line is the one thing meant to be announced.
   wrap.innerHTML = [
-    '<div class="chl-line" style="width:70%"></div>',
-    '<div class="chl-line" style="width:46%"></div>',
-    '<div class="chl-bubble" style="width:34%"></div>',
-    '<div class="chl-line" style="width:60%"></div>',
-    '<div class="chl-line" style="width:38%"></div>',
+    '<span class="chl-status">Loading conversation…</span>',
+    '<div class="chl-line" aria-hidden="true" style="width:70%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:46%"></div>',
+    '<div class="chl-bubble" aria-hidden="true" style="width:34%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:60%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:38%"></div>',
   ].join("");
   host.appendChild(wrap);
 }
@@ -4297,10 +4306,17 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
     // The skeleton promised a transcript was on its way; a failed fetch has
-    // to take that back rather than leave it spinning forever. Nothing takes
-    // its place here — same as before this skeleton existed, the warning
-    // below is the only feedback for a plain click that fails.
-    if (switching) _clearHistoryLoading();
+    // to take that back. Clearing it alone left the reader on a blank panel
+    // behind the warning below — nothing rendered there before this skeleton
+    // existed either, but the skeleton is what makes the emptiness read as
+    // a dead end instead of "nothing happened yet" (Devin Review on #2814).
+    // showCapabilities() is the same fallback `_clearInaccessibleRestore`
+    // uses for the restoring case: not a claim that this conversation is
+    // new, just something other than a blank rectangle under the warning.
+    if (switching) {
+      _clearHistoryLoading();
+      showCapabilities();
+    }
     // Same split as every other entry path: a signed-out reader gets the
     // login, not a warning about history they cannot reach either way.
     const authHandled = handleExpiredSession(err);
@@ -4321,7 +4337,6 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // caller that treats it the same way leaves the reader on a blank chat.
     return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };
   }
-  if (switching) _clearHistoryLoading();
   if (history.length === 0) {
     // Proof, not assumption: the fetch above came back and this conversation
     // genuinely has nothing in it, which is the only state
@@ -4335,7 +4350,18 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // has typed anything, and the whole point of an authored greeting is that
     // the words already exist. Re-rendered on every open of a still-empty
     // session, so a reload before the first message keeps it.
+    //
+    // The skeleton stays up through this await rather than being cleared
+    // before it (Devin Review on #2814): `_agentsLoaded` is normally
+    // already resolved, but when it isn't, clearing first exposed a blank
+    // panel for however long it took — the exact gap this skeleton exists
+    // to close, just moved a few lines later.
     await _agentsLoaded;
+    // A newer open (or full_refresh) may have taken over while we waited —
+    // its own render owns the screen now, and this one drawing over it
+    // would be the same clobber `_openGeneration` guards everywhere else.
+    if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    if (switching) _clearHistoryLoading();
     const agent = _agentById(_currentAgentId);
     if (agent && agent.greeting) {
       hideCapabilities();
@@ -4344,6 +4370,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
       showCapabilities();
     }
   } else {
+    if (switching) _clearHistoryLoading();
     hideCapabilities();
     _markConversationStarted();
     lastAssistantArticle = null;
