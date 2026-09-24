@@ -313,7 +313,7 @@ def test_bundled_seed_files_present():
 
 # ---------------------------------------------------------------------------
 # GET /api/connectors/{slug}/prompt — the on-demand connector setup prompt
-# (the install prompt references it via `agnes connectors show <slug>`
+# (the install prompt references it via `agnes tools show <slug>`
 # instead of inlining every SKILL.md body).
 # ---------------------------------------------------------------------------
 

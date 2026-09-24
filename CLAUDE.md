@@ -597,7 +597,7 @@ surfaces share ONE definition of a chargeable token via `budget_tokens()`:
 `input + output + cache_creation`, cache reads excluded. The chat path
 records all four kinds per message (`chat_messages.cache_read_tokens` /
 `cache_creation_tokens`, PG-only, migration `0092`), which is what makes
-`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`; `usage` is a deprecated alias) a
+`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`) a
 measurement rather than a model — see
 [`docs/observability.md`](docs/observability.md) → *Chat cost*. The same
 message row carries the turn's LLM latency as the secret broker measured

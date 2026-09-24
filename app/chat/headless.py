@@ -38,6 +38,24 @@ from app.chat.types import Surface
 logger = logging.getLogger(__name__)
 
 
+def _unattended_fields(live: Any) -> dict[str, Any]:
+    """The turn's ``ChatManager._resolve_if_unattended`` denial count, off
+    ``live`` — empty when there were none, so a caller's ``.get(...)`` reads
+    the same as before this existed. ``live`` is duck-typed and may be a test
+    double with neither attribute, hence ``getattr`` with a default rather
+    than a plain access.
+    """
+    if live is None:
+        return {}
+    denials = getattr(live, "turn_unattended_denials", 0) or 0
+    if not denials:
+        return {}
+    return {
+        "unattended_denials": denials,
+        "unattended_denied_tool": getattr(live, "turn_unattended_denied_tool", None),
+    }
+
+
 class HeadlessSink:
     """Duck-typed frame sink (``send_json``/``close``) collecting a
     one-shot run's frames in memory.
@@ -241,7 +259,14 @@ async def run_one_shot(
         agent_id=agent_id,
         owner_user_id=owner_user_id,
     )
-    return {"chat_id": chat_id, "answer": sink.answer, "timed_out": timed_out, "error": sink.error}
+    live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
+    return {
+        "chat_id": chat_id,
+        "answer": sink.answer,
+        "timed_out": timed_out,
+        "error": sink.error,
+        **_unattended_fields(live),
+    }
 
 
 def _last_assistant_message(manager, chat_id: str) -> Optional[str]:
@@ -326,6 +351,7 @@ async def await_completion(
                 "answer": None,
                 "timed_out": False,
                 "error": {"kind": error_kind, "message": str(message)},
+                **_unattended_fields(live),
             }
         if answer is not None:
             # The turn already finished before this sink attached (no "done"
@@ -334,7 +360,7 @@ async def await_completion(
             # early-return path.
             await _harvest_after_turn(manager, chat_id, agent_id, owner_user_id)
             await manager.detach_sink(chat_id, sink)
-            return {"chat_id": chat_id, "answer": answer, "timed_out": False}
+            return {"chat_id": chat_id, "answer": answer, "timed_out": False, **_unattended_fields(live)}
 
     timed_out = await _wait_for_sink(
         manager,
@@ -347,5 +373,11 @@ async def await_completion(
     if timed_out and not sink.answer:
         fallback = _last_assistant_message(manager, chat_id)
         if fallback:
-            return {"chat_id": chat_id, "answer": fallback, "timed_out": False}
-    return {"chat_id": chat_id, "answer": sink.answer, "timed_out": timed_out, "error": sink.error}
+            return {"chat_id": chat_id, "answer": fallback, "timed_out": False, **_unattended_fields(live)}
+    return {
+        "chat_id": chat_id,
+        "answer": sink.answer,
+        "timed_out": timed_out,
+        "error": sink.error,
+        **_unattended_fields(live),
+    }

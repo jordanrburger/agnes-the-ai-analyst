@@ -1121,6 +1121,19 @@ def _agent_response_job_timeout_seconds() -> int:
         return _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S
 
 
+def _carry_unattended_denials(out: dict, run_result: dict) -> None:
+    """Carry ``run_result``'s unattended-denial count/tool (if any) onto the
+    job's own result dict, so ``app/chat/agent_run_close.py`` can demote an
+    otherwise-``succeeded`` run to ``needs_attention``
+    (``src.agent_runs.unattended_denial_outcome``). A no-op when there were
+    none, matching every other optional key on this dict.
+    """
+    denials = run_result.get("unattended_denials")
+    if denials:
+        out["unattended_denials"] = denials
+        out["unattended_denied_tool"] = run_result.get("unattended_denied_tool")
+
+
 def _run_agent_response(payload: dict) -> dict:
     """Task 9's ``agent_response`` handler — see the module docstring's
     ``agent_response`` entry for the ``"fresh"``/``"continue"`` mode split
@@ -1235,13 +1248,15 @@ def _run_agent_response(payload: dict) -> dict:
                 "raw_answer": run_result["answer"],
             }
             raise RuntimeError(f"{SCHEMA_VALIDATION_ERROR_PREFIX}{json.dumps(error_payload)}")
-        return {
+        schema_out = {
             "answer": run_result["answer"],
             "session_id": run_result["chat_id"],
             "usage": usage,
             "timed_out": run_result["timed_out"],
             "parsed": parsed,
         }
+        _carry_unattended_denials(schema_out, run_result)
+        return schema_out
 
     # A `timed_out: true` result (possibly with an EMPTY `answer`) still
     # COMPLETES the job — deliberately. The job bounds one WAIT leg, not
@@ -1272,6 +1287,7 @@ def _run_agent_response(payload: dict) -> dict:
             "usage": usage,
         }
         raise RuntimeError(f"{TURN_FAILED_ERROR_PREFIX}{json.dumps(error_payload)}")
+    _carry_unattended_denials(out, run_result)
     return out
 
 

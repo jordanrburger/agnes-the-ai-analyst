@@ -1,4 +1,4 @@
-"""`agnes admin usage` — telemetry export from the terminal."""
+"""`agnes admin telemetry` — telemetry export from the terminal."""
 
 from __future__ import annotations
 

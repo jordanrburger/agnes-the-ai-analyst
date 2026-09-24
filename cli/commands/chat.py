@@ -247,7 +247,7 @@ def chat_cost(
     """What one of YOUR OWN conversations has cost so far (TEAG-28).
 
     Mirrors ``GET /api/chat/sessions/<chat_id>/cost`` — the self-service
-    counterpart of the admin-only ``agnes admin usage chat-cost``, scoped to
+    counterpart of the admin-only ``agnes admin telemetry chat-cost``, scoped to
     one conversation you own. 404 if the conversation isn't yours (or
     doesn't exist); 501 if this instance's app-state backend is still
     DuckDB, since the prompt-cache figures behind this measurement are
@@ -255,7 +255,7 @@ def chat_cost(
 
     Priced by the model each turn actually ran on, cached vs uncached reads
     reported separately (a cached prefix re-read costs a fraction of the
-    same volume of fresh input) — see `agnes admin usage chat-cost --help`
+    same volume of fresh input) — see `agnes admin telemetry chat-cost --help`
     for the full explanation of why that split matters.
     """
     if window not in ("1d", "7d", "30d", "all"):

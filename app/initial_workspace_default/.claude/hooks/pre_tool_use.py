@@ -157,13 +157,10 @@ DATA_APP_PROMPT_PREFIXES = (
 # Verified against cli/commands/admin_semantic.py + cli/commands/
 # semantic_model.py (Block 6 of #1707 collapsed five command groups into two —
 # "agnes admin semantic-model apply" never existed; the real write command is
-# "agnes semantic-model apply"). The old pre-Block-6 group spellings
-# (admin_semantic_model.py / admin_semantic_source.py / the semantic-model
-# health/mute/mutes/unmute/coverage/feedback-resolve aliases) still execute —
-# hidden, kept for one release, each delegating to the exact same function —
-# so they are listed too; drop them once those alias modules are deleted.
+# "agnes semantic-model apply"). The old pre-Block-6 group spellings were
+# hidden aliases for one release and are gone, so only the current spellings
+# are listed.
 SEMANTIC_LAYER_PROMPT_PREFIXES = (
-    # Canonical (post-Block-6) spellings.
     "agnes semantic-model apply",
     "agnes admin semantic import",
     "agnes admin semantic delete",
@@ -179,19 +176,6 @@ SEMANTIC_LAYER_PROMPT_PREFIXES = (
     "agnes admin semantic coverage tag",
     "agnes admin semantic coverage untag",
     "agnes admin semantic feedback resolve",
-    # Deprecated one-release aliases — same functions, different spelling.
-    "agnes admin semantic-model import",
-    "agnes admin semantic-model detach",
-    "agnes admin semantic-model reattach",
-    "agnes admin semantic-model link-package",
-    "agnes admin semantic-model unlink-package",
-    "agnes admin semantic-source add",
-    "agnes admin semantic-source sync",
-    "agnes semantic-model mute",
-    "agnes semantic-model unmute",
-    "agnes semantic-model coverage tag",
-    "agnes semantic-model coverage untag",
-    "agnes semantic-model feedback resolve",
 )
 
 _ENUM_PREFIXES = ("find /", "ls /home", "ls /etc", "cat /etc/", "cat /proc/")

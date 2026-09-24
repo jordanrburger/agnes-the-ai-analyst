@@ -1447,6 +1447,46 @@ def test_a_duplicate_approval_decision_is_dropped_before_the_engine_post():
     asyncio.run(_run())
 
 
+def test_an_unattended_auto_denial_keeps_its_label_and_posts_not_approved():
+    """The manager counts unattended denials for the run's `needs_attention`
+    status by the resolution frame's `decision`. The native runner reports
+    `unattended`; the kai handle used to relabel it `deny`, so a kai-engine
+    run that was auto-denied still closed as a clean success. The engine
+    itself must still only receive `approved: false`."""
+
+    async def _run():
+        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        try:
+            await handle._post_approval("call-1", "unattended")
+            assert len(engine.approvals) == 1
+            assert engine.approvals[0].get("approved") is False
+            frames = await _read_trailing(handle)
+            resolutions = [f for f in frames if f["type"] == "approval_resolved"]
+            assert [r["decision"] for r in resolutions] == ["unattended"]
+        finally:
+            gate.set()
+            await _drain_until_done(handle)
+            await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_human_deny_is_still_labelled_deny():
+    async def _run():
+        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        try:
+            await handle._post_approval("call-1", "deny")
+            frames = await _read_trailing(handle)
+            resolutions = [f for f in frames if f["type"] == "approval_resolved"]
+            assert [r["decision"] for r in resolutions] == ["deny"]
+        finally:
+            gate.set()
+            await _drain_until_done(handle)
+            await handle.kill()
+
+    asyncio.run(_run())
+
+
 def test_an_unknown_approval_id_is_dropped_locally():
     async def _run():
         handle, engine, gate = await _handle_with_pending_approval("call-1")

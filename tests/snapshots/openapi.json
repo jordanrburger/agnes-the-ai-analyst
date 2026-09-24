@@ -2572,7 +2572,7 @@
         "type": "object"
       },
       "ConnectorPromptResponse": {
-        "description": "One connector's full setup prompt \u2014 the post-frontmatter SKILL.md\nbody, brand-substituted. Consumed by ``agnes connectors show <slug>``\nso the install prompt can reference connector setup by name instead\nof inlining every body (issue: 76 % of the rendered install prompt\nwas connector bodies the user may never run).",
+        "description": "One connector's full setup prompt \u2014 the post-frontmatter SKILL.md\nbody, brand-substituted. Consumed by ``agnes tools show <slug>``\nso the install prompt can reference connector setup by name instead\nof inlining every body (issue: 76 % of the rendered install prompt\nwas connector bodies the user may never run).",
         "properties": {
           "display_name": {
             "title": "Display Name",
@@ -68733,7 +68733,7 @@
     },
     "/api/v1/agent-runs/attention": {
       "get": {
-        "description": "Unacknowledged questions and failures across every agent you own.\n\nThe one query behind the rail's attention badge. Scoped to\n`owner_user_id` \u2014 an agent shared TO you surfaces its runs on the\nagent's own page (above), but it is its owner who gets asked about them.",
+        "description": "Unacknowledged questions, failures and needs_attention runs across every agent you own.\n\nThe one query behind the rail's attention badge. Scoped to\n`owner_user_id` \u2014 an agent shared TO you surfaces its runs on the\nagent's own page (above), but it is its owner who gets asked about them.",
         "operationId": "list_agent_run_attention_api_v1_agent_runs_attention_get",
         "parameters": [
           {
