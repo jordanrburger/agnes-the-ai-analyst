@@ -3139,7 +3139,16 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
            of this file for why this is not `top: 0; bottom: 0`. */
         top: var(--rail-logo-row-pt);
         bottom: var(--rail-logo-row-pb);
-        right: 0;
+        /* Centred over the icon column at 56px: the strip's rows put their
+           glyphs on one vertical line, and a control that appears in the orb's
+           slot has to sit on that line too. `right: 0` parked it against the
+           strip's edge, half a glyph to the right of everything else, which
+           read as misaligned the moment it faded in. (6.5px: the row is the
+           rail's 56px less 8px padding a side, 39px wide, and the control 26 —
+           so 6.5px each side centres it.) Still a `right` anchor,
+           so the peek below only changes the offset (8px, the row's padding)
+           and the control rides the widening row instead of jumping. */
+        right: 6.5px;
         left: auto;
         margin: auto 0;
         opacity: 0;
