@@ -272,6 +272,18 @@ if [ -n "$TOKEN" ]; then
     fi
     check "/home renders" "$HOME_OK"
 
+    # An admin page: the admin chrome and its settings panel are a render
+    # path /login and /home do not exercise. The marker is the page shell's
+    # own attribute, so an error body served with 200 still fails.
+    ADMIN_HTTP=$(curl -s -o /tmp/smoke_admin.html -w "%{http_code}" "$HOST/admin/server-config" \
+      -H "Authorization: Bearer $TOKEN" -H "Accept: text/html" \
+      -b "access_token=$TOKEN" 2>/dev/null || echo "000")
+    if [ "$ADMIN_HTTP" = "200" ] && grep -qF 'data-page="server-config"' /tmp/smoke_admin.html; then
+        check "/admin/server-config renders (HTTP $ADMIN_HTTP)" "true"
+    else
+        check "/admin/server-config renders (HTTP $ADMIN_HTTP — expected 200 with the page shell)" "false"
+    fi
+
     # Where the connector roll-call moved: `agnes onboard` step 6 reads
     # this endpoint to tell the operator what the instance offers, so a
     # broken manifest is the modern shape of the failure the /home tile
