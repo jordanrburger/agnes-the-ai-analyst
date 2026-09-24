@@ -858,9 +858,19 @@ def get_nav_style() -> str:
     :data:`app.switches.SWITCHES` (kind ``select``, ``on_invalid="default"``),
     so the knob rides the same registry every operator switch is derived
     from. An unrecognised value falls back to ``"rail"`` rather than
-    stripping the navigation.
+    stripping the navigation — and a knob that is SET but empty is one of
+    those: it counts as an explicit override, so it lands on ``"rail"``
+    rather than deferring to the brand.
     """
-    explicit = os.environ.get("AGNES_NAV_STYLE") or get_value("instance", "nav_style", default=None)
+    # `is None`, not `or`: `switch_value` stops at the env var the moment it is
+    # SET, empty included, and resolves `""` through `on_invalid="default"` to
+    # rail. Asking with `or` would read past an empty `AGNES_NAV_STYLE` to
+    # instance.yaml — and past both to the brand's shell — and then hand the
+    # answer to a `switch_value` that never looked at either. The check has to
+    # mirror the resolution it is gating.
+    explicit = os.environ.get("AGNES_NAV_STYLE")
+    if explicit is None:
+        explicit = get_value("instance", "nav_style", default=None)
     if explicit is None:
         # Local import: app.branding imports this module at module level.
         from app.branding import brand_nav_style

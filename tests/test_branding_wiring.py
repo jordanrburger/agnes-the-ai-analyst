@@ -92,6 +92,29 @@ def test_explicit_instance_nav_style_wins_over_brand_shell(tmp_path, monkeypatch
     assert instance_config.get_nav_style() == "rail"
 
 
+@pytest.mark.parametrize("env_value", ["", "   "])
+def test_an_empty_env_override_does_not_fall_through_to_the_brand(tmp_path, monkeypatch, env_value):
+    """A SET `AGNES_NAV_STYLE` is an override whatever it holds: `switch_value`
+    stops at it and resolves an unrecognised token to rail, so the gate in
+    `get_nav_style` must stop there too. Reading past it to the brand made the
+    two halves of the same resolution disagree."""
+    _configure_brand(tmp_path, monkeypatch)  # shell: topnav
+    monkeypatch.setenv("AGNES_NAV_STYLE", env_value)
+    assert instance_config.get_nav_style() == "rail"
+
+
+def test_an_empty_env_override_does_not_fall_through_to_instance_yaml(tmp_path, monkeypatch):
+    """Same reason, one layer down: `switch_value` never reads instance.yaml
+    once the env var is set, so neither may the check that gates it."""
+    _configure_brand(tmp_path, monkeypatch)
+    monkeypatch.setenv("AGNES_NAV_STYLE", "")
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: "topbar" if keys == ("instance", "nav_style") else default,
+    )
+    assert instance_config.get_nav_style() == "rail"
+
+
 def test_example_yaml_and_configuration_doc_mention_brand_file():
     repo = Path(__file__).parent.parent
     assert "brand_file" in (repo / "config" / "instance.yaml.example").read_text(encoding="utf-8")
