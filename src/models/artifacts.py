@@ -187,6 +187,10 @@ class ArtifactVersion(Base):
     code_review_run: Mapped[str | None] = mapped_column(String, nullable=True)
     code_review_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     code_review_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # -- migration ``0158`` -- an Editor's re-run budget for this version: how
+    # many re-runs since ``code_review_rerun_window_at`` (admins are not counted).
+    code_review_reruns: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    code_review_rerun_window_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

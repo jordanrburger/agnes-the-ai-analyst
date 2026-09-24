@@ -3015,6 +3015,12 @@ def artifacts_config() -> dict:
         "code_review_timeout_seconds": _positive_int(_code_review_raw.get("timeout_seconds"), 120),
         "code_review_max_input_chars": _positive_int(_code_review_raw.get("max_input_chars"), 200_000),
         "code_review_chunk_chars": _positive_int(_code_review_raw.get("chunk_chars"), 60_000),
+        # An Editor's re-runs of a failed check (each is one model call):
+        # at most `rerun_limit` per version per `rerun_window_seconds`, and
+        # none within `error_cooldown_seconds` of the failure. Admins exempt.
+        "code_review_rerun_limit": _positive_int(_code_review_raw.get("rerun_limit"), 3),
+        "code_review_rerun_window_seconds": _positive_int(_code_review_raw.get("rerun_window_seconds"), 86_400),
+        "code_review_error_cooldown_seconds": _positive_int(_code_review_raw.get("error_cooldown_seconds"), 600),
     }
     env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
     if env_code_review is not None:

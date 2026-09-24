@@ -2523,6 +2523,9 @@ studio:
 #     timeout_seconds: 120            # whole-review budget, all chunks
 #     max_input_chars: 200000         # larger code is not auto-reviewed (held for an admin)
 #     chunk_chars: 60000              # one model call per chunk
+#     rerun_limit: 3                  # an Editor's re-runs of a failed check, per version per window
+#     rerun_window_seconds: 86400
+#     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
 #   object_store:
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts

@@ -33,7 +33,17 @@ model. Everything else is context for the LLM half
 data from the live-data API leave the page. This pass is a tripwire, not a
 proof: a determined author can write a flow no regex follows, which is why
 the model sees the code too and why nothing here ever APPROVES code that has
-a script (only "no author script at all" is decided here without a model).
+a script.
+
+"No author script at all" — the one verdict decided without a model — is NOT
+"this parser found no script": Python's ``HTMLParser`` is not a browser, and
+every place it reads markup differently (``<script/>``, which a browser opens
+rather than closes; a double-escaped ``<!--<script>`` that a browser runs
+past the first ``</script>``; a type a browser runs that we did not list) was
+an approval of code nobody reviewed (review round 4). That verdict rests on
+:func:`active_content_markers` instead: a parser-independent, deliberately
+over-eager text rule. A document with any marker goes to the model (or to an
+admin), whatever the parser made of it.
 
 Pure: no database, no network, no clock. Bounded: every regex is linear-time
 (no nested quantifiers over the same class) and the input is capped by the
@@ -42,30 +52,71 @@ caller.
 
 from __future__ import annotations
 
+import html as _html
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 SEVERITIES: tuple[str, ...] = ("high", "medium", "low")
 
-#: ``<script type=...>`` values a browser executes. Anything else (JSON data
-#: islands, templates) is inert under a CSP without ``'unsafe-eval'``.
+#: ``<script type=...>`` values a browser executes: the WHATWG "JavaScript
+#: MIME type essence match" list (mimesniff §4.6, every one of them a classic
+#: script per HTML §4.12.1), plus ``module`` and the empty type.
 _JS_TYPES = frozenset(
     {
         "",
         "module",
-        "text/javascript",
-        "application/javascript",
-        "text/ecmascript",
         "application/ecmascript",
-        "application/x-javascript",
+        "application/javascript",
         "application/x-ecmascript",
-        "text/x-javascript",
-        "text/x-ecmascript",
+        "application/x-javascript",
+        "text/ecmascript",
+        "text/javascript",
+        "text/javascript1.0",
+        "text/javascript1.1",
+        "text/javascript1.2",
+        "text/javascript1.3",
+        "text/javascript1.4",
+        "text/javascript1.5",
         "text/jscript",
         "text/livescript",
+        "text/x-ecmascript",
+        "text/x-javascript",
     }
 )
+
+#: ``type`` values KNOWN to be data a browser never runs. Only these are
+#: skipped; any other value — a type we did not anticipate — is read as code
+#: and reviewed, because guessing "inert" wrongly is an unreviewed approval
+#: while guessing "code" wrongly only costs a model call.
+_INERT_TYPES = frozenset(
+    {
+        "importmap",
+        "speculationrules",
+        "text/plain",
+        "text/html",
+        "text/template",
+        "text/x-template",
+        "text/x-handlebars-template",
+        "text/markdown",
+        "text/csv",
+    }
+)
+
+
+def _script_executes(values: dict[str, str | None]) -> bool:
+    """Whether a browser (conservatively) runs an inline ``<script>`` with
+    these attributes (HTML §4.12.1.1 "prepare the script element": an absent
+    ``type`` falls back to ``language``, then to JavaScript)."""
+    type_ = values.get("type")
+    if type_ is None:
+        language = (values.get("language") or "").strip()
+        type_ = f"text/{language}" if language else ""
+    kind = type_.strip().lower()
+    if kind in _JS_TYPES:
+        return True
+    return not (kind in _INERT_TYPES or kind.endswith(("/json", "+json")))
+
 
 #: Attributes whose value is a URL a browser may navigate to or run.
 _URL_ATTRS = frozenset({"href", "src", "action", "formaction", "xlink:href", "data", "ping", "background"})
@@ -100,6 +151,11 @@ class ScanResult:
     external_scripts: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     uses_data: bool = False
+    #: ``<script`` start tags the parser saw (any type, inline or ``src``);
+    #: compared with the raw text's count to detect a parser differential.
+    script_tags: int = 0
+    #: :func:`active_content_markers` of the whole document.
+    active_markers: list[str] = field(default_factory=list)
 
     @property
     def hard_flag(self) -> bool:
@@ -126,13 +182,17 @@ class _Collector(HTMLParser):
         self._script: tuple[bool, int] | None = None
         self._buf: list[str] = []
         self._n_script = 0
+        self.script_tags = 0
 
     def _where(self, text: str) -> str:
         return f"{self.prefix}{text}"
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         line = self.getpos()[0]
-        values = {k.lower(): (v or "") for k, v in attrs}
+        raw_values: dict[str, str | None] = {}
+        for k, v in attrs:  # a browser keeps the FIRST of duplicate attributes
+            raw_values.setdefault(k.lower(), v)
+        values = {k: (v or "") for k, v in raw_values.items()}
         for name, value in attrs:
             key = name.lower()
             raw = value or ""
@@ -164,8 +224,9 @@ class _Collector(HTMLParser):
                 )
             )
         if tag == "script":
+            self.script_tags += 1
             src = values.get("src", "").strip()
-            executable = values.get("type", "").strip().lower() in _JS_TYPES
+            executable = _script_executes(raw_values)
             if src:
                 self.external.append(src)
                 if not src.startswith("/_static/"):
@@ -206,6 +267,16 @@ class _Collector(HTMLParser):
                 )
             )
 
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # A browser ignores the self-closing slash on a non-void HTML element:
+        # ``<script/>`` OPENS a script that runs up to ``</script>``. The base
+        # class treats it as empty and would read that code as page text.
+        self.handle_starttag(tag, attrs)
+        if tag in self.CDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
+        else:
+            self.handle_endtag(tag)
+
     def handle_data(self, data: str) -> None:
         if self._script is not None:
             self._buf.append(data)
@@ -223,7 +294,7 @@ class _Collector(HTMLParser):
             self._buf = []
 
 
-def _collect(html: str, prefix: str = "", depth: int = 0) -> tuple[list[Segment], list[str], list[Finding]]:
+def _collect(html: str, prefix: str = "", depth: int = 0) -> tuple[list[Segment], list[str], list[Finding], int]:
     parser = _Collector(prefix)
     parser.feed(html)
     parser.close()
@@ -232,11 +303,74 @@ def _collect(html: str, prefix: str = "", depth: int = 0) -> tuple[list[Segment]
     segments, external, static = parser.segments, parser.external, parser.static
     if depth < 3:
         for body, where in parser.srcdocs:
-            inner_segments, inner_external, inner_static = _collect(body, where, depth + 1)
+            inner_segments, inner_external, inner_static, _inner_tags = _collect(body, where, depth + 1)
             segments += inner_segments
             external += inner_external
             static += inner_static
-    return segments, external, static
+    return segments, external, static, parser.script_tags
+
+
+# ---------------------------------------------------------------------------
+# the parser-independent rule the no-model approval rests on
+# ---------------------------------------------------------------------------
+
+#: Anything in HTML that can run author code or act on its own. Matched on
+#: the lower-cased text AND its entity-decoded form, so no parser decides.
+#: Deliberately over-eager (``one = two`` in prose matches the handler rule):
+#: a false positive costs one model call, a false negative is an approval of
+#: unreviewed code. Every pattern is linear-time.
+_TAG_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("script_tag", re.compile(r"<(?:[a-z0-9_-]+:)?script")),
+    # an attribute starts after whitespace, ``/`` or a closing quote
+    ("event_handler", re.compile(r"[\s/\"'`]on[a-z]+\s*=")),
+    ("srcdoc", re.compile(r"srcdoc")),
+    ("embedded_frame", re.compile(r"<(?:iframe|frame|object|embed|applet|portal|fencedframe)")),
+    ("svg_animation", re.compile(r"<(?:[a-z0-9_-]+:)?(?:animate|set[\s/>]|handler|listener)")),
+    ("meta_http_equiv", re.compile(r"http-equiv")),
+    ("base_tag", re.compile(r"<base[\s/>]")),
+    ("dynamic_import", re.compile(r"import\s*\(")),
+    ("css_code", re.compile(r"expression\s*\(|-moz-binding|behavior\s*:")),
+)
+#: URL schemes that run code, matched with every ASCII whitespace and control
+#: character removed (a browser strips tabs/newlines inside a URL and leading
+#: C0 controls/spaces, so ``java&#9;script:`` is ``javascript:``).
+_SCHEME_MARKER = re.compile(
+    r"(?:javascript|vbscript|livescript|mocha):|data:(?:text/html|application/xhtml|text/xml|application/xml)"
+)
+_LINK_TAG = re.compile(r"<link[\s/>]")
+_LINK_HINT = re.compile(r"import|prefetch|preload|prerender|preconnect")
+_USE_TAG = re.compile(r"<(?:[a-z0-9_-]+:)?use[\s/>]")
+_CONTROLS = re.compile(r"[\x00-\x20]+")
+
+
+def active_content_markers(html: str) -> list[str]:
+    """Names of the kinds of active content the raw ``html`` may hold —
+    ``[]`` only when none of them appears in any spelling.
+
+    Independent of :class:`_Collector` on purpose: the no-model approval
+    rests on this, never on whether our parser found a script.
+    """
+    lowered = (html or "").lower()
+    forms = (lowered, _html.unescape(lowered).lower())
+    found: set[str] = set()
+    for text in forms:
+        for name, pattern in _TAG_MARKERS:
+            if name not in found and pattern.search(text):
+                found.add(name)
+        if _SCHEME_MARKER.search(_CONTROLS.sub("", text)):
+            found.add("script_url")
+        if _LINK_TAG.search(text) and _LINK_HINT.search(text):
+            found.add("link_hint")
+        if _USE_TAG.search(text) and "data:" in text:
+            found.add("svg_use_data")
+    return sorted(found)
+
+
+def raw_script_tag_count(html: str) -> int:
+    """``<script`` start tags in the raw text, the way a browser's tokenizer
+    finds them (case-insensitive, no entity decoding — a tag name is never
+    an entity)."""
+    return len(re.findall(r"<script(?=[\s/>]|$)", (html or "").lower()))
 
 
 # ---------------------------------------------------------------------------
@@ -592,7 +726,7 @@ def _scan_segment(seg: Segment, *, doc_uses_data: bool, consts: set[str]) -> lis
 
 def scan_html(html: str) -> ScanResult:
     """Scan one version's HTML. See the module docstring."""
-    segments, external, static = _collect(html or "")
+    segments, external, static, script_tags = _collect(html or "")
     all_code = "\n".join(s.code for s in segments)
     consts = {m.group(1) for m in _CONST.finditer(all_code)}
     obfuscated = any(p.search(all_code) for p in _OBFUSCATED_ACCESS)
@@ -611,8 +745,13 @@ def scan_html(html: str) -> ScanResult:
         seen.add(key)
         unique.append(f)
     return ScanResult(
-        segments=segments, external_scripts=external, findings=unique[:_MAX_FINDINGS], uses_data=uses_data
+        segments=segments,
+        external_scripts=external,
+        findings=unique[:_MAX_FINDINGS],
+        uses_data=uses_data,
+        script_tags=script_tags,
+        active_markers=active_content_markers(html or ""),
     )
 
 
-__all__ = ["Finding", "ScanResult", "Segment", "scan_html"]
+__all__ = ["Finding", "ScanResult", "Segment", "active_content_markers", "raw_script_tag_count", "scan_html"]

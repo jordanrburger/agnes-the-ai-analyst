@@ -117,3 +117,30 @@ def test_state_is_constrained(repo, live_version):  # noqa: F811
             sa.text("UPDATE artifact_versions SET code_review_state = 'maybe' WHERE artifact_id = :p AND number = :n"),
             {"p": pid, "n": n},
         )
+
+
+def test_rerun_claims_are_budgeted_per_window(repo, live_version):  # noqa: F811
+    """Migration ``0158``: an Editor's re-runs of one version, atomically
+    counted in a rolling window; a window that has passed starts over."""
+    import sqlalchemy as sa
+
+    pid, n = live_version
+    for _ in range(3):
+        assert repo.claim_code_review_rerun(pid, n, limit=3, window_seconds=3600) is True
+    assert repo.claim_code_review_rerun(pid, n, limit=3, window_seconds=3600) is False
+    row = repo.get_version(pid, n)
+    assert row["code_review_reruns"] == 3 and row["code_review_rerun_window_at"] is not None
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET code_review_rerun_window_at = now() - interval '2 hours' "
+                "WHERE artifact_id = :pid AND number = :n"
+            ),
+            {"pid": pid, "n": n},
+        )
+    assert repo.claim_code_review_rerun(pid, n, limit=3, window_seconds=3600) is True
+    assert repo.get_version(pid, n)["code_review_reruns"] == 1
+
+
+def test_rerun_claim_of_a_missing_version_is_refused(repo):  # noqa: F811
+    assert repo.claim_code_review_rerun("nope", 1, limit=3, window_seconds=3600) is False

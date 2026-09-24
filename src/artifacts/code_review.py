@@ -23,8 +23,9 @@ WHAT. Per version (``artifact_versions.code_review_*``, migration ``0157``):
 
 HOW. :func:`run_code_review_job` runs the deterministic scan
 (:mod:`src.artifacts.code_review_scan`) — any HIGH finding flags without a
-model call, and a document with no author script at all is approved without
-one — then asks the instance's server-side model (the same
+model call, and a document with no active content at all — judged by a
+parser-independent text rule, never by "our parser found no script" — is
+approved without one — then asks the instance's server-side model (the same
 ``connectors.llm`` resolution as summaries) for a strict JSON verdict per
 chunk: ``approve`` | ``reject`` | ``unknown``. Any ``reject`` flags, any
 ``unknown`` holds for an admin, anything unparsable or late is ``error``.
@@ -52,7 +53,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts.code_review_scan import ScanResult, scan_html
+from src.artifacts.code_review_scan import ScanResult, raw_script_tag_count, scan_html
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ log = logging.getLogger(__name__)
 #: that should re-review what was approved under the old one. Every approval
 #: is bound to it (:func:`binding_for`); a mismatch re-requests the review
 #: lazily on the next data call.
-POLICY_VERSION = "2026-09-24.1"
+POLICY_VERSION = "2026-09-24.2"
 
 JOB_KIND = "artifacts-code-review"
 STATES: tuple[str, ...] = ("pending", "approved", "flagged", "needs_admin", "error")
@@ -113,6 +114,9 @@ def review_config() -> dict:
         "timeout_seconds": int(cfg.get("code_review_timeout_seconds") or 120),
         "max_input_chars": int(cfg.get("code_review_max_input_chars") or 200_000),
         "chunk_chars": int(cfg.get("code_review_chunk_chars") or 60_000),
+        "rerun_limit": int(cfg.get("code_review_rerun_limit") or 3),
+        "rerun_window_seconds": int(cfg.get("code_review_rerun_window_seconds") or 86_400),
+        "error_cooldown_seconds": int(cfg.get("code_review_error_cooldown_seconds") or 600),
     }
 
 
@@ -333,15 +337,19 @@ def _live_version(artifact: dict, number: int | None, repo: Any) -> dict:
 STALE_PENDING_SECONDS = 15 * 60
 
 
-def _stale(version: dict) -> bool:
+def _age_seconds(value: Any) -> float | None:
     from datetime import UTC, datetime
 
-    requested = version.get("code_review_requested_at")
-    if not isinstance(requested, datetime):
-        return True
-    if requested.tzinfo is None:
-        requested = requested.replace(tzinfo=UTC)
-    return (datetime.now(UTC) - requested).total_seconds() > STALE_PENDING_SECONDS
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - value).total_seconds()
+
+
+def _stale(version: dict) -> bool:
+    age = _age_seconds(version.get("code_review_requested_at"))
+    return age is None or age > STALE_PENDING_SECONDS
 
 
 def rerun(artifact: dict, *, number: int | None, is_admin: bool, repo: Any = None) -> dict:
@@ -349,10 +357,29 @@ def rerun(artifact: dict, *, number: int | None, is_admin: bool, repo: Any = Non
     (``error``), never ran, or has been ``pending`` for longer than
     :data:`STALE_PENDING_SECONDS` (a lost job); an admin may re-run any
     state. Re-running a ``flagged`` or admin-held verdict until a model
-    happens to approve it is exactly the slot machine this rule prevents."""
+    happens to approve it is exactly the slot machine this rule prevents.
+
+    Every Editor re-run spends a model call, so it is bounded too (review
+    round 4): only for a version whose publisher is an approved live-data
+    author (the automatic path never spends on anyone else's code — its data
+    could not be served anyway), not within ``error_cooldown_seconds`` of a
+    failed check (``429 code_review_cooldown``), and at most ``rerun_limit``
+    times per version per ``rerun_window_seconds`` (``429
+    code_review_rerun_budget``). Admins are bound by none of these; the route
+    audits every re-run either way."""
     repo = repo or _repo()
     version = _live_version(artifact, number, repo)
     state = version.get("code_review_state")
+    if not is_admin:
+        from src.artifacts.viewer_authors import version_author_approved
+
+        if not version_author_approved(version):
+            raise ArtifactError(
+                AUTHOR_HOLD[0],
+                409,
+                "this version's author is not approved for per-reader data, so its check is not run",
+                hint="an admin adds the author to the live-data authors group, or reviews this version",
+            )
     if state == "pending" and not is_admin and not _stale(version):
         raise ArtifactError("code_review_in_progress", 409, "a check of this version is already running")
     if not is_admin and state not in (None, "error", "pending"):
@@ -362,6 +389,32 @@ def rerun(artifact: dict, *, number: int | None, is_admin: bool, repo: Any = Non
             "only a failed check can be re-run by the owner",
             hint="publish a new version, or ask an admin to review this one",
         )
+    if not is_admin:
+        cfg = review_config()
+        if state == "error":
+            age = _age_seconds(version.get("code_review_reviewed_at"))
+            cooldown = cfg["error_cooldown_seconds"]
+            if age is not None and age < cooldown:
+                wait = max(1, int(cooldown - age) // 60 + 1)
+                raise ArtifactError(
+                    "code_review_cooldown",
+                    429,
+                    f"the check failed moments ago; it can be re-run in about {wait} minute(s)",
+                    hint="if it keeps failing, ask an admin to review this version",
+                )
+        if not repo.claim_code_review_rerun(
+            str(artifact["id"]),
+            int(version["number"]),
+            limit=cfg["rerun_limit"],
+            window_seconds=cfg["rerun_window_seconds"],
+        ):
+            raise ArtifactError(
+                "code_review_rerun_budget",
+                429,
+                f"this version's check was already re-run {cfg['rerun_limit']} times in the last "
+                f"{max(1, cfg['rerun_window_seconds'] // 3600)} hours",
+                hint="try again later, or ask an admin to review this version",
+            )
     request_review(str(artifact["id"]), int(version["number"]), force=True, repo=repo)
     return {"previous_state": state, **status(artifact, int(version["number"]), repo=repo)}
 
@@ -519,6 +572,23 @@ def _chunks(html: str, scan: ScanResult, cfg: dict) -> tuple[str, list[str]] | N
     return "code", chunks
 
 
+def _parser_differential(html: str, scan: ScanResult, chunks: list[str]) -> bool:
+    """Whether code-only chunks could miss code a browser runs: the raw text
+    has active content the parser produced no segment for, or more
+    ``<script`` tags than the parser saw (a double-escaped ``<!--<script>``
+    runs past the first ``</script>`` in a browser). Over-eager on purpose:
+    the answer is a hold for an admin, never an approval."""
+    if not chunks:
+        return True
+    if raw_script_tag_count(html) != scan.script_tags:
+        return True
+    kinds = {s.kind for s in scan.segments}
+    markers = set(scan.active_markers)
+    return ("event_handler" in markers and "handler" not in kinds) or (
+        "script_url" in markers and "js_url" not in kinds
+    )
+
+
 def _extractor(cfg: dict | None = None) -> Any:
     """The instance's server-side structured-output client (same resolution
     as summaries; ``artifacts.code_review.model`` overrides the ``ai:``
@@ -638,8 +708,10 @@ def run_code_review_job(payload: dict) -> dict:
             reviewer="scan",
             note="the automatic scan found data from the live-data helper reaching a way off the page",
         )
-    if not scan.segments:
-        return finish("approved", [], reviewer="scan", note="the document has no script of its own")
+    if not scan.segments and not scan.active_markers:
+        # Decided by the parser-independent text rule, never by "our parser
+        # found no script" (review round 4: ``<script/>`` and legacy types).
+        return finish("approved", [], reviewer="scan", note="the document has no script or other active content")
 
     cfg = review_config()
     if not cfg["enabled"]:
@@ -672,6 +744,16 @@ def run_code_review_job(payload: dict) -> dict:
             note=f"the document's code is over {cfg['max_input_chars']} characters, too large for the automatic check",
         )
     mode, chunks = plan
+    if mode == "code" and _parser_differential(html, scan, chunks):
+        return finish(
+            "needs_admin",
+            scan_findings,
+            reviewer=None,
+            note=(
+                "the document is too large to send whole, and its markup could not be read reliably enough "
+                "to send its code alone; an admin reviews this version"
+            ),
+        )
     model = str(getattr(extractor, "_model", None) or type(extractor).__name__)
     deadline = time.monotonic() + cfg["timeout_seconds"]
     verdicts: list[str] = []

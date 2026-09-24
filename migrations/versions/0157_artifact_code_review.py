@@ -123,7 +123,20 @@ def downgrade() -> None:
     bind = op.get_bind()
     insp = sa.inspect(bind)
     if "user_groups" in set(insp.get_table_names()):
-        bind.execute(sa.text("DELETE FROM user_groups WHERE name = :n AND created_by = 'system:seed'"), {"n": _GROUP})
+        # Only an UNUSED seeded group is removed. Once an admin has put anyone
+        # in it (or granted it anything), ``user_group_members`` /
+        # ``resource_grants`` reference it without ``ON DELETE CASCADE`` and a
+        # plain DELETE failed the whole rollback (23503). Keeping it is the
+        # data-preserving choice: a re-upgrade finds it by name and reuses it,
+        # members and all. The savepoint keeps a refused DELETE from aborting
+        # the surrounding migration transaction.
+        try:
+            with bind.begin_nested():
+                bind.execute(
+                    sa.text("DELETE FROM user_groups WHERE name = :n AND created_by = 'system:seed'"), {"n": _GROUP}
+                )
+        except sa.exc.IntegrityError:
+            pass
     if _TABLE not in set(insp.get_table_names()):
         return
     checks = {c.get("name") for c in insp.get_check_constraints(_TABLE)}
