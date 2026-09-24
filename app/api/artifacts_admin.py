@@ -34,7 +34,7 @@ class TransferOwnershipBody(BaseModel):
 
 
 @router.get("/usage")
-async def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_repo)) -> dict:
+def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_repo)) -> dict:
     """Stored bytes and version counts per owner and for the instance (spec
     §16) — the visibility that replaced byte quotas. ``bucket`` is best-effort:
     an unconfigured object store reports ``bucket: null`` rather than failing
@@ -51,7 +51,7 @@ async def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depend
 
 
 @router.post("/{artifact_id}/transfer-ownership")
-async def transfer_ownership(
+def transfer_ownership(
     artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
 ) -> dict:
     if repo.get(artifact_id) is None:

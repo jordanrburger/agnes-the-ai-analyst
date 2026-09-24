@@ -236,6 +236,31 @@ def test_views_split_mine_from_shared(repos, pg_engine):
     assert hidden["id"] in _ids(pubs.list_view("u1", group_ids=groups, view="instance"))
 
 
+def test_restricted_principal_sees_only_its_intersection_and_its_own_creations(repos, pg_engine):
+    # Review #4: an agent / co-session credential listing "u1's" artifacts
+    # must not see everything u1 owns or can read — only the artifacts in its
+    # live intersection, plus what that very agent published for u1.
+    pubs, _tags, _reads = repos
+    owned_private = _mk(pubs, owner_user_id="u1", title="u1 private")
+    by_agent = _mk(pubs, owner_user_id="u1", title="agent-made", created_by_agent_id="agent-1")
+    by_other_agent = _mk(pubs, owner_user_id="u1", title="other agent", created_by_agent_id="agent-2")
+    granted = _mk(pubs, owner_user_id="u2", title="granted")
+    instance_wide = _mk(pubs, owner_user_id="u3", title="everyone", instance_audience="everyone")
+    _grant(pg_engine, granted["id"], "g1")
+
+    everything = _ids(pubs.list_view("u1", group_ids=["g1"], view="all"))
+    assert {owned_private["id"], by_agent["id"], granted["id"], instance_wide["id"]} <= everything
+
+    agent_view = _ids(
+        pubs.list_view("u1", group_ids=["g1"], view="all", principal_ids=[granted["id"]], principal_agent_id="agent-1")
+    )
+    assert agent_view == {granted["id"], by_agent["id"]}
+    assert by_other_agent["id"] not in agent_view
+
+    empty = pubs.list_view("u1", group_ids=["g1"], view="all", principal_ids=[], principal_agent_id=None)
+    assert empty == ([], 0)
+
+
 def test_via_group_ids_name_each_route_in(repos, pg_engine):
     pubs, _tags, _reads = repos
     pub = _mk(pubs, owner_user_id="u2", title="Twice", instance_audience="everyone")

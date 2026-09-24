@@ -11,14 +11,23 @@ turns that into a clean ``503`` — never an unhandled 500 either way.
 
 Gates (spec §7 table, ``app.artifacts.access``):
 
-- ``GET/POST /api/artifacts`` — any signed-in caller (a restricted
-  ``AgentPrincipal`` may publish; ``human_id()`` resolves it to its owner).
+- ``GET/POST /api/artifacts`` — any signed-in caller. A restricted
+  ``AgentPrincipal`` may publish (``human_id()`` makes its person the owner,
+  ``created_by_agent_id`` records the agent, and that agent alone then owns
+  it); a co-session or data-app viewer credential may not. A restricted
+  principal's list is narrowed to its live intersection plus what it
+  published (``app.artifacts.access.restricted_principal_scope``).
 - Everything under ``/{artifact_id}`` — ``require_artifact_level(...)``,
   which answers ``404 artifact_not_found`` (never ``403``) when the
   caller cannot see the row at all — the same existence non-leak as
   ``app/api/sharing.py``.
 - ``/api/admin/artifacts/*`` lives in ``app/api/artifacts_admin.py``.
 - Comment routes live in ``app/api/artifact_comments.py``.
+
+Every handler is a plain ``def``: the service does blocking database and
+object-store (boto3) I/O and CPU-bound diffing, so FastAPI must run it in
+the thread pool rather than on the event loop, where one slow upload would
+stall every other request on the worker (review #9).
 
 ``ArtifactError`` (``src/artifacts/errors.py``) is translated to
 ``HTTPException(status_code=exc.status, detail=exc.as_dict())`` at every
@@ -212,7 +221,7 @@ def _normalized_keyword_or_400(keyword: str) -> str | None:
 
 
 @router.get("")
-async def list_artifacts(
+def list_artifacts(
     view: ListView = "all",
     status: Literal["draft", "final", "trashed"] | None = None,
     q: str | None = Query(default=None, max_length=200),
@@ -241,6 +250,8 @@ async def list_artifacts(
     """
     uid = human_id(user)
     is_admin = pub_access._is_admin(user)
+    scope = pub_access.restricted_principal_scope(user)
+    narrowed = {} if scope is None else {"principal_ids": scope[0], "principal_agent_id": scope[1]}
     if view == "instance" and not is_admin:
         raise HTTPException(
             status_code=403,
@@ -260,6 +271,7 @@ async def list_artifacts(
         sort=sort,
         limit=limit,
         offset=offset,
+        **narrowed,
     )
     return {
         "data": [svc._decorated(row) for row in rows],
@@ -271,7 +283,7 @@ async def list_artifacts(
 
 
 @router.get("/tags")
-async def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """The caller's own artifact tags with how many artifacts carry each.
 
     Tags are private: this only ever returns the caller's labels. The
@@ -280,7 +292,8 @@ async def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends
     """
     from src.repositories import artifact_user_tags_repo
 
-    return {"data": artifact_user_tags_repo().list_tags(human_id(user))}
+    uid = pub_access.require_person(user)
+    return {"data": artifact_user_tags_repo().list_tags(uid)}
 
 
 class TagsUpdate(BaseModel):
@@ -292,9 +305,15 @@ class TagsUpdate(BaseModel):
 
 
 @router.post("", status_code=201)
-async def create_artifact(
-    body: ArtifactCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
-) -> dict:
+def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+    from app.auth.session_principal import AgentPrincipal
+
+    # Of the restricted principals only an agent publishes: it has an
+    # identity (``created_by_agent_id``) to own the result through. A
+    # co-session or data-app viewer credential would publish as one of the
+    # people behind it — whichever ``human_id`` happens to pick.
+    if not isinstance(user, AgentPrincipal):
+        pub_access.require_person(user)
     cfg = artifacts_config()
     try:
         pub = svc.create(
@@ -327,13 +346,13 @@ async def create_artifact(
 # one artifact
 # ---------------------------------------------------------------------------
 @router.get("/{artifact_id}")
-async def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     return {**svc._decorated(pub), **svc.head_summary(pub)}
 
 
 @router.patch("/{artifact_id}")
-async def update_artifact_settings(
+def update_artifact_settings(
     body: SettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
@@ -347,9 +366,7 @@ async def update_artifact_settings(
 
 
 @router.put("/{artifact_id}/visibility")
-async def set_visibility(
-    body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
-) -> dict:
+def set_visibility(body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         updated = svc.set_visibility(actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility)
@@ -365,7 +382,7 @@ async def set_visibility(
 
 
 @router.put("/{artifact_id}/password")
-async def set_password(body: PasswordUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
+def set_password(body: PasswordUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         updated = svc.set_password(actor=_actor(user, level=level), artifact_id=pub["id"], password=body.password)
@@ -376,7 +393,7 @@ async def set_password(body: PasswordUpdate, ctx: Any = Depends(_require_owner),
 
 
 @router.delete("/{artifact_id}/password", status_code=204)
-async def clear_password(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
+def clear_password(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
         svc.set_password(actor=_actor(user, level=level), artifact_id=pub["id"], password=None)
@@ -386,7 +403,7 @@ async def clear_password(ctx: Any = Depends(_require_owner), svc: Any = Depends(
 
 
 @router.post("/{artifact_id}/rotate-link")
-async def rotate_link(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
+def rotate_link(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         updated = svc.rotate_link(actor=_actor(user, level=level), artifact_id=pub["id"])
@@ -397,7 +414,7 @@ async def rotate_link(ctx: Any = Depends(_require_owner), svc: Any = Depends(_se
 
 
 @router.delete("/{artifact_id}", status_code=204)
-async def trash_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
+def trash_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
         svc.trash(actor=_actor(user, level=level), artifact_id=pub["id"])
@@ -407,7 +424,7 @@ async def trash_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends
 
 
 @router.post("/{artifact_id}/restore")
-async def restore_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def restore_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         updated = svc.restore(actor=_actor(user, level=level), artifact_id=pub["id"])
@@ -418,7 +435,7 @@ async def restore_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depen
 
 
 @router.delete("/{artifact_id}/purge", status_code=204)
-async def purge_artifact(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
+def purge_artifact(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
         svc.purge(actor=_actor(user, level=level), artifact_id=pub["id"])
@@ -431,7 +448,7 @@ async def purge_artifact(ctx: Any = Depends(_require_owner), svc: Any = Depends(
 # versions
 # ---------------------------------------------------------------------------
 @router.post("/{artifact_id}/versions", status_code=201)
-async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Publish a new live version — Editors only; the service refuses
     anyone else with a hint to send a document comment instead."""
     user, pub, level = ctx
@@ -460,7 +477,7 @@ async def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read),
 
 
 @router.get("/{artifact_id}/versions")
-async def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from app.artifacts.access import at_least
 
     _user, pub, level = ctx
@@ -469,7 +486,7 @@ async def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_s
 
 
 @router.get("/{artifact_id}/versions/{number}")
-async def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from src.artifacts.errors import NotFound
 
     _user, pub, _level = ctx
@@ -480,7 +497,7 @@ async def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any =
 
 
 @router.patch("/{artifact_id}/versions/{number}/summary")
-async def set_version_summary(
+def set_version_summary(
     number: int, body: SummaryUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
     """Edit one version's summary and/or keywords — its author or a manager.
@@ -560,7 +577,7 @@ def suggest_version_summary(number: int, ctx: Any = Depends(_require_read), svc:
 
 
 @router.delete("/{artifact_id}/versions/{number}", status_code=204)
-async def delete_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
+def delete_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
         svc.delete_live_version(actor=_actor(user, level=level), artifact_id=pub["id"], number=number)
@@ -570,7 +587,7 @@ async def delete_version(number: int, ctx: Any = Depends(_require_read), svc: An
 
 
 @router.put("/{artifact_id}/head")
-async def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         updated = svc.set_head(
@@ -588,7 +605,7 @@ async def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: A
 
 
 @router.get("/{artifact_id}/diff/{spec}")
-async def diff_versions(
+def diff_versions(
     spec: str,
     fmt: Literal["unified", "json", "html"] = "unified",
     ctx: Any = Depends(_require_read),
@@ -596,14 +613,16 @@ async def diff_versions(
 ):
     from fastapi.responses import PlainTextResponse, Response
 
-    _user, pub, _level = ctx
+    _user, pub, level = ctx
     a_raw, sep, b_raw = spec.partition("..")
     if not sep or not a_raw.isdigit() or not b_raw.isdigit():
         raise HTTPException(
             status_code=400, detail={"error": "invalid_content", "message": "diff spec must be '<a>..<b>'"}
         )
     try:
-        content_type, body = svc.diff(pub["id"], int(a_raw), int(b_raw), fmt)
+        content_type, body = _diff(
+            svc, pub["id"], int(a_raw), int(b_raw), fmt, include_query_sql=pub_access.at_least(level, "manage")
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     if content_type.startswith("application/json"):
@@ -611,12 +630,38 @@ async def diff_versions(
     return PlainTextResponse(content=body, media_type=content_type)
 
 
+def _diff(svc: Any, artifact_id: str, a: int, b: int, fmt: str, *, include_query_sql: bool) -> tuple[str, str]:
+    """``svc.diff``, plus the SQL diff of ``queries.json`` for an Editor.
+
+    ``ArtifactsService.diff`` renders the Reader-safe view — which queries
+    were added, removed or changed, never their SQL — because SQL is
+    Editor-only on every other surface (``GET .../data``, review #17). Only
+    the json rendering carries a query section, so only an Editor asking for
+    json takes the second path.
+    """
+    if not (include_query_sql and fmt == "json"):
+        return svc.diff(artifact_id, a, b, fmt)
+    from src.artifacts.diff import DiffError, compute_diff
+    from src.artifacts.errors import TooLarge
+
+    try:
+        return compute_diff(
+            svc._version_text(artifact_id, a),
+            svc._version_text(artifact_id, b),
+            fmt,
+            svc.limits["diff_max_bytes"],
+            include_query_sql=True,
+        )
+    except DiffError as exc:
+        raise TooLarge(str(exc), hint="diff the Markdown sources, or raise artifacts.limits.diff_max_bytes") from exc
+
+
 class EmbedCodesBody(BaseModel):
     versions: list[int] = Field(min_length=1, max_length=2)
 
 
 @router.post("/{artifact_id}/embed-codes")
-async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
+def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
     """One-time codes that let the compare modal frame ``/v/{n}/embed``.
 
     The modal lives on this origin and frames the READER host. A browser does
@@ -691,7 +736,7 @@ async def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_rea
 
 
 @router.put("/{artifact_id}/tags")
-async def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> dict:
+def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> dict:
     """Set the caller's private tags on one artifact they can read.
 
     ``_require_read`` is the access check: an artifact the caller cannot
@@ -703,9 +748,10 @@ async def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> di
     from src.repositories.artifact_user_tags_pg import InvalidTag
 
     user, pub, _level = ctx
+    uid = pub_access.require_person(user)
     try:
         tags = artifact_user_tags_repo().update_tags(
-            human_id(user), pub["id"], replace=body.tags, add=body.add, remove=body.remove
+            uid, pub["id"], replace=body.tags, add=body.add, remove=body.remove
         )
     except InvalidTag as exc:
         raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
@@ -718,7 +764,7 @@ async def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> di
 
 
 @router.get("/{artifact_id}/reads")
-async def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Manage-only: recent reads plus the summary counts (spec §3).
 
     Not audited beyond the route's own read posture — this exposes nothing
@@ -737,7 +783,7 @@ async def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_ser
 
 
 @router.get("/{artifact_id}/webhooks")
-async def list_webhooks(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def list_webhooks(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     try:
         # Serialized again at the edge: the signing key must not ride out even
@@ -748,9 +794,7 @@ async def list_webhooks(ctx: Any = Depends(_require_manage), svc: Any = Depends(
 
 
 @router.post("/{artifact_id}/webhooks", status_code=201)
-async def create_webhook(
-    body: WebhookCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
-) -> dict:
+def create_webhook(body: WebhookCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         webhook = svc.create_webhook(
@@ -768,7 +812,7 @@ async def create_webhook(
 
 
 @router.delete("/{artifact_id}/webhooks/{webhook_id}", status_code=204)
-async def delete_webhook(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
+def delete_webhook(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
     user, pub, _level = ctx
     try:
         svc.delete_webhook(artifact_id=pub["id"], webhook_id=webhook_id)
@@ -783,7 +827,7 @@ async def delete_webhook(webhook_id: str, ctx: Any = Depends(_require_manage), s
 
 
 @router.post("/{artifact_id}/webhooks/{webhook_id}/test")
-async def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Send one ``kinds: ["test"]`` delivery now; answer how the receiver took it.
 
     ``200`` whether or not the receiver accepted it — ``{status_code, ok,
@@ -792,11 +836,9 @@ async def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage)
     Runs in the threadpool: the delivery is a blocking HTTP call bounded by
     the delivery timeout.
     """
-    from starlette.concurrency import run_in_threadpool
-
     user, pub, _level = ctx
     try:
-        result = await run_in_threadpool(svc.send_test_webhook, artifact_id=pub["id"], webhook_id=webhook_id)
+        result = svc.send_test_webhook(artifact_id=pub["id"], webhook_id=webhook_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
@@ -823,13 +865,13 @@ class DataSettingsUpdate(BaseModel):
 
 
 @router.get("/{artifact_id}/data-settings")
-async def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     return svc.data_settings(pub["id"])
 
 
 @router.put("/{artifact_id}/data-settings")
-async def set_data_settings(
+def set_data_settings(
     body: DataSettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
@@ -843,7 +885,7 @@ async def set_data_settings(
 
 
 @router.get("/{artifact_id}/data")
-async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
@@ -853,10 +895,9 @@ async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_servic
     A ``shared`` artifact answers only while its backing account's audience
     covers the artifact's current audience — the same rule the reader host's
     data token enforces (``409 audience_exceeded`` otherwise)."""
+    from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service
-
-    from app.artifacts.access import at_least
 
     _user, pub, level = ctx
     try:
@@ -880,7 +921,7 @@ async def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_servic
 
 
 @router.post("/{artifact_id}/data/refresh", status_code=202)
-async def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Enqueue a ``shared`` refresh under the backing account.
 
     Same gate as the reader host's refresh: the audience rule (``409

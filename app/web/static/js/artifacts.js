@@ -697,8 +697,16 @@
           const q = body.queries_diff;
           if (q) {
             queriesWrap.hidden = false;
-            if (q.changed) renderUnified(queriesDiff, q.unified);
-            else { queriesDiff.replaceChildren(el("div", "pd-diff__empty", "The data queries did not change.")); }
+            if (!q.changed) { queriesDiff.replaceChildren(el("div", "pd-diff__empty", "The data queries did not change.")); }
+            else if (typeof q.unified === "string") renderUnified(queriesDiff, q.unified);
+            else {
+              // Readers get which queries changed, never their SQL (Editors only).
+              const names = q.queries || {};
+              const parts = [["Added", names.added], ["Removed", names.removed], ["Changed", names.changed]]
+                .filter(function (p) { return p[1] && p[1].length; })
+                .map(function (p) { return p[0] + ": " + p[1].join(", "); });
+              queriesDiff.replaceChildren(el("div", "pd-diff__empty", parts.length ? parts.join(" · ") : "The data queries changed."));
+            }
           }
         } catch (e) {
           if (seq === loadSeq) kindEl.textContent = "Could not compare these versions: " + (e && e.message ? e.message : e);

@@ -12,7 +12,12 @@ INSIDE the handler for every mutation — the catalogue itself is readable by
 any signed-in user (spec §12: "catalogue readable by every signed-in user"),
 so 404 is reserved for a row that genuinely does not exist, and a
 non-owner's mutation attempt answers 403 (existence is not a secret here,
-unlike an artifact).
+unlike an artifact). Every mutation needs a PERSON: a restricted principal
+(agent, co-session or data-app viewer credential) answers ``403
+principal_not_supported`` — a design system has no grant a principal's
+intersection could carry, so acting as its person would be that person's
+full authority (review #4). Handlers are plain ``def`` so the database and
+object-store I/O runs in the thread pool (review #9).
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
-from app.artifacts.access import human_id
+from app.artifacts.access import human_id, require_person
 from src.audit_helpers import log_safe
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 
@@ -104,16 +109,13 @@ def _get_or_404(repo: Any, ref: str) -> dict:
 
 
 def _require_owner(user: Any, row: dict) -> None:
-    """Owner or Admin — with the same restricted-principal rule as
-    ``app.artifacts.access._is_admin``: an ``AgentPrincipal`` (or any
-    other ``PRINCIPAL_TYPES`` member) acts as the human it is scoped to for
-    OWNERSHIP, but never inherits that human's Admin god-mode (review B-1;
-    ``app/auth/access.py::require_admin`` hard-denies principals for the same
-    reason)."""
-    from app.auth.session_principal import PRINCIPAL_TYPES
-
-    uid = human_id(user)
-    is_admin = (not isinstance(user, PRINCIPAL_TYPES)) and is_user_admin(uid)
+    """Owner or Admin, as a person. A restricted principal (``AgentPrincipal``
+    or any other ``PRINCIPAL_TYPES`` member) is refused outright: acting as
+    the human it is scoped to — even only for OWNERSHIP — handed an agent
+    with an empty scope that human's whole design-system authority
+    (review #4); inheriting their Admin god-mode was review B-1."""
+    uid = require_person(user)
+    is_admin = is_user_admin(uid)
     if row["owner_user_id"] != uid and not is_admin:
         raise HTTPException(status_code=403, detail={"error": "insufficient_level", "message": "owner or Admin only"})
 
@@ -156,7 +158,7 @@ def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
 
 
 @router.get("")
-async def list_design_systems(
+def list_design_systems(
     owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     owner_id = human_id(user) if owner == "me" else None
@@ -164,10 +166,10 @@ async def list_design_systems(
 
 
 @router.post("", status_code=201)
-async def create_design_system(
+def create_design_system(
     body: DesignSystemCreate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
-    uid = human_id(user)
+    uid = require_person(user)
     limits = _limits()
     if repo.count_for_owner(uid) >= limits.max_per_owner:
         raise HTTPException(
@@ -183,7 +185,7 @@ async def create_design_system(
 
 
 @router.get("/{ref}")
-async def get_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+def get_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
     ds = _get_or_404(repo, ref)
     return {
         **ds,
@@ -195,7 +197,7 @@ async def get_design_system(ref: str, user: Any = Depends(get_current_user), rep
 
 
 @router.put("/{ref}")
-async def update_design_system(
+def update_design_system(
     ref: str, body: DesignSystemUpdate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     ds = _get_or_404(repo, ref)
@@ -206,7 +208,7 @@ async def update_design_system(
 
 
 @router.delete("/{ref}", status_code=204)
-async def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> None:
+def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> None:
     ds = _get_or_404(repo, ref)
     _require_owner(user, ds)
     keys = repo.delete(ds["id"])
@@ -215,7 +217,7 @@ async def delete_design_system(ref: str, user: Any = Depends(get_current_user), 
 
 
 @router.post("/{ref}/versions", status_code=201)
-async def submit_bundle_version(
+def submit_bundle_version(
     ref: str, body: BundleSubmit, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     import hashlib
@@ -263,18 +265,18 @@ async def submit_bundle_version(
 
 
 @router.post("/{ref}/fork", status_code=201)
-async def fork_design_system(
+def fork_design_system(
     ref: str, body: ForkRequest, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     import json
 
+    uid = require_person(user)
     source = _get_or_404(repo, ref)
     if source.get("head_version") is None:
         raise HTTPException(
             status_code=409,
             detail={"error": "invalid_state", "message": "the source design system has no version to fork"},
         )
-    uid = human_id(user)
     limits = _limits()
     if repo.count_for_owner(uid) >= limits.max_per_owner:
         raise HTTPException(
@@ -319,7 +321,7 @@ async def fork_design_system(
 
 
 @router.delete("/{ref}/versions/{number}", status_code=204)
-async def delete_bundle_version(
+def delete_bundle_version(
     ref: str, number: int, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> None:
     ds = _get_or_404(repo, ref)
@@ -347,7 +349,7 @@ class ImportExamplesResponse(BaseModel):
 
 
 @admin_router.post("/import-examples", response_model=ImportExamplesResponse)
-async def import_example_design_systems(
+def import_example_design_systems(
     user: Any = Depends(require_admin), repo: Any = Depends(_repo)
 ) -> ImportExamplesResponse:
     """Create the starter design systems an instance ships with (spec §12).

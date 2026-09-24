@@ -77,6 +77,24 @@ def human_id(user: Any) -> str:
     return str(user["id"])
 
 
+def require_person(user: Any) -> str:
+    """The signed-in person's id, or ``403 principal_not_supported`` for a
+    restricted principal (agent / co-session / data-app viewer credential).
+
+    For the surfaces that act as, or on the private state of, the PERSON —
+    their design systems, their private tags, publishing on behalf of a
+    co-session — which a principal's intersection cannot express."""
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "principal_not_supported",
+                "message": "this action needs a person's own credential, not an agent or shared-session one",
+            },
+        )
+    return human_id(user)
+
+
 def _is_admin(user: Any) -> bool:
     return (not isinstance(user, PRINCIPAL_TYPES)) and bool(user.get("is_admin"))
 
@@ -99,7 +117,48 @@ def _level_for_groups(artifact_id: str, group_ids: list[str]) -> str | None:
     return artifacts_repo().level_for_groups(artifact_id, group_ids)
 
 
+def restricted_principal_scope(user: Any) -> tuple[list[str], str | None] | None:
+    """For a restricted principal, ``(artifact ids in its intersection,
+    its agent id or None)``; ``None`` for a person.
+
+    The list query (``ArtifactsPgRepository.list_view``) narrows by exactly
+    this, so the list and :func:`effective_level` answer the same rule."""
+    if not isinstance(user, PRINCIPAL_TYPES):
+        return None
+    from app.auth.session_principal import AgentPrincipal
+
+    intersection: dict[str, frozenset[str]] = getattr(user, "intersection", {})
+    ids = sorted(intersection.get("artifact", frozenset()))
+    return ids, (str(user.agent_id) if isinstance(user, AgentPrincipal) else None)
+
+
+def _principal_level(principal: Any, artifact: dict) -> str | None:
+    """A restricted principal's level: never the person it acts for.
+
+    Same authority as ``require_resource_access`` gives it on every other
+    resource family — membership in its live ``intersection`` (``read``;
+    a grant row carries no Commenter/Editor level into it) — plus one thing
+    only an agent has: it OWNS what it published itself for this person
+    (``created_by_agent_id``), which is how an agent updates its own
+    artifact. No ownership, group levels, instance-wide visibility or Admin
+    of the human behind it (review #4)."""
+    from app.auth.session_principal import AgentPrincipal
+
+    if (
+        isinstance(principal, AgentPrincipal)
+        and artifact.get("created_by_agent_id")
+        and str(artifact["created_by_agent_id"]) == str(principal.agent_id)
+        and artifact["owner_user_id"] == human_id(principal)
+    ):
+        return "owner"
+    if artifact["id"] in principal.intersection.get("artifact", frozenset()):
+        return "read"
+    return None
+
+
 def effective_level(user: Any, artifact: dict) -> str | None:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return _principal_level(user, artifact)
     if _is_admin(user):
         return "admin"
     uid = human_id(user)

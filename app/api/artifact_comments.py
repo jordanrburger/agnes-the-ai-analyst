@@ -82,7 +82,7 @@ def _with_mine(row: dict, user_id: str) -> dict:
 
 
 @router.get("/by-share/{share_id}")
-async def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """``{id, share_id, title, status, head_version, url}`` for the artifact
     a reader link points at — only when the caller may read it."""
     pub = svc.repo.get_by_share_id(share_id)
@@ -99,7 +99,7 @@ async def resolve_share_id(share_id: str, user: Any = Depends(get_current_user),
 
 
 @router.get("/{artifact_id}/comments")
-async def list_comments(
+def list_comments(
     version: int | None = None,
     status: Literal["open", "addressed", "dismissed"] | None = None,
     kind: Literal["passage", "document"] | None = None,
@@ -122,7 +122,7 @@ async def list_comments(
 
 
 @router.post("/{artifact_id}/comments", status_code=201)
-async def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         thread = svc.create_comment(
@@ -152,7 +152,7 @@ async def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read),
 
 
 @router.get("/{artifact_id}/comments/{thread_id}")
-async def get_comment(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def get_comment(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
         thread = svc.get_comment(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id)
@@ -162,7 +162,7 @@ async def get_comment(thread_id: str, ctx: Any = Depends(_require_read), svc: An
 
 
 @router.post("/{artifact_id}/comments/{thread_id}/replies", status_code=201)
-async def reply_to_thread(
+def reply_to_thread(
     thread_id: str, body: ReplyCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
@@ -177,7 +177,7 @@ async def reply_to_thread(
 
 
 @router.patch("/{artifact_id}/comments/{thread_id}")
-async def set_comment_status(
+def set_comment_status(
     thread_id: str, body: CommentStatusUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
     """Editors: ``addressed`` (with ``addressed_in_version``), ``dismissed``
@@ -209,7 +209,7 @@ async def set_comment_status(
 
 
 @router.delete("/{artifact_id}/comments/{thread_id}", status_code=204)
-async def delete_thread(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
+def delete_thread(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
         svc.delete_thread(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id)
