@@ -9,7 +9,8 @@
   requested picture, visual or illustration as an inline `<svg>` rather than a
   mermaid flowchart of boxes. Such an answer still ends with a `sources`
   block: one `assumption:` line saying nothing of the organization's data was
-  consulted, so provenance reads "nothing of ours" rather than "none declared".
+  consulted, or a `glossary:` citation when the one allowed glossary lookup
+  found a governed term the answer relies on.
   Observed on a live instance: "make me a picture of the consumption models of
   a custom proposal-generation AI solution" cost two searches (one 7.6 s,
   returning chunks of an unrelated deck), a preface about what the semantic

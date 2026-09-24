@@ -342,6 +342,14 @@ could not confirm it.
 #: bundled ``app/initial_workspace_default/CLAUDE.md``); this is the condensed
 #: copy a persona-backed agent gets, since a persona replaces that file
 #: wholesale. ``tests/test_chat_general_question_rails.py`` pins all three.
+#:
+#: TODO: inline ``<svg>`` renders only in the web chat. ``agnes chat`` prints
+#: it as markup and a Slack thread posts it as text. That already held for
+#: the chart exception in :data:`FILE_DELIVERY_RAILS` and for the template's
+#: Charts section, which serve the same surfaces, so making pictures alone
+#: surface-aware would leave the visual kinds disagreeing. It wants one change
+#: across all of them: tell the agent its surface, or have the text clients
+#: save an inline SVG to a file and print the path.
 GENERAL_QUESTION_RAILS = """
 
 ---
@@ -369,16 +377,24 @@ opening line.
 
 When such a question asks for "a picture", "a visual", "an illustration" or
 "an infographic", draw it yourself as an inline `<svg>` in the reply:
-`viewBox="0 0 960 540"` on the root element, labels as `<text>`, shapes and
-arrows as plain elements, no external fonts, images, scripts or `data:` URIs,
-under roughly 20 KB. A mermaid block is for how things connect and a chart is
-for numbers; neither is an illustration.
+`viewBox="0 0 960 540" width="960" height="540"` on the root element (the
+chat caps it at the column, and without a `width` it shrinks to the text
+around it), labels as `<text>`, shapes and arrows as plain elements, no
+external fonts, images, scripts or `data:` URIs, under roughly 20 KB. A
+mermaid block is for how things connect and a chart is for numbers; neither
+is an illustration.
 
 The `sources` block of such an answer is one line:
 
     ```sources
     assumption: answered from general knowledge; nothing of this organization's data was consulted | origin: judgment | why: the question named nothing specific to this organization
     ```
+
+That line is true only while the answer uses nothing of the organization's.
+When the glossary lookup did return a governed term and the answer relies on
+it, the term is a source, not an assumption: cite it as a `glossary:` line,
+as "Say where every number came from" below describes, and let the
+assumption say that the rest of the answer comes from general knowledge.
 
 The moment a question names something of this organization — a client, a
 document, "our pricing", a figure someone saw — it is not a general question,

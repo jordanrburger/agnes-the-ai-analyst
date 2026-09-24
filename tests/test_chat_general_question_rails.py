@@ -112,6 +112,29 @@ def test_every_carrier_teaches_the_one_line_sources_block():
         assert claim.why, f"{name}: a why the reader can check, same contract as every other assumption line"
 
 
+def test_every_carrier_cites_a_glossary_term_it_actually_used():
+    """The one lookup the rule allows can return something. When it does and
+    the answer leans on it, the "nothing of ours was consulted" line is false
+    and the citation is missing: the provenance contract files a looked-up
+    term as `glossary:`, never as an assumption (review on this PR)."""
+    for name, section in _general_carriers().items():
+        text = _collapse_ws(section)
+        assert "cite it as a `glossary:` line" in text, f"{name}: a governed term the answer used is a source"
+        assert "not an assumption" in text, f"{name}: say why it cannot ride on the assumption line"
+
+
+def test_no_carrier_promises_what_the_chat_shows_for_the_block():
+    """An assumption-only block still renders "Sources — none declared", the
+    reason sitting in the collapsed Assumptions row (``renderSourcesChips``),
+    and a reply carrying a picture shows that row regardless
+    (``_bubbleHasFigure`` counts an svg). The first draft told the agent the
+    reader would see "nothing of ours was consulted" instead: a claim about
+    the UI that the UI does not keep, which is the overclaim the provenance
+    rails exist to prevent (review on this PR)."""
+    for name, section in _general_carriers().items():
+        assert "rather than an oversight" not in _collapse_ws(section), f"{name}: do not describe the rendering"
+
+
 # ── Pictures: the channel the chat renders that is neither chart nor diagram ─
 
 
@@ -125,7 +148,12 @@ def test_the_sandbox_render_names_the_picture_channel():
     section = _collapse_ws(_section(_rendered_server_default_claude_md(is_sandbox=True), PICTURES_HEADING))
     assert "inline `<svg>`" in section
     assert 'viewBox="0 0 960 540"' in section, "the one size the chat's responsive-SVG pass expects"
-    assert "no fixed `width` or `height`" in section, "a fixed size defeats the chat's fluid scaling"
+    assert 'width="960" height="540"' in section, (
+        "measured in the live chat: a short reply's bubble is shrink-to-fit, so an svg with only a "
+        "viewBox (or width=100%) rendered at the text's width, 534 of 880 px; the absolute width is "
+        "what fills the column, and the chat's max-width caps it"
+    )
+    assert "shrinks to the width of the text around it" in section, "say what happens without it"
     assert "`data:` URIs" in section, "the failing alternative has to be named to be refused"
     assert "neither is an illustration" in section, "a picture is not a chart and not a diagram — say so"
     assert "not a poster" in section, "bound the size, or the reply is a 60 s stream of markup"
@@ -137,6 +165,7 @@ def test_the_laptop_render_tells_the_agent_to_act_on_its_surface():
     inline channel unconditionally, same pattern as the Charts section."""
     section = _collapse_ws(_section(_rendered_server_default_claude_md(is_sandbox=False), PICTURES_HEADING))
     assert "in a **chat**" in section and "in a **terminal**" in section
+    assert 'width="960" height="540"' in section, "the same root attributes on both surfaces"
     assert "tell the user the path" in section, "a file path IS reachable outside a chat surface — say so"
     assert "the chat renders it in place" not in section.split("in a **chat**")[0], (
         "the sandbox-only claim must not precede the surface split on a laptop"
@@ -146,7 +175,7 @@ def test_the_laptop_render_tells_the_agent_to_act_on_its_surface():
 def test_the_persona_rail_names_the_picture_channel_too():
     rail = _collapse_ws(agent_profile.GENERAL_QUESTION_RAILS)
     assert "inline `<svg>`" in rail
-    assert 'viewBox="0 0 960 540"' in rail
+    assert 'viewBox="0 0 960 540" width="960" height="540"' in rail
     assert "neither is an illustration" in rail
 
 

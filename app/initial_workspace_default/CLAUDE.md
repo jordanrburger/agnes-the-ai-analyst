@@ -105,12 +105,17 @@ the answer and offer to look — never as the opening line. A reader who asked
 a general question wants the answer, not a preface about what the knowledge
 base does not contain.
 
-The `sources` block of such an answer is one line, so the reader sees
-"nothing of ours was consulted" rather than an oversight:
+The `sources` block of such an answer is one line:
 
     ```sources
     assumption: answered from general knowledge; nothing of this organization's data was consulted | origin: judgment | why: the question named nothing specific to this organization
     ```
+
+That line is true only while the answer uses nothing of the organization's.
+When the glossary lookup did return a governed term and the answer relies on
+it, the term is a source, not an assumption: cite it as a `glossary:` line,
+as "Say where every number came from" below describes, and let the
+assumption say that the rest of the answer comes from general knowledge.
 
 The moment a question names something of this organization — a client, a
 document, "our pricing", a figure someone saw — it is not a general question:
@@ -322,8 +327,9 @@ landscape of models laid out side by side. When someone asks for "a picture",
 "a visual", "an illustration" or "an infographic" of such a thing, draw it
 yourself as an inline `<svg>` in the reply; the chat renders it in place.
 
-- `viewBox="0 0 960 540"` on the root element and no fixed `width` or
-  `height` — the chat scales it to the column.
+- `viewBox="0 0 960 540" width="960" height="540"` on the root element. The
+  chat caps the width at the column and keeps the proportions; without a
+  `width` the picture shrinks to the width of the text around it.
 - Shapes and arrows as plain `<rect>`, `<circle>`, `<line>` and `<path>`;
   every label as `<text>` with `font-family="sans-serif"`, so words stay
   words.
