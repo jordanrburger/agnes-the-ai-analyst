@@ -1411,7 +1411,7 @@ async def publish_session_file(
             raise HTTPException(
                 status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
             )
-        data = resolved.read_bytes()
+        data = await asyncio.to_thread(resolved.read_bytes)
 
     if not user.get("id"):
         raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
@@ -1419,25 +1419,32 @@ async def publish_session_file(
     text = data.decode("utf-8", errors="replace")
     content = {"html": text} if ext in ("html", "htm") else {"markdown": text}
 
-    svc_cfg = artifacts_config()
-    svc = _service()
-    try:
-        pub = svc.create(
-            actor={"id": user["id"]},
-            title=body.title,
-            content=content,
-            visibility=body.visibility or svc_cfg["default_visibility"],
-            instance_audience="shared",
-            reader_menu=svc_cfg["reader_menu_default"],
-            password=None,
-            design_system_ref=body.design_system,
+    def _publish() -> dict:
+        # The artifact publish does blocking database and object-store
+        # (boto3) I/O: it runs in a worker thread, never on the event loop,
+        # where one slow upload would stall every other request on the
+        # worker (review #9 / round 2, R6).
+        svc_cfg = artifacts_config()
+        svc = _service()
+        try:
+            pub = svc.create(
+                actor={"id": user["id"]},
+                title=body.title,
+                content=content,
+                visibility=body.visibility or svc_cfg["default_visibility"],
+                instance_audience="shared",
+                reader_menu=svc_cfg["reader_menu_default"],
+                password=None,
+                design_system_ref=body.design_system,
+            )
+        except ArtifactError as exc:
+            raise _translate(exc) from exc
+        log_safe(
+            user_id=human_id({"id": user["id"]}),
+            action="artifact.create",
+            resource=pub["id"],
+            params={"source": "chat_session_file", "chat_id": chat_id, "visibility": pub["visibility"]},
         )
-    except ArtifactError as exc:
-        raise _translate(exc) from exc
-    log_safe(
-        user_id=human_id({"id": user["id"]}),
-        action="artifact.create",
-        resource=pub["id"],
-        params={"source": "chat_session_file", "chat_id": chat_id, "visibility": pub["visibility"]},
-    )
-    return pub
+        return pub
+
+    return await asyncio.to_thread(_publish)

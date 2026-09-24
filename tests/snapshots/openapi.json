@@ -53953,7 +53953,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/publish": {
       "post": {
-        "description": "Publish a Library file as an Artifact -- the file detail page's\n\"Publish\" action (spec section 13, 19) for ``.html``/``.md`` files.\n\nReuses the SAME read gate and blob resolution as ``preview_file`` /\n``raw_file`` above: this is a third consumer of a collection file's\nbytes, not a new access path.",
+        "description": "Publish a Library file as an Artifact -- the file detail page's\n\"Publish\" action (spec section 13, 19) for ``.html``/``.md`` files.\n\nReuses the SAME read gate and blob resolution as ``preview_file`` /\n``raw_file`` above: this is a third consumer of a collection file's\nbytes, not a new access path.\n\nA plain ``def``: it awaits nothing, and the artifact publish does\nblocking database and object-store I/O, so FastAPI must run it in the\nthread pool, never on the event loop (review #9 / round 2, R6).",
         "operationId": "publish_collection_file_api_collections__collection_id__files__file_id__publish_post",
         "parameters": [
           {

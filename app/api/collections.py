@@ -2933,7 +2933,7 @@ class PublishFileBody(BaseModel):
 
 
 @router.post("/{collection_id}/files/{file_id}/publish", status_code=201)
-async def publish_collection_file(
+def publish_collection_file(
     collection_id: str,
     file_id: str,
     body: PublishFileBody,
@@ -2945,10 +2945,14 @@ async def publish_collection_file(
     Reuses the SAME read gate and blob resolution as ``preview_file`` /
     ``raw_file`` above: this is a third consumer of a collection file's
     bytes, not a new access path.
+
+    A plain ``def``: it awaits nothing, and the artifact publish does
+    blocking database and object-store I/O, so FastAPI must run it in the
+    thread pool, never on the event loop (review #9 / round 2, R6).
     """
     from app.api.artifacts import _service, _translate
-    from app.instance_config import artifacts_config, artifacts_limits
     from app.artifacts.access import human_id
+    from app.instance_config import artifacts_config, artifacts_limits
     from src.artifacts.errors import ArtifactError
 
     row = _readable_file_or_404(collection_id, file_id, user)
