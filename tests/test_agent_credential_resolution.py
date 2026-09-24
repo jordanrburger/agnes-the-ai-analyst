@@ -30,6 +30,10 @@ class _AgentCreds:
             raise self.raises
         return self.table.get((agent_id, kind, ref))
 
+    def get(self, agent_id, kind, ref):
+        # Metadata read: a row exists exactly when a value was stored.
+        return {"kind": kind, "ref": ref} if (agent_id, kind, ref) in self.table else None
+
 
 class _PerUser:
     def __init__(self, table: dict | None = None):

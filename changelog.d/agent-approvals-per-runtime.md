@@ -6,3 +6,7 @@
   could store approvals that meant nothing. The native runner now offers its
   own write tools and the kai engine offers the foundation tools without a
   read-only hint.
+- **An agent whose own MCP credential cannot be read no longer falls back
+  to its owner's.** An undecryptable value, a ciphertext bound to another
+  row, or a failed lookup now fails the call under the agent's identity
+  instead of forwarding the owner's or the shared credential.

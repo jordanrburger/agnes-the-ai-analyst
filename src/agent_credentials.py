@@ -9,8 +9,8 @@ share so they cannot drift:
 - the ``allowed_repos`` grammar for a git binding;
 - :func:`agent_mcp_credential` — the read the MCP forward path uses, which
   treats "this instance runs the frozen DuckDB app-state backend" as "no
-  agent credential" rather than an error (no agent credential can exist
-  there, and the pre-existing credential chain must keep working);
+  agent credential" (none can exist there, and the pre-existing credential
+  chain must keep working) but fails closed on a credential it cannot read;
 - :func:`agent_git_hosts` / :func:`repo_allowed` — what the git broker (§D)
   and the ticket minters (native manager, ``/api/kai/tickets``) share, so
   "this agent may reach git" means one thing on every side.
@@ -63,37 +63,63 @@ def validate_allowed_repos(value: Any) -> list[str]:
     return out
 
 
-def agent_mcp_credential(agent_id: str | None, source_id: str | None) -> str | None:
-    """The agent's own credential for MCP source ``source_id``, or ``None``.
+class AgentCredentialUnavailable(Exception):
+    """The agent holds — or may hold — its own credential for an MCP source,
+    but it could not be read (undecryptable, bound to another row, or the
+    lookup itself failed). Raised instead of returning ``None`` so the
+    forward fails under the agent's identity rather than silently riding its
+    owner's credential."""
 
-    ``None`` when either id is missing, when no binding exists, when the
-    stored value fails its row binding, and on a DuckDB-backed instance
-    (``RequiresPostgresBackend``). Any other read failure is logged and also
-    reads as ``None`` — the caller then runs the pre-existing chain, exactly
-    as it did before agents could hold credentials.
+    def __init__(self, agent_id: str, source_id: str) -> None:
+        super().__init__(f"agent {agent_id}: its credential for MCP source {source_id} could not be read")
+        self.agent_id = agent_id
+        self.source_id = source_id
+
+
+def agent_mcp_credential(agent_id: str | None, source_id: str | None) -> str | None:
+    """The agent's own credential for MCP source ``source_id``, or ``None``
+    when it holds none.
+
+    ``None`` only when either id is missing, when the agent has no binding for
+    the source, and on a DuckDB-backed instance (``RequiresPostgresBackend``,
+    where none can exist) — the caller then runs the pre-existing chain.
+
+    Fails closed otherwise: a binding that exists but cannot be read, and a
+    lookup that errors (so whether one exists is unknown), raise
+    :class:`AgentCredentialUnavailable`. Falling back would let an
+    unattended agent act upstream as its owner (§A of the autonomous coding
+    agents design).
     """
     if not agent_id or not source_id:
         return None
     from src.repositories import RequiresPostgresBackend, agent_credentials_repo
 
     try:
-        return agent_credentials_repo().get_secret(agent_id, BINDING_MCP_SOURCE, source_id)
+        repo = agent_credentials_repo()
+        value = repo.get_secret(agent_id, BINDING_MCP_SOURCE, source_id)
+        if value:
+            return value
+        if repo.get(agent_id, BINDING_MCP_SOURCE, source_id) is not None:
+            raise AgentCredentialUnavailable(agent_id, source_id)
+        return None
     except RequiresPostgresBackend:
         return None
-    except Exception:
+    except AgentCredentialUnavailable:
+        raise
+    except Exception as exc:
         logger.warning(
-            "agent credential lookup failed for agent %s / source %s — using the regular credential chain",
+            "agent credential lookup failed for agent %s / source %s — refusing the forward",
             agent_id,
             source_id,
             exc_info=True,
         )
-        return None
+        raise AgentCredentialUnavailable(agent_id, source_id) from exc
 
 
 def agent_git_hosts(agent_id: str | None) -> list[str]:
     """Git host aliases the agent holds a credential for, sorted.
 
-    Tolerant like :func:`agent_mcp_credential`: an empty list on a DuckDB
+    Tolerant, unlike :func:`agent_mcp_credential`: an empty list on a DuckDB
     app-state instance and (logged) on any read failure. Callers use it to
     decide whether to mint a ``git`` broker ticket at all — "no git" is the
     safe answer when the vault cannot be read; the broker route itself reads

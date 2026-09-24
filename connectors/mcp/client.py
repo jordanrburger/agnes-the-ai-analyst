@@ -229,8 +229,9 @@ def resolve_source_credential(
     scope = (source.get("scope") or "shared").lower()
 
     if source_id and caller_agent_id:
-        # Own try/except inside the helper: a failed agent-credential read
-        # must not skip the user/shared chain below.
+        # Fails closed: a credential the agent holds but that cannot be read
+        # raises `AgentCredentialUnavailable` and the forward fails, rather
+        # than the chain below handing the agent its owner's credential.
         from src.agent_credentials import agent_mcp_credential
 
         agent_value = agent_mcp_credential(caller_agent_id, source_id)
@@ -302,7 +303,13 @@ def credential_origin(
             return "none"
     if auth_method in ("", "none") and not (transport == "stdio" and source.get("auth_secret_env")):
         return "none"
-    return resolve_source_credential(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)[1]
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    try:
+        return resolve_source_credential(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)[1]
+    except AgentCredentialUnavailable:
+        # The agent's own (unreadable) credential — never the owner's.
+        return "agent"
 
 
 def _build_http_headers(
