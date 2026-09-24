@@ -18,6 +18,16 @@ const SUBTITLE_HTML =
 
 const QUERY_KEY = ['knowledge-digests'] as const
 
+// What a request in flight writes to — the digest, never the form that asked.
+// Every create shares one slot: an unsaved digest has no id to tell two of them
+// apart, and the legacy page guards them together too.
+const saveTarget = (target: DigestDetail | null) => 'save:' + (target?.id ?? 'new')
+const deleteTarget = (id: string) => 'delete:' + id
+const without = (targets: readonly string[], one: string) => {
+  const at = targets.indexOf(one)
+  return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
+}
+
 /** One save as it was submitted: what it writes, and which open form asked. */
 interface SaveRequest {
   values: DigestFormValues
@@ -40,6 +50,17 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   // slow reply opens the wrong digest over whatever the user is already
   // editing, and a Save then writes to that id.
   const openRequest = useRef(0)
+  // One entry per write in flight, so two requests for one digest are two
+  // entries and the first to answer does not un-guard the second. React Query's
+  // own `isPending`/`variables` cannot answer this: a `useMutation` reports
+  // only its most recent request, so a second digest saving hides the first.
+  const [writing, setWriting] = useState<readonly string[]>([])
+  const beginWrite = useCallback((target: string) => {
+    setWriting((current) => [...current, target])
+  }, [])
+  const endWrite = useCallback((target: string) => {
+    setWriting((current) => without(current, target))
+  }, [])
 
   const digests = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
   const collections = useQuery({ queryKey: ['collections'], queryFn: client.collections })
@@ -55,6 +76,8 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   const save = useMutation({
+    onMutate: ({ target }: SaveRequest) => beginWrite(saveTarget(target)),
+    onSettled: (_result, _error, { target }: SaveRequest) => endWrite(saveTarget(target)),
     mutationFn: ({ values, target }: SaveRequest) =>
       target
         ? client.update(target.id, {
@@ -83,6 +106,8 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   })
 
   const remove = useMutation({
+    onMutate: (id: string) => beginWrite(deleteTarget(id)),
+    onSettled: (_result, _error, id: string) => endWrite(deleteTarget(id)),
     mutationFn: (id: string) => client.remove(id),
     // The modal stays dismissible while the request runs, so by the time one
     // delete answers the admin may have opened a confirmation for a different
@@ -140,16 +165,14 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
   }, [])
   const closeConfirm = useCallback(() => setDeleting(null), [])
 
-  // Whether the request still running is the one THIS modal asked for. React
-  // Query reports one pending flag per mutation, not per form, and both modals
-  // stay dismissible while a request runs — so an admin who dismisses a slow
-  // save and opens another digest would find the new form's Save disabled by a
-  // request that has nothing to do with it. Comparing the in-flight request's
-  // own claim (and the delete's own id) against what is on screen keeps the
-  // duplicate-submit guard for the modal that asked, and only for that one.
-  const savingThisForm = save.isPending && save.variables?.claim === openRequest.current
-  const deletingThisDigest = remove.isPending && remove.variables === deleting?.id
-
+  // Whether a request this button would RACE is still in flight. Both modals
+  // stay dismissible while their request runs, so the question is about the
+  // digest, not about the form: a save the admin dismissed must not disable a
+  // form for some other digest, and a form reopened on the digest a pending
+  // save is already writing must not be savable — two writes for one digest
+  // race, and the older one can land last and overwrite the newer edits.
+  const savingThisForm = writing.includes(saveTarget(editing))
+  const deletingThisDigest = deleting !== null && writing.includes(deleteTarget(deleting.id))
   const items = digests.data ?? []
   const showLoading = digests.isPending || !!digests.error
   const loadingText = digests.error

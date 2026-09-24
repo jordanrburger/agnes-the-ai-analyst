@@ -372,6 +372,39 @@ describe('KnowledgeDigestsPage', () => {
     await screen.findByText('Digest created')
   })
 
+  it('refuses a second save for the digest an earlier save is still writing', async () => {
+    let finishFirst: ((r: Response) => void) | undefined
+    mount({
+      'GET /api/admin/knowledge-digests/d2': () => json(detailOf(OPERATIONS)),
+      'PUT /api/admin/knowledge-digests/d2': () =>
+        new Promise<Response>((resolve) => {
+          finishFirst = resolve
+        }),
+    })
+    await screen.findByText('Operations')
+    const edit = document.getElementById('edit-modal') as HTMLElement
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
+    await screen.findByDisplayValue('how to keep ops')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+
+    // Dismissed and reopened on the SAME digest while its PUT is still out. The
+    // form is a different one, but it writes what the request in flight writes:
+    // letting it save would race two writes for one digest, and whichever landed
+    // last would win.
+    await userEvent.click(within(edit).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
+    await waitFor(() => expect(edit.className).toContain('is-open'))
+
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    await userEvent.click(save)
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1)
+
+    finishFirst?.(json(detailOf(OPERATIONS)))
+    await screen.findByText('Digest updated')
+  })
+
   it('closes a modal on a backdrop click but not on a click inside the card', async () => {
     mount()
     await screen.findByText('Architecture')
