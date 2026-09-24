@@ -1093,6 +1093,45 @@ class RunOutcomeRequest(BaseModel):
         return value.strip()
 
 
+class RunUsageOut(BaseModel):
+    input: int | None = None
+    output: int | None = None
+    cache_read: int | None = None
+    cache_creation: int | None = None
+
+
+class AgentRunOut(BaseModel):
+    """Public shape of one run — mirrors :func:`_serialize_run`."""
+
+    id: str
+    agent_id: str
+    trigger_kind: str
+    trigger_ref: str | None = None
+    triggered_by_user_id: str | None = None
+    status: str
+    needs_attention: bool
+    attention_reason: str | None = None
+    summary: str | None = None
+    session_id: str | None = None
+    job_id: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    usage: RunUsageOut
+    cost_usd: float | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    acknowledged_at: str | None = None
+
+
+class RunOutcomeResponse(AgentRunOut):
+    """Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`."""
+
+    outcome: dict[str, Any] | None = None
+    feedback_id: str
+    turn_id: str
+
+
 def _outcome_turn_id(run: dict[str, Any], feedback_user_id: str) -> str | None:
     """The turn an external outcome is filed against: the run's LAST turn.
 
@@ -1129,7 +1168,7 @@ def _aware(value: Any) -> datetime | None:
     return value if isinstance(value, datetime) else None
 
 
-@router.post("/agents/{slug}/runs/{run_id}/outcome")
+@router.post("/agents/{slug}/runs/{run_id}/outcome", response_model=RunOutcomeResponse)
 async def record_agent_run_outcome(
     slug: str,
     run_id: str,

@@ -64,6 +64,19 @@ class ToolApprovalsRequest(BaseModel):
     approvals: list[str] = Field(default_factory=list, max_length=ta.MAX_APPROVALS_PER_AGENT)
 
 
+class ToolApprovalAvailable(BaseModel):
+    key: str
+    label: str
+    source: str
+    mutating: bool
+    kind: str
+
+
+class ToolApprovalsResponse(BaseModel):
+    approvals: list[str]
+    available: list[ToolApprovalAvailable]
+
+
 def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
     """Passthrough tool rows the agent can reach, through the same listing
     the passthrough surface itself uses — so what the owner may approve is
@@ -171,7 +184,7 @@ def _payload(agent: dict[str, Any], keys: list[str], engine: bool) -> dict[str, 
     return {"approvals": keys, "available": _available(agent, engine)}
 
 
-@router.get("/{agent_id}/tool-approvals")
+@router.get("/{agent_id}/tool-approvals", response_model=ToolApprovalsResponse)
 async def get_tool_approvals(
     agent_id: str,
     request: Request,
@@ -187,7 +200,7 @@ async def get_tool_approvals(
     return _payload(agent, keys, _instance_uses_engine(request))
 
 
-@router.put("/{agent_id}/tool-approvals")
+@router.put("/{agent_id}/tool-approvals", response_model=ToolApprovalsResponse)
 async def put_tool_approvals(
     agent_id: str,
     request: Request,

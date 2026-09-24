@@ -41,7 +41,7 @@ import secrets
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -251,12 +251,66 @@ class RotateSecretRequest(BaseModel):
     secret: str | None = None
 
 
+# -- response bodies -----------------------------------------------------------
+
+
+class TriggerOut(BaseModel):
+    """One trigger's public shape — never ``secret_enc``."""
+
+    id: str
+    agent_id: str
+    name: str
+    verifier: str
+    event_filter: list[str]
+    prompt_template: str
+    enabled: bool
+    rate_limit_per_hour: int
+    last_fired_at: str | None = None
+    last_status: str | None = None
+    created_at: str
+    updated_at: str
+    created_by: str
+    fire_url: str
+
+
+class TriggerWithSecretOut(TriggerOut):
+    """``TriggerOut`` plus the plaintext secret — shown exactly once, right
+    after ``create`` or ``rotate-secret``. Never returned by a subsequent
+    read (``GET``/``PATCH`` use the bare :class:`TriggerOut`)."""
+
+    secret: str
+
+
+class TriggerListResponse(BaseModel):
+    data: list[TriggerOut]
+    has_more: bool
+    next_cursor: str | None = None
+
+
+class TriggerDeliveryOut(BaseModel):
+    delivery_id: str
+    received_at: str | None = None
+    status: str
+    run_id: str | None = None
+
+
+class TriggerDeliveryListResponse(BaseModel):
+    data: list[TriggerDeliveryOut]
+    has_more: bool
+    next_cursor: str | None = None
+
+
+class TriggerFireResponse(BaseModel):
+    status: Literal["ignored", "duplicate", "accepted"]
+    run_id: str | None = None
+
+
 # ---------------------------------------------------------------------------
 # Owner-scoped management
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{slug}/triggers")
+@router.get("/{slug}/triggers", response_model=TriggerListResponse)
 async def list_triggers(
     slug: str,
     request: Request,
@@ -268,7 +322,7 @@ async def list_triggers(
     return {"data": [_serialize(r, request) for r in rows], "has_more": False, "next_cursor": None}
 
 
-@router.post("/{slug}/triggers", status_code=201)
+@router.post("/{slug}/triggers", status_code=201, response_model=TriggerWithSecretOut)
 async def create_trigger(
     slug: str,
     payload: CreateTriggerRequest,
@@ -330,7 +384,7 @@ async def create_trigger(
     return out
 
 
-@router.patch("/{slug}/triggers/{trigger_id}")
+@router.patch("/{slug}/triggers/{trigger_id}", response_model=TriggerOut)
 async def update_trigger(
     slug: str,
     trigger_id: str,
@@ -398,7 +452,7 @@ async def delete_trigger(
     )
 
 
-@router.post("/{slug}/triggers/{trigger_id}/rotate-secret")
+@router.post("/{slug}/triggers/{trigger_id}/rotate-secret", response_model=TriggerWithSecretOut)
 async def rotate_trigger_secret(
     slug: str,
     trigger_id: str,
@@ -425,7 +479,7 @@ async def rotate_trigger_secret(
     return out
 
 
-@router.get("/{slug}/triggers/{trigger_id}/deliveries")
+@router.get("/{slug}/triggers/{trigger_id}/deliveries", response_model=TriggerDeliveryListResponse)
 async def list_trigger_deliveries(
     slug: str,
     request: Request,
@@ -589,7 +643,11 @@ def _lookup_persisted_job_or_503(trigger_id: str, delivery_id: str) -> dict[str,
         raise _err(503, "delivery_in_progress", "the delivery's earlier attempt could not be checked; retry it")
 
 
-@public_router.post("/{trigger_id}/fire", status_code=202)
+@public_router.post(
+    "/{trigger_id}/fire",
+    status_code=202,
+    responses={202: {"model": TriggerFireResponse}},
+)
 async def fire_trigger(trigger_id: str, request: Request):
     """Receive one signed delivery. See the module docstring for the order
     of checks; the response is always a status, never the agent's answer."""
