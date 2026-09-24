@@ -1263,7 +1263,17 @@
      entirely (never `{}`), which is what makes the server preserve any
      collection-tier pin instead of clearing it (`SetScopeRequest.
      audience_class`, omitted-vs-empty). A no-op while the agent's
-     `connections_mode` is 'all' — there is no per-source scope to edit. */
+     `connections_mode` is 'all' — there is no per-source scope to edit.
+
+     `S.connQueue` serializes the read-modify-write across EVERY connection
+     edit on this agent, not just repeats of the same source: two toggles
+     fired back to back (source A, then source B, both while A's PUT is
+     still in flight) would otherwise both read the scope from before A's
+     write, and B's PUT — the one that lands last — would silently drop A's
+     change. Chaining onto the queue makes B's read happen only after A's
+     write has resolved. A failed edit does not break the queue for the
+     next one (`.then(run, run)`); only the per-source `busy`/`connErr` UI
+     state is scoped to this one call. */
   function toggleConnection(sourceId, add) {
     if (!S || S.connScope === null) return;
     var busy = S.connBusy || (S.connBusy = {});
@@ -1271,20 +1281,24 @@
     busy[sourceId] = true;
     S.connErr = '';
     refresh('credentials');
-    var g = gen;
-    api(idUrl(S.agent, '')).then(function (d) {
-      if (!d) throw new ApiError(0, {});
-      var items = (d.scope || [])
-        .filter(function (it) { return SCOPE_ITEM_TYPES.indexOf(it.item_type) >= 0; })
-        .map(function (it) { return { item_type: it.item_type, item_id: it.item_id }; });
-      var already = items.some(function (it) { return it.item_type === 'connection' && it.item_id === sourceId; });
-      if (add) {
-        if (!already) items.push({ item_type: 'connection', item_id: sourceId });
-      } else {
-        items = items.filter(function (it) { return !(it.item_type === 'connection' && it.item_id === sourceId); });
-      }
-      return api(idUrl(S.agent, '/scope'), { method: 'PUT', body: { items: items } });
-    }).then(function () {
+    var st = S, g = gen;
+    var run = function () {
+      return api(idUrl(st.agent, '')).then(function (d) {
+        if (!d) throw new ApiError(0, {});
+        var items = (d.scope || [])
+          .filter(function (it) { return SCOPE_ITEM_TYPES.indexOf(it.item_type) >= 0; })
+          .map(function (it) { return { item_type: it.item_type, item_id: it.item_id }; });
+        var already = items.some(function (it) { return it.item_type === 'connection' && it.item_id === sourceId; });
+        if (add) {
+          if (!already) items.push({ item_type: 'connection', item_id: sourceId });
+        } else {
+          items = items.filter(function (it) { return !(it.item_type === 'connection' && it.item_id === sourceId); });
+        }
+        return api(idUrl(st.agent, '/scope'), { method: 'PUT', body: { items: items } });
+      });
+    };
+    st.connQueue = (st.connQueue || Promise.resolve()).then(run, run);
+    st.connQueue.then(function () {
       if (!live(g)) return;
       delete busy[sourceId];
       // The credential picker and the approvals list both derive from the

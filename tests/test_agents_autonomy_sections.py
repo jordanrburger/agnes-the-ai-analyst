@@ -704,11 +704,18 @@ class TestConnections:
         clobber plugins/tables/data packages/collections/memory domains/slack
         channel bindings already granted."""
         fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
-        assert "api(idUrl(S.agent, ''))" in fn  # fresh GET of the agent, not the cached S.connScope
+        assert "api(idUrl(st.agent, ''))" in fn  # fresh GET of the agent, not the cached S.connScope
         assert "SCOPE_ITEM_TYPES.indexOf(it.item_type) >= 0" in fn
-        assert "api(idUrl(S.agent, '/scope'), { method: 'PUT'" in fn
+        assert "api(idUrl(st.agent, '/scope'), { method: 'PUT'" in fn
         # audience_class is never sent — omitting it is what preserves a pin.
         assert "audience_class" not in fn
+
+    def test_edits_are_serialized_through_a_per_agent_queue(self, module_src):
+        """Two toggles fired before the first's PUT resolves must not both
+        read the pre-edit scope — the second has to wait for the first's
+        write, or it silently drops it (the last PUT wins)."""
+        fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
+        assert "st.connQueue = (st.connQueue || Promise.resolve()).then(run, run)" in fn
 
     def test_toggle_refreshes_credentials_and_approvals_on_success(self, module_src):
         fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
@@ -717,6 +724,110 @@ class TestConnections:
     def test_toggle_is_a_noop_in_all_mode(self, module_src):
         fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
         assert "if (!S || S.connScope === null) return;" in fn
+
+
+# ─── behavioral: two rapid connection toggles must not race ──────────────────
+
+_CONN_RACE_HARNESS = r"""
+const fs = require('fs');
+const listeners = {};
+global.window = {};
+global.document = {
+  getElementById: (id) => id === 'ag-autonomy-config' ? { textContent: '{}' } : null,
+  querySelector: () => null,
+  addEventListener: (t, fn) => { listeners[t] = fn; },
+  body: { appendChild() {}, removeChild() {} },
+};
+global.navigator = {};
+eval(fs.readFileSync(process.argv[2], 'utf8'));
+eval(fs.readFileSync(process.argv[3], 'utf8'));
+const AA = window.AgentAutonomy, T = AA._test;
+
+// A fake backend: GET the agent returns whatever the last PUT /scope wrote
+// (starting from one pre-existing, unrelated item); PUT /scope records the
+// body and becomes the new truth. Both resolve as plain, already-settled
+// promises — the race this guards against is a same-tick ordering bug, not
+// a slow-network one, so the mock must not need real I/O timing to expose it.
+let scope = [{ item_type: 'table', item_id: 'existing-table' }];
+const putBodies = [];
+function jsonResponse(obj) { return { status: 200, ok: true, json: () => Promise.resolve(obj) }; }
+global.fetch = function (url, init) {
+  init = init || {};
+  const method = init.method || 'GET';
+  if (method === 'PUT' && /\/scope$/.test(url)) {
+    const body = JSON.parse(init.body);
+    putBodies.push(body.items);
+    scope = body.items.slice();
+    return Promise.resolve(jsonResponse({ items: body.items }));
+  }
+  if (/\/tool-approvals$/.test(url)) return Promise.resolve(jsonResponse({ approvals: [], available: [] }));
+  if (/\/passthrough\/tools$/.test(url)) return Promise.resolve(jsonResponse([]));
+  // GET /api/v1/agents/{id}
+  return Promise.resolve(jsonResponse({ id: 'ag1', slug: 'coder', connections_mode: 'selected', scope: scope.slice() }));
+};
+
+const agent = { id: 'ag1', slug: 'coder', owner_user_id: 'u1', card: { ownership: { kind: 'mine' } } };
+const st = T.freshState(agent);
+st.sources = [{ id: 'src-a', name: 'A' }, { id: 'src-b', name: 'B' }];
+st.connScope = {};
+T.setState(st);
+
+function toggleTarget(sourceId) {
+  const attrs = { 'data-aa-conn-toggle': sourceId, 'data-aa-conn-add': '1' };
+  const el = {
+    disabled: false,
+    getAttribute: (n) => attrs[n],
+    hasAttribute: (n) => Object.prototype.hasOwnProperty.call(attrs, n),
+  };
+  el.closest = () => el;
+  return el;
+}
+
+// Fired back to back, in the SAME synchronous tick — before either's GET
+// (let alone PUT) has had a chance to resolve. Without per-agent
+// serialization both would read the pre-edit scope and B's PUT would land
+// last, silently dropping A.
+listeners.click({ target: toggleTarget('src-a'), preventDefault() {} });
+listeners.click({ target: toggleTarget('src-b'), preventDefault() {} });
+
+function flush(n) {
+  let p = Promise.resolve();
+  for (let i = 0; i < n; i++) p = p.then(() => new Promise((r) => setTimeout(r, 0)));
+  return p;
+}
+
+flush(30).then(() => {
+  process.stdout.write(JSON.stringify({ putBodies: putBodies }));
+});
+"""
+
+
+class TestConnectionEditRace:
+    def test_two_rapid_toggles_both_land(self, tmp_path_factory):
+        node = shutil.which("node") or ("/opt/node22/bin/node" if Path("/opt/node22/bin/node").exists() else None)
+        if node is None:
+            pytest.skip("node is not installed")
+        d = tmp_path_factory.mktemp("aa_conn_race")
+        harness = d / "harness.js"
+        harness.write_text(_CONN_RACE_HARNESS, encoding="utf-8")
+        result = subprocess.run(
+            [node, str(harness), str(BUILDER_SHELL), str(MODULE)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        out = json.loads(result.stdout)
+        put_bodies = out["putBodies"]
+        assert len(put_bodies) == 2
+        ids = lambda items: {i["item_id"] for i in items if i["item_type"] == "connection"}
+        assert ids(put_bodies[0]) == {"src-a"}
+        # The second PUT — B's — must still carry A's connection: it was only
+        # supposed to read the scope AFTER A's write landed.
+        assert ids(put_bodies[1]) == {"src-a", "src-b"}
+        # Neither PUT drops the pre-existing, unrelated item.
+        for items in put_bodies:
+            assert {"item_type": "table", "item_id": "existing-table"} in items
 
 
 class TestExecution:
