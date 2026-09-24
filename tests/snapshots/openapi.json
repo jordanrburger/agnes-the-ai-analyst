@@ -8615,6 +8615,18 @@
             "title": "Prompt",
             "type": "string"
           },
+          "response_format": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Format"
+          },
           "schedule": {
             "title": "Schedule",
             "type": "string"
@@ -21455,6 +21467,18 @@
               }
             ],
             "title": "Prompt"
+          },
+          "response_format": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Format"
           },
           "schedule": {
             "anyOf": [

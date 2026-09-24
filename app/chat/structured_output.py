@@ -24,6 +24,7 @@ Callers (`app/api/agent_runtime.py`'s `/responses`, `app/worker/kinds.py`'s
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any, Optional, Tuple
 
@@ -48,6 +49,53 @@ def _strip_fence(text: str) -> str:
     if match:
         return match.group(1).strip()
     return (text or "").strip()
+
+
+#: An answer nested deeper than this is refused. Real structured answers are a
+#: handful of levels deep. A deeper one parses on some interpreters and raises
+#: RecursionError on others (3.12 gives up at a few thousand levels, 3.13 goes
+#: further), and either way ``json.dumps`` — which the response and the run's
+#: outcome both go through — has a recursion limit of its own.
+_MAX_ANSWER_DEPTH = 100
+
+
+def _too_deep(value: Any) -> bool:
+    """Whether ``value`` nests containers deeper than :data:`_MAX_ANSWER_DEPTH`.
+    Iterative on purpose: the point is to not recurse on hostile input."""
+    stack = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth > _MAX_ANSWER_DEPTH:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
+def _loads(text: str) -> Any:
+    """``json.loads`` that refuses ``NaN`` / ``Infinity`` / ``-Infinity`` and numbers
+    that overflow to them (``1e999``). Python
+    accepts them, but they are not JSON: a parsed value carrying one cannot be
+    stored in a JSON column (Postgres rejects it), so an answer that contains one
+    is not valid JSON as far as anything downstream is concerned."""
+
+    def _refuse(constant: str) -> Any:
+        raise ValueError(f"the constant {constant} is not valid JSON")
+
+    def _finite(number: str) -> float:
+        # `1e999` is spelled like a number but overflows to infinity — the same
+        # unstorable value by another route.
+        value = float(number)
+        if not math.isfinite(value):
+            raise ValueError(f"the number {number} does not fit a JSON number")
+        return value
+
+    return json.loads(text, parse_constant=_refuse, parse_float=_finite)
 
 
 def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
@@ -90,13 +138,16 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     answer = strip_next_actions_block(strip_block(answer or ""))
 
     try:
-        parsed = json.loads((answer or "").strip())
-    except json.JSONDecodeError:
+        parsed = _loads((answer or "").strip())
+    except (ValueError, RecursionError):
         candidate = _strip_fence(answer)
         try:
-            parsed = json.loads(candidate)
-        except json.JSONDecodeError as exc:
+            parsed = _loads(candidate)
+        except (ValueError, RecursionError) as exc:
             return False, None, f"answer is not valid JSON: {exc}"
+
+    if _too_deep(parsed):
+        return False, None, f"answer is not valid JSON: nested deeper than {_MAX_ANSWER_DEPTH} levels"
 
     try:
         jsonschema.validate(parsed, schema)
@@ -104,8 +155,137 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
         return False, None, f"answer does not match schema: {exc.message}"
     except jsonschema.SchemaError as exc:
         return False, None, f"response_format schema is invalid: {exc.message}"
+    except Exception as exc:
+        # jsonschema could not evaluate the schema at all — in practice an
+        # unresolvable `$ref`, which it reports with its own wrapped
+        # referencing error. That is the SCHEMA's fault, not the answer's, and
+        # it has to come back as a verdict: letting it escape fails the whole
+        # job with a bare traceback after the turn was already paid for.
+        return False, None, f"response_format schema could not be evaluated: {str(exc)[:300]}"
 
     return True, parsed, None
+
+
+#: Keywords that make a schema depend on a lookup which can fail — jsonschema
+#: only performs it when an answer reaches the reference, i.e. after the turn.
+_REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
+
+#: Keywords that apply a caller-supplied regex to the model's answer. A regex
+#: cannot be proven linear-time, and ``^(a+)+$`` against a near-match pins the
+#: worker on every tick (security playbook section 5).
+_REGEX_KEYWORDS = ("pattern", "patternProperties")
+
+#: The ONLY keywords whose value holds subschemas. jsonschema ignores every
+#: other keyword, so their values — extension keywords, annotations, ``enum`` /
+#: ``const`` / ``default`` / ``examples`` data — are opaque: a literal
+#: ``{"$ref": ...}`` inside one is neither evaluated nor a reference.
+_SUBSCHEMA_KEYWORDS = frozenset(  # ONE subschema (draft-07 ``items`` may be a list of them)
+    {
+        "items",
+        "additionalItems",
+        "additionalProperties",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+        "not",
+        "if",
+        "then",
+        "else",
+        "contains",
+        "propertyNames",
+        "contentSchema",
+    }
+)
+_SUBSCHEMA_LIST_KEYWORDS = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+#: Map NAMES to subschemas. The names are the caller's own — a property may well
+#: be called ``default``, ``pattern`` or ``$ref`` — so they are never keywords.
+_SUBSCHEMA_MAP_KEYWORDS = frozenset(
+    {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"}
+)
+
+#: A schema is repeated in the prompt of every tick and stored in every job
+#: payload, so an oversized one is itself a recurring cost.
+_MAX_SCHEDULED_SCHEMA_CHARS = 20_000
+
+
+def _schema_problem(schema: Any) -> Optional[str]:
+    """The first thing in the (sub)schema ``schema`` that a scheduled schema may
+    not carry — a reference keyword, or a regex — or ``None``. Each only bites
+    when an answer reaches it, after the turn was paid for, on every tick.
+    Descends only through the keywords that hold subschemas, so property names
+    and annotation or extension data are never mistaken for keywords."""
+    if not isinstance(schema, dict):
+        return None
+    for keyword in _REFERENCE_KEYWORDS:
+        if isinstance(schema.get(keyword), str):
+            return f"uses {keyword}, which a scheduled schema may not (inline the definition instead)"
+    for keyword in _REGEX_KEYWORDS:
+        if keyword in schema:
+            return (
+                f"uses {keyword}, which a scheduled schema may not "
+                "(a regex is applied to every answer and cannot be proven linear-time)"
+            )
+    children: list[Any] = []
+    for keyword, value in schema.items():
+        if keyword in _SUBSCHEMA_KEYWORDS:
+            children.extend(value if isinstance(value, list) else [value])
+        elif keyword in _SUBSCHEMA_LIST_KEYWORDS and isinstance(value, list):
+            children.extend(value)
+        elif keyword in _SUBSCHEMA_MAP_KEYWORDS and isinstance(value, dict):
+            children.extend(value.values())
+    for child in children:
+        problem = _schema_problem(child)
+        if problem is not None:
+            return problem
+    return None
+
+
+def response_format_error(response_format: Optional[dict]) -> Optional[str]:
+    """Why ``response_format`` cannot be honoured, or ``None`` when it can.
+
+    :func:`validate` is deliberately lenient: anything but a ``json_schema``
+    request passes straight through, and a broken schema only surfaces AFTER
+    the turn has run and been paid for. That is fine for a one-off call, whose
+    caller sees the failure at once; it is not for a request stored to fire
+    unattended on a cadence (an agent schedule), where the same mistake would
+    spend a turn on every tick. Such callers check the format here, when it is
+    saved. ``None`` means no structured output was requested, which is fine.
+
+    Beyond the shape and the JSON Schema itself, three more things are refused
+    because each only bites when an answer reaches it — after the turn was paid
+    for, on every tick: a reference (``$ref`` and its dynamic/recursive kin —
+    checking one soundly means re-implementing JSON Schema's own resolution,
+    and a scheduled schema is small enough to inline), a regex
+    (``pattern``/``patternProperties``: applied to the model's answer on every
+    tick it cannot be proven linear-time, and one pathological pattern against
+    a near-match pins the worker — the security playbook's rule on regexes
+    over untrusted text), and a schema so large that repeating it in every
+    prompt is itself the cost.
+    """
+    if response_format is None:
+        return None
+    if response_format.get("type") != "json_schema":
+        return 'response_format.type must be "json_schema"'
+    schema = response_format.get("schema")
+    if not isinstance(schema, dict):
+        return "response_format.schema must be a JSON Schema object"
+    try:
+        size = len(json.dumps(schema))
+        if size > _MAX_SCHEDULED_SCHEMA_CHARS:
+            return (
+                f"response_format.schema is too large for a scheduled run ({size} characters serialised; "
+                f"the limit is {_MAX_SCHEDULED_SCHEMA_CHARS})"
+            )
+        # The same class jsonschema.validate() picks for this schema, so this
+        # accepts exactly what validate() can later enforce.
+        jsonschema.validators.validator_for(schema).check_schema(schema)
+        problem = _schema_problem(schema)
+    except jsonschema.SchemaError as exc:
+        return f"response_format.schema is not a valid JSON Schema: {exc.message}"
+    except RecursionError:
+        return "response_format.schema is nested too deeply"
+    if problem is not None:
+        return f"response_format.schema {problem}"
+    return None
 
 
 def schema_directive(response_format: dict) -> str:
