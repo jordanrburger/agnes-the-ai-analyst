@@ -1820,9 +1820,13 @@ def test_messages_page_projects_only_the_returned_rows(api_client: TestClient, l
     calls: list[str] = []
     original = chat_api._message_row
 
-    def _counting(m, user):
+    def _counting(m, user, *args):
+        # TEAG-216: `_message_rows` now calls `_message_row` with two extra
+        # positional accumulators (prior_tool_calls/prior_tool_results) — the
+        # invariant this test pins is the CALL COUNT, so it forwards
+        # whatever it's given rather than pinning the arity too.
         calls.append(m.id)
-        return original(m, user)
+        return original(m, user, *args)
 
     monkeypatch.setattr(chat_api, "_message_row", _counting)
     body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2}).json()
