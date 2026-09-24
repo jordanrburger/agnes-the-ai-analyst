@@ -995,13 +995,14 @@ class TestDangerFields:
 
     `instance` is mostly harmless branding config an admin edits routinely
     (name, subtitle, theme, ...), so it's NOT in `_DANGER_SECTIONS` — but
-    `logo_svg` / `custom_scripts` / `support` render raw via Jinja `| safe`
-    into every page that shows them (`logo_svg` and `support` reach the
-    pre-auth /login page, live, no restart). These tests pin the field-level
-    gate: it must fire on an actual change to one of the three leaves, and
-    must NOT fire on an unrelated instance-section save — even though the
-    editor always resends every leaf of the section it's saving, including
-    an unset field's rendered-blank default (empty string / empty array).
+    `logo_svg` / `logo_mark_svg` / `support` / `overview` / `custom_scripts`
+    render raw via Jinja `| safe` into every page that shows them
+    (`logo_svg` and `support` reach the pre-auth /login and /privacy pages,
+    live, no restart). These tests pin the field-level gate: it must fire on
+    an actual change to one of those leaves, and must NOT fire on an
+    unrelated instance-section save — even though the editor always resends
+    every leaf of the section it's saving, including an unset field's
+    rendered-blank default (empty string / empty array).
     """
 
     def test_get_exposes_danger_fields(self, seeded_app):
@@ -1010,7 +1011,81 @@ class TestDangerFields:
         resp = c.get("/api/admin/server-config", headers=_auth(token))
         assert resp.status_code == 200
         data = resp.json()
-        assert data["danger_fields"] == {"instance": ["logo_svg", "custom_scripts", "support"]}
+        assert data["danger_fields"] == {
+            "instance": ["logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"]
+        }
+
+    @pytest.mark.parametrize(
+        "field",
+        ["logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"],
+    )
+    def test_every_gated_leaf_needs_confirmation_and_accepts_it(self, field, seeded_app, tmp_path, monkeypatch):
+        """Each listed leaf, set for the first time, is refused without
+        `confirm_danger` (naming the leaf) and accepted with it. Spelled out
+        rather than derived from `_DANGER_FIELDS`, so a leaf silently dropped
+        from that list fails here instead of shrinking the test with it."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        value = (
+            [{"name": "x", "enabled": True, "placement": "body_end", "html": "<script>1</script>"}]
+            if field == "custom_scripts"
+            else "<b>payload</b>"
+        )
+        refused = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {field: value}}},
+            headers=_auth(token),
+        )
+        assert refused.status_code == 400, refused.text
+        assert f"instance.{field}" in refused.json()["detail"]
+        accepted = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {field: value}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert accepted.status_code == 200, accepted.text
+
+    def test_every_documented_raw_instance_leaf_is_gated(self):
+        """Drift tripwire: a resolver in app/instance_config.py whose
+        docstring says the leaf renders raw (`| safe` / "Raw inline") reads an
+        `instance` leaf that MUST be listed in `_DANGER_FIELDS`. Heuristic —
+        it keys off the docstring convention the existing raw resolvers all
+        follow, so a new raw-rendered leaf that skips the convention slips
+        past — but the alternative, a fix that covers three of five siblings,
+        is exactly how this gate was first shipped."""
+        import ast
+        import re
+        from pathlib import Path
+
+        import app.instance_config as ic
+        from app.api.admin import _DANGER_FIELDS
+
+        tree = ast.parse(Path(ic.__file__).read_text())
+        raw_leaves: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            if not re.search(r"\|\s*safe|Raw inline", ast.get_docstring(node) or ""):
+                continue
+            for call in ast.walk(node):
+                if (
+                    isinstance(call, ast.Call)
+                    and getattr(call.func, "id", None) == "get_value"
+                    and len(call.args) >= 2
+                    and all(isinstance(a, ast.Constant) for a in call.args[:2])
+                    and call.args[0].value == "instance"
+                ):
+                    raw_leaves.add(call.args[1].value)
+
+        assert raw_leaves, "found no raw-documented resolver — the docstring convention changed; update this test"
+        missing = sorted(raw_leaves - set(_DANGER_FIELDS["instance"]))
+        assert not missing, (
+            f"instance leaf(s) {missing} are documented as rendered raw in app/instance_config.py "
+            "but are not in app/api/admin.py::_DANGER_FIELDS — add them, or the danger-zone "
+            "confirmation can be bypassed by writing the sibling leaf."
+        )
 
     def test_post_harmless_instance_field_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
         """A plain rename must not cost a danger-zone confirmation — this is

@@ -790,13 +790,15 @@ let DANGER_SECTIONS = new Set(["auth", "server"]);
 // Field-level companion to DANGER_SECTIONS — a section can be mostly
 // harmless (`instance`: name, subtitle, theme, ...) but carry a few leaves
 // whose blast radius rivals a whole danger section (`instance.logo_svg` /
-// `custom_scripts` / `support` all render raw via `| safe`). Driven by the
-// server-shipped `danger_fields` map (see `_DANGER_FIELDS` in
-// app/api/admin.py) for the same reason DANGER_SECTIONS is — the literal
-// fallback here is only for an older API that doesn't send the field yet.
-// Values are Sets of bare field names (not `section.field`) so the save
-// flow's lookup by section stays a plain membership test.
-let DANGER_FIELDS = { instance: new Set(["logo_svg", "custom_scripts", "support"]) };
+// `logo_mark_svg` / `support` / `overview` / `custom_scripts` all render raw
+// via `| safe`). Driven by the server-shipped `danger_fields` map (see
+// `_DANGER_FIELDS` in app/api/admin.py) for the same reason DANGER_SECTIONS
+// is — the literal fallback here is only for an older API that doesn't send
+// the field yet. Values are Sets of bare field names (not `section.field`) so
+// the save flow's lookup by section stays a plain membership test.
+let DANGER_FIELDS = {
+  instance: new Set(["logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"]),
+};
 
 // ── Banner ─────────────────────────────────────────────────────────────
 let _bannerTimer = null;

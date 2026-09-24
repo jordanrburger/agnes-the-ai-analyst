@@ -1356,12 +1356,15 @@ _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
 _DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
 
 # Field-level danger: a section that is mostly harmless branding/config but
-# carries a few leaves whose blast radius rivals auth/server. `instance.
-# logo_svg` / `instance.custom_scripts` / `instance.support` all render with
-# Jinja's `| safe` — raw, unescaped HTML/JS — into pages every visitor sees
-# (`_components.html`'s brand slot, `base.html`'s head/body injection points,
-# the /home welcome hero). `logo_svg` and `support` reach the pre-auth
-# /login page, live, with no restart — the least-friction, widest-reach
+# carries a few leaves whose blast radius rivals auth/server. These five
+# `instance` leaves all render with Jinja's `| safe` — raw, unescaped HTML/JS
+# — into pages other people see:
+#   logo_svg / logo_mark_svg  the brand slot (`_app_rail.html`, `login.html`,
+#                             `chat.html`); logo_svg is on the pre-auth /login
+#   support / overview        the /home welcome hero (`_home_hero_intro.html`);
+#                             support is also on the /privacy page
+#   custom_scripts            `base.html`'s head/body injection points
+# All of them apply live, with no restart — the least-friction, widest-reach
 # write surface in this whole editor. The rest of `instance` (name,
 # subtitle, theme, favicon, ...) is plain text an admin edits routinely, so
 # gating the WHOLE section the way auth/server are gated would put a
@@ -1371,8 +1374,14 @@ _DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
 # always resends every leaf of the section it's saving, so a presence check
 # alone would trip on every future save of an instance that has ever had a
 # custom logo.
+#
+# A new `| safe` sink fed by an `instance` leaf belongs in this list.
+# `tests/test_admin_server_config.py::TestDangerFields::
+# test_every_documented_raw_instance_leaf_is_gated` fails when a resolver in
+# `app/instance_config.py` documents its leaf as rendered raw and the leaf is
+# missing here — a heuristic tripwire on that docstring convention, not proof.
 _DANGER_FIELDS: dict[str, tuple[str, ...]] = {
-    "instance": ("logo_svg", "custom_scripts", "support"),
+    "instance": ("logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"),
 }
 
 
