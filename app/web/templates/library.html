@@ -3335,7 +3335,7 @@
     return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
-  // One render: datetime.js is loaded blocking, so AgnesTime is already there
+  // One render: datetime.js loads from <head>, so AgnesTime is already there
   // and "edited 5 min ago" is right the first time. This used to render twice
   // — again on `load` — because a deferred AgnesTime left the first pass
   // showing the "recently" fallback.
@@ -3406,7 +3406,7 @@
   });
 
   // ── Relative "Added" labels. Waits for the DOM, not for the script:
-  // datetime.js is loaded blocking (see _app_scripts.html).
+  // datetime.js loads from <head> (see _shared_globals.html).
   function relativizeTimes() {
     document.querySelectorAll('[data-lib-sec] time[data-relative]').forEach(el => {
       const label = window.AgnesTime.formatRelative(el.getAttribute('datetime'));

@@ -249,9 +249,9 @@
     refreshWindowed();
   });
 
-  // Hydrate the avatar circle from the shared helper. identity.js is loaded
-  // blocking (see _app_scripts.html), so AgnesIdentity exists by the time this
-  // file is parsed; the wait is for the element, not for the script.
+  // Hydrate the avatar circle from the shared helper. identity.js loads from
+  // <head> (see _shared_globals.html), so AgnesIdentity exists by the time
+  // this file is parsed; the wait is for the element, not for the script.
   document.addEventListener('DOMContentLoaded', function(){
     const a = document.getElementById('adopt-id-avatar');
     if (!a) return;
