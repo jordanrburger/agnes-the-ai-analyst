@@ -641,6 +641,10 @@ def _run_materialized_pass(
                         }
                     )
                     continue
+                # Taken BEFORE the export: the change check compares Storage
+                # against when the snapshot was requested, not when the
+                # parquet landed (see `_KeboolaMaterializedChangeCheck`).
+                kb_started_at = datetime.now(UTC)
                 kb_stats = kb_materialize_query(
                     table_id=ref_name,
                     bucket=bucket,
@@ -649,7 +653,7 @@ def _run_materialized_pass(
                     storage_client=keboola_access,
                     output_dir=kb_output_dir,
                 )
-                kb_change_check.record_extracted(row, keboola_access, keboola_urls.get(conn_id))
+                kb_change_check.record_extracted(row, keboola_access, keboola_urls.get(conn_id), kb_started_at)
                 # Normalize Keboola materialize_query output to the shape the
                 # BQ branch uses for downstream sync_state updates. KB returns
                 # {table_id, path, rows, bytes, md5}; map to
@@ -1401,12 +1405,15 @@ class _KeboolaMaterializedChangeCheck:
     :data:`~connectors.keboola.change_detection.SKIP_SAFETY_MARGIN`, the
     parquet is still on disk, and the recorded fingerprint (bound to the
     connection's stack + project) matches the row as it stands. The export
-    time is ``sync_state.last_sync``, which materialized rows OWN — the
-    orchestrator never re-stamps it for them (``_update_sync_state``) — so it
-    is as trustworthy here as ``_meta.extracted_at`` is for local rows.
-    Storage is asked once per bucket per pass; a bucket whose listing failed
-    is neither skipped nor stamped as checked. Fail-open throughout: any
-    error means "materialize"."""
+    time is the START of the last export, recorded in the sidecar by
+    :meth:`record_extracted` — not ``sync_state.last_sync``, which is stamped
+    when the export FINISHES: an import landing mid-export is newer than the
+    snapshot but older than that finish stamp, and comparing against it would
+    skip the stale parquet for good. A row with no recorded start (never
+    exported through this gate) is materialized. Storage is asked once per
+    bucket per pass; a bucket whose listing failed is neither skipped nor
+    stamped as checked. Fail-open throughout: any error means
+    "materialize"."""
 
     def __init__(self, kb_output_dir: Path) -> None:
         self._data_dir = kb_output_dir
@@ -1419,7 +1426,9 @@ class _KeboolaMaterializedChangeCheck:
         self._upstream: dict = {}
         self._attempted: dict = {}
         self._listed: dict = {}
-        self._fingerprints: dict[str, str] | None = None
+        # The sidecar (`read_table_status`), read once per pass and again
+        # after an export re-stamps it.
+        self._status: dict[str, dict] | None = None
 
     @staticmethod
     def _is_on_change(row: dict) -> bool:
@@ -1458,17 +1467,18 @@ class _KeboolaMaterializedChangeCheck:
             from connectors.keboola.change_detection import (
                 _as_utc,
                 keboola_table_id,
-                read_extraction_fingerprints,
+                read_table_status,
                 record_change_checks,
                 select_unchanged,
             )
 
-            exported_at = _as_utc((state_row or {}).get("last_sync"))
+            if self._status is None:
+                self._status = read_table_status(self._extract_dir)
+            exported_at = _as_utc((self._status.get(name) or {}).get("extracted_at"))
             if exported_at is None:
                 return None
             failed_names = {name} if (state_row or {}).get("status") == "error" else set()
-            if self._fingerprints is None:
-                self._fingerprints = read_extraction_fingerprints(self._extract_dir)
+            fingerprints = {n: e["fp"] for n, e in self._status.items()}
             conn_id = row.get("connection_id")
             identity = self._identity_for(conn_id, client, url)
             if identity is None:
@@ -1482,7 +1492,7 @@ class _KeboolaMaterializedChangeCheck:
                 {name: exported_at},
                 failed_names,
                 data_present=lambda n: (self._data_dir / f"{n}.parquet").exists(),
-                fingerprints=self._fingerprints,
+                fingerprints=fingerprints,
                 connection_identity=identity,
             )
             times = upstream.get(keboola_table_id(row) or "")
@@ -1501,9 +1511,10 @@ class _KeboolaMaterializedChangeCheck:
             logger.exception("keboola change detection (materialized) failed for %s — materializing", name)
             return None
 
-    def record_extracted(self, row: dict, client, url: str | None) -> None:
+    def record_extracted(self, row: dict, client, url: str | None, started_at: datetime) -> None:
         """After a successful export of an ``on_change`` row: record the
-        fingerprint the next sweep's check compares against."""
+        fingerprint and the export's START time the next sweep's check
+        compares against."""
         if not self._is_on_change(row):
             return
         try:
@@ -1512,8 +1523,10 @@ class _KeboolaMaterializedChangeCheck:
             identity = self._identity_for(row.get("connection_id"), client, url)
             if identity is None:
                 return
-            write_extraction_fingerprints(self._extract_dir, [row], connection_identity=identity)
-            self._fingerprints = None  # re-read lazily on the next check
+            write_extraction_fingerprints(
+                self._extract_dir, [row], connection_identity=identity, extracted_at=started_at
+            )
+            self._status = None  # re-read lazily on the next check
         except Exception:
             logger.exception("keboola change detection (materialized): recording %s failed", row.get("name"))
 
@@ -1577,16 +1590,19 @@ def _record_keboola_extraction_fingerprints(
 
 def _prune_keboola_extraction_fingerprints(registry_rows: list) -> None:
     """Drop change-detection records for tables the registry no longer has
-    as Keboola ``local`` rows (unregistered, renamed, flipped to another
-    query_mode), so the derived-state file tracks the registry instead of
-    growing forever. Never raises."""
+    as Keboola ``local`` or ``materialized`` rows (unregistered, renamed,
+    flipped to ``remote``), so the derived-state file tracks the registry
+    instead of growing forever. Materialized rows are live too: the
+    materialized pass records their fingerprint in the same sidecar
+    (`_KeboolaMaterializedChangeCheck`), and pruning it here — later in the
+    same sweep — would force a re-export on every cycle. Never raises."""
     try:
         from connectors.keboola.change_detection import prune_extraction_fingerprints
 
         live = {
             str(r["name"])
             for r in registry_rows
-            if r.get("name") and _is_keboola_row(r) and (r.get("query_mode") or "local") == "local"
+            if r.get("name") and _is_keboola_row(r) and (r.get("query_mode") or "local") in ("local", "materialized")
         }
         prune_extraction_fingerprints(Path(_get_data_dir()) / "extracts" / "keboola", live)
     except Exception:

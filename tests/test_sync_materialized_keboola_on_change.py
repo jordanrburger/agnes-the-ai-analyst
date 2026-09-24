@@ -102,7 +102,7 @@ def env(tmp_path, monkeypatch):
     extract_dir = tmp_path / "data" / "extracts" / "keboola"
     (extract_dir / "data").mkdir(parents=True)
     (extract_dir / "data" / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 16 + b"PAR1")
-    cd.write_extraction_fingerprints(extract_dir, [row], connection_identity=IDENTITY)
+    cd.write_extraction_fingerprints(extract_dir, [row], connection_identity=IDENTITY, extracted_at=EXPORTED_AT)
 
     _FakeStorageClient.listing = []
     _FakeStorageClient.calls = []
@@ -154,7 +154,10 @@ def test_changed_upstream_exports_and_records_the_fingerprint(env):
     _FakeStorageClient.listing = _listing(orders=UPSTREAM_NEWER)
     # A stale record proves the export re-stamps it.
     cd.write_extraction_fingerprints(
-        env["extract_dir"], [{**env["row"], "source_query": "old"}], connection_identity=IDENTITY
+        env["extract_dir"],
+        [{**env["row"], "source_query": "old"}],
+        connection_identity=IDENTITY,
+        extracted_at=EXPORTED_AT,
     )
 
     summary, kb_called = _run(env)
@@ -165,6 +168,9 @@ def test_changed_upstream_exports_and_records_the_fingerprint(env):
     status = cd.read_table_status(env["extract_dir"])["orders"]
     assert status["last_outcome"] == "extracted"
     assert status["fp"] == cd.extraction_fingerprint(env["row"], IDENTITY)
+    assert status["extracted_at"] is not None and status["extracted_at"] > EXPORTED_AT.isoformat(), (
+        "the export START is recorded for the next check"
+    )
 
 
 def test_a_targeted_trigger_bypasses_the_check(env):
@@ -228,3 +234,64 @@ def test_parquet_dir_is_the_keboola_extract_data_dir(env):
 
     check = _KeboolaMaterializedChangeCheck(Path(env["extract_dir"]) / "data")
     assert check._extract_dir == env["extract_dir"]
+
+
+def test_an_import_landing_during_the_export_is_not_lost(env):
+    """The export STARTED at EXPORTED_AT and finished later (sync_state.last_sync
+    is stamped at the finish). An import between the two is newer than the
+    snapshot even though it is older than the finish stamp by more than the
+    60 s margin — it must trigger a re-export."""
+    finished_at = EXPORTED_AT + timedelta(minutes=4)
+    env["conn"].execute(
+        "UPDATE sync_state SET last_sync = ? WHERE table_id = 'orders'", [finished_at.replace(tzinfo=None)]
+    )
+    _FakeStorageClient.listing = _listing(orders=EXPORTED_AT + timedelta(minutes=1))
+
+    summary, kb_called = _run(env)
+
+    assert kb_called.called, "compared against the export's start, the import is newer"
+    assert summary["skipped_unchanged"] == []
+
+
+def test_no_recorded_export_start_means_export(env):
+    """A row whose sidecar record predates this gate (fp but no extracted_at)
+    cannot be proven unchanged: sync_state.last_sync is a FINISH stamp and is
+    deliberately not used."""
+    sidecar = env["extract_dir"] / cd.FINGERPRINT_FILE
+    import json
+
+    raw = json.loads(sidecar.read_text())
+    raw["tables"]["orders"].pop("extracted_at")
+    sidecar.write_text(json.dumps(raw))
+    _FakeStorageClient.listing = _listing(orders=UPSTREAM_OLDER)
+
+    summary, kb_called = _run(env)
+
+    assert kb_called.called
+    assert summary["skipped_unchanged"] == []
+
+
+def test_a_moving_date_window_in_source_query_exports_every_sweep(env):
+    conn = env["conn"]
+    spec = '{"where_filters": [{"column": "day", "operator": "eq", "values": ["{{today}}"]}]}'
+    conn.execute("UPDATE table_registry SET source_query = ? WHERE id = 'orders'", [spec])
+    row = TableRegistryRepository(conn).list_all()[0]
+    cd.write_extraction_fingerprints(env["extract_dir"], [row], connection_identity=IDENTITY, extracted_at=EXPORTED_AT)
+    _FakeStorageClient.listing = _listing(orders=UPSTREAM_OLDER)
+
+    summary, kb_called = _run(env)
+
+    assert kb_called.called, "the requested window moved even though Storage did not"
+    assert summary["skipped_unchanged"] == []
+
+
+def test_the_sweep_prune_keeps_materialized_records(env):
+    """`_prune_keboola_extraction_fingerprints` runs later in the same
+    `_run_sync`; dropping the materialized entry there would force a
+    re-export on every cycle."""
+    from app.api import sync as sync_mod
+
+    sync_mod._prune_keboola_extraction_fingerprints([env["row"]])
+    assert "orders" in cd.read_table_status(env["extract_dir"])
+    sync_mod._prune_keboola_extraction_fingerprints([{**env["row"], "query_mode": "remote"}])
+    assert "orders" not in cd.read_table_status(env["extract_dir"]), "a remote row downloads nothing"

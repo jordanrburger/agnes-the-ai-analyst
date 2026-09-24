@@ -6478,6 +6478,50 @@ def _keboola_change_detection_status() -> tuple[dict[str, dict[str, Any]], dict[
     return sidecar, downloaded_at
 
 
+def keboola_freshness_fields(
+    row: dict[str, Any],
+    state_row: dict[str, Any] | None,
+    kb_sidecar: dict[str, dict[str, Any]],
+    kb_downloaded_at: dict[str, Any],
+) -> dict[str, Any]:
+    """The per-table Keboola freshness fields every listing surface carries
+    — ``GET /api/admin/registry``, ``GET /api/catalog/tables`` and
+    ``GET /api/v2/catalog`` (so `agnes catalog` and the MCP tool) — derived in
+    ONE place so the surfaces cannot disagree on what "fresh" means.
+
+    The sidecar and ``_meta`` maps from :func:`_keboola_change_detection_status`
+    are keyed by table NAME, which is unique only within the Keboola extract:
+    a BigQuery row that happens to share a name must not inherit a Keboola
+    table's stamps, so every field is gated on the row being a Keboola row.
+    ``downloaded_at`` is ``_meta.extracted_at`` for a ``local`` row and
+    ``sync_state.last_sync`` for a ``materialized`` one — no ``_meta`` row
+    exists for it, and the materialized pass owns that stamp (the orchestrator
+    never re-stamps it, see ``_update_sync_state``). A ``remote`` row downloads
+    nothing and gets ``None``."""
+    out: dict[str, Any] = {
+        "upstream_changed_at": None,
+        "last_checked_at": None,
+        "last_check_outcome": None,
+        "downloaded_at": None,
+    }
+    if (row.get("source_type") or "").lower() != "keboola":
+        return out
+    name = row.get("name")
+    sc = kb_sidecar.get(name) if name else None
+    if sc:
+        out["upstream_changed_at"] = sc.get("upstream_changed_at")
+        out["last_checked_at"] = sc.get("last_checked_at")
+        out["last_check_outcome"] = sc.get("last_check_outcome")
+    mode = row.get("query_mode") or "local"
+    downloaded_at: Any = None
+    if mode == "local":
+        downloaded_at = kb_downloaded_at.get(name) if name else None
+    elif mode == "materialized":
+        downloaded_at = (state_row or {}).get("last_sync")
+    out["downloaded_at"] = downloaded_at.isoformat() if hasattr(downloaded_at, "isoformat") else downloaded_at
+    return out
+
+
 def _read_registry():
     repo = table_registry_repo()
     tables = repo.list_all()
@@ -6533,18 +6577,7 @@ def _read_registry():
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
 
         t["refresh_mode"] = classify_schedule(t.get("sync_schedule"))
-        name = t.get("name")
-        sc = kb_sidecar.get(name) if name else None
-        t["upstream_changed_at"] = sc.get("upstream_changed_at") if sc else None
-        t["last_checked_at"] = sc.get("last_checked_at") if sc else None
-        t["last_check_outcome"] = sc.get("last_check_outcome") if sc else None
-        downloaded_at = kb_downloaded_at.get(name) if name else None
-        if downloaded_at is None and t.get("query_mode") == "materialized" and t.get("source_type") == "keboola":
-            # A materialized row has no `_meta.extracted_at`; its export time
-            # is `sync_state.last_sync`, which the materialized pass owns and
-            # the orchestrator never re-stamps (`_update_sync_state`).
-            downloaded_at = ls
-        t["downloaded_at"] = downloaded_at.isoformat() if hasattr(downloaded_at, "isoformat") else downloaded_at
+        t.update(keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at))
 
     packaged: set = set()
     # `packaged_read_ok` tells a reader whether the stamps below are real. On a

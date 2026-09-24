@@ -313,3 +313,63 @@ class TestDevinRoundOne:
             "sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY"
         )
         assert "return;" in apply_block[: apply_block.index("sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY")]
+
+
+class TestDevinRoundTwo:
+    """Regressions from the second review round on #2773."""
+
+    def test_freshness_fields_are_gated_on_keboola_ownership(self):
+        """The sidecar / `_meta` maps are keyed by NAME; a BigQuery row that
+        shares a Keboola table's name must not inherit its stamps."""
+        from app.api.admin import keboola_freshness_fields
+
+        sidecar = {"orders": {"upstream_changed_at": "U", "last_checked_at": "C", "last_check_outcome": "skipped"}}
+        downloaded = {"orders": "D"}
+        kb_local = keboola_freshness_fields(
+            {"name": "orders", "source_type": "keboola", "query_mode": "local"}, {"last_sync": "S"}, sidecar, downloaded
+        )
+        assert kb_local == {
+            "upstream_changed_at": "U",
+            "last_checked_at": "C",
+            "last_check_outcome": "skipped",
+            "downloaded_at": "D",
+        }
+        kb_mat = keboola_freshness_fields(
+            {"name": "orders", "source_type": "keboola", "query_mode": "materialized"},
+            {"last_sync": "S"},
+            sidecar,
+            downloaded,
+        )
+        assert kb_mat["downloaded_at"] == "S", "a materialized row's export time is its own sync_state.last_sync"
+        assert kb_mat["upstream_changed_at"] == "U"
+        bq = keboola_freshness_fields(
+            {"name": "orders", "source_type": "bigquery", "query_mode": "materialized"},
+            {"last_sync": "S"},
+            sidecar,
+            downloaded,
+        )
+        assert bq == {
+            "upstream_changed_at": None,
+            "last_checked_at": None,
+            "last_check_outcome": None,
+            "downloaded_at": None,
+        }
+        remote = keboola_freshness_fields(
+            {"name": "orders", "source_type": "keboola", "query_mode": "remote"},
+            {"last_sync": "S"},
+            sidecar,
+            downloaded,
+        )
+        assert remote["downloaded_at"] is None
+
+    def test_all_three_listing_surfaces_use_the_shared_helper(self):
+        for path in ("app/api/admin.py", "app/api/catalog.py", "app/api/v2_catalog.py"):
+            src = Path(path).read_text(encoding="utf-8")
+            assert "keboola_freshness_fields(" in src, path
+
+    def test_sync_page_escapes_a_non_date_freshness_value(self):
+        html = Path("app/web/templates/admin_sync.html").read_text(encoding="utf-8")
+        fmt = html[html.index("function fmtDate(s)") :]
+        fmt = fmt[: fmt.index("}\n\n")]
+        assert "return esc(s);" in fmt
+        assert "return s;" not in fmt

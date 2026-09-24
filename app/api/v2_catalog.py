@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
@@ -26,10 +26,10 @@ from app.api.v2_cache import TTLCache
 from app.auth.dependencies import _get_db, get_current_user
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.rbac import get_accessible_tables
-
 from src.repositories import (
     audit_repo,
     bq_metadata_cache_repo,
+    sync_state_repo,
     table_registry_repo,
 )
 
@@ -374,16 +374,28 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
     # (one JSON file + one DuckDB `_meta` read) and freshness data is
     # exactly what must not sit behind this module's 300s registry-row
     # cache.
+    from app.api.admin import _keboola_change_detection_status, keboola_freshness_fields
     from src.scheduler import classify_schedule
+    from src.sync_state_key import sync_state_row_for_registry_row
 
     kb_sidecar: dict[str, dict[str, Any]] = {}
     kb_downloaded_at: dict[str, Any] = {}
     try:
-        from app.api.admin import _keboola_change_detection_status
-
         kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
     except Exception:
         logger.exception("Failed to read Keboola freshness signals for v2 catalog")
+    # A materialized Keboola row's `downloaded_at` is its `sync_state.last_sync`
+    # (no `_meta` row exists for it) — one batched read, the same one
+    # `GET /api/catalog/tables` and the admin registry make, never a per-row
+    # lookup. Unreadable sync state only blanks that field.
+    state_by_key: dict[str, dict[str, Any]] = {}
+    try:
+        for srow in sync_state_repo().get_all_states():
+            tid = srow.get("table_id")
+            if tid:
+                state_by_key[tid] = srow
+    except Exception:
+        logger.exception("Failed to read sync_state for v2 catalog")
 
     # One DB read for all remote-row metadata. Indexed by table_id so the
     # per-row loop below stays O(N).
@@ -427,7 +439,9 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
         # precedent as the row-count badge (an unfiltered COUNT is
         # accepted; column-shaped CONTENT is not).
         policy_restricted = bool(r.get("access_policy_sql")) and allowed is not None
-        _downloaded_at = kb_downloaded_at.get(r.get("name"))
+        fresh = keboola_freshness_fields(
+            r, sync_state_row_for_registry_row(r, state_by_key), kb_sidecar, kb_downloaded_at
+        )
         visible.append(
             {
                 "id": r["id"],
@@ -459,14 +473,14 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
                 "entity_type": hint.get("entity_type"),
                 "metadata_freshness": hint.get("metadata_freshness"),
                 "refresh_mode": classify_schedule(r.get("sync_schedule")),
-                "downloaded_at": _downloaded_at.isoformat() if hasattr(_downloaded_at, "isoformat") else _downloaded_at,
-                "upstream_changed_at": (kb_sidecar.get(r.get("name")) or {}).get("upstream_changed_at"),
+                "downloaded_at": fresh["downloaded_at"],
+                "upstream_changed_at": fresh["upstream_changed_at"],
             }
         )
 
     return {
         "tables": visible,
-        "server_time": datetime.now(timezone.utc).isoformat(),
+        "server_time": datetime.now(UTC).isoformat(),
     }
 
 

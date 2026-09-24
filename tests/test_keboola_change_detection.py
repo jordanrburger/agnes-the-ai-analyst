@@ -360,7 +360,13 @@ class TestSidecarV2:
         )
         status = cd.read_table_status(tmp_path)
         assert status == {
-            "orders": {"fp": "deadbeef", "checked_at": None, "upstream_changed_at": None, "last_outcome": None}
+            "orders": {
+                "fp": "deadbeef",
+                "checked_at": None,
+                "upstream_changed_at": None,
+                "last_outcome": None,
+                "extracted_at": None,
+            }
         }
         assert cd.read_extraction_fingerprints(tmp_path) == {"orders": "deadbeef"}
 
@@ -412,6 +418,28 @@ class TestSidecarV2:
         status = cd.read_table_status(tmp_path)["orders"]
         assert status["checked_at"] == "2026-09-23T08:00:00+00:00"
         assert status["last_outcome"] == "extracted"
+
+    def test_extracted_at_is_recorded_when_given_and_preserved_otherwise(self, tmp_path):
+        """The materialized pass records the export's START; the extractor
+        path (whose truth is `_meta.extracted_at`) passes nothing and must
+        not wipe what an earlier materialized export recorded."""
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")], extracted_at=T0)
+        assert cd.read_table_status(tmp_path)["orders"]["extracted_at"] == T0.isoformat()
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
+        assert cd.read_table_status(tmp_path)["orders"]["extracted_at"] == T0.isoformat()
+        cd.write_extraction_fingerprints(tmp_path, [_row("orders")], extracted_at=LATER)
+        assert cd.read_table_status(tmp_path)["orders"]["extracted_at"] == LATER.isoformat()
+
+    def test_relative_placeholder_in_a_materialized_source_query_counts(self):
+        """A materialized row's filter spec lives in `source_query` (JSON) and
+        `materialize_query` resolves the same placeholders there."""
+        assert cd.has_relative_where_filter(
+            {"name": "orders", "source_query": '{"where_filters": [{"column": "day", "values": ["{{today}}"]}]}'}
+        )
+        assert not cd.has_relative_where_filter(
+            {"name": "orders", "source_query": '{"where_filters": [{"column": "day", "values": ["2026-01-01"]}]}'}
+        )
+        assert not cd.has_relative_where_filter({"name": "orders", "source_query": None, "where_filters": None})
 
     def test_prune_keeps_working_on_v2(self, tmp_path):
         cd.write_extraction_fingerprints(tmp_path, [_row("orders"), _row("gone")])

@@ -244,12 +244,18 @@ def has_relative_where_filter(row: dict) -> bool:
     (``{{last_3_months}}``, ``{{today}}`` …)? Such a filter selects a moving
     window, so the extracted result changes as the calendar advances even
     when Storage has not received a byte — the row must be re-extracted on
-    its schedule regardless of upstream stamps."""
-    filters = row.get("where_filters")
-    if not filters:
-        return False
-    text = filters if isinstance(filters, str) else str(filters)
-    return "{{" in text
+    its schedule regardless of upstream stamps.
+
+    A materialized row carries its filter spec as JSON in ``source_query``
+    (``connectors.keboola.extractor.materialize_query`` resolves the same
+    placeholders there at export time), so that field is scanned too."""
+    for value in (row.get("where_filters"), row.get("source_query")):
+        if not value:
+            continue
+        text = value if isinstance(value, str) else str(value)
+        if "{{" in text:
+            return True
+    return False
 
 
 def local_data_present(extract_dir: Path, table_name: str) -> bool:
@@ -308,10 +314,15 @@ def resolve_connection_identity(verify_token: Callable[[], dict], stack_url: str
 #: (``fp``, ``checked_at``, ``upstream_changed_at``, ``last_outcome``) so the
 #: admin UI can show per-table freshness without a second file. Reading stays
 #: backward compatible with a v1 file — a bare string entry is normalised to
-#: a record with everything but ``fp`` set to ``None``.
+#: a record with everything but ``fp`` set to ``None``. ``extracted_at`` is
+#: recorded only for rows whose export time lives nowhere else — a
+#: materialized row, stamped with the export's START (a local row's is
+#: ``_meta.extracted_at``); the change check compares upstream stamps against
+#: the start, never the finish, so an import landing mid-export is caught by
+#: the next sweep.
 SIDECAR_VERSION = 2
 
-_EMPTY_STATUS_FIELDS = {"checked_at": None, "upstream_changed_at": None, "last_outcome": None}
+_EMPTY_STATUS_FIELDS = {"checked_at": None, "upstream_changed_at": None, "last_outcome": None, "extracted_at": None}
 
 
 def _normalize_table_entry(value: object) -> dict:
@@ -328,6 +339,7 @@ def _normalize_table_entry(value: object) -> dict:
             if isinstance(value.get("upstream_changed_at"), str)
             else None,
             "last_outcome": value.get("last_outcome") if isinstance(value.get("last_outcome"), str) else None,
+            "extracted_at": value.get("extracted_at") if isinstance(value.get("extracted_at"), str) else None,
         }
     return dict(_EMPTY_STATUS_FIELDS, fp=None)
 
@@ -409,13 +421,16 @@ def write_extraction_fingerprints(
     extract_dir: Path,
     rows: Iterable[dict],
     connection_identity: str | None = None,
+    extracted_at: datetime | None = None,
 ) -> None:
     """Record the current fingerprint of every row in ``rows`` — the tables
     an extraction just produced through the connection ``connection_identity``
     names — merging into what earlier runs recorded. Sets ``fp`` and
     ``last_outcome="extracted"``, preserving any ``checked_at`` /
     ``upstream_changed_at`` an earlier change check already recorded for the
-    table. The read-merge-write runs under an advisory ``flock``
+    table. ``extracted_at`` (the export's START time) is recorded when given —
+    the materialized pass, whose rows have no ``_meta`` row — and otherwise
+    left as it was. The read-merge-write runs under an advisory ``flock``
     (``change_detection.lock``) so two processes recording at once (a cadence
     sweep and a registration-time rebuild) cannot drop each other's entries,
     and the file itself is replaced atomically so a crash mid-write leaves
@@ -442,6 +457,9 @@ def write_extraction_fingerprints(
                             "checked_at": existing.get("checked_at"),
                             "upstream_changed_at": existing.get("upstream_changed_at"),
                             "last_outcome": "extracted",
+                            "extracted_at": extracted_at.isoformat()
+                            if extracted_at is not None
+                            else existing.get("extracted_at"),
                         }
                 _write_sidecar(extract_dir, merged)
             finally:

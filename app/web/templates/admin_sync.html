@@ -244,7 +244,9 @@ function fmtSize(bytes) {
 function fmtDate(s) {
   if (!s) return "—";
   const d = new Date(s);
-  if (isNaN(d)) return s;
+  // Callers interpolate the result into innerHTML: a value that is not a
+  // date is shown verbatim, so it must be escaped like any other text.
+  if (isNaN(d)) return esc(s);
   const now = new Date();
   const diff = Math.floor((now - d) / 1000);
   if (diff < 60) return diff + "s ago";
