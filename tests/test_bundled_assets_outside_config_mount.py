@@ -24,7 +24,11 @@ from app import branding
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MOUNTED_CONFIG_DIR = REPO_ROOT / "config"
 
-#: Server-side trees that run inside the container.
+#: Server-side trees that run inside the container. Deliberately not scanned:
+#: ``cli/`` runs on an analyst's machine from the wheel, where ``config/`` is
+#: an intact package directory and nothing mounts over it; ``config/`` itself
+#: IS the mounted directory — on a VM the image's copy of it is not there at
+#: all, so what matters is that nothing else reaches into it.
 RUNTIME_TREES = ("app", "src", "connectors", "services")
 
 #: Readers that build a path into ``config/`` knowingly, each with a fallback

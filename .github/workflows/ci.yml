@@ -420,15 +420,18 @@ jobs:
       # file the app reads from the repo's config/ fails here, not there.
       - name: Boot the image as deployed and run the smoke test
         # Same compose chain as release.yml's smoke-test, Postgres overlay
-        # included, so app-state runs on the backend deployments use. The
-        # locally built image is tagged as the one compose expects; only the
+        # included, so app-state runs on the backend deployments use. Only the
         # public postgres image is pulled.
         env:
           EXPECT_APP_STATE_BACKEND: postgres
         run: |
-          docker tag data-analyst:test "ghcr.io/${{ github.repository }}:ci-pr"
+          # A local-only image name, so compose boots THIS build and never a
+          # registry image — on a fork, ghcr.io/<repo> would not be the name
+          # docker-compose.prod.yml asks for.
+          docker tag data-analyst:test agnes-ci-local:ci-pr
           touch .env
           mkdir -p .ci-host-config
+          export AGNES_IMAGE_REPO=agnes-ci-local
           export AGNES_TAG=ci-pr
           POSTGRES_PASSWORD="$(openssl rand -hex 16)"
           export POSTGRES_PASSWORD
@@ -441,7 +444,7 @@ jobs:
       - name: Collect logs on failure
         if: failure()
         run: |
-          AGNES_TAG=ci-pr POSTGRES_PASSWORD=x docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml logs 2>&1 | tail -400
+          AGNES_IMAGE_REPO=agnes-ci-local AGNES_TAG=ci-pr POSTGRES_PASSWORD=x docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml logs 2>&1 | tail -400
 
   rich-extras:
     # The extras-present half of tests/test_ingest_optional_extras.py. Every
