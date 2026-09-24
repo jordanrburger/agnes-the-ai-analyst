@@ -237,6 +237,50 @@ def test_get_messages_exposes_the_submit_id_for_the_callers_own_user_rows_only(a
     assert _own_client_msg_id(_Row(), {"email": "other@example.com"}) is None
 
 
+def test_a_follow_up_verifies_a_document_read_in_an_earlier_turn(api_client: TestClient, logged_in_user):
+    """TEAG-216: turn 1 reads Acme_Report.pdf via a real tool call and cites
+    it — verified. Turn 2 answers from context already in the model's
+    memory, with no new tool call, and cites the SAME document — it must
+    still verify, because the document WAS read earlier in this exact chat.
+    A citation naming something nobody ever touched in the whole session
+    must still come back unverified, so the fix must not turn the badge
+    into a rubber stamp."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Forte: keep pushing the roadmap.\n\n```sources\ndocument: Acme_Report.pdf\n```\n",
+        tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search engagement acme"}}],
+        parts=[
+            {
+                "type": "tool",
+                "tool_use_id": "c1",
+                "tool": "Bash",
+                "args": {"command": "agnes facts search engagement acme"},
+                "state": "output-available",
+                "result": "1. Acme_Report.pdf (engagement:acme)",
+                "is_error": False,
+            }
+        ],
+    )
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content=(
+            "Shorter version, same source.\n\n```sources\ndocument: Acme_Report.pdf\ndocument: Never_Read.pdf\n```\n"
+        ),
+    )
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+    assert [claim["verified"] for claim in rows[0]["sources"]["claims"]] == [True], "turn 1 verifies its own reads"
+    follow_up_claims = {claim["ref"]: claim["verified"] for claim in rows[1]["sources"]["claims"]}
+    assert follow_up_claims == {
+        "Acme_Report.pdf": True,
+        "Never_Read.pdf": False,
+    }, "a follow-up must see an earlier turn's tool activity, but still catch a citation nothing ever touched"
+
+
 def test_wire_timestamps_carry_a_utc_offset(api_client: TestClient, logged_in_user):
     """Sessions and messages must emit offset-bearing datetimes on the wire.
 

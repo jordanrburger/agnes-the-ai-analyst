@@ -30,7 +30,7 @@ from app.chat.manager import (
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
 )
-from app.chat.message_parts import parts_to_tool_results
+from app.chat.message_parts import extend_tool_history, parts_to_tool_results
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import profile_subject_id, profile_takes_context, render_profile_context
@@ -1757,14 +1757,30 @@ async def prepare_session(
     return {"started": started}
 
 
-def _message_sources(m, user: dict) -> dict:
+def _message_sources(
+    m,
+    user: dict,
+    prior_tool_calls: list[Any] | None = None,
+    prior_tool_results: list[Any] | None = None,
+) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
     route admits only the owner or a live co-drive participant (a stranger
     404s above), so resolution is always scoped to the CALLER's own access,
     never the row owner's — a participant sees exactly the sources their own
-    grants would show them, same as the owner would for themselves."""
-    sources = sources_verdict(m.content or "", m.tool_calls, parts_to_tool_results(m.parts)).to_dict()
+    grants would show them, same as the owner would for themselves.
+
+    ``prior_tool_calls``/``prior_tool_results`` are every EARLIER assistant
+    message's own tool activity in this same session (see
+    ``_message_rows``) — a follow-up that cites a document read two turns
+    ago, without re-running the tool that named it, must see that turn's
+    activity too or it reads as unverified for having answered from context
+    it already held (TEAG-216)."""
+    sources = sources_verdict(
+        m.content or "",
+        (prior_tool_calls or []) + (m.tool_calls or []),
+        (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
+    ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)
     return sources
@@ -1794,7 +1810,12 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
-def _message_row(m: Any, user: dict) -> dict:
+def _message_row(
+    m: Any,
+    user: dict,
+    prior_tool_calls: list[Any] | None = None,
+    prior_tool_results: list[Any] | None = None,
+) -> dict:
     return {
         "id": m.id,
         "role": m.role,
@@ -1833,8 +1854,29 @@ def _message_row(m: Any, user: dict) -> dict:
         # the pair it needs is already here, so this costs no column, no
         # migration step and no DuckDB/Postgres parity surface — and a
         # better matcher improves history instead of only new answers.
-        **({"sources": _message_sources(m, user)} if m.role == "assistant" else {}),
+        **(
+            {"sources": _message_sources(m, user, prior_tool_calls, prior_tool_results)}
+            if m.role == "assistant"
+            else {}
+        ),
     }
+
+
+def _message_rows(rows: list[Any], user: dict) -> list[dict]:
+    """One row per message, oldest first, each assistant row's `sources`
+    verdict checked against every EARLIER assistant message's tool activity
+    in ``rows`` too — not just its own turn (TEAG-216): a follow-up that
+    answers from context it already holds, without re-running the tool that
+    named a document, must not be shown as citing something nobody ever
+    read. ``rows`` must already be oldest-first (both call sites below
+    fetch it that way)."""
+    prior_tool_calls: list[Any] = []
+    prior_tool_results: list[Any] = []
+    out: list[dict] = []
+    for m in rows:
+        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results))
+        extend_tool_history(m, prior_tool_calls, prior_tool_results)
+    return out
 
 
 @router.get("/sessions/{chat_id}/messages")
@@ -1884,7 +1926,7 @@ async def list_messages(
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
-        return [_message_row(m, user) for m in repo.list_messages(chat_id, after_id=after_id)]
+        return _message_rows(repo.list_messages(chat_id, after_id=after_id), user)
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor
         # names the LAST message of the previous page, so each request reads
@@ -1916,8 +1958,12 @@ async def list_messages(
     # Project only the page (task-5-review Important 4): `_message_row` runs
     # `_message_sources` — a sources-verdict pass plus a
     # `resolve_document_url` lookup per `document:` claim — for every
-    # assistant message.
-    page = [_message_row(m, user) for m in rows]
+    # assistant message. `_message_rows` accumulates prior tool activity only
+    # WITHIN this page — a document read on an earlier, not-yet-fetched page
+    # can still show unverified here; the unpaged branch above (the web
+    # reload's own payload) sees the whole bounded history in one call and
+    # does not have this gap.
+    page = _message_rows(rows, user)
     return {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
