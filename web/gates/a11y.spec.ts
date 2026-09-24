@@ -3,14 +3,18 @@ import type { Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { loadManifest, loadSpaRoutes } from './lib/manifest';
 import type { PageEntry } from './lib/manifest';
-import { installClock, settle, gotoPage, runSeed } from './lib/render';
+import { installClock, gotoSettled, runSeed } from './lib/render';
 import {
-  A11Y_TAGS, RECORD, RECORDED_REASON, keyOf, loadAllowlist, saveAllowlist, violationKeys,
+  A11Y_TAGS, RECORD, RECORDED_REASON, countByRule, keyOf, loadAllowlist, sameRuleCounts,
+  saveAllowlist, violationKeys,
 } from './lib/allowlist';
 import type { AllowEntry } from './lib/allowlist';
 
 const manifest = loadManifest();
 const allowlist = loadAllowlist();
+/** Routes already flipped to React. Empty until the first `spa: true` lands in web/spa-routes.json. */
+const spaRoutes = loadSpaRoutes().filter((r) => r.spa);
+const spaPaths = new Set(spaRoutes.map((r) => r.path));
 const recorded: Record<string, { id: string; target: string; reason: string }[]> = {};
 
 /** Render `path` under `entry`'s settings and return its WCAG findings, one per (rule, node). */
@@ -19,8 +23,7 @@ async function auditPage(page: Page, entry: PageEntry, path: string) {
   // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
   // regions from the accessibility tree and would silently exclude them from the axe audit.
   await installClock(page, entry, manifest);
-  await gotoPage(page, path);
-  await settle(page, entry);
+  await gotoSettled(page, path, entry);
 
   // `setLegacyMode` is load-bearing, not a compatibility knob. The default
   // runPartial path walks into EVERY child frame, and a frame sandboxed without
@@ -66,18 +69,35 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
       const unexpected = found.filter((v) => !allowedKeys.has(keyOf(v)));
       const stale = allowed.filter((a) => !foundKeys.has(keyOf(a)));
 
+      // The day a route flips to React, both lists fail at once without a single violation having
+      // changed: axe names each node by a CSS selector, the shell wraps the page in `#agnes-spa`,
+      // and every recorded key moves together. "Fix the new violations" would then send the author
+      // after a regression that is not there. When the per-rule counts are identical on both sides,
+      // say what actually happened instead. It still fails, deliberately — an allowlist naming
+      // selectors that no longer exist is a ledger nobody can shrink on purpose, and a re-record is
+      // the honest way to move it. Nothing is given up by making the flip a re-record: what holds
+      // the rewrite to "no new violations" is the /_legacy twin comparison below, which reads no
+      // allowlist at all and never runs in RECORD mode.
+      const reKeyedByFlip = spaPaths.has(entry.path) && allowed.length > 0
+        && sameRuleCounts(allowed, found);
+      const flipHint = `${entry.path}: every recorded finding moved to a new selector while the per-rule `
+        + 'counts stayed identical — the React shell re-keyed this baseline, it did not regress it. Re-record '
+        + `this page alone: AGNES_A11Y_RECORD=1 pnpm --dir web exec playwright test a11y --grep "${entry.path}" `
+        + '(every other page keeps the entries it has), then commit the diff.';
+
       expect(unexpected.map((v) => `${v.impact} ${v.id} @ ${v.target}: ${v.help}`),
-        `${entry.path}: new accessibility violations — fix them; the allowlist only shrinks`).toEqual([]);
+        reKeyedByFlip ? flipHint
+          : `${entry.path}: new accessibility violations — fix them; the allowlist only shrinks`).toEqual([]);
       expect(stale.map(keyOf),
-        `${entry.path}: allowlist entries that no longer fire — remove them from web/gates/a11y-allowlist.json`).toEqual([]);
+        reKeyedByFlip ? flipHint
+          : `${entry.path}: allowlist entries that no longer fire — remove them from web/gates/a11y-allowlist.json`).toEqual([]);
     });
   }
 });
 
 test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
-  const pairs = loadSpaRoutes().filter((r) => r.spa);
-  test.skip(pairs.length === 0, 'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React');
-  for (const route of pairs) {
+  test.skip(spaRoutes.length === 0, 'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React');
+  for (const route of spaRoutes) {
     const entry = manifest.pages.find((p) => p.path === route.path);
     test(`${route.path} adds no violation over /_legacy${route.path}`, async ({ page }) => {
       // The per-page allowlist is what RECORD writes; this comparison has no baseline of its
@@ -97,10 +117,8 @@ test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
       // key-by-key comparison would report the wrapper as a regression on every rule. What
       // the SPA plan promises is the count — a rewrite may not introduce a violation the
       // page it replaces did not have.
-      const byRule = (vs: { id: string }[]) =>
-        vs.reduce<Record<string, number>>((acc, v) => ({ ...acc, [v.id]: (acc[v.id] ?? 0) + 1 }), {});
-      const before = byRule(legacy);
-      const regressions = Object.entries(byRule(react))
+      const before = countByRule(legacy);
+      const regressions = Object.entries(countByRule(react))
         .filter(([id, count]) => count > (before[id] ?? 0))
         .map(([id, count]) => `${id}: ${count} on the React page, ${before[id] ?? 0} on the Jinja mirror`);
 

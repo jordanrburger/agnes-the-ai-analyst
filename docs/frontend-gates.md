@@ -135,6 +135,18 @@ unblock it. A new switch shows up as a red gate naming the route, which is
 the intended failure mode: a page that silently stopped being gated is the
 thing this check exists to prevent.
 
+The check runs **twice**, and the second time is the one that counts. The
+first runs the instant the document loads; the page then settles — fonts,
+an optional `waitFor` selector, a fixed delay — and only after that does
+anything get screenshotted or audited. A client-side redirect fires inside
+that window: `/skills` bounces to `/library` unless it is entered as a deep
+link, and it is a manifest `skip` for exactly that reason. A path that was
+right only before the wait is evidence about nothing, so `gotoSettled` —
+the one entry point both gates navigate through — repeats the assertion
+where the measurement actually happens. Its message says which of the two
+phases failed, because the remedies differ: a redirect *on load* is a
+switch or a `skip`, a redirect *after settling* is a script on the page.
+
 Landing on the path is necessary and not sufficient: an **error page keeps
 the pathname**. A route that starts answering a rendered 500 satisfies
 `assertLanded` and would be screenshotted as its own baseline and audited by
@@ -294,3 +306,23 @@ heading level. It counts per rule rather than per element on purpose: the
 React page wraps its content in `#agnes-spa`, so every selector
 legitimately differs and a node-by-node comparison would report the wrapper
 as a regression on every rule.
+
+**The flip re-records that page's accessibility allowlist, once.** The
+per-page baseline is pinned per (rule, node) and a node is named by a CSS
+selector, so wrapping the page in `#agnes-spa` moves every recorded key at
+once: the page goes red with a list of "new" violations and an equally long
+list of "stale" ones, though nothing about its accessibility has changed.
+The gate recognizes that shape — a `spa: true` route whose per-rule counts
+are identical on both sides — and says so in the failure instead of sending
+you after a regression that is not there. Re-record just that page:
+
+```bash
+AGNES_A11Y_RECORD=1 pnpm --dir web exec playwright test a11y --grep "<path>"
+```
+
+Every other page keeps the entries it has (the recording pass reconciles
+against the manifest rather than re-measuring), so the diff you commit is
+one page's selectors moving. Nothing is waved through by this: the promise
+that the rewrite introduced no violation is kept by the `/_legacy` twin
+comparison above, which reads no allowlist at all and never runs while
+recording.

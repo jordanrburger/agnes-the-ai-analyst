@@ -42,5 +42,24 @@ export function violationKeys(results: AxeResults): ViolationKey[] {
   return keys.sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
 }
 
+/** Violations counted per WCAG rule — the one identity that survives a rewrite. An axe target is a
+ *  CSS selector, so a React shell moves every key on the page at once, while the rule and how often
+ *  it fires are what the rewrite actually promises to hold. */
+export function countByRule(vs: { id: string }[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const v of vs) counts[v.id] = (counts[v.id] ?? 0) + 1;
+  return counts;
+}
+
+/** True when two finding sets fire the same rules the same number of times, however their nodes are
+ *  named. A baseline and a fresh audit that agree here but disagree key by key have been re-keyed,
+ *  not regressed. */
+export function sameRuleCounts(a: { id: string }[], b: { id: string }[]): boolean {
+  const left = countByRule(a);
+  const right = countByRule(b);
+  const ids = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...ids].every((id) => left[id] === right[id]);
+}
+
 export const RECORDED_REASON =
   'baseline: recorded before the gate existed — fix the finding or replace this text with the real reason when touching the page';

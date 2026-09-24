@@ -57,14 +57,17 @@ export async function preparePage(page: Page, entry: PageEntry, manifest: Manife
  *  every page "match" the login form, and a `/` redirect (a feature switch off, a Postgres-only page
  *  on the DuckDB dev server) would audit the HOME page under the gated route's name. A page that
  *  legitimately cannot render here carries a `skip` with a reason; nothing is audited by proxy. */
-export async function assertLanded(page: Page, requested: string): Promise<void> {
+export type LandingPhase = 'on load' | 'after settling';
+
+export async function assertLanded(page: Page, requested: string, phase: LandingPhase = 'on load'): Promise<void> {
   const url = new URL(page.url());
-  expect(url.pathname, `${requested} redirected to the login page — is LOCAL_DEV_MODE=1 set on the server?`)
+  expect(url.pathname, `${requested} redirected to the login page ${phase} — is LOCAL_DEV_MODE=1 set on the server?`)
     .not.toBe('/login');
-  expect(
-    url.pathname,
-    `${requested} redirected to ${url.pathname} — enable its feature switch in web/gates/serve.sh or give it a "skip" with a reason in pages.json`,
-  ).toBe(requested);
+  const remedy = phase === 'on load'
+    ? 'enable its feature switch in web/gates/serve.sh or give it a "skip" with a reason in pages.json'
+    : 'a script on the page redirected after the page had already landed, so the capture and the axe audit '
+      + 'would both be of that page under this route\'s name — fix the route, or give it a "skip" with a reason in pages.json';
+  expect(url.pathname, `${requested} redirected to ${url.pathname} ${phase} — ${remedy}`).toBe(requested);
 }
 
 /** Wait for fonts, an optional page-specific selector, then a short settle for fetch-populated tables. */
@@ -106,9 +109,25 @@ export async function gotoPage(page: Page, path: string): Promise<void> {
   expect(response!.status(), `${path}: server answered ${response!.status()} — the gate would otherwise check the error page under this route's name`).toBeLessThan(400);
 }
 
-export async function renderOnce(page: Page, path: string, entry: PageEntry, manifest: Manifest): Promise<Buffer> {
-  await preparePage(page, entry, manifest);
+/** Navigate, settle, and prove the landing a SECOND time — the entry point both gates use.
+ *
+ *  `gotoPage` checks the path the instant the document loads. `settle` then waits for fonts, an
+ *  optional selector and a fixed delay, and every measurement happens after that wait, not before
+ *  it. A client-side `location.replace` — the shape `/skills` already has, bouncing to `/library`
+ *  unless it is entered as a deep link — fires inside that window, and a path that was right only
+ *  before the wait is evidence about nothing: the screenshot and the axe audit would both be of the
+ *  destination, filed under this route's name. That is the same green-gate-over-the-wrong-document
+ *  failure `gotoPage` exists to prevent, one step later, so the check is repeated where the
+ *  measurement actually happens. Both gates come through here for the same reason they share
+ *  `gotoPage`: neither can drift into measuring a page the other would have refused. */
+export async function gotoSettled(page: Page, path: string, entry: PageEntry): Promise<void> {
   await gotoPage(page, path);
   await settle(page, entry);
+  await assertLanded(page, path, 'after settling');
+}
+
+export async function renderOnce(page: Page, path: string, entry: PageEntry, manifest: Manifest): Promise<Buffer> {
+  await preparePage(page, entry, manifest);
+  await gotoSettled(page, path, entry);
   return capture(page);
 }
