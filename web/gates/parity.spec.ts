@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { test, expect } from '@playwright/test'
+import { PNG } from 'pngjs'
 import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest'
 import { renderOnce, runSeed } from './lib/render'
 import { comparePng } from './lib/compare'
@@ -39,7 +40,32 @@ test.describe('parity: compare pipeline', () => {
     const result = comparePng(a, b)
     expect(result.diffRatio).toBeGreaterThan(0.005)
   })
+
+  test('exact mode counts a one-pixel colour change that perceptual mode filters', () => {
+    // A 4x4 opaque grey square; one pixel nudged by a delta below pixelmatch's 0.1 threshold.
+    const make = (nudge: number): Buffer => {
+      const png = new PNG({ width: 4, height: 4 })
+      png.data.fill(128)
+      for (let i = 3; i < png.data.length; i += 4) png.data[i] = 255
+      png.data[0] = 128 + nudge
+      return PNG.sync.write(png)
+    }
+    const a = make(0)
+    const b = make(2)
+    expect(comparePng(a, b, 'perceptual').diffRatio).toBe(0)
+    expect(comparePng(a, b, 'exact').diffRatio).toBe(1 / 16)
+    expect(comparePng(a, a, 'exact').diffRatio).toBe(0)
+  })
 })
+
+/**
+ * The selftest never reads `maxDiffRatio`: 0.001 of a 1280x800 capture is ~1,024
+ * pixels, enough for a timestamp to slip through and make the legacy comparison
+ * flaky later. Two renders of one page are identical or a live element is masked.
+ * It also compares in `'exact'` mode — a zero limit on pixelmatch's perceptual count
+ * would still let a one-pixel text-edge change through as ratio 0.
+ */
+const SELFTEST_MAX_DIFF_RATIO = 0
 
 test.describe('parity: selftest (each page against itself)', () => {
   for (const entry of manifest.pages) {
@@ -48,9 +74,9 @@ test.describe('parity: selftest (each page against itself)', () => {
       await runSeed(page, entry, manifest)
       const first = await renderOnce(page, entry.path, entry, manifest)
       const second = await renderOnce(page, entry.path, entry, manifest)
-      const result = comparePng(first, second)
+      const result = comparePng(first, second, 'exact')
       const slug = `selftest-${slugForPath(entry.path)}`
-      if (result.diffRatio > entry.maxDiffRatio || result.sizeMismatch) {
+      if (result.diffRatio > SELFTEST_MAX_DIFF_RATIO || result.sizeMismatch) {
         const where = saveTriplet(slug, first, second, result.diff)
         expect(
           result.sizeMismatch,
@@ -58,8 +84,8 @@ test.describe('parity: selftest (each page against itself)', () => {
         ).toBe(false)
         expect(
           result.diffRatio,
-          `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${entry.maxDiffRatio}) — see ${where}; add a 'masks' entry with a 'reason' for a live element, never a blanket tolerance`,
-        ).toBeLessThanOrEqual(entry.maxDiffRatio)
+          `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${SELFTEST_MAX_DIFF_RATIO}) — see ${where}; add a 'masks' entry with a 'reason' for the live element; maxDiffRatio applies only to the legacy comparison`,
+        ).toBeLessThanOrEqual(SELFTEST_MAX_DIFF_RATIO)
       }
     })
   }

@@ -9,6 +9,21 @@ export interface CompareResult {
   sizeMismatch: boolean
 }
 
+/**
+ * `'exact'` counts every pixel whose RGBA differs at all (`threshold: 0`, anti-aliased
+ * pixels included) — the selftest's mode, because two renders of one page must be
+ * byte-identical and pixelmatch's perceptual filters would otherwise hide a one-pixel
+ * text-edge change behind a diffRatio of 0. `'perceptual'` keeps pixelmatch's defaults
+ * (`threshold: 0.1`, anti-aliasing ignored) for the React-vs-Jinja comparison, where
+ * sub-pixel rendering noise between two different DOMs is tolerated by `maxDiffRatio`.
+ */
+export type CompareMode = 'exact' | 'perceptual'
+
+const PIXELMATCH_OPTIONS: Record<CompareMode, { threshold: number; includeAA: boolean }> = {
+  exact: { threshold: 0, includeAA: true },
+  perceptual: { threshold: 0.1, includeAA: false },
+}
+
 const PAD = { r: 255, g: 0, b: 255, a: 255 } // magenta: "this side had no pixels here"
 
 function padTo(src: PNG, width: number, height: number): PNG {
@@ -35,7 +50,7 @@ function padTo(src: PNG, width: number, height: number): PNG {
 }
 
 /** Pixel diff of two PNG buffers. Different sizes are padded so the delta is visible, never hidden. */
-export function comparePng(a: Buffer, b: Buffer): CompareResult {
+export function comparePng(a: Buffer, b: Buffer, mode: CompareMode = 'perceptual'): CompareResult {
   const pa = PNG.sync.read(a)
   const pb = PNG.sync.read(b)
   const width = Math.max(pa.width, pb.width)
@@ -44,10 +59,7 @@ export function comparePng(a: Buffer, b: Buffer): CompareResult {
   const A = padTo(pa, width, height)
   const B = padTo(pb, width, height)
   const diff = new PNG({ width, height })
-  const differing = pixelmatch(A.data, B.data, diff.data, width, height, {
-    threshold: 0.1,
-    includeAA: false,
-  })
+  const differing = pixelmatch(A.data, B.data, diff.data, width, height, PIXELMATCH_OPTIONS[mode])
   return {
     diffRatio: differing / (width * height),
     diff: PNG.sync.write(diff),

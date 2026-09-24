@@ -26,6 +26,18 @@ export default defineConfig({
     timezoneId: 'UTC',
     ignoreHTTPSErrors: false,
     trace: 'retain-on-failure',
+    // Partial raster lets the compositor reuse a tile it already rastered instead
+    // of re-rastering it, and the two paths do not agree to the last bit: an
+    // anti-aliased curve — a rounded corner, an icon stroke — comes out one LSB
+    // apart depending on which path produced it. Nothing on the page changes, so
+    // it is invisible under perceptual compare, but the selftest compares in
+    // `'exact'` mode at zero tolerance and counts it. Measured over six renders of
+    // one page, the rail's search pill flipped between two rasterizations at
+    // random (`0 17 17 17 0` differing pixels); with partial raster off, every
+    // page in the manifest is byte-identical render over render. This is the only
+    // flag the gate sets, and it makes the capture deterministic rather than
+    // tolerant — do not trade it for a diff allowance.
+    launchOptions: { args: ['--disable-partial-raster'] },
   },
   projects: [{ name: 'chromium' }],
 })

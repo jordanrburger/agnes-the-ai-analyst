@@ -13,7 +13,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Gate | File | What it proves |
 |---|---|---|
 | Page manifest | `scripts/list_web_routes.py`, `tests/test_web_pages_manifest.py` | `web/gates/pages.json` lists every parameter-free GET HTML route under `app/web`. A new page is gated the day it lands or the test fails. |
-| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
+| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport — `'exact'` compare mode, zero unmasked pixels, `maxDiffRatio` is not consulted. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
 | Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json`, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
 | Accessibility — legacy | `web/gates/a11y.spec.ts` | For every `spa: true` route, the React page is audited against its Jinja twin and may not raise the count of any WCAG rule. Skipped until the first route flips. |
@@ -180,6 +180,17 @@ with animations disabled and the caret hidden. It is defined once, in
 `web/playwright.config.ts`. Changing it invalidates every tolerance in
 `pages.json`, so do not.
 
+Chromium is launched with one flag, `--disable-partial-raster`. Partial
+raster lets the compositor reuse a tile it already rastered instead of
+re-rastering it, and the two paths disagree in the last bit: an
+anti-aliased curve — a rounded corner, an icon stroke — comes out one LSB
+apart depending on which produced it. Nothing on the page changed, so
+perceptual compare never saw it; the selftest's `'exact'` mode does, and
+without the flag the rail's search pill flipped between two rasterizations
+at random from one render to the next. The flag makes the capture
+deterministic instead of tolerant — the alternative would have been a diff
+allowance in the selftest, which is the one thing it must not have.
+
 **One theme, deliberately.** The app ships `paper` (the default),
 `blue`, `navy`, `dark` and `auto`; the gates measure `paper` under
 `prefers-color-scheme: light` and nothing else. That is a scope decision,
@@ -231,12 +242,12 @@ document makes are about the pages in `pages.json`.
 
 | Field | Meaning |
 |---|---|
-| `maxDiffRatio` | Fraction of differing pixels tolerated (default `0.001`). Raising it needs a `reason`. Never raise it to make the *selftest* pass — two renders of one page are supposed to be identical. |
+| `maxDiffRatio` | Fraction of differing pixels tolerated by the *legacy* comparison only (default `0.001`, perceptual compare: pixelmatch `threshold: 0.1`, anti-aliasing ignored). Raising it needs a `reason`. The selftest ignores it, compares in `'exact'` mode and tolerates zero unmasked pixels — two renders of one page are supposed to be identical. |
 | `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. Parity only — see the a11y section. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
 | `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. It runs **once per page**, not once per navigation: a legacy comparison renders both twins on one page, and a seed that inserts a row would otherwise leave them looking at different data. |
-| `globalMasks` | Applied to every page: `#toast-stack` and `.site-footer__build` (the footer's "updated Ns ago" is a live relative timestamp on every page). |
+| `globalMasks` | Applied to every page: `#toast-stack`, `.site-footer__build` (the footer's "updated Ns ago" is a live relative timestamp on every page) and `.version-badge` (the same build age, in the fixed corner badge the pre-auth chrome still carries). |
 
 A mask hides an element; it does not change layout. When the live thing
 changes the page's **height** — a table that grows while the run is in

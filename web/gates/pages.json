@@ -5,7 +5,8 @@
   },
   "globalMasks": [
     "#toast-stack",
-    ".site-footer__build"
+    ".site-footer__build",
+    ".version-badge"
   ],
   "pages": [
     {
@@ -216,7 +217,10 @@
     {
       "path": "/admin/sync",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [
+        "#last-refresh"
+      ],
+      "reason": "`#last-refresh` prints `Updated <wall clock>` from `new Date().toLocaleTimeString()` (admin_sync.html). The gate clock is installed, not frozen, so it runs on from 2026-01-01T12:00:00Z and the seconds digit ticks between the two renders whenever they straddle a second boundary."
     },
     {
       "path": "/admin/tables",

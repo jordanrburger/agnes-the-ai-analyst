@@ -38,11 +38,21 @@ export async function applyMasks(page: Page, entry: PageEntry, manifest: Manifes
   const masks = [...manifest.globalMasks, ...entry.masks]
   if (masks.length > 0) {
     // visibility (not display) keeps the layout the masked element occupies.
+    //
+    // `font-size:0` is the other half of that, and hiding the pixels alone is not enough
+    // without it: an auto-width element is sized BY its live text, so a masked region whose
+    // text ticks still reflows everything around it. The footer's build slot is the case that
+    // proved it — `dev · updated <n>s ago` loses a fraction of a pixel of width each second,
+    // which re-centres the whole footer line and shifted every glyph in it sub-pixel on 58 of
+    // the 89 pages. Perceptual compare swallowed that; `'exact'`, which the selftest uses,
+    // counts it. Collapsing the text keeps the box the element DECLARES (padding, borders, an
+    // explicit width, the separator margins) and drops only the part the live content
+    // contributed — which is the part a mask has already declared non-deterministic.
     await page.addInitScript((selectors: string) => {
       document.addEventListener('DOMContentLoaded', () => {
         const style = document.createElement('style')
         style.setAttribute('data-gate-mask', '')
-        style.textContent = `${selectors}{visibility:hidden !important}`
+        style.textContent = `${selectors}{visibility:hidden !important;font-size:0 !important}`
         document.head.appendChild(style)
       })
     }, masks.join(','))
