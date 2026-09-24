@@ -78,6 +78,16 @@ _MAX_DELIVERIES_PAGE = 200
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _JOB_KIND = "agent_response"
+#: A delivery's status while its claim is held but its job is not yet
+#: enqueued — see ``src.repositories.agent_triggers_pg._DISPATCHING_STATUS``,
+#: which this mirrors so the route need not import the PG-only module just
+#: for the string.
+_DISPATCHING_STATUS = "dispatching"
+#: Mirrors ``src.repositories.agent_triggers_pg._DISPATCH_LEASE_SECONDS`` —
+#: used only for the cheap pre-render short-circuit below; the repository's
+#: own check (inside the advisory lock) is the authoritative one and is what
+#: actually takes a stale claim over.
+_DISPATCH_LEASE_SECONDS = 60
 
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
@@ -86,6 +96,14 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
 
 def _not_found() -> HTTPException:
     return _err(404, "trigger_not_found", "Trigger not found")
+
+
+def _dispatch_in_progress() -> HTTPException:
+    return _err(
+        503,
+        "delivery_in_progress",
+        "a dispatch for this delivery is already in progress; retry shortly",
+    )
 
 
 def _fire_url(request: Request, trigger_id: str) -> str:
@@ -268,15 +286,18 @@ async def create_trigger(
     rate_limit = _validate_rate_limit(payload.rate_limit_per_hour)
     secret_value = _resolve_secret(verifier, payload.secret)
 
-    if repo.count_for_agent(agent["id"]) >= MAX_TRIGGERS_PER_AGENT:
-        raise _err(400, "trigger_limit", f"agent already has the maximum of {MAX_TRIGGERS_PER_AGENT} triggers")
     if repo.get_by_name(agent["id"], name) is not None:
         raise _err(409, "trigger_name_taken", f"trigger name '{name}' is already in use for this agent")
 
     secret_enc = _encrypt(secret_value)
     trigger_id = uuid.uuid4().hex
     try:
-        repo.create(
+        # Count-and-insert in ONE transaction under a per-agent advisory lock
+        # (mirrors claim_accepted_within_limit's rate-limit pattern): a bare
+        # `count_for_agent()` pre-check followed by a separate `create()`
+        # left a window where two concurrent creates at 19 triggers could
+        # both pass the count check and land as 21.
+        created = repo.create_within_limit(
             id=trigger_id,
             agent_id=agent["id"],
             name=name,
@@ -287,9 +308,12 @@ async def create_trigger(
             enabled=payload.enabled,
             rate_limit_per_hour=rate_limit,
             created_by=user["id"],
+            limit=MAX_TRIGGERS_PER_AGENT,
         )
     except sa_exc.IntegrityError:
         raise _err(409, "trigger_name_taken", f"trigger name '{name}' is already in use for this agent")
+    if not created:
+        raise _err(400, "trigger_limit", f"agent already has the maximum of {MAX_TRIGGERS_PER_AGENT} triggers")
 
     row = repo.get(trigger_id)
     assert row is not None
@@ -574,6 +598,17 @@ async def fire_trigger(trigger_id: str, request: Request):
         return JSONResponse({"status": "ignored"}, status_code=202)
 
     existing = repo.get_delivery(trigger_id, delivery.delivery_id)
+    if existing is not None and existing["status"] == _DISPATCHING_STATUS:
+        claimed_at = existing.get("received_at")
+        if claimed_at is not None and (now - claimed_at).total_seconds() < _DISPATCH_LEASE_SECONDS:
+            # A DIFFERENT, still in-flight (within its lease) delivery of
+            # this exact id holds the claim — never "duplicate": that status
+            # promises a run exists, and this one's enqueue might still fail.
+            raise _dispatch_in_progress()
+        # The lease expired: whoever held this claim crashed before ever
+        # flipping it. Do NOT decide here — cheap and non-authoritative;
+        # `claim_accepted_within_limit` below re-checks under the per-trigger
+        # advisory lock and is what actually takes the claim over.
     if existing is not None and existing["status"] == "accepted":
         dup_run = existing.get("run_id")
         if dup_run and not _repair_missing_run(agent, trigger_id, delivery.delivery_id, dup_run, now):
@@ -634,8 +669,15 @@ async def fire_trigger(trigger_id: str, request: Request):
     if outcome == "duplicate":
         winner = repo.get_delivery(trigger_id, delivery.delivery_id) or {}
         return JSONResponse({"status": "duplicate", "run_id": winner.get("run_id")}, status_code=202)
+    if outcome == "in_progress":
+        raise _dispatch_in_progress()
     if outcome == "rate_limited":
         raise _rate_limited()
+    # outcome == "dispatching": this call won the claim. The row is NOT
+    # "accepted" yet — that flip happens only once the job is actually
+    # enqueued, below — so a concurrent redelivery landing right now sees
+    # "dispatching" (retryable) rather than a premature "duplicate" for a
+    # run that might never exist.
 
     existing_run = _existing_run(run_id)
     if existing_run is not None and existing_run.get("job_id"):
@@ -669,6 +711,11 @@ async def fire_trigger(trigger_id: str, request: Request):
         repo.record_fire(trigger_id, "failed_enqueue", at=now)
         raise _err(503, "enqueue_failed", "the run could not be queued; retry the delivery")
 
+    # The job exists now — a concurrent or later redelivery can find it via
+    # `_repair_missing_run` even if the run-row write just below fails, so
+    # this flip is safe the moment the enqueue itself has succeeded; it must
+    # not wait on `_open_run`.
+    repo.set_delivery_status(trigger_id, delivery.delivery_id, "accepted")
     recorded = _open_run(agent, trigger_id, run_id, prompt, job["id"], now)
     repo.record_fire(trigger_id, "accepted", at=now)
     log_safe(

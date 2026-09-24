@@ -129,6 +129,15 @@ A delivery redelivered with the same id starts no second run — it is answered
 for a transient reason (rate limit, enqueue failure) is not a duplicate and
 may be retried. Delivery history is kept for 30 days.
 
+Between winning its rate-limit slot and its run actually being queued, a
+delivery is held internally as `dispatching`, never `accepted` — a concurrent
+redelivery of the exact same id that lands during that window answers `503
+delivery_in_progress` (retryable) rather than a premature `duplicate`, which
+would promise a run that, if the winner's enqueue then failed, never existed.
+A `dispatching` claim older than 60 seconds is treated as abandoned (its
+holder crashed before ever enqueueing) and is taken over by the next
+redelivery, so a delivery can never get stuck "in progress" forever.
+
 That retention is also the replay boundary for the `github` verifier. GitHub
 signs only the body, with no timestamp, so the delivery id is the only thing
 that stops a captured delivery being sent again: after 30 days the same signed
@@ -205,6 +214,7 @@ curl -sS -X POST "$FIRE_URL" \
 | `422 prompt_render_failed` | the template could not be rendered for this payload |
 | `503 enqueue_failed` | the run could not be queued; the sender may retry |
 | `503 run_not_recorded` | the run was queued but its run row could not be written; a retry of the same delivery records it against the same job and never queues a second run |
+| `503 delivery_in_progress` | a DIFFERENT, still in-flight delivery of this exact id is being dispatched right now; retry shortly — never treat this as a duplicate |
 
 Every accepted delivery writes an `agent_trigger.fire` audit row, every
 refusal an `agent_trigger.rejected` row — with the trigger, agent, event,

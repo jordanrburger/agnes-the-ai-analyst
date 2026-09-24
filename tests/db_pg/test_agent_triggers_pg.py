@@ -22,6 +22,7 @@ import hmac
 import json
 import time
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
@@ -196,6 +197,56 @@ class TestManagement:
         assert r.status_code == 409
         assert r.json()["detail"]["code"] == "trigger_name_taken"
 
+    def test_the_per_agent_trigger_limit_is_enforced(self, trig_env):
+        import app.api.agent_triggers as mod
+
+        env = trig_env
+        for i in range(mod.MAX_TRIGGERS_PER_AGENT):
+            r = _create(env, name=f"t{i}")
+            assert r.status_code == 201, r.text
+        r = _create(env, name="one-too-many")
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["code"] == "trigger_limit"
+
+    def test_concurrent_creates_never_exceed_the_per_agent_limit(self, trig_env, monkeypatch):
+        """19 triggers already exist; two concurrent creates race for the
+        last slot. A bare count-then-insert lets both pass the count check
+        and land as 21 — the per-agent advisory lock must serialize them so
+        exactly one wins."""
+        import threading
+
+        import app.api.agent_triggers as mod
+
+        env = trig_env
+        for i in range(mod.MAX_TRIGGERS_PER_AGENT - 1):
+            assert _create(env, name=f"t{i}").status_code == 201
+
+        n = 5
+        barrier = threading.Barrier(n)
+        results: list = []
+        lock = threading.Lock()
+
+        def _go(i: int) -> None:
+            barrier.wait()
+            r = _create(env, name=f"race-{i}")
+            with lock:
+                results.append(r)
+
+        threads = [threading.Thread(target=_go, args=(i,)) for i in range(n)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(timeout=10)
+
+        created = [r for r in results if r.status_code == 201]
+        limited = [r for r in results if r.status_code == 400]
+        assert len(created) == 1, [r.text for r in results]
+        assert len(limited) == n - 1
+        for r in limited:
+            assert r.json()["detail"]["code"] == "trigger_limit"
+        listed = env["client"].get("/api/v1/agents/coder/triggers", headers=env["owner"]).json()["data"]
+        assert len(listed) == mod.MAX_TRIGGERS_PER_AGENT
+
     def test_another_users_agent_is_a_404(self, trig_env):
         env = trig_env
         r = env["client"].post(
@@ -364,6 +415,153 @@ class TestFire:
         assert run is not None and run["job_id"]
         assert agent_runs_repo().get_by_job_id(run["job_id"])["id"] == run["id"]
         assert agent_triggers_repo().get_delivery(t["id"], "retry-me")["run_id"] == run["id"]
+
+    def test_a_concurrent_redelivery_never_sees_duplicate_before_the_run_exists(self, trig_env, monkeypatch):
+        """The winning delivery's claim is `dispatching`, not `accepted`, until
+        its enqueue actually succeeds. A concurrent redelivery of the exact
+        same id that lands while the winner is still mid-enqueue must get a
+        retryable answer — never `duplicate`, which would promise a run that,
+        once the winner's enqueue then fails, never existed."""
+        env = trig_env
+        t = _created(env)
+        import threading
+
+        import app.api.agent_triggers as mod
+
+        real = mod.jobs_repo
+        claimed = threading.Event()
+        release = threading.Event()
+
+        class _BlockThenFail:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def enqueue(self, *a, **kw):
+                claimed.set()
+                assert release.wait(timeout=10), "second delivery never observed the claim"
+                raise RuntimeError("simulated enqueue failure")
+
+        monkeypatch.setattr(mod, "jobs_repo", lambda: _BlockThenFail(real()))
+        results: dict[str, Any] = {}
+
+        def _first() -> None:
+            results["first"] = _agnes_fire(env, t, delivery="race")
+
+        winner = threading.Thread(target=_first)
+        winner.start()
+        assert claimed.wait(timeout=10), "the winner's enqueue never ran"
+        second = _agnes_fire(env, t, delivery="race")
+        release.set()
+        winner.join(timeout=10)
+
+        assert results["first"].status_code == 503
+        assert results["first"].json()["detail"]["code"] == "enqueue_failed"
+        # The one assertion this test exists for: never "duplicate".
+        assert second.status_code == 503
+        assert second.json()["detail"]["code"] == "delivery_in_progress"
+
+        monkeypatch.setattr(mod, "jobs_repo", real)
+        retry = _agnes_fire(env, t, delivery="race")
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["status"] == "accepted"
+        assert len(_jobs(env)) == 1
+
+    def test_a_delivery_stuck_dispatching_from_a_crash_is_recoverable_after_the_lease(self, trig_env):
+        """A process that crashed right after winning the claim but before
+        ever calling enqueue leaves a `dispatching` row nothing will ever
+        flip. A redelivery inside the lease is refused (retryable); once the
+        lease has expired the SAME redelivery succeeds, enqueuing exactly
+        one job and returning a real run — the delivery is never stuck
+        forever."""
+        from datetime import timedelta as _td
+
+        from src.repositories import agent_triggers_repo
+        from src.repositories.agent_triggers_pg import _DISPATCH_LEASE_SECONDS
+
+        env = trig_env
+        t = _created(env)
+        repo = agent_triggers_repo()
+        crashed_at = datetime.now(UTC) - _td(seconds=_DISPATCH_LEASE_SECONDS + 5)
+        # Simulate the crash directly: a `dispatching` claim exists, with no
+        # job and no run behind it, whose lease has already expired.
+        outcome = repo.claim_accepted_within_limit(
+            t["id"], "crashed", run_id="orphan-run", limit=60, since=crashed_at - _td(hours=1), received_at=crashed_at
+        )
+        assert outcome == "dispatching"
+        assert _jobs(env) == []
+
+        retry = _agnes_fire(env, t, delivery="crashed")
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["status"] == "accepted"
+        jobs = _jobs(env)
+        assert len(jobs) == 1
+
+        from src.repositories import agent_runs_repo
+
+        run = agent_runs_repo().get(retry.json()["run_id"])
+        assert run is not None and run["job_id"] == jobs[0].get("id", run["job_id"])
+        assert agent_triggers_repo().get_delivery(t["id"], "crashed")["status"] == "accepted"
+
+    def test_a_delivery_stuck_dispatching_inside_the_lease_is_retryable_not_stuck(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        from src.repositories import agent_triggers_repo
+
+        repo = agent_triggers_repo()
+        outcome = repo.claim_accepted_within_limit(
+            t["id"], "fresh-claim", run_id="orphan-run", limit=60, since=datetime.now(UTC) - timedelta(hours=1)
+        )
+        assert outcome == "dispatching"
+        r = _agnes_fire(env, t, delivery="fresh-claim")
+        assert r.status_code == 503
+        assert r.json()["detail"]["code"] == "delivery_in_progress"
+        assert _jobs(env) == []
+
+    def test_concurrent_takeovers_of_a_stale_claim_still_enqueue_exactly_one_job(self, trig_env):
+        import threading
+
+        from src.repositories import agent_triggers_repo
+        from src.repositories.agent_triggers_pg import _DISPATCH_LEASE_SECONDS
+
+        env = trig_env
+        t = _created(env)
+        repo = agent_triggers_repo()
+        crashed_at = datetime.now(UTC) - timedelta(seconds=_DISPATCH_LEASE_SECONDS + 5)
+        repo.claim_accepted_within_limit(
+            t["id"],
+            "stale",
+            run_id="orphan-run",
+            limit=60,
+            since=crashed_at - timedelta(hours=1),
+            received_at=crashed_at,
+        )
+
+        barrier = threading.Barrier(5)
+        results: list = []
+        lock = threading.Lock()
+
+        def _go() -> None:
+            barrier.wait()
+            r = _agnes_fire(env, t, delivery="stale")
+            with lock:
+                results.append(r)
+
+        threads = [threading.Thread(target=_go) for _ in range(5)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(timeout=10)
+
+        statuses = [(r.status_code, r.json()) for r in results]
+        accepted = [s for s in statuses if s[0] == 202]
+        refused = [s for s in statuses if s[0] == 503]
+        assert len(accepted) + len(refused) == 5
+        # The per-trigger advisory lock serializes the takeover: exactly one
+        # concurrent caller wins it, however many raced for it.
+        assert len(accepted) == 1
+        for _code, body in refused:
+            assert body["detail"]["code"] == "delivery_in_progress"
+        assert len(_jobs(env)) == 1
 
     def test_a_retry_of_a_delivery_whose_run_already_exists_enqueues_nothing(self, trig_env):
         env = trig_env
@@ -623,18 +821,58 @@ class TestRepository:
         repo = agent_triggers_repo()
         since = datetime.now(UTC) - timedelta(hours=1)
         kw = {"limit": 1, "since": since}
-        assert repo.claim_accepted_within_limit(t["id"], "a", run_id="r1", **kw) == "accepted"
-        assert repo.claim_accepted_within_limit(t["id"], "a", run_id="r2", **kw) == "duplicate"
+        # A winning claim lands as "dispatching", not "accepted" — flipping
+        # to "accepted" is the caller's job, once the run is actually queued
+        # (app.api.agent_triggers.fire_trigger), never the claim itself.
+        assert repo.claim_accepted_within_limit(t["id"], "a", run_id="r1", **kw) == "dispatching"
+        assert repo.get_delivery(t["id"], "a")["status"] == "dispatching"
+        # While still "dispatching" a same-id retry is "in_progress" — never
+        # "duplicate": no run is guaranteed to exist for it yet.
+        assert repo.claim_accepted_within_limit(t["id"], "a", run_id="r2", **kw) == "in_progress"
         assert repo.get_delivery(t["id"], "a")["run_id"] == "r1"
+        # Only once the row is flipped to "accepted" does a retry become a
+        # true duplicate.
+        repo.set_delivery_status(t["id"], "a", "accepted")
+        assert repo.claim_accepted_within_limit(t["id"], "a", run_id="r2", **kw) == "duplicate"
         assert repo.claim_accepted_within_limit(t["id"], "b", run_id="r3", **kw) == "rate_limited"
         assert repo.get_delivery(t["id"], "b")["status"] == "rate_limited"
         # A rate-limited delivery stays re-claimable once there is room.
-        assert repo.claim_accepted_within_limit(t["id"], "b", run_id="r4", limit=5, since=since) == "accepted"
+        assert repo.claim_accepted_within_limit(t["id"], "b", run_id="r4", limit=5, since=since) == "dispatching"
+
+    def test_a_stale_dispatching_claim_is_taken_over(self, trig_env):
+        """A claim whose holder crashed before ever enqueueing (so nothing
+        ever flips it to `accepted` or `failed`) must not be `in_progress`
+        forever — once its lease expires a retry takes it over exactly like
+        any other reclaimable status."""
+        from src.repositories import agent_triggers_repo
+        from src.repositories.agent_triggers_pg import _DISPATCH_LEASE_SECONDS
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        since = datetime.now(UTC) - timedelta(hours=1)
+        long_ago = datetime.now(UTC) - timedelta(seconds=_DISPATCH_LEASE_SECONDS + 5)
+        kw = {"limit": 5, "since": since}
+        assert repo.claim_accepted_within_limit(t["id"], "c", run_id="r1", received_at=long_ago, **kw) == "dispatching"
+        # Still within the lease from another caller's point of view "now":
+        # a claim right now sees the row is stale and takes it over.
+        assert repo.claim_accepted_within_limit(t["id"], "c", run_id="r2", **kw) == "dispatching"
+        assert repo.get_delivery(t["id"], "c")["run_id"] == "r2"
+
+    def test_a_fresh_dispatching_claim_is_not_taken_over(self, trig_env):
+        from src.repositories import agent_triggers_repo
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        since = datetime.now(UTC) - timedelta(hours=1)
+        kw = {"limit": 5, "since": since}
+        assert repo.claim_accepted_within_limit(t["id"], "c", run_id="r1", **kw) == "dispatching"
+        assert repo.claim_accepted_within_limit(t["id"], "c", run_id="r2", **kw) == "in_progress"
+        assert repo.get_delivery(t["id"], "c")["run_id"] == "r1"
 
     def test_claim_within_limit_is_atomic_under_concurrency(self, trig_env):
         """Ten concurrent deliveries against a limit of three: exactly three
-        are accepted. Without the per-trigger lock each request counts the
-        same pre-insert total and all ten win."""
+        claim the dispatching slot. Without the per-trigger lock each request
+        counts the same pre-insert total and all ten win."""
         import threading
 
         from src.repositories import agent_triggers_repo
@@ -657,8 +895,9 @@ class TestRepository:
             th.start()
         for th in threads:
             th.join(timeout=30)
-        assert sorted(outcomes) == ["accepted"] * 3 + ["rate_limited"] * 7
-        assert repo.count_accepted_since(t["id"], since) == 3
+        assert sorted(outcomes) == ["dispatching"] * 3 + ["rate_limited"] * 7
+        dispatching = [d for d in repo.list_deliveries(t["id"], limit=20) if d["status"] == "dispatching"]
+        assert len(dispatching) == 3
 
     def test_count_accepted_since(self, trig_env):
         from src.repositories import agent_triggers_repo

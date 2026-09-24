@@ -26,6 +26,29 @@ from sqlalchemy.engine import Engine
 #: re-claimed by a later delivery with the same id.
 _TERMINAL_DELIVERY_STATUSES = ("accepted",)
 
+#: The claim a delivery holds between winning the rate-limit slot and the
+#: job actually landing in the queue — never committed as ``accepted``
+#: before the enqueue succeeds (issue: a concurrent redelivery seeing
+#: ``accepted`` too early would answer ``"duplicate"`` for a run that, if
+#: the winner's enqueue then failed, never existed). Counted the same as
+#: ``accepted`` against the hourly cap, and never re-claimable by a THIRD
+#: concurrent identical delivery while it holds this status AND its lease
+#: (below) has not expired.
+_DISPATCHING_STATUS = "dispatching"
+
+#: How long a ``dispatching`` claim is honoured before a retry may take it
+#: over. A process that crashes between winning the claim and enqueueing the
+#: job — the crash the claim exists to survive, not merely a slow enqueue —
+#: would otherwise leave the delivery permanently un-retryable: every future
+#: redelivery finds the same "in progress" row forever, since nothing ever
+#: flips it to ``accepted`` or ``failed``. A stale claim is taken over inside
+#: the SAME per-trigger advisory lock as a fresh claim, so two concurrent
+#: takeover attempts still produce exactly one winner, and the winner
+#: enqueues with the delivery's OWN deterministic idempotency key — reusing
+#: a job that did in fact land (a crash after enqueue, before the status
+#: flip) rather than ever duplicating it.
+_DISPATCH_LEASE_SECONDS = 60
+
 _UPDATABLE = frozenset({"name", "event_filter", "prompt_template", "enabled", "rate_limit_per_hour"})
 
 _COLUMNS = (
@@ -122,6 +145,71 @@ class AgentTriggersPgRepository:
                     "created_by": created_by,
                 },
             )
+
+    def create_within_limit(
+        self,
+        *,
+        id: str,
+        agent_id: str,
+        name: str,
+        verifier: str,
+        secret_enc: bytes,
+        prompt_template: str,
+        created_by: str,
+        limit: int,
+        event_filter: list[str] | None = None,
+        enabled: bool = True,
+        rate_limit_per_hour: int = 60,
+    ) -> bool:
+        """Count-and-insert in ONE transaction, serialized per agent by a
+        transaction-scoped advisory lock — the same pattern as
+        :meth:`claim_accepted_within_limit` — so two concurrent creates
+        cannot both read the same pre-insert count and both land under a
+        limit neither alone would have exceeded.
+
+        Returns ``False`` (nothing inserted) once the agent already holds
+        ``limit`` triggers, ``True`` on a successful insert. A duplicate
+        ``(agent_id, name)`` still raises ``sa.exc.IntegrityError`` — the
+        caller's existing 409 mapping for that is unaffected; this only
+        closes the COUNT race for the 20-per-agent cap.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:a))"), {"a": f"agent_triggers:agent:{agent_id}"}
+            )
+            count = int(
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM agent_triggers WHERE agent_id = :a"), {"a": agent_id}
+                ).scalar()
+                or 0
+            )
+            if count >= limit:
+                return False
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO agent_triggers
+                      (id, agent_id, name, verifier, secret_enc, event_filter, prompt_template,
+                       enabled, rate_limit_per_hour, created_by)
+                    VALUES
+                      (:id, :agent_id, :name, :verifier, :secret_enc, :event_filter, :prompt_template,
+                       :enabled, :rate_limit_per_hour, :created_by)
+                    """
+                ),
+                {
+                    "id": id,
+                    "agent_id": agent_id,
+                    "name": name,
+                    "verifier": verifier,
+                    "secret_enc": secret_enc,
+                    "event_filter": json.dumps(list(event_filter or [])),
+                    "prompt_template": prompt_template,
+                    "enabled": enabled,
+                    "rate_limit_per_hour": rate_limit_per_hour,
+                    "created_by": created_by,
+                },
+            )
+        return True
 
     def get(self, trigger_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -268,37 +356,70 @@ class AgentTriggersPgRepository:
         since: datetime,
         received_at: datetime | None = None,
     ) -> str:
-        """Claim ``delivery_id`` as ``accepted`` only while the trigger has
-        accepted fewer than ``limit`` deliveries since ``since`` — the count
-        and the claim in ONE transaction, serialized per trigger by a
-        transaction-scoped advisory lock, so N concurrent deliveries cannot
-        all read the same pre-insert count and overshoot the hourly cap.
+        """Claim ``delivery_id`` as ``dispatching`` only while the trigger has
+        accepted-or-dispatching fewer than ``limit`` deliveries since
+        ``since`` — the count and the claim in ONE transaction, serialized
+        per trigger by a transaction-scoped advisory lock, so N concurrent
+        deliveries cannot all read the same pre-insert count and overshoot
+        the hourly cap.
 
-        Returns ``"accepted"``, ``"duplicate"`` (an ``accepted`` row for this
-        delivery already exists — same dedupe semantics as
-        :meth:`claim_delivery`) or ``"rate_limited"`` (recorded as such, so
-        the sender may redeliver it once there is room).
+        Returns:
+
+        - ``"dispatching"`` — this call won the claim. The caller (``app.api.
+          agent_triggers.fire_trigger``) must flip the row to ``"accepted"``
+          once the job is actually enqueued, not before — that is the whole
+          point of this status existing rather than claiming ``"accepted"``
+          directly.
+        - ``"duplicate"`` — an ``accepted`` row for this delivery already
+          exists (same dedupe semantics as :meth:`claim_delivery`).
+        - ``"in_progress"`` — a DIFFERENT, still in-flight claim for this
+          exact delivery holds ``dispatching`` right now, ITS LEASE not yet
+          expired. Retryable and deliberately never ``"duplicate"``: unlike
+          an ``accepted`` row, no run is guaranteed to exist yet — the
+          in-flight caller's enqueue may still fail.
+        - ``"rate_limited"`` — recorded as such, so the sender may redeliver
+          it once there is room.
+
+        A ``dispatching`` claim older than ``_DISPATCH_LEASE_SECONDS`` is
+        instead TAKEN OVER — treated exactly like a fresh claim (falls
+        through to the count-and-insert below) rather than answered
+        ``"in_progress"`` forever: the caller that held it crashed before it
+        could ever flip the row to ``accepted`` or ``failed``.
         """
         at = received_at or _now()
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:t))"), {"t": f"agent_trigger:{trigger_id}"})
             existing = conn.execute(
-                sa.text("SELECT status FROM agent_trigger_deliveries WHERE trigger_id = :t AND delivery_id = :d"),
+                sa.text(
+                    "SELECT status, received_at FROM agent_trigger_deliveries "
+                    "WHERE trigger_id = :t AND delivery_id = :d"
+                ),
                 {"t": trigger_id, "d": delivery_id},
             ).first()
             if existing is not None and existing[0] in _TERMINAL_DELIVERY_STATUSES:
                 return "duplicate"
-            accepted = int(
+            if existing is not None and existing[0] == _DISPATCHING_STATUS:
+                claimed_at = existing[1]
+                lease_expired = claimed_at is None or (at - claimed_at).total_seconds() >= _DISPATCH_LEASE_SECONDS
+                if not lease_expired:
+                    # Someone else's claim, still within its lease: leave
+                    # their row untouched — overwriting it here would steal
+                    # the run out from under whichever caller wins the
+                    # enqueue race.
+                    return "in_progress"
+                # Lease expired: fall through and take it over below, same as
+                # any other non-terminal status.
+            in_flight = int(
                 conn.execute(
                     sa.text(
                         "SELECT COUNT(*) FROM agent_trigger_deliveries "
-                        "WHERE trigger_id = :t AND status = 'accepted' AND received_at >= :since"
+                        "WHERE trigger_id = :t AND status IN ('accepted', :dispatching) AND received_at >= :since"
                     ),
-                    {"t": trigger_id, "since": since},
+                    {"t": trigger_id, "since": since, "dispatching": _DISPATCHING_STATUS},
                 ).scalar()
                 or 0
             )
-            outcome = "accepted" if accepted < limit else "rate_limited"
+            outcome = _DISPATCHING_STATUS if in_flight < limit else "rate_limited"
             conn.execute(
                 sa.text(
                     """
@@ -315,7 +436,7 @@ class AgentTriggersPgRepository:
                     "d": delivery_id,
                     "at": at,
                     "st": outcome,
-                    "run": run_id if outcome == "accepted" else None,
+                    "run": run_id if outcome == _DISPATCHING_STATUS else None,
                 },
             )
         return outcome
