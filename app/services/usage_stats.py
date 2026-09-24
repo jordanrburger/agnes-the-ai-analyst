@@ -381,7 +381,7 @@ def pending_session_files(user_id: str, email_local: str, processed_basenames: s
     ``started_at`` is the file's mtime as an AWARE UTC datetime — a naive
     local-time value, read back as UTC by a period filter, shifted the
     instant by the server's offset and let a pending session land in the
-    wrong period (Devin Review on #2756). This is the one scanner both the
+    wrong period (review of #2756). This is the one scanner both the
     self-service Sessions view and the Activity center's strip use, so they
     cannot disagree on what is pending.
     """

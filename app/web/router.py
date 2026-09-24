@@ -2671,7 +2671,7 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
     # The skill/plugin builders hand off to `/library?new=<id>` to reveal the
     # item just saved. Under the switch that page no longer holds skills,
     # plugins or agent templates, so resolve the id to its owning destination
-    # (Devin Review on #2756) — the builders keep one hand-off in both states.
+    # (review of #2756) — the builders keep one hand-off in both states.
     new_id = (qp.get("new") or "").strip()
     if new_id:
         try:

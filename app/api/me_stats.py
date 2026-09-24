@@ -348,7 +348,7 @@ def list_self_sync_activity(
     same keyset cursor the queries endpoint uses. It used to pull the
     newest N workspace-wide rows and filter to the caller in Python, so on
     a busy instance a member's own syncs fell off the page before they
-    were even read (Devin Review on #2756).
+    were even read (review of #2756).
     """
     cursor = (cursor_ts, cursor_id) if cursor_ts and cursor_id else None
     rows, next_cursor = audit_repo().query(
@@ -379,7 +379,7 @@ def _sync_action_list() -> list[str]:
       ``GET /api/sync/manifest``.
     - ``session.upload`` — ``agnes push`` delivering a session file; the
       "pushed sessions" half of what the Workspace syncs view promises
-      (Devin Review on #2756).
+      (review of #2756).
 
     Listed explicitly (vs. a prefix LIKE) so accidental future
     ``sync.*`` actions (e.g. an admin-only ``sync.config_change``)

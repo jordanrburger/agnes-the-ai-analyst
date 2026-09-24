@@ -214,7 +214,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         by_resource = Counter(r.get("resource") for r in query_rows if r.get("resource"))
         # "Distinct tables": a `table:a,b` target is two tables, `adhoc` is
         # none — counting targets called a two-table join one table and an
-        # ad-hoc statement a table (Devin Review on #2756). The toolkit list
+        # ad-hoc statement a table (review of #2756). The toolkit list
         # below keeps the per-target counts, which is what it labels.
         distinct_resources = len(_distinct_tables(by_resource))
         top_resources = [
@@ -233,7 +233,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         # username, and matching the email local part would fold in another
         # account that shares it (alice@a.example and alice@b.example on one
         # instance) — a personal panel must never show someone else's tools
-        # (Devin Review on #2756). Passing the id in the username slot keeps
+        # (review of #2756). Passing the id in the username slot keeps
         # the read to rows stamped with this account either way: the upload
         # API's layout stamps `username` with the user id itself.
         tool_rows = usage_repo().adoption_user_top_tools(since, user_id, user_id, limit=_TOOLS_SCAN_LIMIT)
