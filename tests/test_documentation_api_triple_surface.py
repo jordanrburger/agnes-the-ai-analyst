@@ -1079,7 +1079,7 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/tools": (
         "admin-console read behind /admin/session-analysis: which tools the "
         "analysed conversations called, summed across users. `agnes admin "
-        "usage` already covers scriptable tool telemetry; this one exists to "
+        "telemetry` already covers scriptable tool telemetry; this one exists to "
         "draw one bar chart beside the facet aggregates"
     ),
     "/api/admin/session-analysis/status": (
@@ -2235,7 +2235,7 @@ _EXEMPT: dict[str, str] = {
         "(#1707 Block 3) — admin/scheduler maintenance op, mirrors the "
         "run-bq-metadata-refresh / run-knowledge-digests exemptions; no "
         "analyst CLI/MCP analogue (the per-source `agnes admin "
-        "semantic-source sync <id>` manual command already exists and is "
+        "semantic source sync <id>` manual command already exists and is "
         "unrelated to this scheduled sweep). It replaced the retired "
         "run-keboola-semantic-layer-refresh / "
         "run-databricks-semantic-layer-refresh triggers, which carried the "

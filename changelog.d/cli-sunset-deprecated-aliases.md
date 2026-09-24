@@ -6,7 +6,8 @@
   - `agnes connectors …` / `agnes connector …` → `agnes tools …`
   - `agnes admin usage …` → `agnes admin telemetry …`
   - `agnes stack artefacts …` → `agnes stack collections …`
-  - `agnes admin semantic-model …` → `agnes admin semantic …`
+  - `agnes admin semantic-model <cmd>` → `agnes admin semantic <cmd>`, except
+    `export` and `validate`, which are `agnes semantic-model export|validate`
   - `agnes admin semantic-source …` → `agnes admin semantic source …`
   - `agnes admin semantic-layer coverage` → `agnes admin semantic keboola-import`
   - `agnes semantic-model health|mute|mutes|unmute|coverage …` →

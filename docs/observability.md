@@ -490,7 +490,7 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   four ids is required — this is a drill-down into one unit of work, never
   an unbounded dump of every call the instance ever made.
 - `GET /api/admin/telemetry/feedback?window=&verdict=up|down` (`agnes admin
-  usage feedback`) — the chat-turn thumbs queue, see *Feedback* below.
+  telemetry feedback`) — the chat-turn thumbs queue, see *Feedback* below.
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything

@@ -52,7 +52,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # (`iter_turn_usage` below), so tokens — including the two cache counters —
 # are attributable to a turn and a model instead of only to a whole session.
 # Bumping the version is the signal operators reprocess on
-# (`agnes admin telemetry reprocess` / POST /api/admin/usage/reprocess), which
+# (`agnes admin telemetry reprocess` / POST /api/admin/telemetry/reprocess), which
 # clears the `usage` state rows and backfills turns for sessions already on
 # disk. The write is idempotent — unique on (session_file, turn_uuid) — so a
 # reprocess cannot double-count.
@@ -66,7 +66,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # the KPI error rate could exceed 100%. `mcp_calls` / `subagent_dispatches`
 # remain as breakdowns of the total. Historic summary rows keep the old
 # number until their file changes or an admin runs
-# `POST /api/admin/usage/reprocess` (`agnes admin telemetry reprocess`).
+# `POST /api/admin/telemetry/reprocess` (`agnes admin telemetry reprocess`).
 # (v9: phase-6 plugin-level rollup parity for flea. `_aggregate_events`
 # produces synthetic (source='flea', type='plugin', parent_plugin='',
 # name=<plugin_synth>) rows aggregating nested skill/agent invocations,

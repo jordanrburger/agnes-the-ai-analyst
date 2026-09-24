@@ -483,7 +483,7 @@ class TestToolRegistration:
             "admin_semantic_coverage",
             # What each connected source still lacks across all six domains
             # (F4.1), and the tags the report cannot derive. Triple-surface
-            # with /api/admin/semantic-model/coverage* + `agnes semantic-model
+            # with /api/admin/semantic-model/coverage* + `agnes admin semantic
             # coverage[ tag| untag]`.
             "semantic_model_coverage",
             "semantic_model_coverage_tag",
