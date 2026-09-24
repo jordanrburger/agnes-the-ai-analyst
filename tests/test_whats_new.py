@@ -91,6 +91,16 @@ def test_every_breaking_marker_spelling_is_labelled(text, headline):
     assert entry.headline_md == headline
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["**BREAKING-adjacent: a security fix.** More.", "**BREAKING-revert: auto-membership is opt-in**"],
+)
+def test_breaking_hyphenated_words_are_not_breaking(text):
+    entry = whats_new._split_entry(text)
+    assert not entry.breaking
+    assert entry.headline_md.startswith("BREAKING-")
+
+
 def test_bullets_before_the_first_heading_become_overview():
     text = """## [0.54.0] — 2026-05-12Activity Center build.
 

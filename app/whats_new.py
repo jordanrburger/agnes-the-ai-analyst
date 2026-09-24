@@ -45,8 +45,9 @@ SECTION_ORDER = ("Overview", "Added", "Changed", "Security", "Deprecated", "Remo
 OVERVIEW_SECTION = "Overview"
 #: Every historical spelling of the breaking marker: ``**BREAKING**`` (the
 #: current form), ``**BREAKING:**``, ``**BREAKING (ops):**``, and a whole bold
-#: lead that opens with it (``**BREAKING (admin API): the lead.**``).
-_BREAKING_MARKER_RE = re.compile(r"^\*\*BREAKING\b\s*(?:\([^)]*\))?\s*:?\s*(?:\*\*\s*[:—-]?\s*)?")
+#: lead that opens with it (``**BREAKING (admin API): the lead.**``). Not
+#: ``**BREAKING-adjacent …**`` or ``**BREAKING-revert …**``, which are not.
+_BREAKING_MARKER_RE = re.compile(r"^\*\*BREAKING(?=\s|\(|:|\*\*)\s*(?:\([^)]*\))?\s*:?\s*(?:\*\*\s*[:—-]?\s*)?")
 
 _VERSION_RE = re.compile(r"^## \[(?P<version>[^\]]+)\](?:\s*[-—–]\s*(?P<date>\d{4}-\d{2}-\d{2}))?")
 _SECTION_RE = re.compile(r"^### (?P<name>.+?)\s*$")
