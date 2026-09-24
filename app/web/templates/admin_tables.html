@@ -5216,7 +5216,14 @@
         var mode = document.getElementById('editKbRefreshMode').value;
         if (mode === 'on_change') return 'on_change';
         if (mode === 'manual') return 'manual';
-        return (document.getElementById('editKbSyncSchedule').value || '').trim() || null;
+        var expr = (document.getElementById('editKbSyncSchedule').value || '').trim();
+        if (mode === 'scheduled' && !expr) {
+            // An explicitly chosen "On a schedule" with no schedule would save
+            // the legacy empty string — i.e. "every sweep" — behind the admin's
+            // back. `saveKeboolaTabEdit` turns this into the error toast.
+            throw new Error('Enter a schedule (e.g. every 6h, daily 03:00) or choose another refresh mode.');
+        }
+        return expr || null;
     }
 
     function _getEditKbStrategy() {
@@ -8788,9 +8795,15 @@
             host.hidden = true;
             return;
         }
+        // Keyed on the STORED schedule, not the display classification: a
+        // materialized row with none is labelled by its hourly fallback
+        // (`refresh_mode === 'scheduled'`) yet still exports without asking
+        // Storage, and the wizard's Whole table option creates exactly such
+        // rows — they are as much in need of the switch as local ones.
         var stale = (tables || []).filter(function(t) {
-            return t.source_type === 'keboola' && t.query_mode === 'local'
-                && (t.refresh_mode || 'always') === 'always';
+            return t.source_type === 'keboola'
+                && (t.query_mode === 'local' || t.query_mode === 'materialized')
+                && !((t.sync_schedule || '').trim());
         });
         if (!stale.length) { host.hidden = true; return; }
         var textEl = document.getElementById('adminTablesRefreshModeNudgeText');

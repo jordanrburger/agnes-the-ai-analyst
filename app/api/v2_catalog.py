@@ -375,7 +375,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
     # exactly what must not sit behind this module's 300s registry-row
     # cache.
     from app.api.admin import _keboola_change_detection_status, keboola_freshness_fields
-    from src.scheduler import classify_schedule
+    from src.scheduler import refresh_mode_for_row
     from src.sync_state_key import sync_state_row_for_registry_row
 
     kb_sidecar: dict[str, dict[str, Any]] = {}
@@ -472,7 +472,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
                 "clustered_by": [] if policy_restricted else (hint.get("clustered_by") or []),
                 "entity_type": hint.get("entity_type"),
                 "metadata_freshness": hint.get("metadata_freshness"),
-                "refresh_mode": classify_schedule(r.get("sync_schedule")),
+                "refresh_mode": refresh_mode_for_row(r),
                 "downloaded_at": fresh["downloaded_at"],
                 "upstream_changed_at": fresh["upstream_changed_at"],
             }

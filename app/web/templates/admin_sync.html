@@ -262,11 +262,14 @@ const REFRESH_MODE_LABEL = {
   on_change: "when changed",
   manual: "manual",
   always: "every sweep",
+  remote: "live (remote)",
 };
 
 function refreshChip(r) {
   const mode = r.refresh_mode || "always";
-  if (mode === "scheduled") return esc(r.sync_schedule || "scheduled");
+  // `effective_sync_schedule` is what the sweep runs — for a materialized
+  // row with no stored schedule that is the hourly default, not "every sweep".
+  if (mode === "scheduled") return esc(r.effective_sync_schedule || r.sync_schedule || "scheduled");
   return REFRESH_MODE_LABEL[mode] || esc(mode);
 }
 

@@ -63,7 +63,12 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.scheduler import classify_schedule, is_valid_schedule, parse_duration_minutes
+from src.scheduler import (
+    effective_sync_schedule,
+    is_valid_schedule,
+    parse_duration_minutes,
+    refresh_mode_for_row,
+)
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_versions import safe_to_remove_whole_item
 
@@ -6576,7 +6581,10 @@ def _read_registry():
         t["rows"] = state.get("rows") if state else None
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
 
-        t["refresh_mode"] = classify_schedule(t.get("sync_schedule"))
+        t["refresh_mode"] = refresh_mode_for_row(t)
+        # The cadence the sweep actually applies — differs from the stored
+        # string only for a materialized row with none (the hourly default).
+        t["effective_sync_schedule"] = effective_sync_schedule(t)
         t.update(keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at))
 
     packaged: set = set()

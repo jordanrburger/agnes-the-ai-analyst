@@ -373,3 +373,78 @@ class TestDevinRoundTwo:
         fmt = fmt[: fmt.index("}\n\n")]
         assert "return esc(s);" in fmt
         assert "return s;" not in fmt
+
+
+class TestDevinRoundThree:
+    """Regressions from the third review round on #2773."""
+
+    @pytest.mark.parametrize(
+        ("row", "expected_schedule", "expected_mode"),
+        [
+            ({"query_mode": "local", "sync_schedule": None}, None, "always"),
+            ({"query_mode": "local", "sync_schedule": "on_change"}, "on_change", "on_change"),
+            ({"query_mode": "materialized", "sync_schedule": None}, "every 1h", "scheduled"),
+            ({"query_mode": "materialized", "sync_schedule": ""}, "every 1h", "scheduled"),
+            ({"query_mode": "materialized", "sync_schedule": "manual"}, "manual", "manual"),
+            ({"query_mode": "remote", "sync_schedule": None}, None, "remote"),
+            ({"query_mode": "remote", "sync_schedule": "every 5m"}, "every 5m", "remote"),
+        ],
+    )
+    def test_effective_schedule_and_refresh_mode_follow_query_mode(
+        self, monkeypatch, row, expected_schedule, expected_mode
+    ):
+        """A materialized row with no stored schedule runs on the hourly
+        fallback, so that — not "every sweep" — is what every surface says."""
+        from src.scheduler import effective_sync_schedule, refresh_mode_for_row
+
+        monkeypatch.delenv("AGNES_DEFAULT_SYNC_SCHEDULE", raising=False)
+        assert effective_sync_schedule(row) == expected_schedule
+        assert refresh_mode_for_row(row) == expected_mode
+
+    def test_operator_default_schedule_is_the_materialized_fallback(self, monkeypatch):
+        from src.scheduler import effective_sync_schedule
+
+        monkeypatch.setenv("AGNES_DEFAULT_SYNC_SCHEDULE", "daily 03:00")
+        assert effective_sync_schedule({"query_mode": "materialized", "sync_schedule": None}) == "daily 03:00"
+
+    def test_registry_labels_a_materialized_row_by_its_effective_cadence(self, seeded_app):
+        c = seeded_app["client"]
+        payload = _kb_local_payload("kbc_whole")
+        payload["query_mode"] = "materialized"
+        r = c.post("/api/admin/register-table", json=payload, headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code in (200, 201), r.text
+        rows = {
+            t["name"]: t
+            for t in c.get("/api/admin/registry", headers=_auth(seeded_app["admin_token"])).json()["tables"]
+        }
+        assert rows["kbc_whole"]["refresh_mode"] == "scheduled"
+        assert rows["kbc_whole"]["effective_sync_schedule"] == "every 1h"
+        assert rows["kbc_whole"]["sync_schedule"] in (None, "")
+        cat = {
+            t["name"]: t
+            for t in c.get("/api/catalog/tables", headers=_auth(seeded_app["admin_token"])).json()["tables"]
+        }
+        assert cat["kbc_whole"]["refresh_mode"] == "scheduled"
+
+    def test_nudge_is_keyed_on_the_stored_schedule_and_covers_materialized_rows(self):
+        html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
+        block = html[html.index("function _renderRefreshModeNudge") :]
+        block = block[: block.index("if (!stale.length)")]
+        assert "t.query_mode === 'materialized'" in block
+        assert "!((t.sync_schedule || '').trim())" in block
+        assert "refresh_mode" not in block.split("var stale")[1], "eligibility must not use the display classification"
+
+    def test_scheduled_without_an_expression_is_refused_in_both_save_paths(self):
+        html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
+        fn = html[html.index("function _getEditKbSyncScheduleValue()") :]
+        fn = fn[: fn.index("function _getEditKbStrategy")]
+        assert "mode === 'scheduled' && !expr" in fn and "throw new Error(" in fn
+        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
+        submit = js[js.index("async function submit()") :]
+        assert "refreshMode === 'scheduled' && !settings.syncSchedule" in submit
+        assert submit.index("refreshMode === 'scheduled'") < submit.index("buildPayload(row, state.mode, settings)")
+
+    def test_sync_page_labels_remote_rows_and_uses_the_effective_schedule(self):
+        html = Path("app/web/templates/admin_sync.html").read_text(encoding="utf-8")
+        assert 'remote: "live (remote)"' in html
+        assert "r.effective_sync_schedule || r.sync_schedule" in html

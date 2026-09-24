@@ -1057,6 +1057,15 @@
       return;
     }
     var settings = _collectSettings();
+    if (state.sourceType === 'keboola') {
+      // "On a schedule" with no schedule would register the legacy empty
+      // string — "every sweep" — which is not what the admin picked.
+      var refreshMode = (document.getElementById('rtfRefreshMode') || {}).value;
+      if (refreshMode === 'scheduled' && !settings.syncSchedule) {
+        _toast('Enter a schedule (e.g. every 6h, daily 03:00) or choose another refresh mode.', 'error');
+        return;
+      }
+    }
     if (rows.length === 1) {
       var renamed = (document.getElementById('rtfViewName').value || '').trim();
       if (renamed) rows[0] = Object.assign({}, rows[0], { name: renamed });

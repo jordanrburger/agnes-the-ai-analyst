@@ -25,6 +25,7 @@ Schedule formats:
 """
 
 import logging
+import os
 import re
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -177,6 +178,39 @@ def classify_schedule(schedule: str | None) -> str:
     if s == "manual":
         return "manual"
     return "scheduled"
+
+
+#: What the materialized pass runs a row on when its `sync_schedule` is
+#: empty — an operator override first, then the OSS-historical default.
+MATERIALIZED_DEFAULT_SCHEDULE = "every 1h"
+
+
+def effective_sync_schedule(row: dict) -> str | None:
+    """The schedule the sweep ACTUALLY applies to a registry row.
+
+    A stored `sync_schedule` wins as written. An EMPTY one means two different
+    things depending on `query_mode`: a `local` row is extracted on every
+    sweep (legacy default, returned as ``None``), while a `materialized` row
+    falls back to ``AGNES_DEFAULT_SYNC_SCHEDULE`` or
+    :data:`MATERIALIZED_DEFAULT_SCHEDULE` — the one rule
+    `app.api.sync._run_materialized_pass` gates on, so the label an admin
+    reads and the cadence the pass runs never disagree.
+    """
+    raw = (row.get("sync_schedule") or "").strip()
+    if raw:
+        return raw
+    if (row.get("query_mode") or "local") == "materialized":
+        return os.environ.get("AGNES_DEFAULT_SYNC_SCHEDULE", "").strip() or MATERIALIZED_DEFAULT_SCHEDULE
+    return None
+
+
+def refresh_mode_for_row(row: dict) -> str:
+    """`refresh_mode` as every listing surface reports it: `remote` for a
+    row that downloads nothing, otherwise :func:`classify_schedule` of the
+    row's :func:`effective_sync_schedule`."""
+    if (row.get("query_mode") or "local") == "remote":
+        return "remote"
+    return classify_schedule(effective_sync_schedule(row))
 
 
 def is_table_due(

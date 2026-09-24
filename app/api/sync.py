@@ -41,7 +41,12 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
-from src.scheduler import filter_due_tables, is_table_due
+from src.scheduler import (
+    MATERIALIZED_DEFAULT_SCHEDULE,
+    effective_sync_schedule,
+    filter_due_tables,
+    is_table_due,
+)
 from src.sync_state_key import (
     KEY_KIND_UNKNOWN,
     fetch_sync_state_row_for_registry_row,
@@ -568,7 +573,9 @@ def _run_materialized_pass(
         # cadence without having to PUT every registry row — useful when
         # data freshness budget is "once per day" and the hourly default
         # over-fetches.
-        schedule = row.get("sync_schedule") or os.environ.get("AGNES_DEFAULT_SYNC_SCHEDULE", "").strip() or "every 1h"
+        # `effective_sync_schedule` is also what the admin registry and both
+        # catalogs label the row with, so the cadence shown is the cadence run.
+        schedule = effective_sync_schedule(row) or MATERIALIZED_DEFAULT_SCHEDULE
         # #1620: the `due_check` cadence gate exists for the routine,
         # untargeted sweep (scheduler tick / unscoped `POST /api/sync/
         # trigger`) — it must NOT swallow an explicit, bounded operator

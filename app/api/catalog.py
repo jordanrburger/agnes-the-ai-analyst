@@ -166,7 +166,7 @@ def list_catalog_tables(
     # rather than once per row — see `app.api.admin._keboola_change_
     # detection_status` for the sidecar/extract shapes it tolerates.
     from app.api.admin import _keboola_change_detection_status, keboola_freshness_fields
-    from src.scheduler import classify_schedule
+    from src.scheduler import refresh_mode_for_row
 
     kb_sidecar: dict[str, dict[str, Any]] = {}
     kb_downloaded_at: dict[str, Any] = {}
@@ -194,7 +194,7 @@ def list_catalog_tables(
                 "query_mode": t.get("query_mode", "local"),
                 "last_sync": ls.isoformat() if hasattr(ls, "isoformat") else ls,
                 "last_sync_status": (state.get("status") if state else None) or "pending",
-                "refresh_mode": classify_schedule(t.get("sync_schedule")),
+                "refresh_mode": refresh_mode_for_row(t),
                 "downloaded_at": fresh["downloaded_at"],
                 "upstream_changed_at": fresh["upstream_changed_at"],
             }

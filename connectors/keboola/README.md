@@ -96,13 +96,15 @@ view exactly like a not-due sibling. The job result lists them under
 
 A `query_mode='materialized'` row on `on_change` (the wizard's default
 *Whole table* registration) gets the same check inside the materialized pass
-(`_KeboolaMaterializedChangeCheck`): materialized rows never reach `run()`,
-and their export time is `sync_state.last_sync` — which the materialized
-pass owns and the orchestrator never re-stamps — rather than
-`_meta.extracted_at`. Same sidecar, same fingerprint binding, same fail-open
-rule, and Storage is still asked once per bucket per pass. A bucket whose
-listing failed leaves its rows unstamped: `Last checked` only ever names a
-check Storage actually answered.
+(`_KeboolaMaterializedChangeCheck`): materialized rows never reach `run()`
+and have no `_meta` row, so the pass records the export's START time in the
+sidecar entry itself (`extracted_at`, taken before `materialize_query`) and
+compares upstream stamps against that — never against `sync_state.last_sync`,
+which is stamped when the export FINISHES and would hide an import that landed
+mid-export. A row with no recorded start is exported. Same sidecar, same
+fingerprint binding, same fail-open rule, and Storage is still asked once per
+bucket per pass. A bucket whose listing failed leaves its rows unstamped:
+`Last checked` only ever names a check Storage actually answered.
 
 The comparison deliberately uses `_meta.extracted_at`, not
 `sync_state.last_sync`: the orchestrator re-stamps `last_sync` on every
