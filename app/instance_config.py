@@ -1162,11 +1162,12 @@ def get_agent_inbound_triggers_enabled() -> bool:
     available so triggers can be prepared before the switch is flipped.
 
     Resolution: ``AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`` env >
-    ``agents.inbound_triggers.enabled`` YAML > False.
+    ``agents.inbound_triggers.enabled`` YAML > False — the
+    ``agent_inbound_triggers`` entry in ``app.switches.SWITCHES``.
     """
-    return feature_enabled(
-        "agents", "inbound_triggers", "enabled", env_var="AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", default=False
-    )
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_inbound_triggers"))
 
 
 def get_agent_execution_config() -> dict:

@@ -76,7 +76,7 @@
       appr: { data: null, err: null, working: null, busy: false, msg: '' },
       cred: { rows: null, err: null, form: blankCredForm(), replace: null },
       exec: { data: null, err: null, form: null, busy: false, msg: '' },
-      runs: { rows: null, err: null, hasMore: false, detail: {} }
+      runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, detail: {} }
     };
   }
 
@@ -392,18 +392,26 @@
   }
 
   var RUNS_PAGE = 20;
-  function loadRuns(g) {
-    return api(slugUrl(S.agent, '/runs?limit=' + RUNS_PAGE)).then(function (d) {
+  function loadRuns(g, more) {
+    var url = '/runs?limit=' + RUNS_PAGE;
+    if (more && S.runs.cursor) url += '&cursor=' + encodeURIComponent(S.runs.cursor);
+    if (more) { S.runs.loadingMore = true; refresh('runs'); }
+    return api(slugUrl(S.agent, url)).then(function (d) {
       if (!live(g)) return;
-      S.runs.rows = (d && d.data) || [];
+      var rows = (d && d.data) || [];
+      S.runs.rows = more && S.runs.rows ? S.runs.rows.concat(rows) : rows;
       S.runs.hasMore = !!(d && d.has_more);
+      S.runs.cursor = (d && d.next_cursor) || null;
+      S.runs.loadingMore = false;
       S.runs.err = null;
       refresh('runs');
     }).catch(function (e) {
       if (!live(g)) return;
+      S.runs.loadingMore = false;
       S.runs.err = loadErr(e); refresh('runs');
     });
   }
+
 
   /* =================================================================== */
   /* Rendering                                                            */
@@ -823,7 +831,8 @@
       : '<p class="ag-emptyrows">No runs yet. Schedules, triggers, the agent API and chat all land here.</p>';
     return '<div class="aa-runs-bar"><button type="button" class="cc-btn aa-sm" data-aa-runs-refresh>Refresh</button></div>' +
       '<div class="ag-rows">' + list + '</div>' +
-      (r.hasMore ? '<p class="ag-hint">Showing the latest ' + RUNS_PAGE + '. <code>agnes agent runs ' + esc(S.agent.slug) + '</code> pages through the rest.</p>' : '');
+      (r.hasMore && r.cursor ? '<div class="aa-runs-bar"><button type="button" class="cc-btn aa-sm" data-aa-runs-more' +
+        (r.loadingMore ? ' disabled' : '') + '>' + (r.loadingMore ? 'Loading…' : 'Show older runs') + '</button></div>' : '');
   }
 
   function runRow(r) {
@@ -1188,7 +1197,8 @@
     else if (t.hasAttribute('data-aa-rep-save')) saveReplace();
     else if (t.hasAttribute('data-aa-exec-save')) saveExecution(false);
     else if (t.hasAttribute('data-aa-exec-clear')) saveExecution(true);
-    else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }
+    else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }
+    else if (t.hasAttribute('data-aa-runs-more')) { if (!S.runs.loadingMore) loadRuns(gen, true); }
     else if (t.hasAttribute('data-aa-run-detail')) toggleRunDetail(at('data-aa-run-detail'));
   });
 

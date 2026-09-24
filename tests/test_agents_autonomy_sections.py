@@ -278,6 +278,8 @@ SCENARIOS = {
                     "error_message": "took too long",
                 },
             ],
+            "runs.hasMore": True,
+            "runs.cursor": "cur 1",
             "runs.detail": {
                 "run1": {
                     "prompt": "Review <b>it</b>",
@@ -471,6 +473,12 @@ class TestRuns:
         assert "github_pr · success" in body
         assert 'href="javascript:' not in body
         assert "Review &lt;b&gt;it&lt;/b&gt;" in body
+
+    def test_older_runs_can_be_paged_in(self, rendered, module_src):
+        body = rendered["loaded"]["bodies"]["runs"]
+        assert "data-aa-runs-more" in body and "Show older runs" in body
+        # The keyset cursor from the previous page is sent, URL-encoded.
+        assert "'&cursor=' + encodeURIComponent(S.runs.cursor)" in module_src
 
     def test_summary_counts_attention(self, rendered):
         assert rendered["loaded"]["summaries"]["runs"] == "1 needs you"
