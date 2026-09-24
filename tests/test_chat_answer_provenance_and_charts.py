@@ -45,6 +45,7 @@ import pytest
 WORKSPACE_CLAUDE_MD = Path("app/initial_workspace_default/CLAUDE.md")
 SERVER_DEFAULT_TEMPLATE = Path("config/claude_md_template.txt")
 DOCKER_SANDBOX = Path("app/initial_workspace_default/docker-sandbox/Dockerfile")
+BUILTIN_ANALYST_SKILL = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-analyst/SKILL.md")
 CLOUD_CHAT_DOC = Path("docs/cloud-chat.md")
 TOUR_JS = Path("app/web/static/js/tour.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
@@ -538,6 +539,156 @@ def test_the_sandbox_image_carries_the_curated_office_package_allowlist():
     body = _read(DOCKER_SANDBOX)
     for pkg in ("python-pptx>=", "python-docx>=", "openpyxl>="):
         assert pkg in body, f"{DOCKER_SANDBOX} must bake {pkg.rstrip('>=')} in"
+
+
+def test_the_sandbox_image_carries_jq_because_the_catalog_rails_pipe_through_it():
+    """Third one of these, with an apt package instead of a pip one (#2691).
+
+    The catalog-discovery rails the sandbox agent is handed are pipes —
+    ``agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`` — and the
+    image shipped no ``jq``, so the turn died at ``jq: command not found``.
+    Nothing in the sandbox could fix that: no root, and under
+    ``chat.docker_egress_mode: none`` no route to the apt mirrors either, so
+    the agent silently degraded to a worse discovery path.
+
+    Every half is asserted, and none by substring. ``"jq" in body`` would be
+    satisfied by the *comment* above the install line explaining why jq is
+    there, so deleting the package would leave this green — hence the match on
+    the install instruction itself. And phrasing this as "IF a prompt asks for
+    jq THEN the image must ship it" would pass the day a render stops
+    producing the rail for an unrelated reason, which is exactly when a
+    vacuous guard is worth nothing: so the rails are pinned too. Dropping one
+    therefore fails here, which is the point — whoever removes it has to see
+    the package and the other rail and decide about them deliberately.
+
+    There are two rails, not one, and both reach the same sandbox: the
+    rendered workspace ``CLAUDE.md``, and the built-in ``agnes-analyst``
+    marketplace skill, which ``seed_builtin_marketplace`` publishes and
+    ``WorkdirManager``'s convergence lays into the workspace as a plugin tree
+    (``_reconcile_marketplace_tree``). The first guard written here covered
+    only the prompt, which would have let someone retire that one rail and
+    delete a package the skill still needs.
+    """
+    md = _rendered_server_default_claude_md(is_sandbox=True)
+    assert "| jq " in md, (
+        "the sandbox prompt no longer pipes a command through jq — if that is deliberate, "
+        f"check {BUILTIN_ANALYST_SKILL} too and, if neither rail is left, drop jq from "
+        f"{DOCKER_SANDBOX} and delete this guard in the same change"
+    )
+    assert "| jq " in _read(BUILTIN_ANALYST_SKILL), (
+        f"the built-in agnes-analyst skill no longer pipes through jq — same call as above, "
+        f"the other rail is the rendered {SERVER_DEFAULT_TEMPLATE}"
+    )
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\bjq\b", body), (
+        f"{DOCKER_SANDBOX} must install jq: the workspace CLAUDE.md pipes "
+        "`agnes catalog --json` through it and a sandbox can neither install nor "
+        "download it at runtime"
+    )
+
+
+def test_the_sandbox_image_carries_slide_rendering_tools():
+    """TEAG-26: an agent authors a deck with `python-pptx` (baked in above) but
+    has no way to look at what it built — a slide can parse as valid OOXML and
+    still render with overlapping text boxes or a stretched image. Same trap as
+    matplotlib and jq: under `chat.docker_egress_mode: none` the sandbox has no
+    route to apt mirrors once it is running, so this has to be baked into the
+    image or the self-review loop can never work.
+
+    Asserted on the install instruction itself, not just anywhere in the file,
+    for the same reason as the jq guard above: a comment naming the packages
+    would otherwise satisfy a substring check even after the packages were
+    dropped from the actual `apt-get install` line.
+    """
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-impress\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-impress: it converts an agent's own "
+        "`.pptx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-26)"
+    )
+    assert re.search(r"apt-get install[^\n]*\bpoppler-utils\b", body), (
+        f"{DOCKER_SANDBOX} must install poppler-utils: `pdftoppm` rasterizes the converted "
+        "PDF to PNG so the agent can look at its own slides (TEAG-26)"
+    )
+    assert re.search(r"apt-get install[^\n]*\bfonts-liberation\b", body), (
+        f"{DOCKER_SANDBOX} must install fonts-liberation: without it "
+        "--no-install-recommends leaves only DejaVu/OpenSymbol, so LibreOffice substitutes "
+        "a font for python-pptx's default Calibri theme on every conversion. Substituted "
+        "glyphs have different widths, so the preview can wrap or overflow differently than "
+        "the delivered deck actually will in Office, defeating the review it exists for "
+        "(Devin review on PR #2740)"
+    )
+
+
+def test_the_workspace_prompt_teaches_the_slide_render_review_workflow():
+    """Pre-installing the packages (test above) is necessary but not
+    sufficient — an agent that doesn't know `soffice`/`pdftoppm` exist, or
+    when to reach for them, never uses them. Pins the bundled fallback file;
+    see the sibling below for the server-rendered default."""
+    md = _prose(WORKSPACE_CLAUDE_MD)
+    assert "soffice --headless" in md, (
+        "the workspace prompt must teach the pptx-to-pdf conversion step, or the packages "
+        "baked into the sandbox image (TEAG-26) go unused"
+    )
+    assert "pdftoppm" in md, (
+        "the workspace prompt must teach the pdf-to-png step, or the agent has no way to "
+        "actually look at its own slides"
+    )
+    assert "outputs/" in _section(_read(WORKSPACE_CLAUDE_MD), "Slides"), (
+        "the Slides section must say review renders are scratch, not delivery — only the "
+        "final .pptx belongs in outputs/, same rule as Files you produce"
+    )
+
+
+def test_the_server_rendered_default_teaches_the_slide_render_review_workflow():
+    """Same gap as the chart and file-handover rules above: in DEFAULT mode the
+    bundled file is immediately overwritten by this render, so a rule that
+    lives only in the bundled file never reaches an agent on the common
+    path."""
+    md = _collapse_ws(_rendered_server_default_claude_md(is_sandbox=True))
+    assert "soffice --headless" in md
+    assert "pdftoppm" in md
+
+
+def test_a_laptop_workspace_is_not_taught_the_slide_workflow():
+    """The sandbox-only packages (libreoffice-impress, poppler-utils) are not
+    on an analyst's own laptop, so the render-review workflow must stay inside
+    the `is_sandbox` branch — same shape as the outputs/ handover rule."""
+    laptop = _collapse_ws(_rendered_server_default_claude_md(is_sandbox=False))
+    assert "soffice" not in laptop, (
+        "the slide render-review workflow is sandbox-only — a laptop workspace has neither "
+        "libreoffice-impress nor poppler-utils installed"
+    )
+
+
+def test_the_slide_workflow_clears_the_preview_directory_first():
+    """Devin review on PR #2740: `pdftoppm` overwrites each page number it
+    renders but never deletes one, so reviewing a shorter deck after a longer
+    one in the same scratch directory leaves the old deck's trailing slides
+    behind — the agent can mistake a stale PNG for current output and edit the
+    wrong thing. The fix has to run before the FIRST convert of a session too,
+    not just repeats, so it must precede the `soffice` line, not merely follow
+    it."""
+    for md in (_prose(WORKSPACE_CLAUDE_MD), _collapse_ws(_rendered_server_default_claude_md(is_sandbox=True))):
+        assert re.search(r"rm -rf /tmp/slide-preview.*?soffice --headless", md, re.DOTALL), (
+            "the Slides section must clear (or recreate) the scratch preview directory "
+            "before every soffice conversion, or a shorter re-render can leave stale slide "
+            "PNGs from a longer previous deck for the agent to mistakenly review"
+        )
+
+
+def test_the_slide_wording_does_not_drift():
+    """Same pairing as the Charts / Files-you-produce drift guards: two
+    independent files carry this sandbox prose with no shared source, so pin
+    the bundled file equal to the template's `is_sandbox=True` render or an
+    edit to one will silently leave the other behind."""
+    heading = "Slides"
+    bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
+    server_default = _section(_rendered_server_default_claude_md(is_sandbox=True), heading)
+    assert bundled == server_default, (
+        f"the sandbox-facing {heading!r} wording differs between {WORKSPACE_CLAUDE_MD} and "
+        f"{SERVER_DEFAULT_TEMPLATE}'s is_sandbox=True branch — keep them identical or this "
+        "guard will always fail"
+    )
 
 
 def test_the_contract_label_matches_what_the_docs_tell_operators_to_expect():

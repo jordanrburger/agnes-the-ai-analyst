@@ -9,7 +9,6 @@ import ast
 import json
 import pathlib
 
-
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
 
 
@@ -60,6 +59,17 @@ class TestFrameToAgui:
             "args": None,
         }
 
+    def test_tool_events_carry_the_id_the_approval_events_carry(self):
+        # APPROVAL_REQUEST/RESOLVED name the gated call by `tool_use_id`; a
+        # client can only put the decision on the right row if the tool
+        # events carry the same key — several calls often share a name.
+        start = frame_to_agui({"type": "tool_call", "tool": "Bash", "args": {}, "tool_use_id": "toolu_1"})
+        end = frame_to_agui({"type": "tool_result", "result": "ok", "tool_use_id": "toolu_1"})
+        resolved = frame_to_agui(
+            {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow", "tool_use_id": "toolu_1"}
+        )
+        assert start["tool_use_id"] == end["tool_use_id"] == resolved["tool_use_id"] == "toolu_1"
+
     def test_tool_result_maps_to_tool_call_end(self):
         frame = {"type": "tool_result", "result": "ok"}
         assert frame_to_agui(frame) == {"type": "TOOL_CALL_END", "result": "ok"}
@@ -86,6 +96,247 @@ class TestFrameToAgui:
 
     def test_missing_type_dropped(self):
         assert frame_to_agui({}) is None
+
+    def test_approval_request_maps_to_approval_request(self):
+        # Field names are the runner frame's own (app/chat/runner.py's
+        # ApprovalGate.__call__ emits exactly these five).
+        frame = {
+            "type": "approval_request",
+            "request_id": "appr-1-abc",
+            "tool": "Bash",
+            "command": "rm -rf /tmp/x",
+            "reason": "destructive",
+            "timeout_seconds": 300,
+            "attended": True,
+        }
+        assert frame_to_agui(frame) == {
+            "type": "APPROVAL_REQUEST",
+            "request_id": "appr-1-abc",
+            "tool": "Bash",
+            "command": "rm -rf /tmp/x",
+            "reason": "destructive",
+            "timeout_seconds": 300,
+        }
+
+    def test_approval_request_forwards_a_plan_when_there_is_one(self):
+        # A plan exit's card is told apart from a command's by this FIELD,
+        # so it has to survive the mapping — the one-line `command` preview
+        # is not the plan and cannot stand in for it.
+        plan = "# Rename the widget\n\n1. Rename it\n2. Update the callers"
+        out = frame_to_agui(
+            {
+                "type": "approval_request",
+                "request_id": "appr-1-abc",
+                "tool": "ExitPlanMode",
+                "command": "Rename the widget",
+                "reason": "the agent has finished planning",
+                "timeout_seconds": 300,
+                "plan": plan,
+            }
+        )
+        assert out["plan"] == plan
+        assert out["tool"] == "ExitPlanMode"
+
+    def test_approval_request_omits_plan_when_there_is_none(self):
+        # Optional on the wire, not null-filled: a client checks presence.
+        out = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "command": "ls"})
+        assert "plan" not in out
+
+    def test_approval_frames_forward_the_tool_use_id(self):
+        # What lets a client stamp the decision onto the tool row it gated.
+        req = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "tool_use_id": "toolu_1"})
+        assert req["tool_use_id"] == "toolu_1"
+        res = frame_to_agui(
+            {"type": "approval_resolved", "request_id": "a1", "decision": "allow", "tool_use_id": "toolu_1"}
+        )
+        assert res["tool_use_id"] == "toolu_1"
+        # Optional on the wire, like every other optional here.
+        assert "tool_use_id" not in frame_to_agui({"type": "approval_request", "request_id": "a1"})
+        assert "tool_use_id" not in frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "deny"})
+
+    def test_approval_request_never_forwards_attended(self):
+        # `attended` is server-internal bookkeeping (ChatManager._approval_attended);
+        # a client must never read it as a claim about itself.
+        assert "attended" not in frame_to_agui({"type": "approval_request", "attended": False})
+
+    def test_approval_resolved_minimal(self):
+        assert frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "allow"}) == {
+            "type": "APPROVAL_RESOLVED",
+            "request_id": "a1",
+            "decision": "allow",
+        }
+
+    def test_approval_resolved_with_reason_and_remembered(self):
+        frame = {
+            "type": "approval_resolved",
+            "request_id": "a1",
+            "decision": "allow_session",
+            "reason": "the sandbox restarted before this was answered",
+            "remembered": True,
+        }
+        assert frame_to_agui(frame) == {
+            "type": "APPROVAL_RESOLVED",
+            "request_id": "a1",
+            "decision": "allow_session",
+            "reason": "the sandbox restarted before this was answered",
+            "remembered": True,
+        }
+
+    def test_approval_resolved_omits_absent_optionals(self):
+        out = frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "deny"})
+        assert "reason" not in out and "remembered" not in out
+
+    def test_question_request_forwards_questions_verbatim(self):
+        questions = [
+            {
+                "question": "Which environment?",
+                "header": "Target",
+                "options": [{"label": "staging", "description": "safe"}, {"label": "prod"}],
+                "multiSelect": False,
+            }
+        ]
+        assert frame_to_agui(
+            {"type": "question_request", "request_id": "q1", "questions": questions, "timeout_seconds": 300}
+        ) == {
+            "type": "QUESTION_REQUEST",
+            "request_id": "q1",
+            "questions": questions,
+            "timeout_seconds": 300,
+        }
+
+    def test_question_resolved_answered_carries_answers(self):
+        assert frame_to_agui(
+            {
+                "type": "question_resolved",
+                "request_id": "q1",
+                "decision": "answered",
+                "answers": {"Which environment?": "staging"},
+            }
+        ) == {
+            "type": "QUESTION_RESOLVED",
+            "request_id": "q1",
+            "decision": "answered",
+            "answers": {"Which environment?": "staging"},
+        }
+
+    def test_question_resolved_dismissed_omits_answers(self):
+        out = frame_to_agui({"type": "question_resolved", "request_id": "q1", "decision": "dismissed"})
+        assert out == {"type": "QUESTION_RESOLVED", "request_id": "q1", "decision": "dismissed"}
+
+    def test_confirmation_required_maps_with_int_budget(self):
+        # `budget` is the integer tool_calls_per_turn, not a string label.
+        assert frame_to_agui({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 25}) == {
+            "type": "CONFIRMATION_REQUIRED",
+            "reason": "tool_call_budget",
+            "budget": 25,
+        }
+
+    def test_confirmation_required_is_not_terminal(self):
+        assert "CONFIRMATION_REQUIRED" not in SSE_TERMINAL_TYPES
+
+    def test_run_error_code_prefers_code_over_kind(self):
+        assert frame_to_agui({"type": "error", "message": "m", "code": "stream_overflow", "kind": "k"}) == {
+            "type": "RUN_ERROR",
+            "message": "m",
+            "code": "stream_overflow",
+        }
+
+    def test_run_error_code_falls_back_to_kind(self):
+        assert frame_to_agui({"type": "error", "message": "m", "kind": "engine_approval_failed"}) == {
+            "type": "RUN_ERROR",
+            "message": "m",
+            "code": "engine_approval_failed",
+        }
+
+    def test_run_error_omits_code_when_neither_is_a_non_empty_string(self):
+        assert frame_to_agui({"type": "error", "message": "m"}) == {"type": "RUN_ERROR", "message": "m"}
+        assert frame_to_agui({"type": "error", "message": "m", "code": "", "kind": ""}) == {
+            "type": "RUN_ERROR",
+            "message": "m",
+        }
+        assert frame_to_agui({"type": "error", "message": "m", "code": 7, "kind": None}) == {
+            "type": "RUN_ERROR",
+            "message": "m",
+        }
+
+
+class TestCardScopedErrors:
+    """Devin review round 7: an error ABOUT one card carries that card's id and
+    `card_state`, so a client can mark it undelivered instead of guessing which
+    card a bare stream error belonged to."""
+
+    def test_an_approval_delivery_failure_names_its_card(self):
+        assert frame_to_agui(
+            {
+                "type": "error",
+                "kind": "engine_approval_failed",
+                "message": "The approval decision could not be delivered to the engine.",
+                "request_id": "call-a",
+                "card_state": "delivery_failed",
+            }
+        ) == {
+            "type": "RUN_ERROR",
+            "message": "The approval decision could not be delivered to the engine.",
+            "code": "engine_approval_failed",
+            "request_id": "call-a",
+            "card_state": "delivery_failed",
+        }
+
+    def test_an_ordinary_error_carries_neither_field(self):
+        assert frame_to_agui({"type": "error", "message": "boom", "kind": "engine_failed"}) == {
+            "type": "RUN_ERROR",
+            "message": "boom",
+            "code": "engine_failed",
+        }
+
+    def test_a_half_specified_card_error_carries_neither(self):
+        """Both halves or neither — a `request_id` with no state says nothing a
+        client can act on."""
+        assert frame_to_agui({"type": "error", "message": "boom", "request_id": "call-a"}) == {
+            "type": "RUN_ERROR",
+            "message": "boom",
+        }
+
+
+class TestNoArtifactEventExists:
+    """Devin review, "Artifact streaming claim is stale": the mapper's summary
+    must not promise an artifact event the vocabulary does not have. Spec
+    Decision 10 rules there is none — the harvest runs after `done`, so
+    clients fetch `GET /sessions/{id}/artifacts` after the terminal event.
+    This pins the decision on the code side so doc and behavior cannot drift
+    apart again."""
+
+    def test_no_frame_maps_to_an_artifact_event(self):
+        frames = [
+            {"type": "ready"},
+            {"type": "token", "text": "x"},
+            {"type": "assistant_message", "content": "x"},
+            {"type": "tool_call", "tool": "Bash", "args": {}},
+            {"type": "tool_result", "result": "x"},
+            {"type": "approval_request", "request_id": "appr-1"},
+            {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow"},
+            {"type": "question_request", "request_id": "ques-1", "questions": []},
+            {"type": "question_resolved", "request_id": "ques-1", "decision": "answered"},
+            {"type": "confirmation_required", "reason": "tool_call_budget", "budget": 1},
+            {"type": "done"},
+            {"type": "error", "message": "x"},
+            {"type": "cancelled"},
+            {"type": "artifact"},
+            {"type": "artifacts_updated"},
+        ]
+        produced = {e["type"] for e in (frame_to_agui(f) for f in frames) if e is not None}
+        assert not any(t.startswith("ARTIFACT") for t in produced), (
+            "an artifact event exists on the stream — update the mapper docstring, "
+            "docs/api-reference.md and the changelog, which all say clients fetch "
+            "artifacts after the terminal event instead"
+        )
+
+    def test_the_mapper_docstring_says_artifacts_are_fetched_after_the_terminal_event(self):
+        import app.api.agent_sse as mod
+
+        doc = (mod.__doc__ or "").lower()
+        assert "no artifact event" in doc
+        assert "/artifacts" in doc
 
 
 class TestSseBytes:
@@ -219,9 +470,24 @@ class TestMapperFieldsMatchRealEmitters:
         # dict, a renamed parameter) fails loudly instead of passing empty.
         reads = _mapper_reads()
         emitted = _emitted_frame_fields()
-        assert {"token", "assistant_message", "tool_call", "tool_result", "error"} <= set(reads)
+        human_input = {
+            "approval_request",
+            "approval_resolved",
+            "question_request",
+            "question_resolved",
+            "confirmation_required",
+        }
+        assert {"token", "assistant_message", "tool_call", "tool_result", "error"} | human_input <= set(reads)
         assert reads["token"], "extractor found no field read for the token branch"
-        assert {"token", "assistant_message", "tool_call", "tool_result"} <= set(emitted)
+        assert {"token", "assistant_message", "tool_call", "tool_result"} | human_input <= set(emitted)
+
+    def test_remembered_is_emitted_as_a_dict_literal(self):
+        # The engine provider used to set this key dynamically
+        # (`resolved["remembered"] = True`), which `_emitted_frame_fields`
+        # cannot see — so the mapper could read a field no emitter appeared
+        # to write. Pinned here because the guard above is only as honest as
+        # the literal it can parse (spec Decision 8).
+        assert "remembered" in _emitted_frame_fields()["approval_resolved"]
 
     def test_every_field_the_mapper_reads_is_written_by_an_emitter(self):
         reads = _mapper_reads()

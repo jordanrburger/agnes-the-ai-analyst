@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.helpers.unsafe_urls import UNSAFE_DESTINATIONS
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 BAD_PNG = b"\xff\xd8\xff" + b"\x00" * 16  # JPEG magic, not PNG
 
@@ -190,6 +192,63 @@ def test_queue_filters_on_status_and_refuses_unknown_status(state_backend, seede
     assert bad_status.status_code == 400 and bad_status.json()["detail"]["error"] == "invalid_status"
 
 
+def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(state_backend, seeded_app_both):
+    """`awaiting_customer` is the state that asks the REPORTER to act, so the
+    view they actually look at must show it.
+
+    The filter is exact equality, so `status=open` alone would drop a report
+    the tracker parked on its reporter out of the default list and tell them
+    nothing. `active` is the token the Open tab and the CLI defaults send: not
+    a stored value, just "not resolved". The exact-equality tokens still work,
+    including on the new status.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    from src.repositories import issue_reports_repo
+
+    c, tok, adm = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+
+    c.post("/api/issues", json={"title": "still open"}, headers=tok)
+    parked = c.post("/api/issues", json={"title": "parked on the reporter"}, headers=tok).json()
+    done = c.post("/api/issues", json={"title": "done"}, headers=tok).json()
+
+    c.post(f"/api/admin/issues/{done['id']}/resolve", json={}, headers=adm)
+    issue_reports_repo().apply_external_change(
+        parked["id"],
+        status="awaiting_customer",
+        external_category="Technical issues",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-901",
+    )
+
+    def titles(url: str, headers: dict) -> set[str]:
+        return {row["title"] for row in c.get(url, headers=headers).json()["data"]}
+
+    assert titles("/api/issues/mine?status=active", tok) == {"still open", "parked on the reporter"}
+    assert titles("/api/issues/mine?status=open", tok) == {"still open"}
+    assert titles("/api/issues/mine?status=awaiting_customer", tok) == {"parked on the reporter"}
+    assert titles("/api/issues/mine?status=all", tok) == {"still open", "parked on the reporter", "done"}
+
+    # `_count` runs the same clause as `_list`, and only `truncated.total` ever
+    # surfaces its answer: `_envelope` sets `count` to `len(rows)`
+    # unconditionally, so comparing those two can never fail. A limit below the
+    # row count is what makes the count observable at all.
+    narrowed = c.get("/api/issues/mine?status=active&limit=1", headers=tok).json()
+    assert len(narrowed["data"]) == 1
+    assert narrowed["truncated"] == {"limit": 1, "total": 2}
+
+    # And the admin queue narrows the same way, on the other column spelling.
+    assert titles("/api/admin/issues?status=active", adm) >= {"still open", "parked on the reporter"}
+    assert "done" not in titles("/api/admin/issues?status=active", adm)
+
+
 def test_webhook_is_posted_in_the_background_and_marked(state_backend, seeded_app_both, monkeypatch):
     if state_backend != "pg":
         pytest.skip("PG-only feature")
@@ -202,7 +261,9 @@ def test_webhook_is_posted_in_the_background_and_marked(state_backend, seeded_ap
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     row = c.post("/api/issues", json={"title": "Tables render raw", "kind": "bug"}, headers=tok).json()
 
-    assert f"#{row['number']} (bug)" in seen["text"]
+    # The headline names the report and the reporter, never a classification:
+    # with no caller sending a kind, printing one was a constant.
+    assert f"New issue #{row['number']} from " in seen["text"]
     assert c.get(f"/api/issues/{row['id']}", headers=tok).json()["webhook_delivered_at"] is not None
 
 
@@ -412,3 +473,354 @@ def test_the_409_names_who_actually_resolved_it(state_backend, seeded_app_both):
     message = second.json()["detail"]["message"]
     assert "None" not in message, f"the conflict hid the winner: {message!r}"
     assert first.json()["resolved_by"] in message
+
+
+def test_the_list_row_carries_what_the_page_renders(state_backend, seeded_app_both):
+    """`/api/issues/mine` must carry `external_key` and `external_category`.
+
+    The `/me/issues` row is named by the tracker's key and classified by its
+    category, and it is a static shell — this list response is the only place
+    it can read either from. `GET /api/issues/{id}` carrying them is not
+    enough: the list is what renders before anything is opened.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    filed = c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok).json()
+    queued = c.post("/api/issues", json={"title": "Still in the queue"}, headers=tok).json()
+
+    issue_reports_repo().apply_external_change(
+        filed["id"],
+        status="open",
+        external_category="Technical issues",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-123",
+    )
+
+    rows = {r["id"]: r for r in c.get("/api/issues/mine", headers=tok).json()["data"]}
+    assert rows[filed["id"]]["external_key"] == "SUP-123"
+    assert rows[filed["id"]]["external_category"] == "Technical issues"
+    # And the untriaged one carries them as null rather than omitting the
+    # keys — the row renders "no ticket yet", which it cannot do from an
+    # absent field without guessing.
+    assert rows[queued["id"]]["external_key"] is None
+    assert rows[queued["id"]]["external_category"] is None
+
+
+def test_has_unmirrored_asks_what_is_still_waiting_not_what_exists(state_backend, seeded_app_both):
+    """`_support_mirror_gap` renders its notice off this, so it has to mean
+    "a report is still waiting to reach a tracker" and not "a report exists".
+
+    The retired-tracker instance is why: every row there carries a key, and a
+    notice reading "nothing here is mirrored" over a queue full of tracker
+    links is false. Each of the three row states `_deliver_report` refuses to
+    send takes a report back out of the answer.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    admin = _auth(seeded_app_both["admin_token"])
+    repo = issue_reports_repo()
+
+    assert repo.has_unmirrored() is False, "an instance nobody has reported on is not ambiguous"
+
+    filed = c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok).json()
+    assert repo.has_unmirrored() is True
+
+    # Filed on the tracker: this row is mirrored and stops asking the question.
+    repo.mark_external_filed(filed["id"], external_key="SUP-123")
+    assert repo.has_unmirrored() is False, "a report the tracker holds is not waiting for one"
+
+    # Permanently refused: out of the queue until a human clears it, so it is
+    # not evidence that mirroring is unconfigured either.
+    refused = c.post("/api/issues", json={"title": "Refused"}, headers=tok).json()
+    assert repo.has_unmirrored() is True
+    repo.mark_external_error(refused["id"], error="rejected")
+    assert repo.has_unmirrored() is False
+
+    # Resolved locally: `_deliver_report` will not file it, so neither does this.
+    closed = c.post("/api/issues", json={"title": "Closed here"}, headers=tok).json()
+    assert repo.has_unmirrored() is True
+    c.post(f"/api/admin/issues/{closed['id']}/resolve", json={}, headers=admin)
+    assert repo.has_unmirrored() is False
+
+    # And a plain new report puts it back.
+    c.post("/api/issues", json={"title": "Still waiting"}, headers=tok)
+    assert repo.has_unmirrored() is True
+
+
+def test_has_unmirrored_ignores_reports_a_configured_cutover_excludes(state_backend, seeded_app_both):
+    """A report older than a configured cutover is excluded from delivery for
+    ever (`_deliver_report`), so it is not a backlog any of the named
+    variables could drain. Counting it would have the notice send an operator
+    to fix settings that would move nothing.
+
+    An ABSENT cutover applies no boundary, which is the opposite of what it
+    means to `list_pending_reports`: there it means "mirror nothing" and must
+    fail toward silence, here it is itself one of the missing settings and the
+    operator has yet to pick the instant that decides the scope.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    repo = issue_reports_repo()
+    c.post("/api/issues", json={"title": "Filed just now"}, headers=tok)
+
+    assert repo.has_unmirrored(cutover_at=None) is True, "no cutover chosen yet means no boundary"
+    assert repo.has_unmirrored(cutover_at=datetime.now(UTC) - timedelta(days=1)) is True
+    assert repo.has_unmirrored(cutover_at=datetime.now(UTC) + timedelta(days=1)) is False, (
+        "a report the cutover excludes for ever is not waiting for a tracker"
+    )
+
+
+def test_the_two_surfaces_agree_on_which_reports_are_waiting(state_backend, seeded_app_both, caplog):
+    """The log line and the /admin/issues notice must answer "is this report
+    waiting for a tracker" the same way, on every row state and both sides of
+    a cutover.
+
+    They did not, and that is why this exists: `has_unmirrored` applied the
+    cutover while the sender's warning did not, so a report older than a
+    configured cutover was named as a backlog the missing variables would
+    drain (Devin review on #2670). The row-state half carries the same risk -
+    `has_unmirrored` states not-filed / not-errored / not-resolved in SQL and
+    `_deliver_report` states it in Python - so this drives BOTH real paths
+    over the same rows rather than guarding only the clause that drifted.
+
+    `has_unmirrored` is a property of the table and the warning of one row, so
+    the comparison is per row on a table holding exactly that row.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    import logging
+    from datetime import UTC, datetime, timedelta
+
+    from app import support_config
+    from app.services import support_sender
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    admin = _auth(seeded_app_both["admin_token"])
+    repo = issue_reports_repo()
+
+    def warned(issue_id: str) -> bool:
+        """Whether the sender's log surface calls this report waiting.
+
+        Reads the real path, environment and all: the point is to compare
+        what the two SURFACES do, not what two copies of a predicate return.
+        """
+        support_config._warned.clear()
+        with caplog.at_level(logging.WARNING):
+            caplog.clear()
+            support_sender.deliver_report(issue_id)
+            return any(
+                r.levelno >= logging.WARNING and "outbound mirroring is OFF" in r.getMessage() for r in caplog.records
+            )
+
+    import os
+
+    os.environ.pop("AGNES_SUPPORT_INTAKE_URL", None)
+    os.environ.pop("AGNES_SUPPORT_INTAKE_SECRET", None)
+    try:
+        row = c.post("/api/issues", json={"title": "Waiting"}, headers=tok).json()
+
+        # 1. Pending, no cutover chosen: both say waiting.
+        os.environ.pop("AGNES_SUPPORT_CUTOVER_AT", None)
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is True
+        assert warned(row["id"]) is True
+
+        # 2. Pending, but older than a configured cutover: both say no.
+        future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+        os.environ["AGNES_SUPPORT_CUTOVER_AT"] = future
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is False
+        assert warned(row["id"]) is False
+
+        # 3. Pending and after the cutover: both say waiting again.
+        past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        os.environ["AGNES_SUPPORT_CUTOVER_AT"] = past
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is True
+        assert warned(row["id"]) is True
+
+        # 4-6. Each row state `_deliver_report` refuses to send takes the row
+        # out of BOTH answers. Same cutover throughout, so only the state moves.
+        repo.mark_external_filed(row["id"], external_key="SUP-1")
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is False
+        assert warned(row["id"]) is False
+
+        errored = c.post("/api/issues", json={"title": "Refused"}, headers=tok).json()
+        repo.mark_external_error(errored["id"], error="rejected")
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is False
+        assert warned(errored["id"]) is False
+
+        closed = c.post("/api/issues", json={"title": "Closed here"}, headers=tok).json()
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is True
+        c.post(f"/api/admin/issues/{closed['id']}/resolve", json={}, headers=admin)
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is False
+        assert warned(closed["id"]) is False
+    finally:
+        os.environ.pop("AGNES_SUPPORT_CUTOVER_AT", None)
+        support_config._warned.clear()
+
+
+def test_any_external_category_sees_a_stored_one(state_backend, seeded_app_both):
+    """The retired-tracker case, on a real row.
+
+    `_support_tracker_categorizes` falls back to this when the push secret is
+    gone, so that turning the tracker off does not hide the classifications it
+    already wrote.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    repo = issue_reports_repo()
+    row = c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok).json()
+
+    assert repo.any_external_category() is False, "a freshly filed report carries no category"
+
+    # Filed on the tracker but not yet triaged: it HAS a key and still has no
+    # category. The two columns are separate facts, and a check that confused
+    # them would show the Category column for an instance that has never had
+    # a single classification.
+    repo.mark_external_filed(row["id"], external_key="SUP-123")
+    assert repo.any_external_category() is False, "a filed-but-untriaged report is not a category"
+
+    repo.apply_external_change(
+        row["id"],
+        status="open",
+        external_category="Technical issues",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-123",
+    )
+    assert repo.any_external_category() is True
+
+
+def test_a_tracker_key_is_not_a_way_past_the_owner_boundary(state_backend, seeded_app_both):
+    """A third way to name a report must not be a way to READ one.
+
+    `get` resolves the tracker key alongside the number and the `iss_` id, and
+    it resolves only — `_owned_or_admin` runs on whatever row comes back. So a
+    tracker key reaches exactly what an `iss_` id for the same report reaches:
+    404 for the analyst, the report for an admin.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from src.repositories import issue_reports_repo
+
+    repo = issue_reports_repo()
+    c = seeded_app_both["client"]
+    theirs = repo.create(
+        title="theirs",
+        body=None,
+        kind="bug",
+        created_by="other-user",
+        created_by_email=None,
+        source_surface="web",
+        page_url=None,
+        context=None,
+    )
+    assert repo.mark_external_filed(theirs["id"], external_key="TEAG-500")
+
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    assert c.get("/api/issues/TEAG-500", headers=analyst).status_code == 404
+    assert c.get(f"/api/issues/{theirs['id']}", headers=analyst).status_code == 404
+    assert c.get("/api/issues/TEAG-500", headers=admin).status_code == 200, "an admin sees it by key too"
+
+
+def test_the_refusal_reads_the_same_whichever_ref_form_missed(state_backend, seeded_app_both):
+    """The 404 is written so a link is never a way to find out whether a
+    report exists. A third lookup path must not leak that distinction — not
+    through the wording, not through the error shape, not through the status.
+
+    Four refusals here: someone else's report by id and by tracker key, and a
+    ref of each form that matches nothing at all. Only the echoed ref differs,
+    and it is the caller's own input.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from src.repositories import issue_reports_repo
+
+    repo = issue_reports_repo()
+    c = seeded_app_both["client"]
+    theirs = repo.create(
+        title="theirs",
+        body=None,
+        kind="bug",
+        created_by="other-user",
+        created_by_email=None,
+        source_surface="web",
+        page_url=None,
+        context=None,
+    )
+    assert repo.mark_external_filed(theirs["id"], external_key="TEAG-501")
+    tok = _auth(seeded_app_both["analyst_token"])
+
+    def refusal(ref: str) -> dict:
+        r = c.get(f"/api/issues/{ref}", headers=tok)
+        assert r.status_code == 404, r.text
+        body = r.json()
+        # The ref is the caller's own input; everything else must be identical.
+        return {**body["detail"], "message": body["detail"]["message"].replace(ref, "<ref>")}
+
+    hidden_by_key = refusal("TEAG-501")
+    hidden_by_id = refusal(theirs["id"])
+    absent_key = refusal("TEAG-999")
+    absent_id = refusal("iss_nope")
+    assert hidden_by_key == hidden_by_id == absent_key == absent_id
+
+
+# The drawer renders `page_url` as an anchor an admin clicks in their own
+# session, and the field is client-supplied on every write path that reaches
+# it (#2643). The render path refuses an unsafe destination; these pin that
+# no row carries one in the first place, which is what also protects the
+# webhook mirror and the support forwarder, neither of which is that renderer.
+#
+# One loop rather than a parametrize: `seeded_app_both` is function-scoped and
+# builds the whole app, so ten destinations would be ten app builds per
+# backend to exercise one pure function. The destination is in every assertion
+# message, so a failure still names which spelling got through.
+def test_a_page_url_the_drawer_could_not_link_never_reaches_the_row(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    for destination in UNSAFE_DESTINATIONS:
+        r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
+        assert r.status_code == 400, f"{destination!r}: {r.text}"
+        assert r.json()["detail"]["error"] == "invalid_page_url", destination
+    # Refused, not stored-and-hidden: none of them was written.
+    assert c.get("/api/issues/mine", headers=tok).json()["count"] == 0
+
+
+def test_the_page_urls_a_real_client_sends_are_still_accepted(state_backend, seeded_app_both):
+    """The web dialog sends an absolute URL, `agnes issue report --url` and
+    the MCP tool usually send a path. Both have to keep working, or the check
+    has taken the context away instead of the scheme."""
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    for destination in (
+        "/chat?session=abc",
+        "https://agnes.example.com/admin/tables",
+        "http://localhost:8000/me/issues",
+        "mailto:support@example.com",
+        "?tab=queue",
+    ):
+        r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
+        assert r.status_code == 201, f"{destination!r}: {r.text}"
+        assert r.json()["page_url"] == destination

@@ -202,7 +202,11 @@
           if (s.kbStrategy !== 'incremental') p.where_filters = s.kbWhereFilters;
           return p;
         }
-        // whole
+        // whole — `base.sync_schedule` was set above, so the refresh choice
+        // (on_change / manual / an expression) reaches the row exactly as it
+        // does for the Filtered export and Direct branches. Whole table is
+        // the wizard's default Keboola mode, so dropping it here would have
+        // sent every new table onto the hourly materialization fallback.
         return Object.assign(base, {
           query_mode: 'materialized', bucket: row.bucket, source_table: row.sourceTable,
           server_only: s.serverOnly,
@@ -519,6 +523,16 @@
     // table's JSON here would rebuild the previous table's filter rows.
     var wf = document.getElementById('rtfKbWhereFilters');
     if (wf) { wf.value = ''; wf.style.display = 'none'; }
+
+    // TEAG-45 Part 1c — a freshly-registered Keboola `local` table defaults
+    // to "when the data changes in Keboola" rather than the legacy "every
+    // sweep whether or not it changed". Reset on every open, same as every
+    // other Configure-step control above.
+    var refreshMode = document.getElementById('rtfRefreshMode');
+    if (refreshMode) {
+      refreshMode.value = 'on_change';
+      onRefreshModeChange();
+    }
   }
 
   function close() {
@@ -921,10 +935,43 @@
     });
   }
 
+  // TEAG-45 Part 1c — the wizard only ever WRITES a refresh mode (a fresh
+  // registration has no prior `sync_schedule` to classify back), unlike the
+  // Edit modal's `_kbClassifySchedule` (admin_tables.html), which loads an
+  // existing row's value.
+  var REFRESH_MODE_HINTS = {
+    on_change: 'Agnes checks Keboola Storage on every sync cycle and downloads only when the table changed.',
+    scheduled: 'Downloaded whenever the schedule below says it is due, whether or not it changed.',
+    manual: 'Never on the sweep — Sync now, the API, or a Keboola flow trigger.',
+  };
+
+  /** Toggle the free-text schedule field for the Keboola-only refresh-mode
+   *  selector; `on_change`/`manual` need no expression at all. */
+  function onRefreshModeChange() {
+    var sel = document.getElementById('rtfRefreshMode');
+    if (!sel) return;
+    var mode = sel.value;
+    var hint = document.getElementById('rtfRefreshModeHint');
+    if (hint) hint.textContent = REFRESH_MODE_HINTS[mode] || '';
+    var scheduleField = document.getElementById('rtfSyncScheduleField');
+    if (scheduleField && state && state.sourceType === 'keboola') {
+      scheduleField.hidden = mode !== 'scheduled';
+    }
+  }
+
   function _applyModeVisibility() {
     var shape = state.connector.modeShape(state.mode);
     document.getElementById('rtfProjectField').hidden = !shape.project;
     document.getElementById('rtfScheduleRow').hidden = !shape.schedule;
+
+    // The refresh-mode choice only exists for Keboola — every other
+    // connector keeps its plain free-text schedule field, unchanged.
+    var isKeboola = state.sourceType === 'keboola';
+    document.getElementById('rtfRefreshModeRow').hidden = !(shape.schedule && isKeboola);
+    if (shape.schedule) {
+      if (isKeboola) onRefreshModeChange();
+      else document.getElementById('rtfSyncScheduleField').hidden = false;
+    }
 
     var customField = document.getElementById('rtfCustomQueryField');
     var kbFilterField = document.getElementById('rtfKbFilterField');
@@ -962,11 +1009,24 @@
     return isNaN(n) ? null : n;
   }
 
+  /** The `sync_schedule` value the current selection resolves to. For
+   *  Keboola, `on_change`/`manual` come straight from the refresh-mode
+   *  selector; every other connector — and Keboola's own "On a schedule"
+   *  choice — reads the free-text expression, exactly as before. */
+  function _resolveSyncSchedule() {
+    if (state.sourceType === 'keboola') {
+      var mode = (document.getElementById('rtfRefreshMode') || {}).value;
+      if (mode === 'on_change') return 'on_change';
+      if (mode === 'manual') return 'manual';
+    }
+    return (document.getElementById('rtfSyncSchedule').value || '').trim() || null;
+  }
+
   function _collectSettings() {
     var s = {
       description: (document.getElementById('rtfDescription').value || '').trim() || null,
       folder: (document.getElementById('rtfFolder').value || '').trim() || null,
-      syncSchedule: (document.getElementById('rtfSyncSchedule').value || '').trim() || null,
+      syncSchedule: _resolveSyncSchedule(),
       serverOnly: !!document.getElementById('rtfServerOnly').checked,
       project: (document.getElementById('rtfProject').value || '').trim() || null,
       customQuery: (document.getElementById('rtfCustomQuery').value || '').trim(),
@@ -997,6 +1057,15 @@
       return;
     }
     var settings = _collectSettings();
+    if (state.sourceType === 'keboola') {
+      // "On a schedule" with no schedule would register the legacy empty
+      // string — "every sweep" — which is not what the admin picked.
+      var refreshMode = (document.getElementById('rtfRefreshMode') || {}).value;
+      if (refreshMode === 'scheduled' && !settings.syncSchedule) {
+        _toast('Enter a schedule (e.g. every 6h, daily 03:00) or choose another refresh mode.', 'error');
+        return;
+      }
+    }
     if (rows.length === 1) {
       var renamed = (document.getElementById('rtfViewName').value || '').trim();
       if (renamed) rows[0] = Object.assign({}, rows[0], { name: renamed });
@@ -1074,6 +1143,7 @@
     onSelectAllChange: onSelectAllChange,
     addManualRow: addManualRow,
     onKbStrategyChange: onKbStrategyChange,
+    onRefreshModeChange: onRefreshModeChange,
     submit: submit,
   };
 })();

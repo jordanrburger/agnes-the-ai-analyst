@@ -15,7 +15,7 @@ from pathlib import Path
 
 import duckdb
 
-from connectors.bigquery.auth import get_metadata_token, BQMetadataAuthError
+from connectors.bigquery.auth import BQMetadataAuthError, get_metadata_token
 from src.analytics_backend import analytics_backend
 
 logger = logging.getLogger(__name__)
@@ -45,13 +45,11 @@ def _maybe_instrument(con, db_tag: str):
 # `src.duckdb_conn` so connectors / CLI / scripts can import it without
 # pulling the heavy `connectors.bigquery.auth` dep that this module
 # imports above.
-from src.duckdb_conn import _open_duckdb  # noqa: F401, E402  (re-export)
-
 # The access-policy scalar functions (`agnes_hmac`). Stdlib-only at import
 # time on purpose — see that module's closing note — so it costs this import
 # graph (which the CLI walks on every command) nothing.
-from src.access_policy_udf import register_policy_udfs  # noqa: E402
-
+from src.access_policy_udf import register_policy_udfs
+from src.duckdb_conn import _open_duckdb
 
 _SAFE_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 
@@ -1750,7 +1748,7 @@ CREATE TABLE IF NOT EXISTS user_journey_state (
 );
 
 -- glossary_terms: v93. Keboola semantic-glossary import destination
--- (docs/superpowers/specs/2026-07-17-keboola-glossary-import-design.md).
+-- (docs/semantic-layer.md).
 -- id = "keboola/{model_uuid}/{slug(term)}" for Keboola-sourced rows, or
 -- admin-chosen for source='manual' rows. see_also is an opaque string
 -- list (not resolved/validated against other Metastore types).
@@ -2012,7 +2010,7 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_flows (
 )
 
 
-import threading  # noqa: E402
+import threading
 
 _system_db_lock = threading.Lock()
 _system_db_conn: duckdb.DuckDBPyConnection | None = None
@@ -3084,7 +3082,29 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
                     from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
 
                     token = resolve_snowflake_token_for_token_env(token_env)
-                if not token:
+                    if not token:
+                        token = resolve_remote_attach_token(token_env)
+                elif token_env and extension == "keboola":
+                    # #2624/#2711 (Devin review — BUG + SEC): shared with the
+                    # rebuild path's replay of the same row
+                    # (`src.orchestrator.SyncOrchestrator._attach_remote_
+                    # extensions`), so the two can never drift apart on
+                    # which credential a Keboola alias resolves to. For a
+                    # connection-scoped alias this DELIBERATELY does not
+                    # fall through to the generic env/named-secret resolver
+                    # below — every Keboola `_remote_attach` row shares the
+                    # same literal `token_env`, so a fallback would silently
+                    # ATTACH a named connection's URL with the GLOBAL
+                    # project's token (CWE-668) instead of skipping the
+                    # ATTACH. This is what fixed a fresh read-only
+                    # connection failing every query against a named
+                    # connection's views even after a correct rebuild: this
+                    # path used to always resolve the global token here,
+                    # same as the generic fallback below would.
+                    from connectors.keboola.remote_attach import resolve_keboola_attach_token
+
+                    token = resolve_keboola_attach_token(alias, token_env, fallback=resolve_remote_attach_token)
+                elif token_env:
                     token = resolve_remote_attach_token(token_env)
                 safe_url = escape_sql_string_literal(url)
 
@@ -5279,7 +5299,7 @@ def _v46_to_v47(conn: duckdb.DuckDBPyConnection) -> None:
         from src.fts import ensure_knowledge_fts_index
 
         ensure_knowledge_fts_index(conn)
-    except Exception:  # noqa: BLE001 — best-effort migration, see docstring
+    except Exception:
         # Logged at the call site (``ensure_knowledge_fts_index`` already
         # WARNs on duckdb.Error); only surfaces here for non-DuckDB
         # escapes. Schema bump must proceed regardless.
@@ -7064,7 +7084,7 @@ def _v91_to_v92(conn: duckdb.DuckDBPyConnection) -> None:
 
 def _v92_to_v93(conn: duckdb.DuckDBPyConnection) -> None:
     """v92→v93: ``glossary_terms`` — Keboola semantic-glossary import
-    destination (docs/superpowers/specs/2026-07-17-keboola-glossary-import-design.md).
+    destination (docs/semantic-layer.md).
 
     Additive-only; ``_SYSTEM_SCHEMA`` already creates the table on fresh
     installs (no-op ``CREATE TABLE IF NOT EXISTS`` here).

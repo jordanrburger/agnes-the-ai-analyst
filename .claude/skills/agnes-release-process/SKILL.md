@@ -115,11 +115,12 @@ comes from Devin's verdict. Arm the CI monitor's autofix (Claude Code desktop's
 CI popover, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`) so
 review comments and CI failures wake the session, and arm auto-merge. Draft is
 for work that is actually unfinished or that you deliberately do not want
-merged. **The release-cut PR is the exception:** `daily-cut.yml` already armed
-its auto-merge when it opened the PR, so it needs an approving review and
-nothing else. `agnes-releaser` still never runs `gh pr merge` on it — not
-because the cut must be merged by hand, but because arming the queue is the
-cut workflow's job and approving is a human's; the agent has neither role.
+merged. **The release-cut PR is the exception:** `daily-cut.yml` does not arm
+auto-merge; `release-cut-approve.yml` approves the cut once its content
+verifies and queues it in the same run (see above). `agnes-releaser` still
+never runs `gh pr merge` on it — not because the cut must be merged by hand,
+but because queueing and approving are that workflow's job (or, without its
+token, a human's); the agent has neither role.
 
 Since 2026-09-07 a GitHub merge queue on `main` lands ready PRs — the
 hand-driven merge trains are retired. Queue a PR with
@@ -177,6 +178,14 @@ investigate the tracking issue before any further push.
 
 Manual rollback, forced target, and weekly tag-pruning operator commands
 live in `docs/RELEASING.md`.
+
+## Infra module tags are not guaranteed to propagate
+
+`propagate-infra-tag.yml` only opens a PR bumping `keboola/agnes-infra-template`,
+and it skips with a warning when `TEMPLATE_REPO_TOKEN` is unset, leaving the
+update to Renovate. After publishing an `infra-vX.Y.Z` tag, check that the
+template's `?ref=infra-v…` pin moved. Deployments pinned outside the template
+need their own bump.
 
 ## Tests before push
 

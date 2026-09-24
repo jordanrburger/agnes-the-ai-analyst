@@ -7,8 +7,9 @@ by ``tests/db_pg/test_file_corpora_contract.py``.
 
 from __future__ import annotations
 
+import builtins
 import secrets
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -29,7 +30,7 @@ class FileCorporaPgRepository:
         *,
         name: str,
         slug: str,
-        description: Optional[str],
+        description: str | None,
         created_by: str,
         origin: str = "uploaded",
     ) -> str:
@@ -59,7 +60,7 @@ class FileCorporaPgRepository:
             )
         return corpus_id
 
-    def get(self, corpus_id: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    def get(self, corpus_id: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
         """Fetch one corpus by id. Returns ``None`` if not found."""
         guard = "" if include_deleted else " AND deleted_at IS NULL"
         with self._engine.connect() as conn:
@@ -73,7 +74,7 @@ class FileCorporaPgRepository:
             )
         return dict(row) if row else None
 
-    def get_by_slug(self, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    def get_by_slug(self, slug: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
         """Fetch one corpus by slug. Returns ``None`` if not found or soft-deleted."""
         guard = "" if include_deleted else " AND deleted_at IS NULL"
         with self._engine.connect() as conn:
@@ -83,13 +84,25 @@ class FileCorporaPgRepository:
             ).first()
         return self.get(row[0], include_deleted=include_deleted) if row else None
 
+    def slugs_for_ids(self, corpus_ids: list[str]) -> dict[str, str]:
+        """Mirrors the DuckDB sibling — see its docstring for why this
+        exists (one query over the caller's already-scoped id list)."""
+        if not corpus_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, slug FROM file_corpora WHERE id = ANY(:ids) AND deleted_at IS NULL"),
+                {"ids": list(corpus_ids)},
+            ).all()
+        return {r[0]: r[1] for r in rows}
+
     def list(
         self,
         *,
-        search: Optional[str] = None,
-        created_by: Optional[str] = None,
+        search: str | None = None,
+        created_by: str | None = None,
         limit: int = 200,
-    ) -> List[Dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """List live (non-soft-deleted) corpora, name-ordered.
 
         ``created_by`` filters to one creator in SQL — see the DuckDB
@@ -97,7 +110,7 @@ class FileCorporaPgRepository:
         rather than a full read.
         """
         query = "SELECT * FROM file_corpora WHERE deleted_at IS NULL"
-        params: Dict[str, Any] = {}
+        params: dict[str, Any] = {}
         if search:
             query += " AND name ILIKE :search"
             params["search"] = f"%{search}%"
@@ -110,7 +123,7 @@ class FileCorporaPgRepository:
             rows = conn.execute(sa.text(query), params).mappings().all()
         return [dict(r) for r in rows]
 
-    def list_all(self) -> List[Dict[str, Any]]:
+    def list_all(self) -> builtins.list[dict[str, Any]]:
         """Every live corpus, name-ordered — no cap.
 
         The unbounded twin of :meth:`list`, whose ``limit`` defaults to 200.
@@ -164,7 +177,7 @@ class FileCorporaPgRepository:
             return False
         cols = list(fields)
         sets = ", ".join(f"{c} = :{c}" for c in cols)  # identifiers come from _UPDATABLE
-        params: Dict[str, Any] = {c: fields[c] for c in cols}
+        params: dict[str, Any] = {c: fields[c] for c in cols}
         params["id"] = corpus_id
         with self._engine.begin() as conn:
             res = conn.execute(

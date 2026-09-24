@@ -13,15 +13,27 @@ Admin-managed git repos cloned nightly to `${DATA_DIR}/marketplaces/<slug>/` so
 FastAPI can read their contents from disk.
 
 - Register via `/admin/marketplaces` (admin UI) or `POST /api/marketplaces`.
-- Scheduler calls `POST /api/marketplaces/sync-all` (admin-only, authed via
-  `SCHEDULER_API_TOKEN`) at `daily 03:00` UTC. Routing through HTTP keeps the
-  app the sole writer to `system.duckdb` — the previous in-process call from the
-  scheduler container raced the app's long-lived DB handle and 500-ed on
-  `Could not set lock on file`.
+- Scheduler enqueues a `marketplaces-sync` job (`POST /api/jobs`, authed via
+  `SCHEDULER_API_TOKEN`) at `daily 03:00` UTC; a worker process runs it
+  (`app/worker/kinds.py` → `src.marketplace.sync_marketplaces`, the same body
+  behind the admin-only `POST /api/marketplaces/sync-all`). Routing through
+  HTTP keeps the app the sole writer to `system.duckdb` — the previous
+  in-process call from the scheduler container raced the app's long-lived DB
+  handle and 500-ed on `Could not set lock on file`.
 - Manual re-sync from the UI ("Sync now") hits `POST /api/marketplaces/{id}/sync`.
-- PATs for private repos persist to `${DATA_DIR}/state/.env_overlay` (chmod 600)
-  as `AGNES_MARKETPLACE_<SLUG>_TOKEN`. DuckDB stores only the env-var name
-  (`token_env`), never the secret.
+- PATs for private repos persist through the shared `persist_overlay_token`
+  helper (`app/secrets.py`), whose backend depends on `$AGNES_VAULT_KEY` —
+  the registry stores only the env-var name (`token_env`), never the secret,
+  in every case:
+  - **key present and a valid Fernet key** (production): Fernet-encrypted into
+    the `system_secrets` table, namespaced `env_overlay/<name>`, and an
+    `env-overlay-changed` event tells the other processes to re-read it.
+  - **key absent** (deliberately keyless / single-process): the legacy path —
+    `${DATA_DIR}/state/.env_overlay` (chmod 600) as
+    `AGNES_MARKETPLACE_<SLUG>_TOKEN`.
+  - **key set but malformed**: the write is refused with
+    `VaultKeyInvalidError` rather than silently falling back to that plaintext
+    file.
 - **Any git host, not just GitHub.** The token is handed to git through a
   per-invocation credential helper reading `$AGNES_TOKEN` / `$AGNES_USERNAME`
   from the subprocess environment — never argv, never `.git/config`. The Basic
@@ -84,9 +96,10 @@ A grant is eligibility, not inclusion: the served set is
 `/marketplace`; grants held at `requirement='required'` are always-in-stack
 for the granted groups' members (no subscription row needed, unsubscribe
 returns 409) — the same tier semantics the StackResolver applies to data
-packages. The separate global `marketplace_plugins.is_system` flag remains
-the instance-wide mandatory path (fans out materialized subscriptions to
-every user).
+packages. The former global `marketplace_plugins.is_system` flag was retired
+in migration `0098_everyone_becomes_a_scope` — an instance-wide mandatory plugin is now a
+`requirement='required'` grant at `scope='everyone'`; the column survives only
+as a legacy read for the DuckDB-side reconcile.
 
 **Two filtering layers — `admin_disabled` gates above RBAC.** Before the
 grant/group join runs, a plugin an admin disables via the `/admin/marketplaces`
@@ -111,8 +124,7 @@ URL is reachable only by a caller who already knows it. Pinned by
 `tests/test_admin_disabled_curated_surfaces.py`.
 
 The only surface that still shows a disabled plugin in the UI is the Details
-modal, where it can be re-enabled. Disabling also clears `is_system` (re-enabling does **not** restore
-it), and the disabled state survives nightly sync and the built-in re-seed on
+modal, where it can be re-enabled. The disabled state survives nightly sync and the built-in re-seed on
 boot (the `replace_for_marketplace` upsert never resets `admin_disabled`), so a
 disabled plugin stays disabled across restarts.
 

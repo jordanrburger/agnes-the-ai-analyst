@@ -12,6 +12,7 @@ from cli.main import app
 from cli.query_hints import (
     column_not_found_hint,
     missing_table,
+    policied_table_snapshot_hint,
     remote_table_hint,
     unregistered_table_hint,
 )
@@ -53,6 +54,36 @@ class TestMissingTableHelper:
         hint = remote_table_hint("unit_economics", surface="mcp")
         assert "query" in hint
         assert "agnes query --remote" not in hint
+
+    def test_policied_table_snapshot_hint_cli_surface(self):
+        hint = policied_table_snapshot_hint("orders", surface="cli")
+        assert "orders" in hint
+        assert "server_only" in hint
+        assert "agnes snapshot create orders" in hint
+
+    def test_policied_table_snapshot_hint_mcp_surface(self):
+        hint = policied_table_snapshot_hint("orders", surface="mcp")
+        assert "orders" in hint
+        assert "server_only" in hint
+        assert "agnes snapshot create" not in hint
+
+    def test_policied_table_snapshot_hint_drops_policy_claim_when_unpolicied(self):
+        """Devin review (PR #2519): `server_only` alone does not mean a
+        policy is attached — the hint must not tell an analyst their
+        `snapshot create` fetch is "policy-applied" for a table with no
+        policy to apply."""
+        hint = policied_table_snapshot_hint("orders", surface="cli", policied=False)
+        assert "policy-applied" not in hint
+        assert "agnes snapshot create orders" in hint
+
+        mcp_hint = policied_table_snapshot_hint("orders", surface="mcp", policied=False)
+        assert "policy-applied" not in mcp_hint
+
+    def test_policied_table_snapshot_hint_default_keeps_policy_claim(self):
+        """Backward-compatible default: an existing caller that doesn't pass
+        `policied` keeps the original "policy-applied" wording."""
+        hint = policied_table_snapshot_hint("orders", surface="cli")
+        assert "policy-applied" in hint
 
 
 class TestColumnAndUnregisteredTableHintsReExported:

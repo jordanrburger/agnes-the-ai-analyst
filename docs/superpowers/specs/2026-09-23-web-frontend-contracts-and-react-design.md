@@ -22,8 +22,8 @@ linter, no JS tests. Measured on `main` at 7ab7f1c0a:
 |---|---|
 | Lines under `app/web` | ~201 000 |
 | `app/web/router.py` | 15 755 lines, 134 web routes |
-| API routes | 699 (113 declare `response_model=`, 326 return bare `dict`) |
-| Templates | 141 (80 pure server-rendered, 61 fetch JSON client-side) |
+| `/api/` routes | 703 — the liveness census is the inventory of record; the typing split (113 declare `response_model=`, 326 return a bare `dict`) was measured on the analysis snapshot, which had 699 |
+| Templates | 164 files (census); the rendering split (80 pure server-rendered, 61 fetch JSON client-side) covers the 141 page templates of the analysis snapshot, i.e. excluding `_*` partials and `macros/` |
 | `innerHTML` assignments | 797 |
 | Duplicated helpers | `esc` ×30, `toast` ×18, `api` ×15, `escapeHtml` ×12, `openModal`/`closeModal` ×10 |
 | Chat client | `chat.js`, ~4 600 lines over a WebSocket |
@@ -58,7 +58,8 @@ Success criteria, all machine-checked:
 
 1. Every migrated page passes the visual-parity gate against its legacy
    rendering at the reviewed tolerance for that page (Plan B) and the
-   accessibility gate (no serious/critical axe violations).
+   accessibility gate (no axe violation from the WCAG 2.1 AA tag set outside
+   the page's shrink-only allowlist, whatever axe's `impact` says).
 2. Every API route the SPA calls has a Pydantic `response_model`; the SPA's
    client is generated from the committed OpenAPI snapshot; the count of
    untyped routes can only shrink (Plan A ratchet).
@@ -159,10 +160,15 @@ Each contract has one owner file, one validator, and one CI guard:
   `<div id="agnes-spa">` containing
   `<div data-agnes-spa-portal class="tailwindcss-preflight"></div>` for Radix portals.
 - A `<script id="agnes-bootstrap" type="application/json">` block carries what
-  Jinja already knows: `user`, `instance_name`, `instance_brand`,
-  `instance_brand_short`, `instance_theme`, `nav_style`, `csrf_token`, feature
-  flags, `spa_routes` and the brand token map. The SPA never fetches its own
-  bootstrap.
+  Jinja already knows: `user`, `csrf_token`, `instance` (`name`, `brand`,
+  `brand_short`, `theme`, `nav_style`), `features` (the route guards' current
+  values), `route` and `routes` (the server-owned SPA route list). The brand
+  token map is **not** in the JSON: the shell emits it as CSS (`--ds-*` under
+  `#agnes-spa`), so the bundle reads tokens exactly the way every Jinja page
+  does — and only when an operator brand is active or the instance theme is
+  `paper`. The bundled default brand is generated from the paper theme, so on
+  an explicit `blue`/`navy`/`dark` the SPA inherits the theme's variables
+  instead of being repainted paper. The SPA never fetches its own bootstrap.
 - Missing manifest (Node not run, Python-only test lane) renders the shared
   `failed` state panel instead of a 500; Python tests never need Node.
 - Dev: `AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the
@@ -206,10 +212,12 @@ Why it fits the gradual replacement, despite the concern that a
   no client-side ambiguity to resolve, so any router works; the question is
   which one gives the best type safety and the least custom glue.
 - The generated `routeTree.gen.ts` is a machine-readable list of client routes.
-  `web/src/spa-routes.test.ts` asserts the set of route paths equals the set in
-  `web/spa-routes.json`, so a route added on one side without the other fails
-  CI. React Router's config-object routes can be checked the same way, but only
-  after hand-maintaining a parallel list.
+  `web/src/spa-routes.test.ts` reads its `FileRoutesByFullPath` keys and asserts
+  two directions: every generated route has an entry in `web/spa-routes.json`,
+  and every `spa: true` entry has a generated route (a `spa: false` entry may
+  still lack one — listed, not yet built). A route added on one side without
+  the other fails CI. React Router's config-object routes can be checked the
+  same way, but only after hand-maintaining a parallel list.
 - Search-param and path-param typing (`validateSearch` with zod) removes a
   whole class of the tracker's "wrong field name" bugs on list/filter pages.
 - The company UI monorepo already uses TanStack Router in its boilerplate and
@@ -286,8 +294,12 @@ Therefore, in Phases 3–5:
 
 ## 11. Gates
 
-All gates run in CI on the e2e compose stack (`docker-compose.e2e.yml`) and
-locally against `uvicorn` on `:8000`.
+All gates run against one environment, identically in CI and locally: a
+dev-mode `uvicorn` started by `web/gates/serve.sh` (`LOCAL_DEV_MODE=1`, a
+fresh `DATA_DIR`, every off-by-default page switch on, port
+`AGNES_GATES_PORT`, default `8000`). The e2e compose stack is not involved —
+the gates test rendering, not deployment, and a compose build would put
+Docker on the critical path of every PR.
 
 - **Visual parity** (Playwright + pixelmatch). Two modes. `selftest` renders
   the same page twice with a fixed clock, `reducedMotion`, and masked dynamic
@@ -296,9 +308,11 @@ locally against `uvicorn` on `:8000`.
   registered only for paths listed in `web/spa-routes.json`) and `<path>` and
   compares with the per-page `maxDiffRatio` from `web/gates/pages.json`. The
   tolerance is a reviewed number in a reviewed file, never a flag.
-- **Accessibility** (`@axe-core/playwright`). Serious/critical violations fail;
-  a shrink-only allowlist `web/gates/a11y-allowlist.json` records today's debt
-  per page.
+- **Accessibility** (`@axe-core/playwright`, tags `wcag2a wcag2aa wcag21a
+  wcag21aa`). Every violation in that tag set fails, regardless of axe's
+  `impact` — impact is recorded on each finding for triage, never used as a
+  filter (Plan B, Task 4 is the authoritative policy); a shrink-only allowlist
+  `web/gates/a11y-allowlist.json` records today's debt per page.
 - **Design-system validation** (`@keboola/validate-ui` scoring the served URL)
   runs advisory (`continue-on-error: true`) on every route in the manifest,
   Jinja and SPA alike — the legacy scores are the baseline a migrated page is
@@ -316,7 +330,9 @@ locally against `uvicorn` on `:8000`.
 ## 12. Security
 
 - **XSS.** React escapes by default; `dangerouslySetInnerHTML` is lint-banned
-  except in one `Markdown` component that wraps the existing sanitiser path.
+  except in one `Markdown` component that wraps the existing sanitiser path —
+  enforced by `no-restricted-syntax` in `web/eslint.config.js` (Plan C Task 4),
+  with `src/components/Markdown.tsx` as the one file-level exemption.
   Each migrated page retires its share of the 797 `innerHTML` sites.
 - **CSRF.** Unchanged cookie model: `access_token` cookie + `web_csrf` cookie +
   `X-CSRF-Token` header. The SPA's `openapi-fetch` client adds the header from
@@ -357,8 +373,10 @@ locally against `uvicorn` on `:8000`.
 - `config/brands/agnes-paper.json` is **generated** from `design-tokens.css`
   by `scripts/brand_from_tokens.py` and a test asserts the round trip, so the
   default brand cannot drift from today's look.
-- `app/branding.py` resolves the active brand (`instance.brand_file` →
-  `AGNES_BRAND_FILE` → bundled default), and emits two CSS blocks:
+- `app/branding.py` resolves the active brand (`AGNES_BRAND_FILE` env →
+  `instance.brand_file` → bundled default; the environment wins over
+  `instance.yaml` exactly as for every other knob in `docs/CONFIGURATION.md`,
+  and Plan A Task 3 implements this order), and emits two CSS blocks:
   `brand_css_overrides()` for legacy pages (`--ds-*`; the legacy `theme:` keys
   in `instance.yaml` keep winning, so existing operators see no change) and
   `brand_spa_tokens()` for the SPA root (§9). `shell` maps to `nav_style`

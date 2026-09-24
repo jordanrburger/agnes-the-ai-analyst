@@ -49,7 +49,11 @@ def _node(script: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    # On stdin, not `-e`: the script inlines whole shipped modules, and Linux
+    # caps a single argv string at 128 KiB (MAX_ARG_STRLEN) — the shell grew
+    # past it and every test here died with "Argument list too long" in CI
+    # while passing on macOS, whose limit is larger.
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -361,9 +365,7 @@ window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: false });
 """
     )
     res = _node(script)
-    assert res["href"] == "/admin/mcp-sources/s9", (
-        f"it waited for an apps section that cannot exist here: {res['all']}"
-    )
+    assert res["href"] == "/admin/mcp-sources/s9", f"it waited for an apps section that cannot exist here: {res['all']}"
     assert not [c for c in res["all"] if "/materialize" in c], (
         f"it materialized a lister on an instance that cannot show apps: {res['all']}"
     )
@@ -396,8 +398,7 @@ def test_reading_the_app_list_sends_what_the_registry_requires():
     )
     panel = (JS / "linked_apps_panel.js").read_text(encoding="utf-8")
     assert "data-la-refresh" not in panel, (
-        "the refresh switch is back — nothing refreshes these tools, so it promises what "
-        "the product does not do"
+        "the refresh switch is back — nothing refreshes these tools, so it promises what the product does not do"
     )
 
 
@@ -453,10 +454,7 @@ def test_a_failed_app_grant_is_named_and_keeps_the_admin_on_the_page():
     )
     res = _node(script)
     assert res["hrefAfterPartial"] == "", f"a partial failure navigated away: {res['all']}"
-    assert res["href"] == "/admin/mcp-sources/s1", (
-        f"the retry never finished: href={res['href']!r}, calls={res['all']}"
-    )
-
+    assert res["href"] == "/admin/mcp-sources/s1", f"the retry never finished: href={res['href']!r}, calls={res['all']}"
 
 
 # ── MCP source: the tool toggles have to reach the registry ──────────────────
@@ -574,9 +572,7 @@ def test_a_tool_toggled_off_is_never_registered():
         )
     )
     names = [b["original_name"] for b in res["bodies"]]
-    assert names == [], (
-        f"a tool the admin switched off was registered anyway: {names}"
-    )
+    assert names == [], f"a tool the admin switched off was registered anyway: {names}"
 
 
 def test_the_tools_are_registered_before_the_groups_are_granted():
@@ -797,9 +793,11 @@ window.AgnesMcpBuilder.open({ mount, editSourceId: 's1' });
 
 def test_the_loaded_source_is_the_panel_and_the_baseline():
     """Both, from one read: what the admin sees, and what save compares to."""
-    res = _node(_edit_script(r"""
+    res = _node(
+        _edit_script(r"""
   process.stdout.write(JSON.stringify({ all: CALLS }));
-"""))
+""")
+    )
     assert "GET /api/admin/mcp-sources/s1" in res["all"], f"the source was never loaded: {res['all']}"
     # The group list is fetched too — a grant is stored as an id, and a chip
     # reading "g2" is not access an admin can check at a glance.
@@ -816,7 +814,8 @@ def test_a_tool_turned_off_is_disabled_not_deleted():
     confirmation and no undo, for an admin doing the cautious thing after
     seeing a tool marked "writes".
     """
-    res = _node(_edit_script(r"""
+    res = _node(
+        _edit_script(r"""
   fire('click', { 'data-mcp-tool': 'write_row' });
   for (let i = 0; i < 4; i++) await flush();
   fire('click', { id: 'mcp-save' });
@@ -825,7 +824,8 @@ def test_a_tool_turned_off_is_disabled_not_deleted():
     all: CALLS, href: window.location.href,
     body: (BODIES['PUT /api/admin/mcp-tools/s1__write'] || [])[0] || null,
   }));
-"""))
+""")
+    )
     assert not [c for c in res["all"] if c.startswith("DELETE /api/admin/mcp-tools")], (
         f"turning a tool off still destroys its registration: {res['all']}"
     )
@@ -868,20 +868,23 @@ def test_an_untouched_panel_does_not_rewrite_the_tool_rows():
     deliberately switched off rendered "✓ On" — with a "writes" badge beside
     it, on the one that matters most. Opening and saving would then have
     silently re-enabled it."""
-    res = _node(_mixed_source_script(r"""
+    res = _node(
+        _mixed_source_script(r"""
   fire('click', { id: 'mcp-save' });
   for (let i = 0; i < 16; i++) await flush();
   process.stdout.write(JSON.stringify({
     tools: CALLS.filter((c) => c.indexOf('/api/admin/mcp-tools') >= 0),
   }));
-"""))
+""")
+    )
     assert res["tools"] == [], f"opening and saving rewrote the tool rows: {res['tools']}"
 
 
 def test_switching_a_disabled_tool_back_on_re_enables_it():
     """The other direction of the same toggle — and it must not create a
     second registration for a row that already exists."""
-    res = _node(_mixed_source_script(r"""
+    res = _node(
+        _mixed_source_script(r"""
   fire('click', { 'data-mcp-tool': 'delete_customer' });
   for (let i = 0; i < 4; i++) await flush();
   fire('click', { id: 'mcp-save' });
@@ -890,19 +893,22 @@ def test_switching_a_disabled_tool_back_on_re_enables_it():
     body: (BODIES['PUT /api/admin/mcp-tools/s1__danger'] || [])[0] || null,
     posts: CALLS.filter((c) => c === 'POST /api/admin/mcp-tools').length,
   }));
-"""))
+""")
+    )
     assert res["body"] == {"enabled": True}, f"it was not re-enabled: {res['body']}"
     assert res["posts"] == 0, "a registered-but-disabled tool was re-created instead of re-enabled"
 
 
 def test_a_group_unpicked_is_revoked():
-    res = _node(_edit_script(r"""
+    res = _node(
+        _edit_script(r"""
   fire('click', { 'data-mcp-unpick': 'g2' });
   for (let i = 0; i < 4; i++) await flush();
   fire('click', { id: 'mcp-save' });
   for (let i = 0; i < 16; i++) await flush();
   process.stdout.write(JSON.stringify({ all: CALLS }));
-"""))
+""")
+    )
     assert "DELETE /api/admin/mcp-sources/s1/grants/g2" in res["all"], (
         f"unpicking a group left its access live: {res['all']}"
     )
@@ -911,11 +917,13 @@ def test_a_group_unpicked_is_revoked():
 def test_an_unchanged_edit_registers_nothing_twice():
     """Saving without changing anything must not re-register the tools that
     are already there — the create path's POST per tool would duplicate them."""
-    res = _node(_edit_script(r"""
+    res = _node(
+        _edit_script(r"""
   fire('click', { id: 'mcp-save' });
   for (let i = 0; i < 16; i++) await flush();
   process.stdout.write(JSON.stringify({ all: CALLS }));
-"""))
+""")
+    )
     assert "POST /api/admin/mcp-tools" not in res["all"], f"tools were re-registered: {res['all']}"
     assert "POST /api/admin/mcp-sources" not in res["all"], f"a second source was created: {res['all']}"
     assert "PUT /api/admin/mcp-sources/s1" in res["all"], "the source itself was never updated"
@@ -926,7 +934,5 @@ def test_editing_never_overwrites_the_draft_slot():
     path — writing an opened source into it would replace whatever half-typed
     connection the admin had, and offer to resume one already registered."""
     src = MCP.read_text(encoding="utf-8")
-    body = re.search(r"function persistDraft\(\) \{(.*?)\n  \}", src, re.S)
-    assert body and "if (editing) return" in body.group(1), (
-        "an edit is being parked as a draft"
-    )
+    body = re.search(r"function persistDraft\(\) \{(.*?)\n  \}", src, re.DOTALL)
+    assert body and "if (editing) return" in body.group(1), "an edit is being parked as a draft"

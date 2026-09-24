@@ -15,13 +15,13 @@
 - **Current users must notice nothing.** With no `AGNES_BRAND_FILE` and no `instance.brand_file`, `get_theme_css_overrides()` returns exactly what it returns today and `get_nav_style()` resolves exactly as today.
 - **The bundled default brand emits no CSS.** `_theme.html`'s selector (`:root, :root[data-theme], :root[data-theme][data-theme-variant]`) matches every `data-theme` value; emitting paper values through it would repaint the `blue`/`navy`/`dark` palettes. `brand_css_overrides()` returns `{}` unless the effective brand is an operator file.
 - **Vendor-agnostic repo.** No customer names, brand hex values, hostnames, or private repo references anywhere in code, docs, tests, or commit messages. Customer brand files live outside this repo and are mounted; examples use `example.com` / `<install-dir>`.
-- **Brand schema mirrors `@keboola/brand-registry` 1.9.4 `brandSchema`**: colours are `"R G B"` strings; required colours are `foreground, background, muted, mutedForeground, border, primary, primaryForeground, destructive, destructiveForeground`; `shell` is `sidebar | topnav` (default `sidebar`); Agnes-only data lives under `extensions.agnes`.
+- **Brand schema mirrors `@keboola/brand-registry` 1.9.4 `brandSchema`**: colours are `"R G B"` strings; required colours are `foreground, background, muted, mutedForeground, border, primary, primaryForeground, destructive, destructiveForeground`; `shell` is `sidebar | topnav` (default `sidebar`) and only seeds the **live** `nav_style` switch (`rail` / `topbar`, `app/switches.py`) — it never touches the retired `ui_layout`/topnav *chrome*, which stays hard-wired to `rail`; Agnes-only data lives under `extensions.agnes`.
 - **WCAG AA floor is 4.5:1** (`AA_CONTRAST_MIN` in the registry). Findings are warnings, never hard failures, and are only evaluated for an operator brand.
 - **Snapshot tests are exact-equality with two directional messages**: "new untyped route → add `response_model`" and "stale entry → regenerate", never a bare `assert a == b`.
 - **No new DuckDB app-state, no migrations, no new routes** in this plan.
 - **Hook discipline**: every `.py` file you write is ruff-fixed/formatted by `scripts/post-edit-quality.sh` on save; do not fight it. Module docstrings follow the house header (`Project:` / `Module:` / `Deps:` / `Tested:` / `Key responsibilities:` / `Design constraints:`) — see `app/web/cover_files.py` for the shape.
 - **Tests run from the venv**: `source .venv/bin/activate` first; run single files with `.venv/bin/pytest <file> -q`.
-- **Commit after every task**, message in the house style (`feat:`/`test:`/`docs:` prefix, imperative, one line, trailer `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`). Do not push; do not open a PR — the human decides.
+- **Commit after every task**, message in the house style (`feat:`/`test:`/`docs:` prefix, imperative, one line). The agent tooling appends the repo's accepted `Co-Authored-By` trailer on its own; add nothing else that advertises authorship (CLAUDE.md → *Git commits & pull requests*). Do not push; do not open a PR — the human decides.
 
 ---
 
@@ -133,6 +133,17 @@ def test_colour_must_be_a_space_separated_rgb_triplet(validator, bad):
     assert _errors(validator, doc) != []
 
 
+def test_dark_colours_are_partial_but_reject_unknown_keys(validator):
+    # colorSetPartial = the same 27 keys + chart/sidebar groups as colorSet, nothing required.
+    doc = copy.deepcopy(MINIMAL_BRAND)
+    doc["theme"]["colorsDark"] = {"primary": "14 116 144", "chart": {"1": "2 132 199"}, "sidebar": {"background": "15 23 42"}}
+    assert _errors(validator, doc) == []
+    doc["theme"]["colorsDark"] = {"primray": "14 116 144"}  # typo — must not pass silently
+    assert any("primray" in m for m in _errors(validator, doc))
+    doc["theme"]["colorsDark"] = {"chart": "2 132 199"}  # chart is a group, not a colour
+    assert _errors(validator, doc) != []
+
+
 def test_unknown_top_level_key_is_rejected(validator):
     doc = copy.deepcopy(MINIMAL_BRAND)
     doc["colours"] = {}
@@ -201,7 +212,7 @@ Expected: FAIL — `FileNotFoundError` on `config/schemas/brand.schema.json`.
     "shell": {
       "enum": ["sidebar", "topnav"],
       "default": "sidebar",
-      "description": "Chrome placement. Maps to Agnes nav_style: sidebar→rail, topnav→topbar. An explicit AGNES_NAV_STYLE / instance.nav_style always wins."
+      "description": "Navigation placement. Seeds Agnes's live nav_style switch (sidebar→rail, topnav→topbar) — a different axis from the retired ui_layout/topnav chrome, which stays inert. An explicit AGNES_NAV_STYLE / instance.nav_style always wins."
     },
     "logo": {
       "type": "object",
@@ -286,7 +297,38 @@ Expected: FAIL — `FileNotFoundError` on `config/schemas/brand.schema.json`.
     },
     "colorSetPartial": {
       "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/rgbTriplet" }
+      "properties": {
+        "foreground": { "$ref": "#/$defs/rgbTriplet" },
+        "background": { "$ref": "#/$defs/rgbTriplet" },
+        "muted": { "$ref": "#/$defs/rgbTriplet" },
+        "mutedForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "border": { "$ref": "#/$defs/rgbTriplet" },
+        "primary": { "$ref": "#/$defs/rgbTriplet" },
+        "primaryForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "destructive": { "$ref": "#/$defs/rgbTriplet" },
+        "destructiveForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "card": { "$ref": "#/$defs/rgbTriplet" },
+        "cardForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "popover": { "$ref": "#/$defs/rgbTriplet" },
+        "popoverForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "secondary": { "$ref": "#/$defs/rgbTriplet" },
+        "secondaryForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "accent": { "$ref": "#/$defs/rgbTriplet" },
+        "accentForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "input": { "$ref": "#/$defs/rgbTriplet" },
+        "inputBackground": { "$ref": "#/$defs/rgbTriplet" },
+        "ring": { "$ref": "#/$defs/rgbTriplet" },
+        "ringOffset": { "$ref": "#/$defs/rgbTriplet" },
+        "success": { "$ref": "#/$defs/rgbTriplet" },
+        "successForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "warning": { "$ref": "#/$defs/rgbTriplet" },
+        "warningForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "info": { "$ref": "#/$defs/rgbTriplet" },
+        "infoForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "chart": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rgbTriplet" } },
+        "sidebar": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rgbTriplet" } }
+      },
+      "additionalProperties": false
     }
   }
 }
@@ -295,13 +337,13 @@ Expected: FAIL — `FileNotFoundError` on `config/schemas/brand.schema.json`.
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `.venv/bin/pytest tests/test_brand_schema.py -q`
-Expected: 8 passed.
+Expected: 9 passed.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add config/schemas/brand.schema.json tests/test_brand_schema.py
-git commit -m "feat(branding): add brand file JSON Schema mirroring the brand registry shape" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): add brand file JSON Schema mirroring the brand registry shape"
 ```
 
 ---
@@ -556,7 +598,7 @@ Expected: 6 passed.
 
 ```bash
 git add scripts/brand_from_tokens.py config/brands/agnes-paper.json tests/test_brand_from_tokens.py
-git commit -m "feat(branding): generate the bundled default brand from the paper tokens" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): generate the bundled default brand from the paper tokens"
 ```
 
 ---
@@ -588,6 +630,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -649,13 +692,13 @@ def test_env_var_selects_the_brand_file(tmp_path, monkeypatch):
 
 def test_instance_brand_file_is_relative_to_config_dir(tmp_path, monkeypatch):
     (tmp_path / "brands").mkdir()
-    _write(tmp_path / "brands", VALID, "acme.json")
+    _write(tmp_path / "brands", VALID, "example.json")
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setattr(
         "app.instance_config.get_value",
-        lambda *keys, default=None: "brands/acme.json" if keys == ("instance", "brand_file") else default,
+        lambda *keys, default=None: "brands/example.json" if keys == ("instance", "brand_file") else default,
     )
-    assert branding.configured_brand_path() == tmp_path / "brands" / "acme.json"
+    assert branding.configured_brand_path() == tmp_path / "brands" / "example.json"
     assert branding.get_brand().id == "example-brand"
 
 
@@ -702,12 +745,39 @@ def test_cache_invalidates_on_mtime_change(tmp_path, monkeypatch):
     path = _write(tmp_path, VALID)
     monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
     assert branding.get_brand().id == "example-brand"
-    import os
-
     _write(tmp_path, dict(VALID, id="example-brand-v2"))
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
     assert branding.get_brand().id == "example-brand-v2"
+
+
+def test_broken_operator_brand_is_validated_once_per_mtime(tmp_path, monkeypatch):
+    path = _write(tmp_path, {"id": "x"})
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    calls: list[Path] = []
+    real_load = branding.load_brand
+
+    def counting_load(p: Path) -> branding.Brand:
+        calls.append(p)
+        return real_load(p)
+
+    monkeypatch.setattr(branding, "load_brand", counting_load)
+    assert branding.get_brand().id == "agnes-paper"
+    assert branding.get_brand().id == "agnes-paper"
+    assert branding.is_operator_brand_active() is False
+    assert calls.count(path) == 1, "a broken brand file is re-read and re-validated per mtime, never per request"
+    assert calls.count(branding.DEFAULT_BRAND_PATH) == 1, "the fallback must not evict the operator entry, or vice versa"
+
+
+def test_fixed_operator_brand_is_picked_up_on_the_next_request(tmp_path, monkeypatch):
+    path = _write(tmp_path, {"id": "x"})
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    assert branding.get_brand().id == "agnes-paper"
+    _write(tmp_path, VALID)
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    assert branding.get_brand().id == "example-brand"
+    assert branding.is_operator_brand_active() is True
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -847,7 +917,12 @@ def is_brand_configured() -> bool:
     return configured_brand_path() is not None
 
 
-_BRAND_CACHE: dict[tuple[str, int], Brand] = {}
+# (path, mtime_ns) -> the loaded brand, or the BrandError that loading raised.
+# Failures are cached on purpose: a broken operator file must cost one read
+# and one validation per mtime, not one per request. Entries expire only when
+# the same path's mtime changes, so a fix is served on the next request, and
+# eviction is per path so the bundled default and the operator file coexist.
+_BRAND_CACHE: dict[tuple[str, int], Brand | BrandError] = {}
 _warned_keys: set[str] = set()
 
 
@@ -859,29 +934,40 @@ def _warn_once(key: str, message: str) -> None:
 
 
 def reset_brand_cache() -> None:
-    """Test hook: forget loaded brands and one-time warnings."""
+    """Test hook: forget loaded brands, cached failures and one-time warnings."""
     _BRAND_CACHE.clear()
     _warned_keys.clear()
 
 
 def _load_cached(path: Path) -> Brand:
+    """Load ``path`` once per (path, mtime); re-raise a cached failure without
+    touching the file again. A missing file is not cached — the ``stat`` that
+    detects it is the whole cost, and it comes back the moment the file does."""
     try:
         mtime_ns = path.stat().st_mtime_ns
     except OSError as exc:
         raise BrandError(f"brand file not found: {path}") from exc
     key = (str(path), mtime_ns)
-    brand = _BRAND_CACHE.get(key)
-    if brand is None:
-        brand = load_brand(path)
-        _BRAND_CACHE.clear()
-        _BRAND_CACHE[key] = brand
-    return brand
+    cached = _BRAND_CACHE.get(key)
+    if cached is None:
+        for stale in [k for k in _BRAND_CACHE if k[0] == key[0]]:
+            del _BRAND_CACHE[stale]
+        try:
+            cached = load_brand(path)
+        except BrandError as exc:
+            cached = exc
+        _BRAND_CACHE[key] = cached
+    if isinstance(cached, BrandError):
+        raise cached
+    return cached
 
 
 def get_brand() -> Brand:
     """The effective brand: the operator's file when configured and valid, else
     the bundled default. A broken operator file is logged once and falls back —
-    a typo in a brand must never take the instance down."""
+    a typo in a brand must never take the instance down — and the failure is
+    cached like a success, so the fallback path costs a ``stat`` per request
+    until the operator saves a fixed file."""
     configured = configured_brand_path()
     if configured is None:
         return _load_cached(DEFAULT_BRAND_PATH)
@@ -907,13 +993,13 @@ def check_brand_contrast(brand: Brand) -> list[str]:  # completed in Task 4
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `.venv/bin/pytest tests/test_branding.py -q`
-Expected: 8 passed.
+Expected: 10 passed.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add app/branding.py tests/test_branding.py
-git commit -m "feat(branding): resolve, validate and cache the operator brand file" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): resolve, validate and cache the operator brand file"
 ```
 
 ---
@@ -1223,7 +1309,7 @@ Expected: all pass. If `test_default_brand_is_identity_over_paper_tokens` fails,
 
 ```bash
 git add app/branding.py tests/test_branding.py
-git commit -m "feat(branding): derive chrome overrides, SPA tokens, nav style and contrast findings" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): derive chrome overrides, SPA tokens, nav style and contrast findings"
 ```
 
 ---
@@ -1429,7 +1515,7 @@ def get_nav_style() -> str:
 Insert directly after the existing `# nav_style:` comment block under `instance:` (line 47 and its continuation lines):
 
 ```yaml
-  # brand_file: "brands/acme.json"    # Optional brand file (JSON, schema:
+  # brand_file: "brands/example.json"    # Optional brand file (JSON, schema:
                                      # config/schemas/brand.schema.json). Relative
                                      # paths resolve against CONFIG_DIR. Recolors the
                                      # chrome and sets the default nav_style from its
@@ -1466,7 +1552,7 @@ customer's. Mount the file into the instance and point at it:
 | Precedence | Setting | Example |
 |---|---|---|
 | 1 | `AGNES_BRAND_FILE` env var | `AGNES_BRAND_FILE=/etc/agnes/brand.json` |
-| 2 | `instance.brand_file` in `instance.yaml` | `brand_file: "brands/acme.json"` (relative to `CONFIG_DIR`, default `./config`) |
+| 2 | `instance.brand_file` in `instance.yaml` | `brand_file: "brands/example.json"` (relative to `CONFIG_DIR`, default `./config`) |
 | 3 | nothing | the bundled `config/brands/agnes-paper.json` — renders **exactly** the default look; it emits no overrides at all |
 
 A file that fails validation is logged once at startup and the instance falls
@@ -1483,8 +1569,8 @@ cp <install-dir>/config/brands/agnes-paper.json /etc/agnes/brand.json
 ```json
 {
   "$schema": "https://example.com/agnes/brand.schema.json",
-  "id": "acme",
-  "name": "Acme Analytics",
+  "id": "example",
+  "name": "Example Analytics",
   "shell": "sidebar",
   "theme": {
     "colors": {
@@ -1499,7 +1585,7 @@ cp <install-dir>/config/brands/agnes-paper.json /etc/agnes/brand.json
       "destructiveForeground": "255 255 255"
     }
   },
-  "logo": { "light": "/static/img/acme-light.svg", "dark": "/static/img/acme-dark.svg", "alt": "Acme" },
+  "logo": { "light": "/static/img/example-light.svg", "dark": "/static/img/example-dark.svg", "alt": "Example" },
   "extensions": { "agnes": { "tokens": { "--ds-hero-bg": "#2e1065" } } }
 }
 ```
@@ -1533,7 +1619,7 @@ Validate before deploying:
 | `muted`, `secondary`, `info` | `--ds-surface-dim`, `--ds-surface-sunken`, `--ds-info-ink` | `--muted`, `--secondary`, `--info` |
 | `success`, `warning`, `destructive` | `--ds-accent-success-ink`, `--ds-accent-warn-ink`, `--ds-accent-danger-ink` (+ legacy) | same names |
 | `extensions.agnes.tokens` | applied verbatim, after the derived colours | not applied |
-| `shell` | default `nav_style` (`sidebar`→rail, `topnav`→topbar) | same |
+| `shell` | default for the live `nav_style` switch (`sidebar`→rail, `topnav`→topbar); the retired `ui_layout` chrome is untouched | same |
 | `logo` | read from Phase 6 (AppShell) on | `data-brand` + logo slot |
 
 The full colour→variable table is `BRAND_TO_THEME_KEY` / `BRAND_TO_DS_EXTRA`
@@ -1583,7 +1669,7 @@ Expected: all pass. `test_web_home_page.py` renders the chrome and proves nothin
 
 ```bash
 git add app/instance_config.py config/instance.yaml.example docs/CONFIGURATION.md docs/branding.md tests/test_branding_wiring.py
-git commit -m "feat(branding): brand file feeds theme overrides and nav style; document instance.brand_file" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "feat(branding): brand file feeds theme overrides and nav style; document instance.brand_file"
 ```
 
 ---
@@ -1646,6 +1732,12 @@ def mod():
         ({"type": "array", "items": {"type": "object"}}, True),
         ({"type": "array", "items": {"$ref": "#/components/schemas/X"}}, False),
         ({"anyOf": [{"$ref": "#/components/schemas/X"}, {"type": "null"}]}, False),
+        ({"anyOf": [{"$ref": "#/components/schemas/X"}, {}]}, True),  # one branch admits anything
+        ({"oneOf": [{"type": "string"}, {"type": "object"}]}, True),
+        ({"allOf": [{}, {"$ref": "#/components/schemas/X"}]}, False),  # one constraining branch is enough
+        ({"type": "object", "additionalProperties": {}}, True),
+        ({"type": "object", "additionalProperties": {"type": "object"}}, True),
+        ({"type": "object", "properties": {}}, True),
         ({"type": "string"}, False),
     ],
 )
@@ -1662,9 +1754,18 @@ def test_untyped_routes_extracts_success_json_schema_only(mod):
             "/api/d": {"delete": {"responses": {"204": {"description": "gone"}}}},
             "/home": {"get": {"responses": {"200": {"content": {"application/json": {"schema": {}}}}}}},
             "/api/e": {"parameters": [], "put": {"responses": {"200": {"content": {"application/json": {"schema": {"type": "object"}}}}}}},
+            # 202 Accepted is a success response with a payload the client has to read (a job id) — in scope.
+            "/api/f": {"post": {"responses": {"202": {"content": {"application/json": {"schema": {}}}}}}},
+            "/api/g": {"post": {"responses": {"202": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/JobAccepted"}}}}}}},
+            # A bodyless 200 plus an untyped 202: the untyped one still counts — every success response is checked.
+            "/api/h": {"post": {"responses": {"200": {"description": "no body"}, "202": {"content": {"application/json": {"schema": {}}}}}}},
+            # A typed 200 plus an untyped 201: same rule.
+            "/api/i": {"post": {"responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/x"}}}}, "201": {"content": {"application/json": {"schema": {"type": "object"}}}}}}},
+            # 206 Partial Content is a 2xx with a body too — every 2xx but 204/205 is in scope.
+            "/api/j": {"get": {"responses": {"206": {"content": {"application/json": {"schema": {}}}}}}},
         }
     }
-    assert mod.untyped_routes(spec) == ["GET /api/a", "PUT /api/e"]
+    assert mod.untyped_routes(spec) == ["GET /api/a", "GET /api/j", "POST /api/f", "POST /api/h", "POST /api/i", "PUT /api/e"]
 
 
 def test_snapshot_matches_openapi_snapshot(mod):
@@ -1707,8 +1808,10 @@ Tested: tests/test_api_response_typing_ratchet.py
 Key responsibilities:
 - Read the committed OpenAPI snapshot (tests/snapshots/openapi.json — never the
   live app, so the result is reproducible without building it) and print one
-  ``METHOD /path`` line per /api/ operation whose first success response
-  (200 or 201) has an ``application/json`` schema that says nothing:
+  ``METHOD /path`` line per /api/ operation where ANY declared success
+  response (every 2xx that can carry a body — all but 204/205; an
+  accepted-but-asynchronous 202 or a partial 206 is a client contract too)
+  has an ``application/json`` schema that says nothing:
   ``{}``, a bare ``{"type": "object"}`` with no ``properties`` and no typed
   ``additionalProperties``, or an array of such.
 - ``--write`` stores the list in tests/snapshots/untyped_api_routes.txt; the
@@ -1717,9 +1820,12 @@ Key responsibilities:
 Design constraints:
 - A response with no JSON content at all (HTML, redirect, 204) is NOT a
   typing gap — it is not an API payload.
-- ``$ref``, ``properties``, ``anyOf``/``oneOf``/``allOf``, ``enum`` and any
-  scalar ``type`` count as typed; the ratchet is about "says nothing", not
-  about how good the type is.
+- ``$ref``, ``enum`` and any scalar ``type`` count as typed. A combinator
+  or a container is only as typed as its contents: every ``anyOf``/``oneOf``
+  branch must be typed, at least one ``allOf`` branch must be, ``properties``
+  must be non-empty, and an ``additionalProperties``/``items`` schema must
+  itself be typed. The ratchet is about "says nothing", not about how good
+  the type is.
 """
 
 from __future__ import annotations
@@ -1734,35 +1840,63 @@ OPENAPI_PATH = REPO_ROOT / "tests" / "snapshots" / "openapi.json"
 SNAPSHOT_PATH = REPO_ROOT / "tests" / "snapshots" / "untyped_api_routes.txt"
 
 _METHODS = ("get", "post", "put", "patch", "delete")
-_SUCCESS = ("200", "201")
-_TYPED_KEYS = ("$ref", "properties", "anyOf", "oneOf", "allOf", "enum")
+# Every 2xx that can carry a body: 204 No Content and 205 Reset Content cannot.
+_SUCCESS_WITH_BODY = frozenset(str(status) for status in range(200, 300)) - {"204", "205"}
+
+
+def _branches(schema: dict, key: str) -> list[dict] | None:
+    """The dict branches of a combinator key, or ``None`` when the key is absent."""
+    raw = schema.get(key)
+    return [b for b in raw if isinstance(b, dict)] if isinstance(raw, list) else None
 
 
 def is_untyped_schema(schema: dict | None) -> bool:
-    """True when ``schema`` describes a JSON body but constrains it to nothing."""
+    """True when ``schema`` describes a JSON body but constrains it to nothing.
+
+    Recursive on purpose: a combinator or a container is only as typed as what
+    is inside it — ``{"anyOf": [{"$ref": …}, {}]}`` still admits anything, and
+    ``{"type": "object", "additionalProperties": {}}`` is a bare object.
+    """
     if schema is None:
         return False
-    if any(key in schema for key in _TYPED_KEYS):
+    if "$ref" in schema or "enum" in schema:
+        return False
+    for key in ("anyOf", "oneOf"):  # one branch that says nothing lets anything through
+        branches = _branches(schema, key)
+        if branches is not None:
+            return any(is_untyped_schema(b) for b in branches)
+    all_of = _branches(schema, "allOf")
+    if all_of is not None:  # one constraining branch constrains the whole
+        return all(is_untyped_schema(b) for b in all_of)
+    if schema.get("properties"):  # ``properties: {}`` says nothing
         return False
     kind = schema.get("type")
     if kind is None:
         return True  # {} or only title/description
     if kind == "object":
         extra = schema.get("additionalProperties")
-        return not isinstance(extra, dict)
+        return not isinstance(extra, dict) or is_untyped_schema(extra)
     if kind == "array":
         return is_untyped_schema(schema.get("items", {}))
     return False  # a scalar type is a type
 
 
-def _success_json_schema(operation: dict) -> dict | None:
+def _success_json_schemas(operation: dict) -> list[dict]:
+    """Every declared success response's ``application/json`` schema.
+
+    Every 2xx that can carry a body is checked, not just the first one present: an
+    operation with a typed 200 and a bare ``{}`` 202 still ships an untyped
+    contract. A success response without a JSON body (a bare 200 description,
+    a ``text/html`` payload) contributes nothing.
+    """
     responses = operation.get("responses", {})
-    for status in _SUCCESS:
-        if status in responses:
-            content = responses[status].get("content", {})
-            media = content.get("application/json")
-            return None if media is None else media.get("schema", {})
-    return None
+    out: list[dict] = []
+    for status in sorted(s for s in responses if s in _SUCCESS_WITH_BODY):
+        content = responses.get(status, {}).get("content", {})
+        media = content.get("application/json")
+        if media is not None:
+            out.append(media.get("schema", {}))
+    return out
 
 
 def untyped_routes(spec: dict) -> list[str]:
@@ -1774,7 +1908,7 @@ def untyped_routes(spec: dict) -> list[str]:
             operation = item.get(method)
             if operation is None:
                 continue
-            if is_untyped_schema(_success_json_schema(operation)):
+            if any(is_untyped_schema(schema) for schema in _success_json_schemas(operation)):
                 out.add(f"{method.upper()} {path}")
     return sorted(out)
 
@@ -1814,7 +1948,7 @@ Expected: all pass.
 
 ```bash
 git add scripts/list_untyped_api_routes.py tests/snapshots/untyped_api_routes.txt tests/test_api_response_typing_ratchet.py
-git commit -m "test(api): add shrink-only ratchet of untyped /api/ response schemas" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "test(api): add shrink-only ratchet of untyped /api/ response schemas"
 ```
 
 ---
@@ -1937,7 +2071,7 @@ Expected: 4 passed.
 
 ```bash
 git add config/schemas/ui-vocabulary.json tests/test_ui_vocabulary_contract.py
-git commit -m "test(web): pin the shared UI vocabulary (state kinds, AG-UI events, nav styles, themes)" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "test(web): pin the shared UI vocabulary (state kinds, AG-UI events, nav styles, themes)"
 ```
 
 ---
@@ -1948,7 +2082,7 @@ git commit -m "test(web): pin the shared UI vocabulary (state kinds, AG-UI event
 - Create: `docs/runbooks/desktop-web-chat-gap.md`
 
 **Interfaces:**
-- Consumes (read-only, cites): `app/web/static/js/chat.js:113` (comment: the plain chat posts no `agent_slug`) and `:3961` (`if (agentSlug) body.agent_slug = agentSlug;`), the `llm_calls` ledger (`src/models/llm_observability.py`, fields in `src/observability/llm_record.py:96-118`), `clients/macos/` (CLI-backed `agnes chat --agent <slug> --once --json`).
+- Consumes (read-only, cites): `app/web/static/js/chat.js:113` (comment: the plain chat posts no `agent_slug`) and `:3961` (`if (agentSlug) body.agent_slug = agentSlug;`), the `llm_calls` ledger (`src/models/llm_observability.py`, fields in `src/observability/llm_record.py:96-118`), the CLI chat path (`cli/commands/chat.py`, `agnes chat --agent <slug> --once --json`). This repository's `clients/macos/` has **no chat surface** (liveness census §4, [`../specs/2026-09-23-web-frontend-liveness-census.md`](../specs/2026-09-23-web-frontend-liveness-census.md)), so the "desktop client" of the report is whichever wrapper drives that CLI path; step 0 of the runbook identifies it.
 - Produces: a runbook an operator can execute in 30 minutes to confirm or refute the hypothesis; feeds spec §15 and Phase 5.
 
 - [ ] **Step 1: Write the runbook**
@@ -1959,9 +2093,11 @@ git commit -m "test(web): pin the shared UI vocabulary (state kinds, AG-UI event
 **Symptom.** Users report the native desktop client gives noticeably better
 answers than the web chat for the same question on the same instance.
 
-**Hypothesis.** The two clients do not run the same agent. The desktop client
-drives the CLI (`agnes chat --agent <slug> --once --json`), so every turn
-carries an **agent profile** (system prompt, pinned model, scope, memory). The
+**Hypothesis.** The two clients do not run the same agent. The reported
+"desktop client" is a wrapper around the CLI chat path
+(`agnes chat --agent <slug> --once --json`) — it is **not** this repository's
+`clients/macos/`, which has no chat surface (liveness census §4) — so every
+turn carries an **agent profile** (system prompt, pinned model, scope, memory). The
 web chat's default surface posts **no `agent_slug`** — see the comment at
 `app/web/static/js/chat.js:113` and the guard at `:3961`
 (`if (agentSlug) body.agent_slug = agentSlug;`) — so it runs the instance-wide
@@ -1970,6 +2106,15 @@ default, not a rewrite.
 
 This runbook measures it instead of arguing about it. Postgres app-state only
 (`llm_calls` is Postgres-only under the A3 ratchet).
+
+## 0. Identify the client
+
+Ask the reporters which application they mean and confirm it calls
+`agnes chat --agent <slug>` (its logs, or `llm_calls.workload = 'cli'` for
+their user id). This repository's `clients/macos/` is a Marketplace browser
+and Agent-Runs cockpit with no chat, so it cannot be the client in the report.
+If the client does not wrap the CLI, the hypothesis below does not apply:
+record what it does call and stop here.
 
 ## 1. Produce two comparable turns
 
@@ -2050,7 +2195,7 @@ Expected: line 113 contains `agent_slug`; line 3961 is `if (agentSlug) body.agen
 
 ```bash
 git add docs/runbooks/desktop-web-chat-gap.md
-git commit -m "docs: runbook to measure the desktop vs web chat quality gap from llm_calls" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "docs: runbook to measure the desktop vs web chat quality gap from llm_calls"
 ```
 
 ---
@@ -2120,6 +2265,7 @@ And to the **For developers** list (after the `feature-flags.md` line):
 source .venv/bin/activate
 python scripts/verify_syncmap.py
 .venv/bin/pytest tests/test_changelog_integrity.py tests/test_brand_schema.py tests/test_brand_from_tokens.py tests/test_branding.py tests/test_branding_wiring.py tests/test_api_response_typing_ratchet.py tests/test_ui_vocabulary_contract.py -q
+# Lanes only, never the whole suite: the full ~24 000 tests are CI's job on the push (CONTRIBUTING.md → "Test lanes").
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q
 ```
 
@@ -2129,13 +2275,13 @@ Expected: all green. If `test_changelog_integrity.py` complains, the fix is spel
 
 ```bash
 git add CONTRIBUTING.md docs/README.md changelog.d/frontend-contracts.md
-git commit -m "docs: sync-map rows, index entries and changelog for the frontend contracts" -m "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+git commit -m "docs: sync-map rows, index entries and changelog for the frontend contracts"
 ```
 
 - [ ] **Step 6: Pre-push gate (do not push)**
 
 Run: `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`
-Expected: green. Report any red test with its output in the hand-off; do not push or open a PR — that is the human's call.
+Expected: green. This is the pre-push gate and the LAST local run — do not follow it with a full-suite run, CI computes that on the push. Report any red test with its output in the hand-off; do not push or open a PR — that is the human's call.
 
 ---
 
@@ -2143,6 +2289,6 @@ Expected: green. Report any red test with its output in the hand-off; do not pus
 
 **Spec coverage.** §5 contracts table: `brand.schema.json` (T1), `ui-vocabulary.json` (T7), typed `openapi.json` + ratchet (T6); `spa-routes.json` is Plan C by design. §9: scoped `R G B` tokens via `brand_spa_tokens_css` (T4), no ThemeProvider involved. §10: ratchet + snapshot (T6); openapi-typescript is Plan C. §14: schema mirrors registry 1.9.4 + `extensions.agnes` (T1), generated default (T2), `brand_css_overrides()` gated + legacy keys win (T4/T5), `shell`→nav_style only when nothing explicit (T5), logo light/dark accepted (T1; consumed Phase 6), customer brands out of repo (`docs/branding.md`, T5). §15: runbook (T8). §12 pinned-deps/CSP are Plans B/C. Sync-map rows and changelog (T9).
 
-**Placeholder scan.** No TBD/TODO; every code step has full code; `docs/branding.md` example uses `example.com`, `acme`, `<install-dir>`. The line-number citations in T5/T8 are verified by explicit grep steps.
+**Placeholder scan.** No TBD/TODO; every code step has full code; `docs/branding.md` example uses `example.com`, `example`, `<install-dir>`. The line-number citations in T5/T8 are verified by explicit grep steps.
 
 **Type consistency.** `hex_to_rgb_triplet` exists in both `scripts/brand_from_tokens.py` and `app/branding.py` on purpose (the script must stay stdlib-only and importable without the app); both return `"R G B"`. `brand_css_overrides()` takes no argument everywhere (T4, T5, sync-map); `brand_to_ds_overrides(brand)` is the pure form used by the identity test. `is_operator_brand_active()` is what both `brand_css_overrides()` and `brand_nav_style()` gate on, so a broken operator file emits nothing and sets no nav style — asserted in T3 and T4.

@@ -4,7 +4,7 @@
 
 **Goal:** Serve the first Agnes admin page (`/admin/knowledge-digests`) from a React + TypeScript bundle behind a server-owned route list, so that current users notice nothing and every later page flip is a repeat of the same, gated recipe.
 
-**Architecture:** FastAPI stays the only server. A new `app/web/spa.py` reads `web/spa-routes.json`, mounts one GET handler per `spa: true` route and renders a Jinja *shell* (`spa_shell_admin.html` / `spa_shell.html`) that keeps the existing chrome, embeds a JSON bootstrap (`user`, `csrf_token`, `instance`, `route`, `routes`) and loads the Vite-built bundle from `/static/spa/`. The bundle (TanStack Router file routes + TanStack Query + `openapi-fetch` typed against the committed OpenAPI snapshot) renders the page body 1:1 with the legacy Jinja markup. The legacy Jinja page keeps serving at `/_legacy<path>` forever, which is what Plan B's parity gates compare against.
+**Architecture:** FastAPI stays the only server. A new `app/web/spa.py` reads `web/spa-routes.json`, mounts one GET handler per `spa: true` route and renders a Jinja *shell* (`spa_shell_admin.html` / `spa_shell.html`) that keeps the existing chrome, embeds a JSON bootstrap (`user`, `csrf_token`, `instance` — name, brand, theme, nav style —, `features`, `route`, `routes`) and loads the Vite-built bundle from `/static/spa/`. The bundle (TanStack Router file routes + TanStack Query + `openapi-fetch` typed against the committed OpenAPI snapshot) renders the page body 1:1 with the legacy Jinja markup. The legacy Jinja page keeps serving at `/_legacy<path>` forever, which is what Plan B's parity gates compare against.
 
 **Tech Stack:** Python 3.13 / FastAPI / Jinja2 (server, shell); Node ≥ 22 + pnpm 11.9.0 (build only); Vite 8, React 19, TypeScript ^5.9, TanStack Router + Query, `openapi-typescript` + `openapi-fetch`, zod, Vitest + Testing Library, ESLint 10 + Prettier 3; `@keboola/design` 11.9.0 compiled stylesheet (scoped, no ThemeProvider).
 
@@ -21,10 +21,10 @@
 - **Toolchain.** TypeScript `^5.9.0`; pnpm `11.9.0` via corepack; Node `>= 22` for development, CI and the Docker *build* stage only. **No Node in the runtime image.**
 - **Vendor-agnostic.** No customer names, brand colours, hostnames or private repo references. Use `example.com`, `<install-dir>`, `#<team-channel>`. Tracker IDs (`TCRD-…`) are fine.
 - **Users notice nothing.** The React page reproduces the legacy markup 1:1 — same element ids, classes, copy, focus order, toast timings, empty states. The parity gates (Plan B) are the judge; a visual or a11y diff is a defect in the SPA, not a reason to relax the gate.
-- **Design system.** The compiled `@keboola/design` stylesheet is imported only to prove it does not bleed into the legacy chrome; `.tailwindcss-preflight` goes **only** on the Radix portal div; no `ThemeProvider` is mounted. Brand tokens reach the SPA through `brand_spa_tokens_css(get_brand())` scoped to `#agnes-spa, [data-agnes-spa-portal]`.
+- **Design system.** The compiled `@keboola/design` stylesheet is imported only to prove it does not bleed into the legacy chrome; `.tailwindcss-preflight` goes **only** on the Radix portal div; no `ThemeProvider` is mounted. Brand tokens reach the SPA through `brand_spa_tokens_css(get_brand())` scoped to `#agnes-spa, [data-agnes-spa-portal]` — emitted only when an operator brand is active or the instance theme is `paper`; the bundled default is generated from paper and must not repaint an explicit `blue`/`navy`/`dark`.
 - **Generated vs built.** The Vite bundle (`app/web/static/spa/`) is never committed (built in CI and in the image). The generated TypeScript files `web/src/api/schema.d.ts` and `web/src/routeTree.gen.ts` **are** committed and guarded by a CI drift check.
 - **`/_legacy<path>` is permanent.** Every flipped page keeps its Jinja twin reachable there for the parity gates and for rollback (`spa: false` in the route list restores the old page without a deploy of the bundle).
-- **Security posture unchanged.** No CSP change (`app/middleware/security_headers.py` has no `script-src`). The bootstrap JSON escapes `<` as `<`. The SPA sends `X-CSRF-Token` from the bootstrap on every mutating call. Every new GET route declares its audit posture in `src/audit_posture.py`.
+- **Security posture tightened, never relaxed.** No CSP change (`app/middleware/security_headers.py` has no `script-src`). The bootstrap JSON escapes `<` as `<`. Cookie-authenticated mutations on `/api/**` are already refused on positive cross-origin evidence by `app/middleware/csrf_origin.py` (`CsrfOriginMiddleware`, `Sec-Fetch-Site` / `Origin`); the SPA adds the double-submit layer on top: it sends `X-CSRF-Token` from the bootstrap on every same-origin mutating call — never on GET, never to another origin — with `credentials: 'same-origin'`, and Task 2 makes the digest API **validate** that header against the `web_csrf` cookie for cookie-authenticated callers (`require_web_csrf`), so the header is a check, not decoration. Every new GET route declares its audit posture in `src/audit_posture.py`.
 - **Desktop client is out of scope.** `clients/macos/` is not touched by Plans A–C — this is web only, by owner decision. Census §4 stays as a factual record.
 - **Repo conventions.** ruff line length 120; run pytest from an activated `.venv`; tests use `shared_app` / `seeded_app`, never `create_app()` per test; every user-visible change ships a `changelog.d/<slug>.md` fragment.
 - **Value per task and a stop rule.** Every task ends with something a user or a developer can see (fewer dead files + a guard, typed responses, a brandable shell, a flipped page with gates). If a task's parity fixes exceed about one day of agent work, stop, write down why in the task's PR, and reassess before continuing.
@@ -88,7 +88,7 @@ Plan C ends with a measurement, not with a broader commitment. The pilot exists 
 |---|---|---|---|---|
 | 1 | Cost to the first route | Calendar days and PRs from the Task 3 branch to the Task 6 flip, plus review rounds until each PR is clean | `docs/frontend-spa.md` → *Pilot scorecard* (Task 7 creates the file) | Informational; it is the baseline for #2 |
 | 2 | Cost per typical page | Same units, measured on the **second** migrated page (the first page of *What comes after Plan C* item 1), when shell, client and gates already exist | Same scorecard | ≤ 1 agent-day including review, or the wave stops |
-| 3 | Quality: React vs. legacy | `@keboola/validate-ui` score (0–100, per axis: runtime health, a11y, visual brand) and the axe serious/critical count for `/admin/knowledge-digests` vs. `/_legacy/admin/knowledge-digests`, both rendered from the same `web/gates/serve.sh` instance. A one-off run for the gate; item 6 below makes it a CI job | Same scorecard, one column per twin | React ≥ legacy on every axis; a11y count not higher |
+| 3 | Quality: React vs. legacy | `@keboola/validate-ui` score (0–100, per axis: runtime health, a11y, visual brand) and the axe violation count (Plan B's WCAG 2.1 AA tag set, no impact filter) for `/admin/knowledge-digests` vs. `/_legacy/admin/knowledge-digests`, both rendered from the same `web/gates/serve.sh` instance. A one-off run for the gate; item 6 below makes it a CI job | Same scorecard, one column per twin | React ≥ legacy on every axis; a11y count not higher |
 | 4 | Agentic throughput | Per PR: review rounds until clean, findings from `/agnes-review` and from the PR's automated review, tests added. Compared with the median of the last 20 merged PRs that touched `app/web/` (`gh api`) | Same scorecard | Rounds and findings per PR not above the Jinja median; tests per page > 0 (the Jinja pages ship 0) |
 
 Two evaluations, not one:
@@ -120,14 +120,17 @@ Ordered by value; each item is a wave under the same gates. Nothing here touches
 | Path | Responsibility | Task |
 |---|---|---|
 | `tests/test_web_asset_reachability.py` | Guard: every template/JS/CSS under `app/web/` is named somewhere | 1 |
-| `app/api/knowledge_digests.py` | `response_model` on the four digest routes | 2 |
+| `app/api/knowledge_digests.py` | `response_model` on the four digest routes; `require_web_csrf` on the three mutating ones | 2 |
+| `app/auth/csrf.py` | Create. `require_web_csrf` — double-submit `X-CSRF-Token` check for cookie-authenticated JSON mutations | 2 |
+| `app/web/templates/admin_knowledge_digests.html` | Send `X-CSRF-Token` from the three legacy `fetch` mutations | 2 |
+| `app/web/router.py` | `admin_knowledge_digests_page` mints and sets the `web_csrf` cookie (Task 2); `/_legacy` decorator (Task 3) | 2, 3 |
 | `tests/test_api_knowledge_digests_openapi.py` | OpenAPI `$ref` assertions for the digest routes | 2 |
 | `app/web/spa.py` | Route list loader, manifest reader, bootstrap, shell renderer, `spa_router` | 3 |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | Jinja shells (admin chrome / plain chrome) | 3 |
 | `web/spa-routes.json` | Server-owned route list | 3 |
 | `tests/test_spa_shell.py` | Unit + TestClient tests for `app/web/spa.py` | 3 |
 | `web/package.json`, `vite.config.ts`, `eslint.config.js`, `tsconfig.json`, `.prettierrc` | Toolchain | 4 |
-| `web/src/{main.tsx,router.ts,bootstrap.ts,styles.css,test-setup.ts}` | App entry, router, bootstrap parsing | 4 |
+| `web/src/{main.tsx,router.ts,bootstrap.ts,query.ts,styles.css,test-setup.ts}` | App entry, router, bootstrap parsing, query-client defaults | 4 |
 | `web/src/routes/__root.tsx` | Root route + `LegacyHandoff` | 4 |
 | `web/src/api/client.ts`, `web/src/api/schema.d.ts` (generated) | Typed API client | 4 |
 | `app/web/cover_files.py` | Immutable cache for `spa/assets/*` | 4 |
@@ -205,6 +208,14 @@ services/; templates; static JS/CSS). ``tests/`` is deliberately NOT part of
 the corpus — a test that asserts a file is *absent* must not count as a
 reference (that is exactly how ``metric_modal.js`` survived).
 
+This is a one-way ratchet against NEW orphans, never proof that a file is
+used: a basename match is necessary for a reference, not sufficient — two
+dead files that name each other pass, and so does a name inside a string
+that is never rendered. Deleting a file stays a census decision (grep every
+reference, check the served URL), not something a green run licenses.
+Comment syntax is stripped before matching, so a file mentioned only in a
+comment ("replaced foo.js") does not count as referenced.
+
 Coarse means: a false positive is possible when a filename is built at
 runtime (``f"{kind}_modal.js"``). Register such a file in
 ``DYNAMIC_ASSET_ALLOWLIST`` with the call site that builds the name; do not
@@ -213,6 +224,7 @@ delete it and do not widen the corpus.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -248,9 +260,27 @@ def _files(globs: tuple[tuple[Path, str], ...]) -> list[Path]:
     return sorted(set(out))
 
 
+# Per language, the comment syntax to drop before matching. Line-start ``//``
+# and ``#`` only, so ``https://`` URLs and CSS ``#id`` selectors survive. The
+# ``.js`` line-comment branch uses ``[^\n]*`` rather than ``.*``: ``re.DOTALL``
+# is needed for the block-comment branch, and under it ``.*`` would run from
+# the first ``//`` to the end of the file and erase every reference after it.
+_COMMENT_PATTERNS: dict[str, re.Pattern[str]] = {
+    ".py": re.compile(r"(?m:^[ \t]*#.*$)"),
+    ".js": re.compile(r"/\*.*?\*/|(?m:^[ \t]*//[^\n]*$)", re.DOTALL),
+    ".css": re.compile(r"/\*.*?\*/", re.DOTALL),
+    ".html": re.compile(r"<!--.*?-->|\{#.*?#\}", re.DOTALL),
+}
+
+
+def _strip_comments(path: Path, text: str) -> str:
+    pattern = _COMMENT_PATTERNS.get(path.suffix)
+    return pattern.sub("", text) if pattern else text
+
+
 @pytest.fixture(scope="module")
 def corpus_text() -> dict[Path, str]:
-    return {p: p.read_text(encoding="utf-8", errors="replace") for p in _files(CORPUS_GLOBS)}
+    return {p: _strip_comments(p, p.read_text(encoding="utf-8", errors="replace")) for p in _files(CORPUS_GLOBS)}
 
 
 def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> None:
@@ -273,6 +303,32 @@ def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> Non
 def test_allowlist_entries_still_exist() -> None:
     stale = [rel for rel in DYNAMIC_ASSET_ALLOWLIST if not (WEB / rel).exists()]
     assert not stale, f"DYNAMIC_ASSET_ALLOWLIST names files that no longer exist: {stale}"
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.py", "# metric_modal.js used to live here\nx = 1\n"),
+        ("a.js", "// import './metric_modal.js'\n/* metric_modal.js */\nconst a = 1;\n"),
+        ("a.css", "/* was metric_modal.css */\n.a { color: red; }\n"),
+        ("a.html", "<!-- metric_modal.js -->{# metric_modal.js #}<div></div>\n"),
+    ],
+)
+def test_a_name_that_appears_only_in_a_comment_is_not_a_reference(name: str, text: str) -> None:
+    assert "metric_modal" not in _strip_comments(Path(name), text)
+
+
+def test_comment_stripping_keeps_urls_and_css_ids() -> None:
+    assert "x.js" in _strip_comments(Path("a.js"), "fetch('https://example.com/x.js')\n")
+    assert "#metric-modal" in _strip_comments(Path("a.css"), "#metric-modal { display: none; }\n")
+
+
+def test_a_js_line_comment_strips_only_its_own_line() -> None:
+    # ``re.DOTALL`` is on for the block-comment branch; the line-comment branch
+    # must still stop at the newline, or one ``//`` hides the rest of the file.
+    kept = _strip_comments(Path("a.js"), "// setup\nimport './live.js';\n/* x */\nfetch('/static/js/other.js');\n")
+    assert "live.js" in kept
+    assert "other.js" in kept
 ```
 
 - [ ] **Step 4: Run the guard and the two edited tests**
@@ -282,7 +338,7 @@ source .venv/bin/activate
 .venv/bin/pytest tests/test_web_asset_reachability.py tests/test_catalog_semantics_page.py tests/test_design_system_contract.py -q --tb=short
 ```
 
-Expected: PASS. If the guard flags a file the census did not, that file's name is built dynamically (the census used the same basename method) — add it to `DYNAMIC_ASSET_ALLOWLIST` with the call site; **do not delete it**.
+Expected: PASS. If the guard flags a file the census did not, that file's name is built dynamically (the census used the same basename method) — add it to `DYNAMIC_ASSET_ALLOWLIST` with the call site; **do not delete it**. The reverse does not hold either: a green guard is not a liveness proof and licenses no deletion beyond the nine census files.
 
 - [ ] **Step 5: Changelog fragment**
 
@@ -305,21 +361,26 @@ git commit -m "chore(web): prune nine orphaned web assets and guard reachability
 ### Task 2: Typed responses for `/api/admin/knowledge-digests`
 
 **Files:**
-- Modify: `app/api/knowledge_digests.py` (imports :24–37; routes :202, :212, :244, :257)
+- Modify: `app/api/knowledge_digests.py` (imports :24–37; routes :202, :212, :244, :257, :297; `_audit` :142–:156 rerouted through `log_safe`)
+- Modify: `app/web/router.py` (`admin_knowledge_digests_page` :12618–:12630 mints the `web_csrf` cookie), `app/web/templates/admin_knowledge_digests.html` (`fetch` calls :368, :376, :403 send `X-CSRF-Token`)
 - Modify: `tests/snapshots/openapi.json` (via `make update-openapi-snapshot`)
+- Create: `app/auth/csrf.py`, `tests/test_auth_csrf.py`
 - Create: `tests/test_api_knowledge_digests_openapi.py`
 
 **Interfaces:**
-- Produces: Pydantic models `KnowledgeDigestDetail`, `KnowledgeDigestPreview`, `KnowledgeDigestList`, `KnowledgeDigestRef`; OpenAPI components with those names. Task 4's `pnpm gen:api` turns them into `components['schemas']['KnowledgeDigestList']` etc. in `web/src/api/schema.d.ts`.
-- Wire format is **unchanged** — the models describe what `_serialize` / `_serialize_preview` already return.
+- Consumes (router.py): `_web_csrf_ok(request, supplied) -> bool` :8300 (timing-safe compare of a supplied token against the `web_csrf` cookie), `_WEB_CSRF_COOKIE`.
+- Produces: Pydantic models `KnowledgeDigestDetail`, `KnowledgeDigestPreview`, `KnowledgeDigestList`, `KnowledgeDigestRef`; OpenAPI components with those names. Task 4's `pnpm gen:api` turns them into `components['schemas']['KnowledgeDigestList']` etc. in `web/src/api/schema.d.ts`. `app.auth.csrf.require_web_csrf(request) -> None` — a FastAPI dependency for the three mutating digest routes (POST :212, PUT :257, DELETE :297); Task 5's React page and the legacy Jinja page both satisfy it.
+- Wire format is **unchanged** — the models describe what `_serialize` / `_serialize_preview` already return. The one behavioural change is the 403 below, which no legitimate caller can hit: a non-empty `Authorization: Bearer <token>` is exempt (any other `Authorization` value — `Basic …`, an empty `Bearer ` — falls through to the `access_token` cookie in `get_current_user` :346–:353, so it is a cookie session and stays under the check), and every browser caller either sends the header (SPA, Task 4 `csrfMiddleware`) or gets it added to the legacy page in Step 2b.
 
 - [ ] **Step 1: Add the models**
 
-In `app/api/knowledge_digests.py`, change the typing import and add a datetime import:
+In `app/api/knowledge_digests.py`, change the typing import, add a datetime import, and add `Field` to the existing pydantic import (`from pydantic import BaseModel, field_validator` at :33):
 
 ```python
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
+
+from pydantic import BaseModel, Field, field_validator
 ```
 
 Below `UpdateKnowledgeDigestRequest` (after :100's class), add:
@@ -332,7 +393,7 @@ class KnowledgeDigestDetail(BaseModel):
     slug: str
     title: str
     instructions: str
-    source_corpus_ids: List[str] = []
+    source_corpus_ids: List[str] = Field(default_factory=list)
     output_md: Optional[str] = None
     source_fingerprint: Optional[str] = None
     generated_at: Optional[str] = None
@@ -372,6 +433,211 @@ class KnowledgeDigestRef(BaseModel):
 ```
 
 Leave `@router.delete("/{digest_id}", status_code=204)` as is. Do **not** change `_serialize` — if a validation error appears on a field type, widen the field on the model; the wire format must not move.
+
+- [ ] **Step 2b: Validate `X-CSRF-Token` on the mutating digest routes**
+
+The SPA client (Task 4 `csrfMiddleware`) sends `X-CSRF-Token`, but nothing on the API has ever read it: the digest routes are cookie-authenticated (`require_admin` accepts the `access_token` cookie) and protected only by `CsrfOriginMiddleware`'s origin evidence. That gate is deliberately fail-open for a request with neither `Sec-Fetch-Site` nor `Origin`, so the double-submit token is the layer that closes it — the header must be *checked*. Create `app/auth/csrf.py`:
+
+```python
+"""Double-submit CSRF dependency for cookie-authenticated JSON mutations.
+
+Project: Agnes — platform for analyzing structured data with extraction,
+  facts, and semantic search; operates offline, in-app.
+Module: app/auth/csrf.py
+Deps:   fastapi, app.web.router (_web_csrf_ok, _WEB_CSRF_COOKIE)
+Tested: tests/test_auth_csrf.py
+
+Key responsibilities:
+- ``require_web_csrf``: for a request authenticated by the session cookie,
+  require an ``X-CSRF-Token`` header equal to the ``web_csrf`` cookie
+  (timing-safe, via the web router's ``_web_csrf_ok``); 403
+  ``csrf_token_invalid`` otherwise.
+
+Design constraints:
+- Bearer / PAT callers are exempt — but only a NON-EMPTY ``Authorization:
+  Bearer <token>`` counts. ``app/auth/dependencies.py::get_current_user``
+  (:346–:353) authenticates from the ``access_token`` cookie whenever the
+  header is absent, is not ``Bearer``, or is ``Bearer`` with nothing after
+  it, so every one of those is still a cookie session and stays under the
+  check. Explicit bearer auth is not a CSRF target, and the CLI, MCP and
+  agent API never hold the cookie.
+- Complements, never replaces, ``CsrfOriginMiddleware``: origin evidence is
+  checked first (middleware), the token second (this dependency). A request
+  with no origin evidence at all passes the middleware and is stopped here.
+- Only ever attached to state-changing routes; a GET must never mutate, so it
+  has nothing to protect.
+"""
+
+from __future__ import annotations
+
+from fastapi import HTTPException, Request
+
+CSRF_HEADER = "X-CSRF-Token"
+
+
+def _bearer_credential(request: Request) -> bool:
+    """True only for ``Authorization: Bearer <non-empty>``.
+
+    This is the exact shape ``get_current_user`` :346–:348 authenticates from;
+    ``Basic …`` or a bare ``Bearer `` fall through to the ``access_token``
+    cookie there (:351–:353), so for CSRF purposes they are cookie sessions.
+    """
+    auth = request.headers.get("authorization", "")
+    return auth.startswith("Bearer ") and bool(auth.removeprefix("Bearer "))
+
+
+def require_web_csrf(request: Request) -> None:
+    """FastAPI dependency: enforce the double-submit token for cookie sessions."""
+    if _bearer_credential(request):
+        # An invalid bearer is still refused — by require_admin with 401, not here.
+        return
+    from app.web.router import _WEB_CSRF_COOKIE, _web_csrf_ok
+
+    if _WEB_CSRF_COOKIE not in request.cookies:
+        # No session-cookie CSRF token was ever minted for this client — the
+        # request cannot be a same-origin page's fetch. Refuse like a mismatch.
+        raise HTTPException(status_code=403, detail={"error": "csrf_token_invalid"})
+    if not _web_csrf_ok(request, request.headers.get(CSRF_HEADER, "")):
+        raise HTTPException(status_code=403, detail={"error": "csrf_token_invalid"})
+```
+
+Attach it to the three mutating routes in `app/api/knowledge_digests.py` (the GETs are untouched):
+
+```python
+from app.auth.csrf import require_web_csrf
+```
+
+```python
+@router.post("", status_code=201, response_model=KnowledgeDigestDetail, dependencies=[Depends(require_web_csrf)])
+```
+
+```python
+@router.put("/{digest_id}", response_model=KnowledgeDigestDetail | KnowledgeDigestRef, dependencies=[Depends(require_web_csrf)])
+```
+
+```python
+@router.delete("/{digest_id}", status_code=204, dependencies=[Depends(require_web_csrf)])
+```
+
+The legacy Jinja page (`app/web/templates/admin_knowledge_digests.html`, the `fetch` calls at :368, :376 and :403) must keep working — it is the `/_legacy` twin the parity gates compare against and the rollback target. `_build_context` only *reads* an existing `web_csrf` cookie (router.py :489–:491); it does not mint one, so a first visit would render an empty token. Mint it in the page handler (`admin_knowledge_digests_page`, router.py :12618–:12630) exactly as `semantic_layer_detail` does at :5885–:5888 — this is the same handler Task 3 stacks the `/_legacy` decorator on, so the twin is covered too:
+
+```python
+    ctx = _build_context(request, user=user)
+    csrf_token = _get_or_mint_web_csrf(request)
+    ctx["csrf_token"] = csrf_token
+    response = templates.TemplateResponse(request, "admin_knowledge_digests.html", ctx)
+    _set_web_csrf_cookie(response, request, csrf_token)
+    return response
+```
+
+Then add the header to the three mutating `fetch` calls in the template:
+
+```js
+headers: { "Content-Type": "application/json", "X-CSRF-Token": {{ csrf_token | tojson }} },
+```
+
+and on the DELETE, which has no body:
+
+```js
+headers: { "X-CSRF-Token": {{ csrf_token | tojson }} },
+```
+
+Then write `tests/test_auth_csrf.py`:
+
+```python
+"""require_web_csrf: cookie sessions need a matching X-CSRF-Token; only a non-empty Bearer credential is exempt."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+PREFIX = "/api/admin/knowledge-digests"
+BODY = {"slug": "csrf-probe", "title": "t", "instructions": "i", "source_corpus_ids": []}
+
+
+@pytest.fixture
+def cookie_client(monkeypatch, seeded_app) -> tuple[TestClient, str]:
+    """The seeded TestClient logged in through the cookie path, plus the minted web_csrf token."""
+    monkeypatch.setenv("AGNES_KNOWLEDGE_DIGESTS_ENABLED", "1")
+    client: TestClient = seeded_app["client"]
+    client.cookies.set("access_token", seeded_app["admin_token"])
+    page = client.get("/admin/knowledge-digests")
+    assert page.status_code == 200, page.text
+    token = client.cookies.get("web_csrf")
+    assert token, "the admin page did not mint a web_csrf cookie"
+    return client, token
+
+
+def test_cookie_session_without_header_is_refused(cookie_client) -> None:
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY)
+    assert r.status_code == 403
+    assert r.json()["detail"] == {"error": "csrf_token_invalid"}
+
+
+def test_cookie_session_with_wrong_header_is_refused(cookie_client) -> None:
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"X-CSRF-Token": "not-the-cookie"})
+    assert r.status_code == 403
+
+
+def test_cookie_session_with_matching_header_passes(cookie_client) -> None:
+    client, token = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"X-CSRF-Token": token})
+    assert r.status_code == 201, r.text
+    r = client.delete(f"{PREFIX}/{r.json()['id']}", headers={"X-CSRF-Token": token})
+    assert r.status_code == 204
+
+
+def test_get_routes_do_not_require_the_token(cookie_client) -> None:
+    client, _ = cookie_client
+    assert client.get(PREFIX).status_code == 200
+
+
+def test_bearer_caller_is_exempt(seeded_app) -> None:
+    client: TestClient = seeded_app["client"]
+    r = client.post(PREFIX, json=BODY, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("authorization", ["Basic Zm9vOmJhcg==", "Bearer ", "Bearer"])
+def test_non_bearer_authorization_does_not_exempt_a_cookie_session(cookie_client, authorization) -> None:
+    # get_current_user :346–:353 ignores these and authenticates from the access_token
+    # cookie, so the request IS a cookie session and the token check must still run.
+    client, _ = cookie_client
+    r = client.post(PREFIX, json=BODY, headers={"Authorization": authorization})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == {"error": "csrf_token_invalid"}
+```
+
+`seeded_app` is a dict — `seeded_app["client"]` and `seeded_app["admin_token"]`, the shape `tests/test_admin_knowledge_digests_page.py` already uses. A JWT is accepted both as `Authorization: Bearer` and as the `access_token` cookie (`app/auth/dependencies.py::get_current_user` :346–:352), which is what lets one token drive both halves of the test. `TestClient` sends no `Origin`/`Sec-Fetch-Site`, so `CsrfOriginMiddleware` passes these requests and the 403s come from `require_web_csrf` alone — exactly the header-less hole the dependency exists for.
+
+Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_auth_csrf.py tests/test_api_knowledge_digests.py tests/test_admin_knowledge_digests_page.py -q --tb=short`
+Expected: PASS. If `tests/test_api_knowledge_digests.py` sets the cookie without a header, switch those requests to `Authorization: Bearer` — the CLI path is the one they exercise.
+
+- [ ] **Step 2c: Route `_audit` through `log_safe`**
+
+`app/api/knowledge_digests.py` :142–:156 open-codes the `try: audit_repo().log(…) except Exception: logger.warning(…)` that `src/audit_helpers.py::log_safe` (:35–:49) exists to replace — CLAUDE.md: "new audit writes go through `log_safe`". The file is open anyway for the models and the CSRF dependency, so fold it in:
+
+```python
+from src.audit_helpers import log_safe
+
+
+def _audit(
+    actor_id: str,
+    action: str,
+    resource: str,
+    params: Optional[Dict[str, Any]] = None,
+    params_before: Optional[Dict[str, Any]] = None,
+) -> None:
+    log_safe(user_id=actor_id, action=action, resource=resource, params=params, params_before=params_before)
+```
+
+Signature and the three call sites (:235, :287, :309) stay as they are. `log_safe` calls the same `audit_repo().log(**kwargs)`, so the audit-row assertions in `tests/test_api_knowledge_digests.py` keep passing; the one visible difference is that a failed write now logs at `exception` level with the action name, like every other audit write. Drop `audit_repo` from the `src.repositories` import at :38 — `grep -n audit_repo app/api/knowledge_digests.py` must show no other use.
+
+Run: `source .venv/bin/activate && .venv/bin/pytest tests/test_api_knowledge_digests.py tests/test_audit_catalog.py tests/test_audit_route_posture.py -q --tb=short`
+Expected: PASS.
 
 - [ ] **Step 3: Write the OpenAPI assertion test**
 
@@ -427,8 +693,10 @@ Expected: PASS; `git diff --stat tests/snapshots/openapi.json` shows only the fo
 - [ ] **Step 5: Commit**
 
 ```bash
-git add app/api/knowledge_digests.py tests/test_api_knowledge_digests_openapi.py tests/snapshots/openapi.json
-git commit -m "feat(api): typed response models for knowledge digests"
+git add app/api/knowledge_digests.py app/auth/csrf.py app/web/router.py app/web/templates/admin_knowledge_digests.html \
+  tests/test_auth_csrf.py tests/test_api_knowledge_digests_openapi.py tests/snapshots/openapi.json
+git commit -m "feat(api): typed response models and CSRF token check for knowledge digests" \
+  -m "Route the digest audit writes through log_safe instead of the open-coded try/except."
 ```
 
 ---
@@ -440,10 +708,11 @@ git commit -m "feat(api): typed response models for knowledge digests"
 - Modify: `app/web/router.py` (stack a second decorator on the handler at :12612), `app/main.py` (import after :803, include before the comment at :3523), `src/audit_posture.py` (next to :1507), `tests/test_admin_knowledge_digests_page.py` (add a legacy-mirror test class)
 
 **Interfaces:**
-- Consumes (Plan A): `from app.branding import brand_spa_tokens_css, get_brand` — `brand_spa_tokens_css(brand) -> str` returns `""` when the brand carries no tokens.
+- Consumes (Plan A): `from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand_active` — `brand_spa_tokens_css(brand) -> str` returns `""` when the brand carries no tokens. The shell emits it only when `is_operator_brand_active()` or the instance theme is `paper`: the bundled default brand is generated from the paper theme, so emitting it on an explicit `blue`/`navy`/`dark` would repaint the SPA paper while the chrome keeps its theme — the same rule Plan A applies to `brand_css_overrides()`.
 - Consumes (router.py): `_build_context(request, user=None, conn=_CONN_UNSET, **extra) -> dict` :948, `_get_or_mint_web_csrf(request) -> str` :8263, `_set_web_csrf_cookie(response, request, token) -> None` :8274, `templates` :152.
-- Produces: `SpaRoute`, `load_spa_routes`, `read_manifest`, `asset_tags`, `build_bootstrap`, `bootstrap_json`, `render_shell`, `build_spa_router`, `spa_router`, env var `AGNES_SPA_DEV_SERVER`. Bootstrap JSON shape (Task 4's zod schema mirrors it exactly):
-  `{"user": {"id": str|null, "email": str|null, "name": str|null, "is_admin": bool}, "csrf_token": str, "instance": {"name": str}, "route": str, "routes": [{"path": str, "spa": bool}, ...]}`.
+- Produces: `SpaRoute`, `load_spa_routes`, `read_manifest`, `bundle_available`, `dev_server_origin`, `asset_tags`, `spa_tokens_css`, `build_bootstrap`, `bootstrap_json`, `render_shell`, `build_spa_router`, `spa_router`, env var `AGNES_SPA_DEV_SERVER`. Bootstrap JSON shape (Task 4's zod schema mirrors it exactly):
+  `{"user": {"id": str|null, "email": str|null, "name": str|null, "is_admin": bool}, "csrf_token": str, "instance": {"name": str, "brand": str, "brand_short": str, "theme": str, "nav_style": "rail"|"topbar"}, "features": {<guard name>: bool, ...}, "route": str, "routes": [{"path": str, "spa": bool}, ...]}`.
+  This is the spec's bootstrap list (`user`, `instance_name`, `instance_brand`, `instance_brand_short`, `instance_theme`, `nav_style`, `csrf_token`, feature flags, `spa_routes`) with the instance fields grouped under `instance` and the guards under `features`; the brand token map is delivered as CSS (`spa_tokens_css`), not as JSON — the spec is amended to say so.
 
 - [ ] **Step 1: Write `app/web/spa.py`**
 
@@ -471,6 +740,13 @@ Design constraints:
 - Every flipped page keeps its Jinja twin at ``/_legacy<path>`` (registered in
   app/web/router.py, not here) so the parity gates have a reference rendering.
 - A missing bundle renders a visible ``role="alert"`` message, never a 500.
+- ``AGNES_SPA_DEV_SERVER`` is accepted only as a bare http(s) origin
+  (``dev_server_origin``). It is written into an inline ``<script>`` as a JSON
+  string literal (HTML entities do not decode inside ``<script>``, so HTML
+  escaping would protect nothing there) and into ``src`` attributes
+  HTML-escaped; a value with a quote, a path, a query, userinfo or a
+  non-http scheme is refused with a warning and the shell serves the built
+  bundle instead.
 """
 
 from __future__ import annotations
@@ -478,9 +754,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Final
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -488,8 +766,15 @@ from markupsafe import Markup, escape
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
-from app.branding import brand_spa_tokens_css, get_brand
-from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
+from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand_active
+from app.instance_config import (
+    get_instance_brand,
+    get_instance_brand_short,
+    get_instance_name,
+    get_instance_theme,
+    get_knowledge_digests_ui_enabled,
+    get_nav_style,
+)
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
 log = logging.getLogger(__name__)
@@ -506,10 +791,9 @@ DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}
 CHROMES: Final = frozenset({"admin", "app"})
 
-_MISSING_BUILD: Final = (
-    '<p class="spa-missing" role="alert">The web application bundle is not built. '
-    "Run <code>pnpm --dir web build</code> (or set AGNES_SPA_DEV_SERVER for the Vite dev server).</p>"
-)
+def bundle_available(manifest: dict | None) -> bool:
+    """True when the Vite manifest lists the SPA entry, i.e. the bundle has been built."""
+    return bool((manifest or {}).get(SPA_ENTRY))
 
 
 @dataclass(frozen=True)
@@ -555,26 +839,55 @@ def read_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+_DEV_ORIGIN_NETLOC: Final = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$")
+
+
+def dev_server_origin(value: str) -> str | None:
+    """``scheme://host[:port]`` when ``value`` is exactly that, else ``None``.
+
+    Accepted: ``http``/``https``, a hostname or bracketed IPv6 literal, an optional port,
+    an optional trailing slash. Refused: any path, query, fragment, userinfo, or a
+    character outside that alphabet — the origin is interpolated into the SPA shell
+    and this is the whole allow-list.
+    """
+    parts = urlsplit(value.strip())
+    if parts.scheme not in ("http", "https") or not _DEV_ORIGIN_NETLOC.match(parts.netloc):
+        return None
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -> Markup:
     """``<link>``/``<script>`` tags for the bundle — dev server, built manifest, or a visible warning."""
     if dev_server:
-        base = str(escape(dev_server.rstrip("/"))) + SPA_PUBLIC_BASE
-        # The React refresh preamble must run before @vite/client (Vite's own rule).
-        return Markup(
-            "<script type=\"module\">"
-            f"import RefreshRuntime from '{base}@react-refresh';"
-            "RefreshRuntime.injectIntoGlobalHook(window);"
-            "window.$RefreshReg$ = () => {};"
-            "window.$RefreshSig$ = () => (type) => type;"
-            "window.__vite_plugin_react_preamble_installed__ = true;"
-            "</script>"
-            f'<script type="module" src="{base}@vite/client"></script>'
-            f'<script type="module" src="{base}{SPA_ENTRY}"></script>'
-        )
+        origin = dev_server_origin(dev_server)
+        if origin is None:
+            log.warning("%s is not a plain http(s) origin; ignoring it and serving the built bundle", DEV_SERVER_ENV)
+        else:
+            base = origin + SPA_PUBLIC_BASE
+            # The React refresh preamble must run before @vite/client (Vite's own rule). The URL is a
+            # JS string literal, so it is emitted with json.dumps — HTML entities are NOT decoded
+            # inside <script>, so escape() would neither protect nor round-trip it there. The
+            # attribute values below are HTML-escaped, as attribute values should be.
+            return Markup(
+                '<script type="module">'
+                f"import RefreshRuntime from {json.dumps(base + '@react-refresh')};"
+                "RefreshRuntime.injectIntoGlobalHook(window);"
+                "window.$RefreshReg$ = () => {};"
+                "window.$RefreshSig$ = () => (type) => type;"
+                "window.__vite_plugin_react_preamble_installed__ = true;"
+                "</script>"
+                f'<script type="module" src="{escape(base)}@vite/client"></script>'
+                f'<script type="module" src="{escape(base)}{SPA_ENTRY}"></script>'
+            )
     entry = (manifest or {}).get(SPA_ENTRY)
     if not entry:
+        # No tags at all. render_shell sets ``spa_build_missing`` and the shell renders the shared
+        # ``failed`` state panel (macros/_state.html) — the spec's answer to a missing bundle: a
+        # visible, styled failure in the page's own chrome, never a 500 and never a bespoke <p>.
         log.warning("SPA bundle missing: no %s in %s", SPA_ENTRY, MANIFEST_PATH)
-        return Markup(_MISSING_BUILD)
+        return Markup("")
     tags = [f'<link rel="stylesheet" href="{SPA_PUBLIC_BASE}{escape(css)}">' for css in entry.get("css", [])]
     tags.append(f'<script type="module" src="{SPA_PUBLIC_BASE}{escape(entry["file"])}"></script>')
     return Markup("".join(tags))
@@ -590,7 +903,19 @@ def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[S
             "is_admin": bool(user.get("is_admin", False)),
         },
         "csrf_token": csrf_token,
-        "instance": {"name": get_instance_name()},
+        # What Jinja already knows about the instance (spec §"React shell"): the
+        # brand token MAP is deliberately not here — the shell emits it as CSS
+        # (``spa_tokens_css``) so the bundle reads ``--ds-*`` like every Jinja page.
+        "instance": {
+            "name": get_instance_name(),
+            "brand": get_instance_brand(),
+            "brand_short": get_instance_brand_short(),
+            "theme": get_instance_theme(),
+            "nav_style": get_nav_style(),
+        },
+        # Feature flags = the route guards' current values, so a page can hide a
+        # gated entry point without a second request.
+        "features": {name: bool(guard()) for name, guard in GUARDS.items()},
         "route": route.path,
         "routes": [{"path": r.path, "spa": r.spa} for r in routes],
     }
@@ -601,15 +926,34 @@ def bootstrap_json(data: dict[str, Any]) -> Markup:
     return Markup(json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"))
 
 
+def spa_tokens_css() -> str:
+    """The brand's scoped SPA tokens, or ``""`` so the SPA inherits the active theme.
+
+    Same rule as ``app.branding.brand_css_overrides()``: the bundled default brand is
+    generated from the *paper* theme, so emitting it under ``#agnes-spa`` on an instance
+    running ``blue``/``navy``/``dark`` would repaint the SPA paper while the chrome around
+    it keeps its theme. An operator brand IS the instance's palette and is always emitted.
+    """
+    if is_operator_brand_active() or get_instance_theme() == "paper":
+        return brand_spa_tokens_css(get_brand())
+    return ""
+
+
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
+    manifest = read_manifest()
+    dev_server = os.environ.get(DEV_SERVER_ENV) or None
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
         spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
-        spa_asset_tags=asset_tags(read_manifest(), os.environ.get(DEV_SERVER_ENV) or None),
-        spa_tokens_css=Markup(brand_spa_tokens_css(get_brand())),
+        spa_asset_tags=asset_tags(manifest, dev_server),
+        # The VALIDATED origin: an invalid AGNES_SPA_DEV_SERVER is ignored by asset_tags, so it
+        # must not count as a dev server here either — the page would be a blank mount with no tags
+        # and no failure panel.
+        spa_build_missing=(dev_server is None or dev_server_origin(dev_server) is None) and not bundle_available(manifest),
+        spa_tokens_css=Markup(spa_tokens_css()),
     )
     template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"
     response = templates.TemplateResponse(request, template, ctx)
@@ -654,6 +998,7 @@ spa_router = build_spa_router(load_spa_routes())
 
 ```jinja
 {% extends "base_admin.html" %}
+{% import "macros/_state.html" as state %}
 {% block title %}{{ spa_title }} — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
@@ -662,6 +1007,9 @@ spa_router = build_spa_router(load_spa_routes())
 {% endblock %}
 
 {% block admin_content %}
+{% if spa_build_missing %}{{ state.panel('failed', 'The web application bundle is not built',
+    body='Run pnpm --dir web build, or set AGNES_SPA_DEV_SERVER to the Vite dev server.',
+    id='agnes-spa-missing') }}{% endif %}
 <div id="agnes-spa"></div>
 <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
 <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
@@ -673,6 +1021,7 @@ spa_router = build_spa_router(load_spa_routes())
 
 ```jinja
 {% extends "base_ds.html" %}
+{% import "macros/_state.html" as state %}
 {% block title %}{{ spa_title }} — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
@@ -681,6 +1030,9 @@ spa_router = build_spa_router(load_spa_routes())
 {% endblock %}
 
 {% block content %}
+{% if spa_build_missing %}{{ state.panel('failed', 'The web application bundle is not built',
+    body='Run pnpm --dir web build, or set AGNES_SPA_DEV_SERVER to the Vite dev server.',
+    id='agnes-spa-missing') }}{% endif %}
 <div id="agnes-spa"></div>
 <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
 <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
@@ -756,6 +1108,7 @@ The SPA route shares method + path with the legacy one, so the existing key cove
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -818,11 +1171,54 @@ def test_asset_tags_dev_server_has_preamble_before_client() -> None:
     html = str(spa.asset_tags(None, dev_server="http://localhost:5173/"))
     assert html.index("@react-refresh") < html.index("@vite/client") < html.index("src/main.tsx")
     assert "http://localhost:5173/static/spa/@vite/client" in html
+    assert 'from "http://localhost:5173/static/spa/@react-refresh";' in html  # a JSON string literal, not '…'
 
 
-def test_asset_tags_missing_bundle_is_visible_alert() -> None:
-    html = str(spa.asset_tags(None))
-    assert 'role="alert"' in html and "pnpm --dir web build" in html
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("http://localhost:5173", "http://localhost:5173"),
+        ("https://dev.example.com:8443/", "https://dev.example.com:8443"),
+        ("http://[::1]:5173", "http://[::1]:5173"),
+        ("localhost:5173", None),  # no scheme
+        ("ftp://localhost:5173", None),
+        ("javascript:alert(1)", None),
+        ("http://localhost:5173/static?x=1", None),  # path/query: the shell owns the path
+        ("http://user:pw@localhost:5173", None),  # userinfo
+        ("http://localhost:5173'; alert(1); '", None),  # the quote that would end a naive literal
+        ("http://a<b:5173", None),
+    ],
+)
+def test_dev_server_origin(value: str, expected: str | None) -> None:
+    assert spa.dev_server_origin(value) == expected
+
+
+@pytest.mark.parametrize("bad", ["http://localhost:5173'; alert(1); '", "http://localhost:5173/x?y", "javascript:alert(1)"])
+def test_asset_tags_refuses_non_origin_dev_server(bad: str, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="app.web.spa"):
+        html = str(spa.asset_tags(None, dev_server=bad))
+    assert html == ""  # fell through to the (missing) manifest: no tags, nothing interpolated; the shell shows the failed panel
+    assert "alert(1)" not in html and "/x?y" not in html
+    assert "AGNES_SPA_DEV_SERVER is not a plain http(s) origin" in caplog.text
+
+
+def test_missing_bundle_emits_no_tags_and_is_flagged() -> None:
+    assert spa.bundle_available(None) is False
+    assert spa.bundle_available({"src/main.tsx": {"file": "assets/m.js", "css": []}}) is True
+    assert str(spa.asset_tags(None)) == ""  # the shell renders the shared `failed` state panel instead
+
+
+def test_spa_tokens_follow_the_active_theme(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_brand", lambda: object())
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
+    assert spa.spa_tokens_css() == "#agnes-spa{--x:1}"  # the bundled default IS paper
+    for theme in ("blue", "navy", "dark", "auto"):
+        monkeypatch.setattr(spa, "get_instance_theme", lambda theme=theme: theme)
+        assert spa.spa_tokens_css() == "", theme  # never repaint an explicit theme with paper triplets
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
+    assert spa.spa_tokens_css() == "#agnes-spa{--x:1}"  # an operator brand is the palette, whatever the theme
 
 
 def test_bootstrap_json_escapes_script_close() -> None:
@@ -831,12 +1227,24 @@ def test_bootstrap_json_escapes_script_close() -> None:
 
 
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Example Analyst")
+    monkeypatch.setattr(spa, "get_instance_brand", lambda: "Example Analyst")
+    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Example")
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
+    monkeypatch.setattr(spa, "get_nav_style", lambda: "topbar")
+    monkeypatch.setattr(spa, "GUARDS", {"knowledge_digests": lambda: True, "always_off": lambda: False})
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
         "user": {"id": "8", "email": "user@example.com", "name": "user@example.com", "is_admin": False},
         "csrf_token": "tok",
-        "instance": {"name": "Acme Analyst"},
+        "instance": {
+            "name": "Example Analyst",
+            "brand": "Example Analyst",
+            "brand_short": "Example",
+            "theme": "paper",
+            "nav_style": "topbar",
+        },
+        "features": {"knowledge_digests": True, "always_off": False},
         "route": "/me",
         "routes": [
             {"path": "/admin/widgets", "spa": True},
@@ -855,7 +1263,8 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     tdir = tmp_path / "templates"
     tdir.mkdir()
     (tdir / "spa_shell_admin.html").write_text(
-        "ADMIN|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}|{{ spa_tokens_css }}|"
+        "ADMIN|{{ spa_title }}|{% if spa_build_missing %}MISSING|{% endif %}"
+        "{{ spa_bootstrap_json }}|{{ spa_asset_tags }}|{{ spa_tokens_css }}|"
         "{% for s in spa_stylesheets %}{{ s }};{% endfor %}"
     )
     (tdir / "spa_shell.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
@@ -864,7 +1273,12 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
     monkeypatch.setattr(spa, "get_brand", lambda: object())
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
-    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Example")
+    monkeypatch.setattr(spa, "get_instance_brand", lambda: "Example")
+    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Example")
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
+    monkeypatch.setattr(spa, "get_nav_style", lambda: "rail")
     monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
     monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
 
@@ -893,6 +1307,19 @@ def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> No
     assert r.status_code == 200
     assert r.text.startswith("APP|Me|")
     assert '"name":"user@example.com"' in r.text
+
+
+@pytest.mark.parametrize("dev_server", [None, "javascript:alert(1)", "localhost:5173"])
+def test_missing_bundle_flags_the_shell_for_the_failed_panel(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, dev_server: str | None
+) -> None:
+    """No manifest and no VALID dev server: the shell must show the failed panel, never a blank mount."""
+    monkeypatch.setattr(spa, "read_manifest", lambda path=None: None)
+    if dev_server is not None:
+        monkeypatch.setenv(spa.DEV_SERVER_ENV, dev_server)  # rejected by dev_server_origin, so it must not count
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200  # never a 500: the Python lane has no Node
+    assert "MISSING|" in r.text and 'src="/static/spa/' not in r.text
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
@@ -956,13 +1383,13 @@ git commit -m "feat(web): SPA shell router with server-owned route list and /_le
 
 **Files:**
 - Modify (merge with Plan B's versions): `web/package.json`, `web/tsconfig.json`, `web/.gitignore`
-- Create: `web/vite.config.ts`, `web/eslint.config.js`, `web/.prettierrc`, `web/.prettierignore`, `web/src/main.tsx`, `web/src/bootstrap.ts`, `web/src/router.ts`, `web/src/routes/__root.tsx`, `web/src/api/client.ts`, `web/src/styles.css`, `web/src/test-setup.ts`, `web/src/spa-routes.test.ts`
+- Create: `web/vite.config.ts`, `web/eslint.config.js`, `web/.prettierrc`, `web/.prettierignore`, `web/src/main.tsx`, `web/src/bootstrap.ts`, `web/src/query.ts`, `web/src/router.ts`, `web/src/routes/__root.tsx`, `web/src/api/client.ts`, `web/src/styles.css`, `web/src/test-setup.ts`, `web/src/spa-routes.test.ts`
 - Generated and committed: `web/src/api/schema.d.ts`, `web/src/routeTree.gen.ts`
 - Modify: `.gitignore` (after the `# Node.js` block :114–122), `.dockerignore`, `tests/test_design_system_contract.py` (:1278 and `_css_sources()` :1098–1104), `app/web/cover_files.py`, `tests/test_html_cache_control.py`, `.claude/launch.json`
 
 **Interfaces:**
 - Consumes (Task 3): bootstrap JSON shape; `/static/spa/` public base; `.vite/manifest.json` with entry `src/main.tsx`.
-- Produces: `readBootstrap(doc?) -> Bootstrap`, `createApiClient(csrfToken, baseUrl = '') -> ApiClient`, `createAppRouter(bootstrap, api)`, `RouterContext { bootstrap: Bootstrap; api: ApiClient }`, scripts `dev`, `build`, `lint`, `format`, `format:write`, `test`, `gen:api`, `check` (Plan B's `gates*` and `typecheck` stay).
+- Produces: `readBootstrap(doc?) -> Bootstrap`, `csrfMiddleware(csrfToken, origin) -> Middleware` (header on same-origin mutating requests only), `createApiClient(csrfToken, baseUrl = '') -> ApiClient`, `createAppRouter(bootstrap, api)`, `RouterContext { bootstrap: Bootstrap; api: ApiClient }`, scripts `dev`, `build`, `lint`, `format`, `format:write`, `test`, `gen:api`, `check` (Plan B's `gates*` and `typecheck` stay).
 
 - [ ] **Step 1: `web/package.json` (merge — keep Plan B's keys, add these)**
 
@@ -1086,7 +1513,21 @@ export default defineConfig([
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      // Spec §12: raw HTML only inside the one Markdown component that wraps the sanitiser.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'JSXAttribute[name.name="dangerouslySetInnerHTML"]',
+          message: 'Raw HTML is allowed only in src/components/Markdown.tsx (spec §12).',
+        },
+      ],
     },
+  },
+  {
+    // The single exemption. The file does not exist yet — the first migrated page that renders
+    // Markdown creates it; until then the rule simply has nothing to exempt.
+    files: ['src/components/Markdown.tsx'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
 ])
 ```
@@ -1135,7 +1576,14 @@ export const BootstrapSchema = z.object({
     is_admin: z.boolean(),
   }),
   csrf_token: z.string(),
-  instance: z.object({ name: z.string() }),
+  instance: z.object({
+    name: z.string(),
+    brand: z.string(),
+    brand_short: z.string(),
+    theme: z.string(),
+    nav_style: z.enum(['rail', 'topbar']),
+  }),
+  features: z.record(z.string(), z.boolean()),
   route: z.string(),
   routes: z.array(z.object({ path: z.string(), spa: z.boolean() })),
 })
@@ -1162,21 +1610,78 @@ export function readBootstrap(doc: Document = document): Bootstrap {
 - [ ] **Step 6: `web/src/api/client.ts`**
 
 ```ts
-import createClient from 'openapi-fetch'
+import createClient, { type Middleware } from 'openapi-fetch'
 import type { paths } from './schema'
+
+const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/**
+ * Attach `X-CSRF-Token` to same-origin mutating requests only. A GET carries no
+ * token (nothing to protect), and a request to any other origin never carries
+ * it — the token must not leak to a third party even if a base URL is misconfigured.
+ */
+export function csrfMiddleware(csrfToken: string, origin: string): Middleware {
+  return {
+    onRequest({ request }) {
+      if (!MUTATING.has(request.method.toUpperCase())) return undefined
+      if (new URL(request.url).origin !== origin) return undefined
+      request.headers.set('X-CSRF-Token', csrfToken)
+      return request
+    },
+  }
+}
 
 // baseUrl is '' in the browser (same origin). Node's Request rejects relative
 // URLs, so vitest passes 'http://localhost'.
 export function createApiClient(csrfToken: string, baseUrl = '') {
-  return createClient<paths>({
+  const origin = baseUrl ? new URL(baseUrl).origin : window.location.origin
+  const client = createClient<paths>({
     baseUrl,
-    credentials: 'include',
-    headers: { 'X-CSRF-Token': csrfToken, Accept: 'application/json' },
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
   })
+  client.use(csrfMiddleware(csrfToken, origin))
+  return client
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>
 ```
+
+```ts
+// web/src/api/client.test.ts
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from './client'
+
+const seen: Request[] = []
+vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  seen.push(new Request(input, init))
+  return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
+})
+afterEach(() => seen.splice(0))
+
+describe('createApiClient CSRF header', () => {
+  it('sends the token on a same-origin mutating request', async () => {
+    const api = createApiClient('tok', 'http://localhost')
+    await api.POST('/api/admin/knowledge-digests', { body: { slug: 's', title: 't', instructions: 'i', source_corpus_ids: [] } })
+    expect(seen[0]?.headers.get('X-CSRF-Token')).toBe('tok')
+  })
+
+  it('never sends the token on GET', async () => {
+    const api = createApiClient('tok', 'http://localhost')
+    await api.GET('/api/admin/knowledge-digests')
+    expect(seen[0]?.headers.get('X-CSRF-Token')).toBeNull()
+  })
+
+  it('never sends the token to another origin', async () => {
+    const api = createApiClient('tok', 'http://localhost')
+    // A hand-built absolute URL would bypass baseUrl; the middleware still checks the origin.
+    await api.POST('https://evil.example.com/api/admin/knowledge-digests' as never, { body: {} as never })
+    expect(seen[0]?.headers.get('X-CSRF-Token')).toBeNull()
+  })
+})
+```
+
+The header rides only on same-origin `POST`/`PUT`/`PATCH`/`DELETE`; `credentials: 'same-origin'` is the spec's setting (the cookie model is same-origin by construction, so `'include'` would only widen exposure).
 
 - [ ] **Step 7: `web/src/router.ts` and `web/src/routes/__root.tsx`**
 
@@ -1236,22 +1741,39 @@ function LegacyHandoff() {
 }
 ```
 
-- [ ] **Step 8: `web/src/main.tsx`, `web/src/styles.css`, `web/src/test-setup.ts`**
+- [ ] **Step 8: `web/src/query.ts`, `web/src/main.tsx`, `web/src/styles.css`, `web/src/test-setup.ts`**
+
+```ts
+// web/src/query.ts
+import { QueryClient } from '@tanstack/react-query'
+
+/** The ONE place query defaults live. The legacy pages call each endpoint once
+ *  and render the failure straight away; TanStack's default (three retries with
+ *  back-off) would send duplicate traffic and delay the error text, so retries
+ *  are off for queries and mutations alike. Component tests build their client
+ *  from this same factory, so a request-count assertion there guards production. */
+export function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 5_000 }, mutations: { retry: false } },
+  })
+}
+```
 
 ```tsx
 // web/src/main.tsx
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
 import { readBootstrap } from './bootstrap'
+import { createQueryClient } from './query'
 import { createAppRouter } from './router'
 import './styles.css'
 
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000 } } })
+const queryClient = createQueryClient()
 const router = createAppRouter(bootstrap, api)
 
 const mount = document.getElementById('agnes-spa')
@@ -1285,17 +1807,44 @@ createRoot(mount).render(
 import '@testing-library/jest-dom/vitest'
 ```
 
-- [ ] **Step 9: `web/src/spa-routes.test.ts` — the route list is well-formed**
+- [ ] **Step 9: `web/src/spa-routes.test.ts` — the route list is well-formed and owns the file routes**
 
 ```ts
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import manifest from '../spa-routes.json'
+
+/** Full paths of the generated file routes: the keys of `FileRoutesByFullPath` in routeTree.gen.ts.
+ *  Read as text rather than imported — importing the generated module would pull every route
+ *  component (and its CSS) into this unit test, and the interface is the plugin's stable output. */
+function generatedRoutePaths(): string[] {
+  const src = readFileSync(fileURLToPath(new URL('./routeTree.gen.ts', import.meta.url)), 'utf8')
+  const block = src.match(/interface FileRoutesByFullPath \{([\s\S]*?)\n\}/)
+  expect(block, 'routeTree.gen.ts has no FileRoutesByFullPath block — run pnpm --dir web build').not.toBeNull()
+  return [...block![1]!.matchAll(/^\s+'(\/[^']*)':/gm)].map((m) => m[1]!)
+}
 
 describe('web/spa-routes.json', () => {
   it('every path starts with / and is unique', () => {
     const paths = manifest.routes.map((r) => r.path)
     for (const p of paths) expect(p.startsWith('/')).toBe(true)
     expect(new Set(paths).size).toBe(paths.length)
+  })
+
+  // Route ownership (spec §5): the server-owned list and the generated client routes agree.
+  // A `spa: false` entry MAY lack a file route (the page is listed but not yet built — Task 4 and
+  // Task 5 both pass through that state); the other two directions are errors.
+  it('every generated file route has an entry in spa-routes.json', () => {
+    const listed = new Set(manifest.routes.map((r) => r.path))
+    const orphans = generatedRoutePaths().filter((p) => !listed.has(p))
+    expect(orphans, 'file route(s) under web/src/routes/ with no web/spa-routes.json entry').toEqual([])
+  })
+
+  it('every spa:true entry has a generated file route', () => {
+    const generated = new Set(generatedRoutePaths())
+    const unbuilt = manifest.routes.filter((r) => r.spa && !generated.has(r.path)).map((r) => r.path)
+    expect(unbuilt, 'spa:true path(s) the bundle cannot render — add the file route before flipping').toEqual([])
   })
 })
 ```
@@ -1461,43 +2010,50 @@ export interface DigestFormValues {
 ```ts
 // web/src/features/knowledge-digests/api.ts
 import type { ApiClient } from '../../api/client'
-import type { Collection, CreateDigestRequest, DigestDetail, DigestPreview, UpdateDigestRequest } from './types'
+import type { Collection, CreateDigestRequest, DigestPreview, UpdateDigestRequest } from './types'
 
-// Mirrors the legacy page's `detail` extraction: FastAPI's {detail} first, then
-// the HTTP status, so toasts read "Save failed: <detail>" exactly as before.
-export function errorDetail(error: unknown, response?: Response): string {
+// The legacy page has TWO error texts and the toasts must keep both:
+//   reads  (loadDigests :434–:446, loadCollections :423–:432) → `throw new Error("HTTP " + r.status)`
+//          → "Failed to load: HTTP 500" — the body's {detail} is never parsed;
+//   writes (save :387–:388, delete :412–:413) → `(await r.json()).detail || r.statusText`
+//          → "Save failed: <detail>".
+// `policy` picks which one, so a read cannot start showing the server's detail text.
+export type ErrorPolicy = 'status' | 'detail'
+
+export function errorDetail(error: unknown, response: Response, policy: ErrorPolicy): string {
+  if (policy === 'status') return `HTTP ${response.status}`
   if (error && typeof error === 'object' && 'detail' in error) {
     const d = (error as { detail: unknown }).detail
-    if (typeof d === 'string') return d
-    return JSON.stringify(d)
+    if (typeof d === 'string' && d) return d
+    if (d !== null && d !== undefined && typeof d !== 'string') return JSON.stringify(d)
   }
-  if (response) return `HTTP ${response.status}`
-  return error instanceof Error ? error.message : String(error)
+  return response.statusText
 }
 
-async function unwrap<T>(p: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
+async function unwrap<T>(
+  p: Promise<{ data?: T; error?: unknown; response: Response }>,
+  policy: ErrorPolicy = 'detail',
+): Promise<T> {
   const { data, error, response } = await p
-  if (error !== undefined || !response.ok) throw new Error(errorDetail(error, response))
+  if (error !== undefined || !response.ok) throw new Error(errorDetail(error, response, policy))
   return data as T
 }
 
 export function digestsApi(api: ApiClient) {
   return {
     list: async (): Promise<DigestPreview[]> => {
-      const body = await unwrap(api.GET('/api/admin/knowledge-digests'))
+      const body = await unwrap(api.GET('/api/admin/knowledge-digests'), 'status')
       return body.items
     },
     create: (body: CreateDigestRequest) =>
       unwrap(api.POST('/api/admin/knowledge-digests', { body })),
     update: (digest_id: string, body: UpdateDigestRequest) =>
       unwrap(api.PUT('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } }, body })),
-    get: (digest_id: string): Promise<DigestDetail> =>
-      unwrap(api.GET('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } } })),
     remove: (digest_id: string) =>
       unwrap(api.DELETE('/api/admin/knowledge-digests/{digest_id}', { params: { path: { digest_id } } })),
     collections: async (): Promise<Collection[]> => {
       // /api/collections has no response model yet; the legacy page reads .items the same way.
-      const body = (await unwrap(api.GET('/api/collections'))) as { items?: Collection[] } | undefined
+      const body = (await unwrap(api.GET('/api/collections'), 'status')) as { items?: Collection[] } | undefined
       return body?.items ?? []
     },
   }
@@ -1615,9 +2171,11 @@ export function DigestTable({ digests, filter, loading, loadingText, onEdit, onD
             )}
             {rows.map((d) => (
               <tr key={d.id}>
-                <td>{d.title}</td>
                 <td>
-                  <code>{d.slug}</code>
+                  <span className="kd-title">{d.title}</span>
+                </td>
+                <td>
+                  <span className="kd-slug">{d.slug}</span>
                 </td>
                 <td>
                   {d.source_corpus_ids.length > 0 ? (
@@ -1631,19 +2189,21 @@ export function DigestTable({ digests, filter, loading, loadingText, onEdit, onD
                 </td>
                 <td>{d.generated_at ? d.generated_at : <span style={MUTED}>never</span>}</td>
                 <td>{d.model ? d.model : <span style={MUTED}>—</span>}</td>
-                <td className="num">
-                  <button className="icon-btn primary" data-act="edit" data-id={d.id} onClick={() => onEdit(d)}>
-                    Edit
-                  </button>
-                  <button
-                    className="icon-btn danger"
-                    data-act="delete"
-                    data-id={d.id}
-                    data-title={d.title}
-                    onClick={() => onDelete(d)}
-                  >
-                    Delete
-                  </button>
+                <td>
+                  <div className="row-actions">
+                    <button className="icon-btn primary" data-act="edit" data-id={d.id} onClick={() => onEdit(d)}>
+                      Edit
+                    </button>
+                    <button
+                      className="icon-btn danger"
+                      data-act="delete"
+                      data-id={d.id}
+                      data-title={d.title}
+                      onClick={() => onDelete(d)}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -1685,11 +2245,13 @@ interface Props {
   open: boolean
   editing: DigestDetail | null
   collections: Collection[]
+  /** True while the save request is in flight — disables the button like the legacy `btn.disabled = true`. */
+  pending: boolean
   onClose: () => void
   onSave: (values: DigestFormValues) => void
 }
 
-export function EditDigestModal({ open, editing, collections, onClose, onSave }: Props) {
+export function EditDigestModal({ open, editing, collections, pending, onClose, onSave }: Props) {
   const [values, setValues] = useState<DigestFormValues>({ title: '', slug: '', instructions: '', source_corpus_ids: [] })
   const titleRef = useRef<HTMLInputElement>(null)
 
@@ -1712,7 +2274,17 @@ export function EditDigestModal({ open, editing, collections, onClose, onSave }:
   }, [open, onClose])
 
   return (
-    <div className={'modal-backdrop' + (open ? ' is-open' : '')} id="edit-modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div
+      className={'modal-backdrop' + (open ? ' is-open' : '')}
+      id="edit-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-modal-title"
+      onClick={(e) => {
+        // Legacy: a click on the backdrop itself (not the card) closes the modal.
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
       <div className="modal-card">
         <h3 id="edit-modal-title">{editing ? 'Edit digest' : 'New digest'}</h3>
         <p className="sub" id="edit-modal-sub">
@@ -1741,7 +2313,7 @@ export function EditDigestModal({ open, editing, collections, onClose, onSave }:
         <div className="help">Hold Cmd/Ctrl to select multiple. The digest regenerates when any selected collection's content changes.</div>
         <div className="modal-actions">
           <button type="button" className="btn btn-secondary" data-close-modal="edit-modal" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" id="confirm-save-btn" onClick={() => onSave(values)}>Save</button>
+          <button type="button" className="btn btn-primary" id="confirm-save-btn" disabled={pending} onClick={() => onSave(values)}>Save</button>
         </div>
       </div>
     </div>
@@ -1758,11 +2330,13 @@ import { useEffect } from 'react'
 interface Props {
   open: boolean
   title: string
+  /** True while the delete request is in flight — disables the button like the legacy `btn.disabled = true`. */
+  pending: boolean
   onClose: () => void
   onConfirm: () => void
 }
 
-export function ConfirmDeleteModal({ open, title, onClose, onConfirm }: Props) {
+export function ConfirmDeleteModal({ open, title, pending, onClose, onConfirm }: Props) {
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -1770,13 +2344,22 @@ export function ConfirmDeleteModal({ open, title, onClose, onConfirm }: Props) {
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onClose])
   return (
-    <div className={'modal-backdrop' + (open ? ' is-open' : '')} id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div
+      className={'modal-backdrop' + (open ? ' is-open' : '')}
+      id="confirm-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
       <div className="modal-card">
         <h3 id="confirm-title">Delete digest?</h3>
         <p className="sub" id="confirm-text">{`Remove "${title}"? Any resource grants for it will also be removed.`}</p>
         <div className="modal-actions">
           <button type="button" className="btn btn-secondary" data-close-modal="confirm-modal" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn btn-danger" id="confirm-ok-btn" onClick={onConfirm}>Delete</button>
+          <button type="button" className="btn btn-danger" id="confirm-ok-btn" disabled={pending} onClick={onConfirm}>Delete</button>
         </div>
       </div>
     </div>
@@ -1784,13 +2367,13 @@ export function ConfirmDeleteModal({ open, title, onClose, onConfirm }: Props) {
 }
 ```
 
-Legacy DOM notes the JSX above honours: the modal wrappers are `div.modal-backdrop` (open state = `is-open`, the class the legacy `openModal()` toggles); `#kd-loading` and `#kd-empty` live INSIDE `.data-table-wrap`; the legacy page hides `#kd-empty` with `style="display:none"` while React simply does not render it — the parity gate compares visible DOM, so both are equivalent.
+Legacy DOM notes the JSX above honours: the modal wrappers are `div.modal-backdrop` (open state = `is-open`, the class the legacy `openModal()` toggles); `#kd-loading` and `#kd-empty` live INSIDE `.data-table-wrap`; the legacy page hides `#kd-empty` with `style="display:none"` while React simply does not render it — the parity gate compares visible DOM, so both are equivalent. Behaviour parity the modals keep as well: a click on the backdrop itself (`e.target === e.currentTarget`, the legacy `.modal-backdrop` listener) closes the modal, and `#confirm-save-btn` / `#confirm-ok-btn` are `disabled` while their request is in flight (`pending`, from the mutation's `isPending`), so a double click cannot fire two saves or two deletes — the legacy JS sets `btn.disabled = true` before the `await` for the same reason.
 
 - [ ] **Step 6: `KnowledgeDigestsPage.tsx` — state, queries, mutations, legacy copy**
 
 ```tsx
 // web/src/features/knowledge-digests/KnowledgeDigestsPage.tsx
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createElement, useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ToastStack, useToasts } from '../../components/Toaster'
@@ -1801,12 +2384,17 @@ import { EditDigestModal } from './EditDigestModal'
 import type { DigestDetail, DigestFormValues, DigestPreview } from './types'
 
 // Legacy quirk kept on purpose: the Jinja page renders this subtitle through
-// `| safe`, so the browser parses the literal `<slug>` as an unknown tag and
-// the visible text reads "ka_.md". Plan B's parity gate compares rendered DOM,
-// so the React twin reproduces the quirk instead of fixing it here (TCRD
-// follow-up: fix both twins in one change once the page is flipped).
-const SUBTITLE_HTML =
-  'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
+// `| safe`, so the browser parses the literal `<slug>` as an unknown element
+// that swallows ".md on agnes pull." as its child. Plan B's parity gate
+// compares rendered DOM, so the React twin builds the SAME tree — a text node
+// ending in "ka_" plus a `<slug>` element — with `createElement('slug', …)`
+// rather than a raw HTML string: spec §12 bans `dangerouslySetInnerHTML`
+// outside `Markdown.tsx` and Task 4's `no-restricted-syntax` rule enforces
+// it. React DEV logs one "tag <slug> is unrecognized" warning for it; that is
+// the quirk showing, not a bug in the twin. (TCRD follow-up: fix both twins
+// in one change once the page is flipped.)
+const SUBTITLE_TEXT =
+  'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_'
 
 const QUERY_KEY = ['knowledge-digests'] as const
 
@@ -1865,6 +2453,7 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
 
   // Same order as the legacy `saveDigest()`: title → instructions → (create only) slug.
   const onSave = (raw: DigestFormValues) => {
+    if (save.isPending) return // the button is disabled too; this guards Enter-key and programmatic calls
     const values = { ...raw, title: raw.title.trim(), slug: raw.slug.trim(), instructions: raw.instructions.trim() }
     if (!values.title) return toast('Title is required', 'error')
     if (!values.instructions) return toast('Instructions are required', 'error')
@@ -1876,16 +2465,14 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
     setEditing(null)
     setEditOpen(true)
   }
-  // The detail GET is invisible to users and makes the form independent of
-  // whether the list preview carries `instructions`.
+  // Same as the legacy edit handler (admin_knowledge_digests.html :339–:352):
+  // the form fills from the row already loaded — no detail GET, so Edit opens
+  // instantly and has no failure path of its own. Safe because the list
+  // preview carries every detail field, `instructions` included:
+  // `_serialize_preview` (:188–:194) is `_serialize` plus the truncated output.
   const openEdit = (d: DigestPreview) => {
-    client.get(d.id).then(
-      (detail) => {
-        setEditing(detail)
-        setEditOpen(true)
-      },
-      (e: Error) => toast('Failed to load digest: ' + e.message, 'error'),
-    )
+    setEditing(d)
+    setEditOpen(true)
   }
   const closeEdit = useCallback(() => setEditOpen(false), [])
   const closeConfirm = useCallback(() => setDeleting(null), [])
@@ -1901,7 +2488,10 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
           <div className="page-header__main">
             <div className="page-header__eyebrow">Agent Experience</div>
             <h1 className="page-header__title">Knowledge digests</h1>
-            <p className="page-header__subtitle" dangerouslySetInnerHTML={{ __html: SUBTITLE_HTML }} />
+            <p className="page-header__subtitle">
+              {SUBTITLE_TEXT}
+              {createElement('slug', null, '.md on agnes pull.')}
+            </p>
           </div>
         </section>
 
@@ -1936,12 +2526,20 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
         />
       </div>
 
-      <EditDigestModal open={editOpen} editing={editing} collections={collections.data ?? []} onClose={closeEdit} onSave={onSave} />
+      <EditDigestModal
+        open={editOpen}
+        editing={editing}
+        collections={collections.data ?? []}
+        pending={save.isPending}
+        onClose={closeEdit}
+        onSave={onSave}
+      />
       <ConfirmDeleteModal
         open={deleting !== null}
         title={deleting?.title ?? ''}
+        pending={remove.isPending}
         onClose={closeConfirm}
-        onConfirm={() => deleting && remove.mutate(deleting.id)}
+        onConfirm={() => deleting && !remove.isPending && remove.mutate(deleting.id)}
       />
       <ToastStack toasts={toasts} />
     </>
@@ -1949,7 +2547,7 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
 }
 ```
 
-`'Failed to load digest: '` is the one string with no legacy twin — it fires only when the detail GET fails, a path the legacy page (which edits from the loaded row) cannot reach.
+Every user-visible string above has a legacy twin. The read failures render `Failed to load: HTTP <status>` — the `'status'` policy in `api.ts`, matching the legacy `throw new Error("HTTP " + r.status)` — and the write failures render the FastAPI `detail`. Edit opens from the loaded row like the legacy handler, so the page adds no failure path of its own.
 
 - [ ] **Step 7: The file route**
 
@@ -1974,11 +2572,12 @@ The TanStack router plugin (Task 4 `vite.config.ts`) regenerates `src/routeTree.
 
 ```tsx
 // web/src/features/knowledge-digests/KnowledgeDigestsPage.test.tsx
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+import { createQueryClient } from '../../query'
 import { KnowledgeDigestsPage } from './KnowledgeDigestsPage'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -2005,16 +2604,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 const DIGESTS = [
-  { id: 'd1', slug: 'arch', title: 'Architecture', status: 'fresh', status_reason: null, source_corpus_ids: ['c1'], generated_at: '2026-09-20T10:00:00Z', model: 'claude-sonnet-5' },
-  { id: 'd2', slug: 'ops', title: 'Operations', status: 'stale', status_reason: 'source changed', source_corpus_ids: [], generated_at: null, model: null },
-  { id: 'd3', slug: 'sec', title: 'Security', status: 'pending', status_reason: null, source_corpus_ids: ['c1', 'c2'], generated_at: null, model: null },
+  // Preview rows carry `instructions` — `_serialize_preview` is `_serialize` plus the truncated output.
+  { id: 'd1', slug: 'arch', title: 'Architecture', instructions: 'Summarise the architecture docs', status: 'fresh', status_reason: null, source_corpus_ids: ['c1'], generated_at: '2026-09-20T10:00:00Z', model: 'claude-sonnet-5' },
+  { id: 'd2', slug: 'ops', title: 'Operations', instructions: 'Summarise the runbooks', status: 'stale', status_reason: 'source changed', source_corpus_ids: [], generated_at: null, model: null },
+  { id: 'd3', slug: 'sec', title: 'Security', instructions: 'List the security controls', status: 'pending', status_reason: null, source_corpus_ids: ['c1', 'c2'], generated_at: null, model: null },
 ]
 
 function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/admin/knowledge-digests', () => json({ items: DIGESTS }))
   handlers.set('GET /api/collections', () => json({ items: [{ id: 'c1', name: 'Docs' }, { id: 'c2', name: 'Runbooks' }] }))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  // The production defaults, on purpose: the request-count assertions below guard main.tsx too.
+  const queryClient = createQueryClient()
   // Node's Request rejects relative URLs, hence the absolute base in tests only.
   const api = createApiClient('csrf-test', 'http://localhost')
   return render(
@@ -2095,9 +2696,24 @@ describe('KnowledgeDigestsPage', () => {
     expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/knowledge-digests/d2')).toBe(true)
   })
 
-  it('shows the legacy failure text when the list request fails', async () => {
+  it('shows the legacy failure text after ONE failed list request, like the Jinja page', async () => {
     mount({ 'GET /api/admin/knowledge-digests': () => json({ detail: 'boom' }, 500) })
-    await screen.findByText('Failed to load: boom')
+    // "HTTP 500", not "boom": the legacy loadDigests() throws `"HTTP " + r.status` without reading the body.
+    await screen.findByText('Failed to load: HTTP 500')
+    // No retry: the legacy loadDigests() asks once and renders the error; a retry would delay the text and double the traffic.
+    expect(calls.filter((c) => c.method === 'GET' && c.path === '/api/admin/knowledge-digests')).toHaveLength(1)
+  })
+
+  it('opens Edit from the loaded row without a detail request, like the legacy handler', async () => {
+    mount()
+    await screen.findByText('Operations')
+    const row = screen.getByText('Operations').closest('tr') as HTMLElement
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }))
+    expect(await screen.findByLabelText('Standing instructions')).toHaveValue('Summarise the runbooks')
+    expect(screen.getByLabelText('Slug')).toHaveValue('ops')
+    expect(screen.getByLabelText('Slug')).toBeDisabled()
+    // The legacy page edits from `allDigests.find(...)`; a GET /{id} here would be a new round-trip with a new failure mode.
+    expect(calls.filter((c) => c.method === 'GET' && c.path.startsWith('/api/admin/knowledge-digests/'))).toEqual([])
   })
 })
 ```
@@ -2132,6 +2748,7 @@ git commit -m "feat(web): knowledge-digests React pilot (spa:false, parity-ready
 - Modify: `.github/workflows/ci.yml` (new `web` job; `test` job :180–200 gains a dependency)
 - Modify: `.github/workflows/frontend-gates.yml` (Plan B; one step after "Typecheck gates", :1032–1043 region)
 - Modify: `Dockerfile` (new `web` stage before `FROM base AS worker` :239; one `COPY --from` under `FROM base AS app` :251)
+- Modify: `tests/e2e/Dockerfile.e2e` (the same `web` stage + `COPY --from`, so the gate stack serves a real manifest)
 
 **Interfaces:**
 - Consumes: Plan B's `pnpm --dir web gates` (parity + a11y runner) and its `frontend-gates.yml`; `web/spa-routes.json` from Task 3; `pnpm check` and `pnpm gen:api` scripts from Task 4.
@@ -2173,6 +2790,15 @@ class TestKnowledgeDigestsSpaShell:
         # The Jinja page body is gone; the admin chrome and <title> are still server-rendered.
         assert 'id="kd-table"' not in body
         assert "Knowledge digests" in body
+
+    def test_missing_bundle_renders_the_shared_failed_panel(self, seeded_app, monkeypatch):
+        from app.web import spa
+
+        monkeypatch.setattr(spa, "read_manifest", lambda path=None: None)
+        monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
+        r = seeded_app["client"].get("/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'id="agnes-spa-missing"' in r.text and "pnpm --dir web build" in r.text  # macros/_state.html `failed`
 
     def test_legacy_twin_still_renders_the_jinja_page(self, seeded_app):
         c = seeded_app["client"]
@@ -2279,7 +2905,12 @@ RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN pnpm build
+# vite.config.ts writes to ../app/web/static/spa — the parent does not exist
+# in this stage (only web/ was copied), and Vite's outDir is created but its
+# parents are not guaranteed, so create the tree first and prove the manifest
+# landed before the stage is trusted.
+RUN mkdir -p /src/app/web/static && pnpm build \
+ && test -f /src/app/web/static/spa/.vite/manifest.json
 ```
 
 `pnpm build` writes to `../app/web/static/spa` relative to `/src/web`, i.e. `/src/app/web/static/spa` (Task 4 `vite.config.ts` `outDir`). Under `FROM base AS app` (:251), after the existing `COPY`/`RUN` lines and before the final `CMD`/`ENTRYPOINT`, add:
@@ -2289,6 +2920,38 @@ COPY --from=web /src/app/web/static/spa /app/app/web/static/spa
 ```
 
 `FROM base AS app` must remain the LAST stage — the release workflow builds the default target. The `worker` stage does not get the bundle; it serves no HTML. `.dockerignore` already excludes `web/node_modules/`, `web/gates/output/` and `app/web/static/spa/` (Task 4), so the `COPY . .` at :66 never drags a host build into the image.
+
+**The e2e image needs the same bundle.** Plan B's gates and Step 3 above run against `tests/e2e/docker-compose.e2e.yml`, which builds `tests/e2e/Dockerfile.e2e` from the repo root — a single `FROM python:3.13-slim` stage with `COPY . .`. Since `app/web/static/spa/` is gitignored and dockerignored, that image would serve a shell with no manifest and the SPA side of every parity pair would render the `failed` panel. Add the identical stage at the top of `tests/e2e/Dockerfile.e2e` (before its `FROM python:3.13-slim`):
+
+```dockerfile
+FROM node:22-alpine AS web
+WORKDIR /src/web
+RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+# vite.config.ts writes to ../app/web/static/spa — the parent does not exist
+# in this stage (only web/ was copied), and Vite's outDir is created but its
+# parents are not guaranteed, so create the tree first and prove the manifest
+# landed before the stage is trusted.
+RUN mkdir -p /src/app/web/static && pnpm build \
+ && test -f /src/app/web/static/spa/.vite/manifest.json
+```
+
+and, right after its `COPY . .` into `/app`:
+
+```dockerfile
+COPY --from=web /src/app/web/static/spa /app/app/web/static/spa
+```
+
+The `test -f` line is the stage's own check — a `pnpm build` that wrote somewhere else, or produced no manifest, fails the image build instead of shipping a shell that renders the `failed` panel. Verify the e2e image the same way as the release image:
+
+```bash
+docker compose -f tests/e2e/docker-compose.e2e.yml build && \
+docker compose -f tests/e2e/docker-compose.e2e.yml run --rm --no-deps --entrypoint ls app app/web/static/spa/.vite/manifest.json
+```
+
+Expected: the manifest path prints (use the compose service name the file gives the web app if it is not `app`).
 
 Verify locally:
 
@@ -2302,7 +2965,7 @@ Expected: the manifest path prints; the build stage ran `pnpm build` once.
 - [ ] **Step 7: Commit**
 
 ```bash
-git add web/spa-routes.json tests/test_admin_knowledge_digests_page.py .github/workflows/ci.yml .github/workflows/frontend-gates.yml Dockerfile
+git add web/spa-routes.json tests/test_admin_knowledge_digests_page.py .github/workflows/ci.yml .github/workflows/frontend-gates.yml Dockerfile tests/e2e/Dockerfile.e2e
 git commit -m "feat(web): flip /admin/knowledge-digests to the React shell; web CI job; SPA build stage"
 ```
 
@@ -2582,7 +3245,7 @@ Run after the last task was written, against the spec with fresh eyes. Issues fo
 | Decision: typed API contract generated from OpenAPI, no hand-written types | Task 2 (`response_model` on the knowledge-digests routes; `tests/test_openapi_typed_responses.py`); Task 4 (`pnpm gen:api` → `src/api/schema.d.ts`, CI `git diff --exit-code`) | covered |
 | Shell: `<div id="agnes-spa">` + `<div data-agnes-spa-portal class="tailwindcss-preflight">` for Radix portals; bootstrap JSON in `<script id="agnes-bootstrap" type="application/json">` | Task 3 (`_spa_shell.html`, `_spa_admin_shell.html`, `build_bootstrap`, `test_bootstrap_json_escapes_script_close`) | covered |
 | Theming: React pages consume the same `--ds-*` tokens; no second palette; `data-theme` and `data-ui-layout` keep working | Task 3 (`spa_tokens_css`, shell extends `base_ds.html`); Task 5 (page CSS reused via `spa_stylesheets`); Task 7 `design-system.md` section | covered |
-| Security: CSRF token on every mutating request; CSP unchanged; no inline scripts from the SPA; immutable assets only under a hashed path | Task 3 (`X-CSRF-Token` from bootstrap; CSP posture and `test_spa_assets_are_immutable_without_version_param`); Task 5 (`createApiClient(csrfToken, baseUrl = '')`) | covered |
+| Security: CSRF token on every mutating request; CSP unchanged; no inline scripts from the SPA; immutable assets only under a hashed path | Task 3 (`X-CSRF-Token` from bootstrap; CSP posture and `test_spa_assets_are_immutable_without_version_param`); Task 4 (`csrfMiddleware`: header on same-origin `POST`/`PUT`/`PATCH`/`DELETE` only, `credentials: 'same-origin'`, `client.test.ts`) | covered |
 | Accessibility: axe WCAG 2.1 AA gate; shrink-only allowlist | Plan B owns the gate; Task 6 Step 3 runs `pnpm gates:a11y` on the flipped route | covered (gate lives in Plan B) |
 | Toolchain: pnpm, Vite, TypeScript strict, ESLint + Prettier, Vitest + Testing Library, Playwright for the gates; pinned versions | Task 4 (`web/package.json`, `tsconfig.json`, `vite.config.ts`, `eslint.config.js`, `src/test-setup.ts` importing `@testing-library/jest-dom/vitest`) | covered |
 | CI: a web job that lints, typechecks, unit-tests and builds; the Docker image builds the SPA | Task 6 Steps 4–6 (`web` job; `frontend-gates.yml` builds the SPA; `FROM node:22-alpine AS web` stage) | covered |
@@ -2605,7 +3268,7 @@ Checked by grep across Tasks 2–7; every later use matches its definition.
 
 - `SpaRoute` fields `path, spa, title, chrome, guard, admin, stylesheets` (Task 3 dataclass) ↔ the keys in `web/spa-routes.json` (Task 3) ↔ the flip in Task 6 Step 1 (`"spa": true`) ↔ the recipe table in `docs/frontend-spa.md` (Task 7).
 - `GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}` (Task 3) ↔ `"guard": "knowledge_digests"` in the route JSON ↔ Task 7's recipe step "add a `GUARDS` entry".
-- Template context keys `spa_title`, `spa_stylesheets`, `spa_bootstrap_json`, `spa_asset_tags`, `spa_tokens_css` (Task 3 `render_spa_shell`) ↔ `_spa_shell.html` / `_spa_admin_shell.html` ↔ the Task 6 shell test, which asserts on the rendered ids (`agnes-spa`, `agnes-bootstrap`) and the page CSS, not on context keys.
+- Template context keys `spa_title`, `spa_stylesheets`, `spa_bootstrap_json`, `spa_asset_tags`, `spa_build_missing`, `spa_tokens_css` (Task 3 `render_spa_shell`) ↔ `_spa_shell.html` / `_spa_admin_shell.html` ↔ the Task 6 shell test, which asserts on the rendered ids (`agnes-spa`, `agnes-bootstrap`) and the page CSS, not on context keys.
 - Pydantic models `KnowledgeDigestPreview`, `KnowledgeDigestDetail`, `KnowledgeDigestList`, `CreateKnowledgeDigestRequest`, `UpdateKnowledgeDigestRequest` (Task 2 `response_model`s) ↔ TS aliases `DigestPreview`, `DigestDetail`, `CreateDigestRequest`, `UpdateDigestRequest` = `components['schemas'][…]` (Task 5 `types.ts`) ↔ the generated `src/api/schema.d.ts` (Task 4 `pnpm gen:api`).
 - `createApiClient(csrfToken: string, baseUrl = '')` (Task 5 `client.ts`) ↔ `createApiClient('csrf-test', 'http://localhost')` in the page test ↔ `Route.useRouteContext().api` (Task 5 Step 7 route file, context built in `main.tsx`).
 - `digestsApi` methods `list`, `get`, `create`, `update`, `remove`, `collections` (Task 5 `api.ts`) ↔ every call in `KnowledgeDigestsPage.tsx` and the test's fetch stub keys (`GET /api/knowledge-digests`, `POST …`, `DELETE …/<id>`, `GET /api/knowledge-collections`).

@@ -86,6 +86,11 @@ class SlackSinkBridge:
         # matching approval_resolved closes the loop (and an approval
         # answered on the web without a nudge stays silent here).
         self._pending_approvals: set[str] = set()
+        #: Of those, the ones that were PLAN exits. The resolution frame
+        #: carries no plan of its own, so without this the thread would
+        #: close a plan card with "(denied)" — true but useless, where
+        #: "still planning" tells the reader what happens next.
+        self._plan_approvals: set[str] = set()
 
     def _turn_blocks(self, content: str) -> list[dict]:
         """Reply section + Stop + Continue-on-web (if web_base) + New-session.
@@ -157,22 +162,34 @@ class SlackSinkBridge:
         stamps ``attended`` (see ``ChatManager._pump_subprocess_to_ws``):
         when a web client is already showing the card, stay quiet rather
         than nagging a user who is looking at the buttons.
+
+        A plan exit carries a ``plan`` and gets its own copy: "this command
+        needs your approval" in front of a plan is simply wrong about what
+        is being decided. The branch is on the FIELD, not the tool name.
         """
         if data.get("attended"):
             return
-        self._pending_approvals.add(str(data.get("request_id", "")))
+        request_id = str(data.get("request_id", ""))
+        self._pending_approvals.add(request_id)
+        plan = str(data.get("plan", "")).strip()
         command = str(data.get("command", "")).strip()
         reason = str(data.get("reason", "")).strip()
-        lines = [":lock: *This command needs your approval*"]
-        if command:
-            # Fenced, and bounded well under Slack's per-block text cap —
-            # the runner already truncates to 2000 chars, still far more
-            # than belongs in a thread reply. Backticks are stripped first:
-            # the command is agent-authored text, and one containing ``` would
-            # otherwise close the fence and render the rest as live mrkdwn
-            # (a crafted command could forge link text in the nudge the user
-            # is about to act on).
-            lines.append("```{}```".format(command[:400].replace("`", "'")))
+        # Fenced, and bounded well under Slack's per-block text cap — the
+        # runner already bounds both (a command is cut at 2 000 characters,
+        # a plan over `_PLAN_MAX_CHARS` never reaches a card at all), but
+        # either is still far more than belongs in a thread reply. Backticks
+        # are stripped first: this is agent-authored text, and text
+        # containing ``` would otherwise close the fence and render the
+        # rest as live mrkdwn (crafted content could forge link text in the
+        # nudge the user is about to act on).
+        if plan:
+            self._plan_approvals.add(request_id)
+            lines = [":clipboard: *Agnes has a plan that needs your approval*"]
+            lines.append("```{}```".format(plan[:400].replace("`", "'")))
+        else:
+            lines = [":lock: *This command needs your approval*"]
+            if command:
+                lines.append("```{}```".format(command[:400].replace("`", "'")))
         if reason:
             lines.append(reason)
         # Only promise a web hand-off when there IS one. Without a configured
@@ -208,14 +225,29 @@ class SlackSinkBridge:
         if request_id not in self._pending_approvals:
             return
         self._pending_approvals.discard(request_id)
+        is_plan = request_id in self._plan_approvals
+        self._plan_approvals.discard(request_id)
         decision = str(data.get("decision", ""))
-        text = {
-            "allow": "_(approved)_",
-            "allow_session": "_(approved for this session)_",
-            "deny": "_(denied)_",
-            "timeout": "_(approval expired — the command was not run)_",
-            "unattended": "_(nobody could approve it — the command was not run)_",
-        }.get(decision, "_(approval closed)_")
+        outcomes = (
+            {
+                "allow": "_(plan approved)_",
+                # The runner never remembers a plan for the session, so this
+                # can only be a forged decision degrading to a plain allow.
+                "allow_session": "_(plan approved)_",
+                "deny": "_(plan denied — still planning)_",
+                "timeout": "_(plan approval expired — nothing was implemented)_",
+                "unattended": "_(nobody could approve the plan — nothing was implemented)_",
+            }
+            if is_plan
+            else {
+                "allow": "_(approved)_",
+                "allow_session": "_(approved for this session)_",
+                "deny": "_(denied)_",
+                "timeout": "_(approval expired — the command was not run)_",
+                "unattended": "_(nobody could approve it — the command was not run)_",
+            }
+        )
+        text = outcomes.get(decision, "_(approval closed)_")
         await send_thread_reply(self._channel, self._thread_ts, text)
 
     async def _post_question_request(self, data: dict) -> None:

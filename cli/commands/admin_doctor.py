@@ -26,7 +26,7 @@ def doctor(
         "--new-instance",
         help=(
             "Run the new-instance deployment checks (login-door, email-delivery, "
-            "chat-grant, agent-scope, app-state-backend, branding)"
+            "chat-grant, agent-scope, app-state-backend, support-mirror, branding)"
         ),
     ),
     email_to: str = typer.Option(

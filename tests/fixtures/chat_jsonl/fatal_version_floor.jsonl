@@ -1,0 +1,11 @@
+{"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.101.0","capabilities":["send","cancel","upload","history","delete","exit","approve","answer","artifacts"],"limits":{"stdin_line_bytes":1048576,"op_id_bytes":128,"history_messages":200,"message_content_bytes":262144,"event_payload_bytes":4194304}}
+{"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":"bot","state":"active","resumed":false,"messages":[],"history_truncated":false}
+{"type":"EVENT","op_id":"t1","sse_id":"s1:1","event":{"type":"RUN_STARTED"}}
+{"type":"EVENT","op_id":"t1","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"po"}}
+{"type":"EVENT","op_id":"t1","sse_id":"s1:3","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"ng"}}
+{"type":"EVENT","op_id":"t1","sse_id":"s1:4","event":{"type":"TEXT_MESSAGE_END","content":"pong"}}
+{"type":"EVENT","op_id":"t1","sse_id":"s1:5","event":{"type":"RUN_FINISHED"}}
+{"type":"TURN_END","op_id":"t1","outcome":"finished","request_state":"admitted","remote_state":"stopped","stream_complete":true,"dropped_records":0,"error":null}
+{"type":"FATAL","op_id":null,"code":"version_floor","message":"the server enforced a hard version floor for this CLI version"}
+{"type":"TURN_END","op_id":"t2","outcome":"cancelled_locally","request_state":"unknown","remote_state":"unknown","stream_complete":false,"dropped_records":0,"error":null}
+{"type":"CLI_EXIT","op_id":null,"reason":"fatal","exit_code":2,"session_id":"s1"}

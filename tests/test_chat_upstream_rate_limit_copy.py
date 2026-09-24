@@ -141,6 +141,23 @@ def test_an_ordinary_engine_failure_still_falls_through():
     assert copy == "Agnes could not finish that answer. The engine reported: engine turn failed: boom"
 
 
+def test_delivery_failed_reads_as_retryable_not_as_agnes_being_broken():
+    """TEAG-126: ``ws_stream``'s reader_loop answers this frame — instead of
+    letting an exception between receipt and persist unwind the handler and
+    close the socket silently — specifically to say a submit never landed.
+    The copy has to say the same thing chat.js's own client-detected
+    recoveries (a reconnect, a spent reconnect budget) say, so one shared
+    ``SAY.undeliveredSubmit`` sentence is used everywhere this can happen,
+    and the tone is a warn — retryable, not a crash — never the unrecognised-
+    kind fallback's "could not finish that answer"."""
+    (copy,) = _run_copy([["delivery_failed", "boom"]])
+    assert copy == _say()["undeliveredSubmit"]
+    assert "resend" in copy.lower(), copy
+    assert "could not finish" not in copy.lower(), copy
+    (tone,) = _run_tone([["delivery_failed", "boom"]])
+    assert tone == "warn"
+
+
 def test_a_number_that_merely_contains_429_is_not_a_rate_limit():
     """Digit-boundary anchoring, not a bare substring: a token count or an id
     that happens to contain 429 must not be read as a rate limit."""
@@ -459,3 +476,19 @@ def test_refusal_copy_and_request_error_copy_are_one_mapping():
     via_response = _run_request([[s, d, "Fallback."] for s, d in cases])
     via_parsed = _run_refusal([[{**d, "status": s}, "Fallback."] for s, d in cases])
     assert via_response == via_parsed
+
+
+def test_a_persisted_delivery_failure_has_its_own_sentence():
+    """Devin Review on #2701: the row was saved, the hand-off failed — the
+    copy must not say "it is back in the box" (nothing was put back) and
+    must still be a warn, not a crash."""
+    persisted, plain = _run_js(
+        "process.stdout.write(JSON.stringify(["
+        "M.chatErrorCopy('boom', 'delivery_failed', { persisted: true }),"
+        "M.chatErrorCopy('boom', 'delivery_failed'),"
+        "]));"
+    )
+    assert persisted == _say()["undeliveredSubmitPersisted"]
+    assert persisted != plain
+    assert "saved" in persisted.lower(), persisted
+    assert "back in the box" not in persisted.lower(), persisted

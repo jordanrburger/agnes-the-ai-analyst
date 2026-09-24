@@ -39,6 +39,11 @@ BASE_VARS: dict = {
     "acme_email": "ops@example.com",
     "data_source": "keboola",
     "keboola_stack_url": "https://connection.example.com",
+    # #2515 credential-endpoint egress. Both default to "" in the module, and
+    # empty is the unconfigured shape the rendered `.env` must omit entirely —
+    # `tests/test_credential_endpoint_egress.py` renders both shapes.
+    "config_endpoint_locks": "",
+    "llm_base_url_host_allowlist": "",
     "seed_admin_email": "admin@example.com",
     "seed_admin_password": "",
     "role": "prod",
