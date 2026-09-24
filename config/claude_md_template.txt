@@ -148,6 +148,8 @@ all three are by design — not errors to fix:
 {% endif %}{% if metrics.count %}
 This instance has {{ metrics.count }} registered metric{{ "s" if metrics.count != 1 }} you can see{% if metrics.categories %}, in: {{ metrics.categories | join(", ") }}{% endif %}.
 {% endif %}
+
+An open-ended or "current" period in the question — "this year", "this quarter", "this month", "YTD" — has no fixed end date of its own. Unless a metric definition, a glossary term, or the user's own words say otherwise, bound the upper end of the date range to today's actual date, not the calendar period's nominal end: a query for "this year" run on 24 September stops at 24 September, not 30 September or 31 December, even when the underlying table already carries later rows (a future-dated invoice, a forecast row). State that choice further down as an `assumption:` line in the answer's provenance block, `origin: judgment`, whenever you resolved it yourself rather than being told or asked.
 {% if semantic_layer.has_models %}
 A registered metric here is a *projection* of this instance's semantic layer — see "## Semantic layer" below for the fuller model (datasets, relationships, constraints) it was generated from.
 {% endif %}

@@ -7,13 +7,13 @@ import duckdb
 import pytest
 from jinja2 import TemplateError
 
-from src.db import _ensure_schema
-from src.repositories.claude_md_template import ClaudeMdTemplateRepository
 from src.claude_md import (
     build_claude_md_context,
     compute_default_claude_md,
     render_claude_md,
 )
+from src.db import _ensure_schema
+from src.repositories.claude_md_template import ClaudeMdTemplateRepository
 
 
 @pytest.fixture
@@ -185,8 +185,8 @@ def test_render_override_tables_list(conn):
         "INSERT INTO table_registry (id, name, description, query_mode, source_type) "
         "VALUES ('t1', 'orders', 'All orders', 'local', 'keboola')"
     )
-    from src.repositories.users import UserRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.users import UserRepository
 
     UserRepository(conn).create(id="u1", email="alice@example.com", name="Alice")
     admin_gid = conn.execute("SELECT id FROM user_groups WHERE name='Admin'").fetchone()[0]
@@ -323,8 +323,8 @@ def _grant_table(conn, *, group_id: str, table_id: str) -> None:
     """Stack-gated RBAC: wrap ``table_id`` in an auto data_package and
     grant the package to ``group_id`` with ``requirement='required'``
     so every user in the group has the package in their stack."""
-    from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.data_packages import DataPackagesRepository
+    from src.repositories.resource_grants import ResourceGrantsRepository
 
     pkgs = DataPackagesRepository(conn)
     pkg_slug = f"_test-pkg-{table_id.lower()}"[:63]
@@ -840,7 +840,7 @@ def _failure_table_runs(out: str) -> list[int]:
     are conditionally rendered, so the one a whitespace regression breaks."""
     import re
 
-    m = re.search(r"### Failure-mode dictionary.*?(?=\n### )", out, re.S)
+    m = re.search(r"### Failure-mode dictionary.*?(?=\n### )", out, re.DOTALL)
     assert m, "Failure-mode dictionary section not found"
     return _contiguous_pipe_runs(m.group(0))
 
@@ -1020,7 +1020,7 @@ def test_has_cli_true_renders_byte_identically_to_the_flagless_render(conn):
     for is_sandbox in (False, True):
         # `now` is pinned: it defaults to the wall clock, so two contexts built
         # microseconds apart legitimately differ on it and on nothing else.
-        pinned = _dt.datetime(2026, 1, 1, tzinfo=_dt.timezone.utc)
+        pinned = _dt.datetime(2026, 1, 1, tzinfo=_dt.UTC)
         ctx = build_claude_md_context(
             conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, has_cli=True, now=pinned
         )
@@ -1028,6 +1028,33 @@ def test_has_cli_true_renders_byte_identically_to_the_flagless_render(conn):
             conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, now=pinned
         )
         assert ctx == no_flag
+
+
+# ---------------------------------------------------------------------------
+# Open-ended periods ("this year", YTD) default to today, not the calendar
+# period's own end (TEAG-221) — a web-chat question card forces the user to
+# pick an explicit period, but a surface with no card (CLI `--once`, an
+# unattended agent-API caller) leaves the model to guess the bound itself.
+# ---------------------------------------------------------------------------
+
+
+def test_open_period_bounds_to_today_not_calendar_end(conn):
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    metrics = _collapse_ws(_section(out, "## Metrics Workflow"))
+    assert "bound the upper end of the date range to today's actual date" in metrics
+    assert "not the calendar period's nominal end" in metrics
+    assert "assumption:" in metrics
+    assert "origin: judgment" in metrics
+
+
+def test_open_period_bound_rule_present_regardless_of_cli_or_semantic_layer(conn):
+    """The rule is not gated on `has_cli` or on the instance having a semantic
+    model — a laptop workspace, a CLI-less sandbox, and an instance with no
+    registered metrics can all be asked "revenue this year" and must all get
+    the same guidance."""
+    for has_cli in (True, False):
+        out = render_claude_md(conn, user=_user(), server_url="https://example.com", has_cli=has_cli)
+        assert "bound the upper end of the date range to today's actual date" in _collapse_ws(out)
 
 
 # ---------------------------------------------------------------------------
