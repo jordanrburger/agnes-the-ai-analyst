@@ -258,7 +258,9 @@ def _push_frame(monkeypatch, *, agent_id, git_hosts) -> tuple[dict, list[str]]:
     monkeypatch.setattr(creds_mod, "agent_git_hosts", lambda aid: git_hosts if aid == "ag_1" else [])
     written: list[bytes] = []
     stdin = SimpleNamespace(write=written.append, drain=_anoop)
-    live = SimpleNamespace(chat_id="c1", handle=SimpleNamespace(stdin=stdin), _stdin_lock=asyncio.Lock())
+    live = SimpleNamespace(
+        chat_id="c1", agent_id=agent_id, handle=SimpleNamespace(stdin=stdin), _stdin_lock=asyncio.Lock()
+    )
     fake_self = SimpleNamespace(
         _provider=SimpleNamespace(provides_own_credentials=False),
         _repo=SimpleNamespace(get_session=lambda cid: SimpleNamespace(agent_id=agent_id)),

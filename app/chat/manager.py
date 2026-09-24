@@ -3936,7 +3936,7 @@ class ChatManager:
             # Git broker (§D): tells the runner to route `https://github.com/`
             # through its relay's `/git` leg. Carries no credential — the
             # ticket arrives in the `ticket_push` frame, the token never.
-            if await asyncio.to_thread(_agent_uses_git_broker, agent_id):
+            if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
                 env["AGNES_GIT_BROKER"] = "1"
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
@@ -4100,10 +4100,11 @@ class ChatManager:
         # credential — every other sandbox's relay has no `/git` leg to open.
         # The key is omitted (not "") otherwise so the frame is unchanged for
         # every session that predates the feature.
-        agent_id = None
-        with contextlib.suppress(Exception):
-            agent_id = getattr(await asyncio.to_thread(self._repo.get_session, live.chat_id), "agent_id", None)
-        if await asyncio.to_thread(_agent_uses_git_broker, agent_id):
+        # `live.agent_id` is set at spawn; an agent-less session (the common
+        # case) takes no extra thread hop, so the push stays as prompt as it
+        # was before the feature.
+        agent_id = getattr(live, "agent_id", None)
+        if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
             frame["git"] = ticket_repo().mint(live.chat_id, "git")
         payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
