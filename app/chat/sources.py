@@ -25,6 +25,14 @@ Two things follow from that being parseable rather than prose:
   reported to the reader as unverified. This is the part that separates
   "the prompt asks for it" from "the answer is accountable for it".
 
+  "The turn" is generous on purpose: a follow-up that answers from context
+  it already holds, without re-running the tool that named a document two
+  messages ago, is not lying about its source — it just did not need to ask
+  again. Both call sites (below) therefore hand :func:`verify` this chat's
+  EARLIER assistant turns too, not only the one being judged (TEAG-216); this
+  module stays agnostic to where the record came from and checks whatever it
+  is given.
+
 An ``assumption:`` is the one claim nothing can check, so it carries its own
 accountability instead (TCRD-289 — a reader looking at six ``assumes …``
 chips could not tell where any of them came from, or why). Each line names
