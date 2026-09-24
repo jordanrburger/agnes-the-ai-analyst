@@ -1297,12 +1297,13 @@ class TestDangerFields:
         assert resp.status_code == 200, resp.text
         assert seen == {"_danger_fields_touched": True, "_validate_sink_values_in_patch": True}
 
-    def test_a_multiline_leaf_resent_flattened_is_not_a_change_and_keeps_its_form(
+    def test_a_multiline_leaf_resent_verbatim_is_not_a_change_and_is_not_rewritten(
         self, seeded_app, tmp_path, monkeypatch
     ):
-        """`config/instance.yaml.example` writes these leaves as `|` block scalars, and the editor renders them as
-        `<input type="text">`, whose value has no line breaks: the stored value comes back flattened on every save.
-        That is not an edit, so it needs no confirmation and must not rewrite the stored value."""
+        """`config/instance.yaml.example` writes these leaves as `|` block scalars. The comparison is exact, so
+        the editor must send such a value back as stored (its text input cannot carry line breaks, so the page
+        keeps the stored text for an untouched field: tests/test_admin_server_config_danger_js.py). Resent that
+        way it needs no confirmation and the stored value is byte for byte what it was."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
@@ -1311,7 +1312,7 @@ class TestDangerFields:
         overlay.write_text(yaml.dump({"instance": {"logo_svg": stored}}))
         resp = seeded_app["client"].post(
             "/api/admin/server-config",
-            json={"sections": {"instance": {"name": "Renamed", "logo_svg": "<svg>  <g/></svg>"}}},
+            json={"sections": {"instance": {"name": "Renamed", "logo_svg": stored}}},
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200, resp.text
@@ -1319,18 +1320,33 @@ class TestDangerFields:
         assert saved["logo_svg"] == stored
         assert saved["name"] == "Renamed"
 
-    def test_a_flattened_leaf_that_also_changed_still_needs_confirmation(self, seeded_app, tmp_path, monkeypatch):
+    def test_flattening_a_multiline_leaf_on_purpose_needs_confirmation_and_is_applied(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        """An API caller can mean exactly the bytes the editor used to send by accident. Nothing may guess: it is
+        an edit, so it is refused without `confirm_danger` and applied, not silently dropped, with it."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(yaml.dump({"instance": {"logo_svg": "<svg>\n  <g/>\n</svg>\n"}}))
-        resp = seeded_app["client"].post(
+        overlay = state / "instance.yaml"
+        overlay.write_text(yaml.dump({"instance": {"support": "<p>First\nSecond</p>"}}))
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        refused = c.post(
             "/api/admin/server-config",
-            json={"sections": {"instance": {"logo_svg": "<svg>  <g/><script>1</script></svg>"}}},
-            headers=_auth(seeded_app["admin_token"]),
+            json={"sections": {"instance": {"support": "<p>FirstSecond</p>"}}},
+            headers=_auth(token),
         )
-        assert resp.status_code == 400, resp.text
-        assert "instance.logo_svg" in resp.json()["detail"]
+        assert refused.status_code == 400, refused.text
+        assert "instance.support" in refused.json()["detail"]
+        accepted = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"support": "<p>FirstSecond</p>"}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["diff_count"] == 1
+        assert yaml.safe_load(overlay.read_text())["instance"]["support"] == "<p>FirstSecond</p>"
 
     def test_a_newline_only_edit_of_a_script_needs_confirmation(self, seeded_app, tmp_path, monkeypatch):
         """A newline ends a `//` comment, so moving one can change what runs: it is an edit, not formatting.
@@ -1383,22 +1399,6 @@ class TestDangerFields:
         )
         assert resp.status_code == 400, resp.text
         assert "instance.logo_svg" in resp.json()["detail"]
-
-    def test_a_confirmed_flattened_and_changed_leaf_is_applied_as_sent(self, seeded_app, tmp_path, monkeypatch):
-        """The stored value is only kept for a resend that is nothing but flattened: an edit, confirmed, wins."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        state = tmp_path / "state"
-        state.mkdir(parents=True, exist_ok=True)
-        overlay = state / "instance.yaml"
-        overlay.write_text(yaml.dump({"instance": {"logo_svg": "<svg>\n  <g/>\n</svg>\n"}}))
-        changed = "<svg>  <g/><script>1</script></svg>"
-        resp = seeded_app["client"].post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"logo_svg": changed}}, "confirm_danger": True},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200, resp.text
-        assert yaml.safe_load(overlay.read_text())["instance"]["logo_svg"] == changed
 
 
 class TestSinkValueValidation:

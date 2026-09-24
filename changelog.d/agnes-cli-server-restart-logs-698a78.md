@@ -22,12 +22,11 @@
   records `danger_fields`. The gate is per leaf, not per section, and fires only
   on an actual change to a non-empty value: the editor resends every leaf of the
   section it saves, so a routine edit to `instance.name`, `subtitle` or `theme`
-  is unaffected, and so is resending the stored value or clearing a field. One
-  more resend is not an edit: the editor's text inputs strip line breaks, so a
-  multi-line value (the way `config/instance.yaml.example` writes a logo) comes
-  back flattened on every save, and a resend that is exactly the stored value
-  minus its line breaks keeps the stored value untouched. Any other change of
-  line breaks is an edit, because in a script a newline ends a `//` comment.
+  is unaffected, and so is resending the stored value or clearing a field. The
+  comparison is exact, line breaks included, because in a script a newline ends
+  a `//` comment. The editor's text inputs cannot carry line breaks, so it now
+  sends a multi-line value it did not touch (the way `config/instance.yaml.example`
+  writes a logo) back exactly as it was stored, instead of flattened.
   Automation that applies one of these leaves without the flag now gets the 400.
 - **BREAKING (rare)** An `instance.workspace_dir` (or
   `AGNES_WORKSPACE_DIR_NAME`) with a space, a parenthesis or any character other

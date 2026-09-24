@@ -1494,57 +1494,9 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
             new_value = patch[field]
             if not _is_meaningfully_set(new_value):
                 continue
-            stored = current_section.get(field)
-            if new_value == stored or _is_flatten_artifact(stored, new_value):
-                continue
-            touched.append(f"{section}.{field}")
+            if new_value != current_section.get(field):
+                touched.append(f"{section}.{field}")
     return touched
-
-
-def _has_newline(value: str) -> bool:
-    return "\n" in value or "\r" in value
-
-
-def _is_flatten_artifact(stored: Any, new: Any) -> bool:
-    """``new`` is ``stored`` with its line breaks stripped and carries none of its own.
-
-    That is what the editor's ``<input type="text">`` sends back for an UNTOUCHED multi-line string leaf (the
-    way ``config/instance.yaml.example`` writes a logo, as a ``|`` block scalar): the value of a text input
-    has no line breaks. It is not an edit. Anything else is one, a change of line breaks included: in a
-    script a newline ends a ``//`` comment, so moving one can change what runs. Lists (``custom_scripts``,
-    edited as a JSON textarea that keeps its newlines) get no such tolerance.
-    """
-    return (
-        isinstance(stored, str)
-        and isinstance(new, str)
-        and _has_newline(stored)
-        and not _has_newline(new)
-        and stored.replace("\r", "").replace("\n", "") == new
-    )
-
-
-def _restore_flattened_danger_leaves(current: dict, sections: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Keep a stored multi-line raw-markup leaf that the editor sent back flattened (see ``_is_flatten_artifact``).
-
-    The resend is not an edit, and rewriting the stored value with it would, for a script whose ``//`` comment
-    ran to the end of its line, break it. Anything that is an edit is applied as sent.
-    """
-    out = dict(sections)
-    for section, fields in _DANGER_FIELDS.items():
-        patch = sections.get(section)
-        current_section = current.get(section)
-        if not isinstance(patch, dict) or not isinstance(current_section, dict):
-            continue
-        kept = dict(patch)
-        for field in fields:
-            if (
-                field in patch
-                and field in current_section
-                and _is_flatten_artifact(current_section[field], patch[field])
-            ):
-                kept[field] = current_section[field]
-        out[section] = kept
-    return out
 
 
 # --- Honest restart_required ------------------------------------------------
@@ -4784,10 +4736,8 @@ async def update_server_config(
                 detail=f"field(s) {', '.join(danger_fields)} require confirm_danger=true",
             )
 
-        # Same snapshot, same lock: only a value this save CHANGES is held to the sink rules, and a
-        # multi-line raw-markup leaf the editor sent back flattened keeps its stored form.
+        # Same snapshot, same lock: only a value this save CHANGES is held to the sink rules.
         _validate_sink_values_in_patch(before, request.sections)
-        scrubbed_sections = _restore_flattened_danger_leaves(before, scrubbed_sections)
 
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the

@@ -759,11 +759,11 @@ that are raw markup by design — `logo_svg`, `logo_mark_svg`, `support`, `overv
 unescaped for everyone, the pre-auth login page included. Only an actual change to
 a non-empty value counts: resending the stored value, resending a blank default or
 clearing the field needs no confirmation. `GET /api/admin/server-config` lists these
-as `danger_fields`. The editor's text inputs strip line breaks, so a multi-line value it
-resends untouched arrives flattened: a resend that is exactly the stored value minus its
-line breaks is not a change and keeps the stored form, while any other change of line
-breaks is one (in a script a newline ends a `//` comment). Three leaves that are not
-markup but reach a page in a way HTML escaping cannot fix are validated instead of
+as `danger_fields`. The comparison is exact, line breaks included: in a script a newline
+ends a `//` comment, so moving one is an edit (the editor's text inputs cannot carry line
+breaks, so the page sends a multi-line value it did not touch back exactly as it was
+stored). Three leaves that are not markup but reach a page in a way HTML escaping cannot
+fix are validated instead of
 confirmed, and only when the save CHANGES them (a stored value that predates the check
 never blocks an unrelated save): `instance.privacy_policy_url` (a link on the login page
 and in every footer, and the target `/privacy` redirects to) must be an `http(s)` URL or a

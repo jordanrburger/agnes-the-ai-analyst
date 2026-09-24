@@ -440,3 +440,69 @@ def test_the_guides_command_cannot_run_code_whatever_workspace_dir_says(shell, s
         )
         assert not ran.exists(), f"{shell} ran code from workspace_dir={name!r}: {command!r}"
         assert len(list(home.iterdir())) == 1, f"{command!r} made {sorted(p.name for p in home.iterdir())}"
+
+
+#: Values that could look like a script scheme to a browser: a digit or symbol before the word, invisible characters,
+#: entities, odd spellings. Some the check refuses, some it accepts as relative links; NONE it accepts may resolve
+#: to anything but http(s) in a real URL parser.
+TRICKY_LINKS = [
+    "1javascript:alert(1)",
+    "0javascript:alert(1)",
+    "-javascript:alert(1)",
+    ".javascript:alert(1)",
+    "+javascript:alert(1)",
+    "_javascript:alert(1)",
+    "\uff4aavascript:alert(1)",  # fullwidth j
+    "java\u200bscript:alert(1)",  # zero-width space
+    "\ufeffjavascript:alert(1)",  # byte order mark
+    "\u2028javascript:alert(1)",
+    "\u00a0javascript:alert(1)",
+    "java&#115;cript:alert(1)",
+    "java%73cript:alert(1)",
+    "javascript&colon;alert(1)",
+    "JaVaScRiPt:alert(1)",
+    " \tjavascript:alert(1)",
+    "\x01javascript:alert(1)",
+    "java\nscript:alert(1)",
+    "data:text/html,<script>1</script>",
+    "vbscript:msgbox(1)",
+    "file:///etc/passwd",
+    "blob:https://example.com/x",
+    "//evil.example/x",
+    "/\\evil.example/x",
+    "/\t/evil.example/x",
+    "https://ok.example/p",
+    "/legal/privacy",
+    "www.example.com/privacy",
+    "?q=1",
+    "#anchor",
+]
+
+
+def test_no_link_the_check_accepts_is_a_script_scheme_to_a_real_url_parser():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    import json
+
+    import app.instance_config as ic
+
+    # What the page renders is the value the resolver returns: stripped, and only when the check accepts it.
+    rendered = [(value, value.strip()) for value in TRICKY_LINKS]
+    script = (
+        'const base = "https://agnes.example.com/login";\n'
+        f"const values = {json.dumps([stripped for _, stripped in rendered])};\n"
+        "process.stdout.write(JSON.stringify(values.map((v) => { try { return new URL(v, base).protocol; }"
+        ' catch (e) { return "invalid"; } })));\n'
+    )
+    result = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    protocols = json.loads(result.stdout)
+
+    accepted = 0
+    for (value, stripped), protocol in zip(rendered, protocols):
+        if not ic.is_safe_link_href(stripped):
+            continue
+        accepted += 1
+        assert protocol in ("http:", "https:", "invalid"), f"{value!r} is accepted but a browser reads it as {protocol}"
+    assert 8 <= accepted < len(TRICKY_LINKS), f"the corpus should mix accepted and refused values, got {accepted}"
