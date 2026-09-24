@@ -197,3 +197,5 @@
 0143_issue_removed_ids
 0144_session_saved_views
 0145_chat_sessions_profile
+0146_session_topics
+0147_facet_embedding_model
