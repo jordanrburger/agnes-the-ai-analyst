@@ -27,6 +27,12 @@ customer's. Mount the file into the instance and point at it:
 A file that fails validation is logged once at startup and the instance falls
 back to the bundled default. It never takes the instance down.
 
+Agnes reads the file at startup and then on demand, caching it on the file's
+path, modification time and change time. Replacing the mounted file therefore
+takes effect on the next render — no restart required. A restart is still what
+re-reports a validation failure or a contrast finding, since each is logged
+once per process.
+
 ## Authoring a brand file
 
 Start from the bundled default and change values:
