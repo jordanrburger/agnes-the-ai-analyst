@@ -43,13 +43,46 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "x", "spa": True}, "must start with"),
         ({"path": "/x", "spa": True, "chrome": "sidebar"}, "unknown chrome"),
         ({"path": "/x", "spa": True, "guard": "nope"}, "unknown guard"),
+        ({"spa": True}, "missing 'path'"),
+        ("/x", "must be an object"),
+        ({"path": "/x", "spa": "yes"}, "spa must be bool"),
+        ({"path": "/x", "spa": 1}, "spa must be bool"),
+        ({"path": "/x", "spa": True, "admin": "no"}, "admin must be bool"),
+        ({"path": "/x", "spa": True, "title": 7}, "title must be str"),
+        ({"path": "/x", "spa": True, "guard": 7}, "guard must be str or null"),
+        ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
+        ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
     ],
 )
-def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: dict, needle: str) -> None:
+def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, needle: str) -> None:
     p = tmp_path / "r.json"
     p.write_text(json.dumps({"routes": [entry]}))
     with pytest.raises(ValueError, match=needle):
         spa.load_spa_routes(p)
+
+
+def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/x", "spa": True}, {"path": "/x", "spa": False}]}))
+    with pytest.raises(ValueError, match="duplicate path"):
+        spa.load_spa_routes(p)
+
+
+# ---------------------------------------------------------------- brand tokens
+
+
+def test_brand_tokens_css_is_empty_without_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    assert spa.brand_tokens_css() == ""
+
+
+def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
+    monkeypatch.setattr(spa, "get_brand", lambda: object())
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
 
 
 def test_asset_tags_from_manifest() -> None:
@@ -110,6 +143,7 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user})
     monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
     monkeypatch.setattr(spa, "get_brand", lambda: object())
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
     monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
@@ -133,6 +167,16 @@ def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
     assert "#agnes-spa{--x:1}" in body
     assert body.endswith("css/icon_btn.css;")
     assert "web_csrf=" in r.headers.get("set-cookie", "")
+
+
+def test_shell_omits_brand_tokens_without_an_operator_brand(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No operator brand => no `#agnes-spa` override, so the instance theme wins."""
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    body = shell_app.get("/admin/widgets").text
+    assert body.startswith("ADMIN|Widgets|")
+    assert "#agnes-spa{--x:1}" not in body
 
 
 def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> None:

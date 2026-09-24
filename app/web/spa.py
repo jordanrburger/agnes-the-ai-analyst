@@ -38,7 +38,7 @@ from markupsafe import Markup, escape
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
-from app.branding import brand_spa_tokens_css, get_brand
+from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand_active
 from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
@@ -73,21 +73,56 @@ class SpaRoute:
     stylesheets: tuple[str, ...] = ()
 
 
+def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) -> Any:
+    """One route field, or the default — never a coercion.
+
+    ``type(value) is kind`` rather than ``isinstance``: ``bool`` is a subclass of
+    ``int``, so ``isinstance`` would accept ``"spa": 1`` and quietly mount a
+    route the author did not ask for.
+    """
+    if key not in raw:
+        return default
+    value = raw[key]
+    if type(value) is not kind:
+        raise ValueError(
+            f"spa-routes.json: {where}: {key} must be {kind.__name__}, got {type(value).__name__}"
+        )
+    return value
+
+
 def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
-    """Parse and validate the route list; a missing file means "no SPA routes"."""
+    """Parse and validate the route list; a missing file means "no SPA routes".
+
+    Strict on purpose. This file decides which paths React owns, and it is read
+    once at import: a typo that coerces into a plausible route (``"spa": "no"``
+    is truthy, a repeated path silently shadows the first) would surface as a
+    page serving the wrong renderer, not as an error anyone can trace back here.
+    """
     if not path.exists():
         return []
     data = json.loads(path.read_text(encoding="utf-8"))
     routes: list[SpaRoute] = []
-    for raw in data.get("routes", []):
+    seen: set[str] = set()
+    for index, raw in enumerate(data.get("routes", [])):
+        where = f"routes[{index}]"
+        if not isinstance(raw, dict):
+            raise ValueError(f"spa-routes.json: {where}: entry must be an object")
+        if "path" not in raw:
+            raise ValueError(f"spa-routes.json: {where}: missing 'path'")
+        guard = raw.get("guard")
+        if guard is not None and type(guard) is not str:
+            raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+        stylesheets = _typed(raw, "stylesheets", list, [], where)
+        if any(type(sheet) is not str for sheet in stylesheets):
+            raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
         route = SpaRoute(
-            path=str(raw["path"]),
-            spa=bool(raw.get("spa", False)),
-            title=str(raw.get("title", "")),
-            chrome=str(raw.get("chrome", "admin")),
-            guard=raw.get("guard"),
-            admin=bool(raw.get("admin", True)),
-            stylesheets=tuple(str(s) for s in raw.get("stylesheets", [])),
+            path=_typed(raw, "path", str, "", where),
+            spa=_typed(raw, "spa", bool, False, where),
+            title=_typed(raw, "title", str, "", where),
+            chrome=_typed(raw, "chrome", str, "admin", where),
+            guard=guard,
+            admin=_typed(raw, "admin", bool, True, where),
+            stylesheets=tuple(stylesheets),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -95,6 +130,9 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
             raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+        if route.path in seen:
+            raise ValueError(f"spa-routes.json: duplicate path {route.path!r}")
+        seen.add(route.path)
         routes.append(route)
     return routes
 
@@ -151,6 +189,22 @@ def bootstrap_json(data: dict[str, Any]) -> Markup:
     return Markup(json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"))
 
 
+def brand_tokens_css() -> str:
+    """The operator brand's SPA tokens, or "" when no operator brand is active.
+
+    The bundled default brand must stay a no-op here, exactly as it is for the
+    Jinja chrome (`app/branding.py::brand_css_overrides`). These are concrete
+    paper values emitted at `#agnes-spa` specificity, which outranks the design
+    system's own `:root` and `[data-theme=dark]` palettes — ungated they would
+    paint the React body paper on an instance whose chrome renders blue, navy
+    or dark. Gated, the design system tracks `<html data-theme>` as it does on
+    every other page.
+    """
+    if not is_operator_brand_active():
+        return ""
+    return brand_spa_tokens_css(get_brand())
+
+
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
@@ -159,7 +213,7 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
         spa_stylesheets=list(route.stylesheets),
         spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
         spa_asset_tags=asset_tags(read_manifest(), os.environ.get(DEV_SERVER_ENV) or None),
-        spa_tokens_css=Markup(brand_spa_tokens_css(get_brand())),
+        spa_tokens_css=Markup(brand_tokens_css()),
     )
     template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"
     response = templates.TemplateResponse(request, template, ctx)
