@@ -537,11 +537,21 @@ async def fire_trigger(trigger_id: str, request: Request):
     if existing is not None and existing["status"] == "accepted":
         return JSONResponse({"status": "duplicate", "run_id": existing.get("run_id")}, status_code=202)
 
-    if repo.count_accepted_since(trigger_id, now - timedelta(hours=1)) >= trigger["rate_limit_per_hour"]:
-        repo.claim_delivery(trigger_id, delivery.delivery_id, status="rate_limited", received_at=now)
+    window_start = now - timedelta(hours=1)
+
+    def _rate_limited() -> HTTPException:
         repo.record_fire(trigger_id, "rate_limited", at=now)
         _reject(request, trigger, "rate_limited")
-        raise _err(429, "rate_limited", f"trigger accepts at most {trigger['rate_limit_per_hour']} deliveries per hour")
+        return _err(
+            429, "rate_limited", f"trigger accepts at most {trigger['rate_limit_per_hour']} deliveries per hour"
+        )
+
+    # Cheap early refusal (before rendering). NOT the authoritative check —
+    # concurrent deliveries can all read the same count here; the claim below
+    # re-counts under a per-trigger lock.
+    if repo.count_accepted_since(trigger_id, window_start) >= trigger["rate_limit_per_hour"]:
+        repo.claim_delivery(trigger_id, delivery.delivery_id, status="rate_limited", received_at=now)
+        raise _rate_limited()
 
     try:
         prompt = core.render_prompt(
@@ -563,11 +573,23 @@ async def fire_trigger(trigger_id: str, request: Request):
         raise _not_found()
 
     run_id = f"run_{uuid.uuid4().hex[:16]}"
-    # The claim is the dedupe decision: two concurrent redeliveries of the
-    # same id race on the primary key and exactly one wins.
-    if not repo.claim_delivery(trigger_id, delivery.delivery_id, status="accepted", run_id=run_id, received_at=now):
+    # The claim is both the dedupe decision (two concurrent redeliveries of
+    # the same id: exactly one wins) and the authoritative rate-limit check:
+    # count + claim in one transaction under a per-trigger advisory lock, so
+    # concurrent distinct deliveries cannot overshoot the hourly cap.
+    outcome = repo.claim_accepted_within_limit(
+        trigger_id,
+        delivery.delivery_id,
+        run_id=run_id,
+        limit=trigger["rate_limit_per_hour"],
+        since=window_start,
+        received_at=now,
+    )
+    if outcome == "duplicate":
         winner = repo.get_delivery(trigger_id, delivery.delivery_id) or {}
         return JSONResponse({"status": "duplicate", "run_id": winner.get("run_id")}, status_code=202)
+    if outcome == "rate_limited":
+        raise _rate_limited()
 
     try:
         job = jobs_repo().enqueue(

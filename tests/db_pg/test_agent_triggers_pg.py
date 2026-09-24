@@ -377,6 +377,21 @@ class TestFire:
         assert _agnes_fire(env, other, delivery="a").status_code == 202
         assert len(_jobs(env)) == 2
 
+    def test_a_stale_precheck_cannot_overshoot_the_limit(self, trig_env, monkeypatch):
+        """Simulates the race: the early count saw room (another request's
+        accepted row had not landed yet), but the claim itself re-counts under
+        the per-trigger lock and refuses."""
+        from src.repositories.agent_triggers_pg import AgentTriggersPgRepository
+
+        env = trig_env
+        t = _created(env, rate_limit_per_hour=1)
+        assert _agnes_fire(env, t, delivery="a").status_code == 202
+        monkeypatch.setattr(AgentTriggersPgRepository, "count_accepted_since", lambda self, tid, since: 0)
+        r = _agnes_fire(env, t, delivery="b")
+        assert r.status_code == 429, r.text
+        assert r.json()["detail"]["code"] == "rate_limited"
+        assert len(_jobs(env)) == 1
+
     def test_a_rate_limited_delivery_can_be_redelivered_later(self, trig_env):
         from src.repositories import agent_triggers_repo
 
@@ -503,6 +518,50 @@ class TestRepository:
         assert repo.claim_delivery(t["id"], "d", status="rate_limited") is True
         assert repo.claim_delivery(t["id"], "d", status="accepted", run_id="r1") is True
         assert repo.get_delivery(t["id"], "d")["status"] == "accepted"
+
+    def test_claim_within_limit_outcomes(self, trig_env):
+        from src.repositories import agent_triggers_repo
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        since = datetime.now(UTC) - timedelta(hours=1)
+        kw = {"limit": 1, "since": since}
+        assert repo.claim_accepted_within_limit(t["id"], "a", run_id="r1", **kw) == "accepted"
+        assert repo.claim_accepted_within_limit(t["id"], "a", run_id="r2", **kw) == "duplicate"
+        assert repo.get_delivery(t["id"], "a")["run_id"] == "r1"
+        assert repo.claim_accepted_within_limit(t["id"], "b", run_id="r3", **kw) == "rate_limited"
+        assert repo.get_delivery(t["id"], "b")["status"] == "rate_limited"
+        # A rate-limited delivery stays re-claimable once there is room.
+        assert repo.claim_accepted_within_limit(t["id"], "b", run_id="r4", limit=5, since=since) == "accepted"
+
+    def test_claim_within_limit_is_atomic_under_concurrency(self, trig_env):
+        """Ten concurrent deliveries against a limit of three: exactly three
+        are accepted. Without the per-trigger lock each request counts the
+        same pre-insert total and all ten win."""
+        import threading
+
+        from src.repositories import agent_triggers_repo
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        since = datetime.now(UTC) - timedelta(hours=1)
+        barrier = threading.Barrier(10)
+        outcomes: list[str] = []
+        lock = threading.Lock()
+
+        def _go(i: int) -> None:
+            barrier.wait()
+            out = repo.claim_accepted_within_limit(t["id"], f"d{i}", run_id=f"r{i}", limit=3, since=since)
+            with lock:
+                outcomes.append(out)
+
+        threads = [threading.Thread(target=_go, args=(i,)) for i in range(10)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(timeout=30)
+        assert sorted(outcomes) == ["accepted"] * 3 + ["rate_limited"] * 7
+        assert repo.count_accepted_since(t["id"], since) == 3
 
     def test_count_accepted_since(self, trig_env):
         from src.repositories import agent_triggers_repo

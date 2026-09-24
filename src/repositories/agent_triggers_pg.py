@@ -258,6 +258,68 @@ class AgentTriggersPgRepository:
             ).first()
         return r is not None
 
+    def claim_accepted_within_limit(
+        self,
+        trigger_id: str,
+        delivery_id: str,
+        *,
+        run_id: str,
+        limit: int,
+        since: datetime,
+        received_at: datetime | None = None,
+    ) -> str:
+        """Claim ``delivery_id`` as ``accepted`` only while the trigger has
+        accepted fewer than ``limit`` deliveries since ``since`` — the count
+        and the claim in ONE transaction, serialized per trigger by a
+        transaction-scoped advisory lock, so N concurrent deliveries cannot
+        all read the same pre-insert count and overshoot the hourly cap.
+
+        Returns ``"accepted"``, ``"duplicate"`` (an ``accepted`` row for this
+        delivery already exists — same dedupe semantics as
+        :meth:`claim_delivery`) or ``"rate_limited"`` (recorded as such, so
+        the sender may redeliver it once there is room).
+        """
+        at = received_at or _now()
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:t))"), {"t": f"agent_trigger:{trigger_id}"})
+            existing = conn.execute(
+                sa.text("SELECT status FROM agent_trigger_deliveries WHERE trigger_id = :t AND delivery_id = :d"),
+                {"t": trigger_id, "d": delivery_id},
+            ).first()
+            if existing is not None and existing[0] in _TERMINAL_DELIVERY_STATUSES:
+                return "duplicate"
+            accepted = int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM agent_trigger_deliveries "
+                        "WHERE trigger_id = :t AND status = 'accepted' AND received_at >= :since"
+                    ),
+                    {"t": trigger_id, "since": since},
+                ).scalar()
+                or 0
+            )
+            outcome = "accepted" if accepted < limit else "rate_limited"
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO agent_trigger_deliveries (trigger_id, delivery_id, received_at, status, run_id)
+                    VALUES (:t, :d, :at, :st, :run)
+                    ON CONFLICT (trigger_id, delivery_id) DO UPDATE
+                      SET received_at = EXCLUDED.received_at,
+                          status = EXCLUDED.status,
+                          run_id = EXCLUDED.run_id
+                    """
+                ),
+                {
+                    "t": trigger_id,
+                    "d": delivery_id,
+                    "at": at,
+                    "st": outcome,
+                    "run": run_id if outcome == "accepted" else None,
+                },
+            )
+        return outcome
+
     def set_delivery_status(self, trigger_id: str, delivery_id: str, status: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
