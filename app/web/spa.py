@@ -26,6 +26,7 @@ Design constraints:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -62,9 +63,11 @@ CHROMES: Final = frozenset({"admin", "app"})
 # either a name/IPv4 or a bracketed IPv6 literal (Vite on ``::1``). Nothing in
 # this character set is special to HTML or to a JS string literal. Matched with
 # ``fullmatch``: ``$`` alone would let a trailing newline through, and the value
-# is interpolated into a one-line JS import.
+# is interpolated into a one-line JS import. The bracket branch is captured
+# rather than merely spelled, because its character set says nothing about
+# whether the characters form an address — see ``_dev_server_base``.
 _DEV_SERVER_RE: Final = re.compile(
-    r"https?://(?:[A-Za-z0-9._~-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?(?:/[A-Za-z0-9._~/-]*)?"
+    r"https?://(?:[A-Za-z0-9._~-]+|\[(?P<ipv6>[0-9A-Fa-f:.]+)\])(?::\d+)?(?:/[A-Za-z0-9._~/-]*)?"
 )
 
 _MISSING_BUILD: Final = (
@@ -180,8 +183,20 @@ def _dev_server_base(dev_server: str) -> str | None:
     rather than resting the whole answer on one escape() call downstream.
     """
     url = dev_server.strip().rstrip("/")
-    if not _DEV_SERVER_RE.fullmatch(url):
+    match = _DEV_SERVER_RE.fullmatch(url)
+    if match is None:
         return None
+    # A bracketed host has to BE an address, not merely be spelled out of the
+    # characters one is made of: ``[:::1]`` matches the character set and no
+    # browser can reach it, and an accepted value makes the shell skip the
+    # manifest — so a typo here would hide a perfectly good built bundle behind
+    # scripts that never load.
+    literal = match.group("ipv6")
+    if literal is not None:
+        try:
+            ipaddress.IPv6Address(literal)
+        except ValueError:
+            return None
     return str(escape(url)) + SPA_PUBLIC_BASE
 
 

@@ -171,6 +171,7 @@ def test_asset_tags_ignores_whitespace_around_the_dev_server() -> None:
         pytest.param('http://x"onload="alert(1)', id="double-quote"),
         pytest.param("javascript:alert(1)", id="not-http"),
         pytest.param("http://localhost:5173\nalert(1)", id="embedded-newline"),
+        pytest.param("http://[:::1]:5173", id="malformed-ipv6"),
     ],
 )
 def test_asset_tags_rejects_a_dev_server_that_is_not_a_plain_url(
