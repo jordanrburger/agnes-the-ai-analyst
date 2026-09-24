@@ -48,7 +48,8 @@
   or a wider `*.`-suffix), never under `?.example.com` or `api-*.example.com`.
 - **An execution profile's egress host must be one the kai engine accepts**:
   a DNS name of at least two labels (two after a leading `*.`), never an IP
-  literal, a bare `*`, `*.com` or a single label like `localhost`. Such a
+  literal (nor a wildcard-DNS alias of one such as `127.0.0.1.nip.io` or
+  `10-0-0-1.sslip.io`), a bare `*`, `*.com` or a single label like `localhost`. Such a
   host is refused with `invalid_egress_host` and dropped from an already
   stored profile, instead of making the engine reject the session.
 - **An external outcome reported while an agent run is still active is no

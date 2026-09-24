@@ -172,7 +172,27 @@ def _engine_acceptable_host(host: str) -> bool:
     included)."""
     name = host[2:] if host.startswith("*.") else host
     labels = name.split(".")
-    return len(labels) >= 2 and any(c.isalpha() for c in labels[-1])
+    if len(labels) < 2 or not any(c.isalpha() for c in labels[-1]):
+        return False
+    return not _embeds_ipv4(labels)
+
+
+#: A label spelling an IPv4 address with dashes (``10-0-0-1``), as wildcard-DNS
+#: services (``nip.io``, ``sslip.io``) accept.
+_DASHED_IPV4_LABEL_RE = re.compile(r"(?:^|-)\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?:$|-)")
+
+
+def _embeds_ipv4(labels: list[str]) -> bool:
+    """Whether a name carries an IPv4 address a wildcard-DNS service would
+    resolve to it (``127.0.0.1.nip.io``, ``10-0-0-1.sslip.io``) — the IP
+    literal ban's DNS-alias bypass. Four consecutive all-digit labels, or a
+    dashed dotted-quad inside one label."""
+    run = 0
+    for label in labels:
+        run = run + 1 if label.isdigit() else 0
+        if run >= 4:
+            return True
+    return any(_DASHED_IPV4_LABEL_RE.search(label) for label in labels)
 
 
 def _wildcard_covered(suffix: str, pattern: str) -> bool:

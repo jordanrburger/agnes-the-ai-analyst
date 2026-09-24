@@ -159,7 +159,21 @@ class TestValidateProfile:
             [owner] if allowed else []
         )
 
-    @pytest.mark.parametrize("host", ["*", "*.com", "localhost", "140.82.112.3", "169.254.169.254", "*.168.192"])
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "*",
+            "*.com",
+            "localhost",
+            "140.82.112.3",
+            "169.254.169.254",
+            "*.168.192",
+            "127.0.0.1.nip.io",
+            "*.10.0.0.1.sslip.io",
+            "10-0-0-1.sslip.io",
+            "app-169-254-169-254.nip.io",
+        ],
+    )
     def test_a_host_the_engine_would_refuse_is_invalid(self, host):
         """The kai engine refuses the whole `sandbox_profile` claim on such a
         host, so it is refused here, at the owner's write — and dropped from
@@ -169,6 +183,11 @@ class TestValidateProfile:
             validate_profile({"egress_allow": [host]}, policy)
         assert exc.value.code == "invalid_egress_host"
         assert (effective_profile({"egress_allow": [host], "max_turns": 5}, policy) or {}).get("egress_allow") == []
+
+    @pytest.mark.parametrize("host", ["api.github.com", "s3.eu-west-1.amazonaws.com", "v2.1.example.com", "*.pypi.org"])
+    def test_ordinary_hosts_with_digits_stay_valid(self, host):
+        policy = ExecutionPolicy(allowed_egress_hosts=("*",))
+        assert validate_profile({"egress_allow": [host]}, policy)["egress_allow"] == [host]
 
     def test_too_many_hosts_is_refused(self):
         policy = ExecutionPolicy(allowed_egress_hosts=("*",))
