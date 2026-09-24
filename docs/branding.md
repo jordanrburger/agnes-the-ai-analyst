@@ -6,6 +6,13 @@ shell and the logos. The same file format is what the React design system
 consumes, so a brand authored once drives both the current server-rendered
 pages and the SPA surfaces as they land.
 
+Not every field is live on the server-rendered chrome yet — the field table
+below says which are. Colours and `shell` take effect today; `logo` is carried
+for the SPA's AppShell (Phase 6) and the current pages still take their mark
+from `instance.logo_svg` / `logo_mark_svg` and their icon from
+`instance.favicon`. Authoring the `logo` now is not wasted — it is simply not
+what the chrome reads until that phase lands.
+
 ## Where the file lives
 
 Brand files are **not** part of this repository — a customer's palette is the
