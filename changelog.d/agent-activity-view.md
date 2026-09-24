@@ -8,6 +8,12 @@
   unjoined across three tables.
 - Pausing and resuming a schedule from that table, and a link into the run's
   own transcript.
+- An opened row leads with the schedule's prompt — what the agent is actually
+  asked to do, which the name alone does not say — and the agent's name on the
+  row is a link to its builder, open at its schedules.
+- An agent's card counts its schedules in its footprint line ("· 3 schedules")
+  beside the surfaces it answers on, so an agent that runs itself is
+  distinguishable from one that only answers when asked.
 
 ### Changed
 

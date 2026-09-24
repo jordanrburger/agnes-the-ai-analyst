@@ -192,6 +192,7 @@
             {% if s.last_run %}data-has-run="1" data-last-run-id="{{ s.last_run.id }}"{% endif %}
             data-agent-id="{{ s.agent_id }}">
           <td>
+            <div class="act-sched">
             <button type="button" class="act-open" aria-expanded="false"
                     aria-controls="act-runs-{{ s.id }}"
                     {# The agent's NAME is hidden at narrow widths (its mark
@@ -220,8 +221,15 @@
                 {%- endif -%}
               </span>
               <span class="act-name">{{ s.name }}</span>
-              <span class="act-agent">{{ s.agent_name }}</span>
             </button>
+            {#- The agent is a LINK, outside the disclosure button (a link
+                inside a button is not markup anyone can operate). It lands on
+                the agent's builder, where the schedule is edited — the row
+                menu's "Edit schedule" goes to the same place, and a name that
+                looks like the way there and is not gets clicked anyway. -#}
+            <a class="act-agent" href="/agents?open={{ s.agent_id }}&amp;section=schedules"
+               title="Open {{ s.agent_name }} in the builder, at its schedules">{{ s.agent_name }}</a>
+            </div>
           </td>
           <td><code class="act-cadence">{{ s.schedule }}</code></td>
           <td class="act-when">
@@ -250,7 +258,15 @@
           <td class="act-actions"><span class="act-menu-slot"></span></td>
         </tr>
         <tr class="act-runs" id="act-runs-{{ s.id }}" hidden>
-          <td colspan="5"><div class="act-runs-inner" data-act-runs-body>Loading…</div></td>
+          <td colspan="5"><div class="act-runs-inner">
+            {#- What the schedule DOES, first. The name is a label the owner
+                chose; the prompt is the instruction the agent is actually
+                given, and it appeared nowhere on this page — a reader looking
+                at a failed "Morning delivery check" had to open the builder to
+                learn what it had been trying to do. -#}
+            <p class="act-prompt" title="{{ s.prompt }}"><span class="act-prompt-k">Asks the agent to</span> {{ s.prompt }}</p>
+            <div data-act-runs-body>Loading…</div>
+          </div></td>
         </tr>
         {% endfor %}
       </tbody>

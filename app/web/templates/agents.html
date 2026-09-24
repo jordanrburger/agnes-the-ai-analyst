@@ -419,8 +419,12 @@
     // the agent is reachable on (see surfacesBody).
     var c = cardOf(a).counts;
     var planned = plannedSurfaces(a);
+    // Schedules are a surface too — the one where the agent acts with nobody
+    // watching — so they sit in the same line as "web chat", not as a status.
+    var sched = c.schedules || 0;
     return c.knowledge + ' knowledge · ' + c.tools + ' tool' + (c.tools === 1 ? '' : 's') +
-      ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
+      ' · web chat' + (planned ? ' · ' + planned + ' planned' : '') +
+      (sched ? ' · ' + sched + ' schedule' + (sched === 1 ? '' : 's') : '');
   }
 
   /* The agent's mark and its display name, both from the shared component

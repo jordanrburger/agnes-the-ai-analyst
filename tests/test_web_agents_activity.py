@@ -763,6 +763,72 @@ class TestTheOrderTheRowsArriveIn:
         )
 
 
+class TestWhatAndWhose:
+    """Two things a person reading a failed row could not learn without leaving
+    the page: what the schedule was asking the agent to do, and how to get to
+    the agent. The name is a label the owner chose; the prompt is the actual
+    instruction. And the agent's name looked like the way to the agent and was
+    plain text."""
+
+    def test_the_opened_row_leads_with_the_prompt(self, web_client, admin_cookie):
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+
+        html = _get(web_client, admin_cookie)
+
+        assert "Asks the agent to" in html
+        assert "do the thing" in html, "the schedule's prompt is nowhere on the page"
+
+    def test_the_agent_name_is_a_link_to_its_builder_at_the_schedules(self, web_client, admin_cookie):
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+
+        html = _get(web_client, admin_cookie)
+
+        assert 'class="act-agent" href="/agents?open=a1&amp;section=schedules"' in html
+        # …and it is NOT inside the disclosure button: a link inside a button
+        # is markup nothing can operate.
+        button = html[html.index('class="act-open"') : html.index("</button>", html.index('class="act-open"'))]
+        assert "act-agent" not in button
+
+
+class TestTheCardKnowsAboutSchedules:
+    """A schedule is the surface where an agent acts with nobody watching. A
+    card that listed "web chat" but not "2 schedules" could not tell a passive
+    agent from an autonomous one."""
+
+    def test_the_listing_counts_schedules_per_agent_in_one_read(self, web_client, admin_cookie):
+        _agent("a1", "Delivery Health", "dh")
+        _agent("a2", "Scout", "scout")
+        _schedule("s1", "a1", "morning-check")
+        _schedule("s2", "a1", "evening-check")
+
+        r = web_client.get("/api/v1/agents", headers={"Authorization": f"Bearer {admin_cookie['access_token']}"})
+        assert r.status_code == 200, r.text
+        by_slug = {row["slug"]: row for row in r.json()["data"]}
+
+        assert by_slug["dh"]["card"]["counts"]["schedules"] == 2
+        assert by_slug["scout"]["card"]["counts"]["schedules"] == 0
+
+    def test_a_single_row_read_keeps_the_figure(self, web_client, admin_cookie):
+        """The builder re-renders a card from `GET /agents/{id}` after a save;
+        a card that lost its count there would flicker between two truths."""
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check")
+
+        r = web_client.get("/api/v1/agents/a1", headers={"Authorization": f"Bearer {admin_cookie['access_token']}"})
+        assert r.status_code == 200, r.text
+        assert r.json()["card"]["counts"]["schedules"] == 1
+
+    def test_the_card_says_it_in_the_footprint_line(self):
+        from pathlib import Path
+
+        js = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
+        body = js[js.index("function agentCounts") :]
+        body = body[: body.index("\n  }\n")]
+        assert "schedule" in body and "c.schedules" in body
+
+
 class TestTheAttentionTrailEnds:
     """…on the row, which is the only place the count can mean anything."""
 

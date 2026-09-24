@@ -49,11 +49,20 @@
    identity rather than a lone chevron a person has to aim at. A <button>, not
    a div with a handler: it is focusable, it announces its expanded state, and
    the keyboard already works. */
+/* The first cell: the disclosure button and, beside it, the agent as a
+   link. Two controls, so two elements — a link inside a button is markup
+   nothing can operate. */
+.act-sched {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
 .act-open {
     display: flex;
     align-items: center;
     gap: 9px;
-    width: 100%;
+    flex: 0 1 auto;
     padding: 0;
     border: 0;
     background: none;
@@ -100,6 +109,36 @@
     white-space: nowrap;
     font-size: 12.5px;
     color: var(--ds-text-muted);
+    text-decoration: none;
+}
+.act-agent:hover,
+.act-agent:focus-visible {
+    color: var(--ds-text-primary);
+    text-decoration: underline;
+}
+
+/* The schedule's prompt, at the top of its opened row. Clamped: a prompt can
+   run to paragraphs and this is a history, not an editor — the full text is
+   on hover, and the builder (one click away on the agent's name) is where it
+   is read in full. */
+.act-prompt {
+    margin: 0 0 10px;
+    padding: 0 14px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--ds-text-secondary);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.act-prompt-k {
+    color: var(--ds-text-muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-right: 6px;
 }
 
 .act-cadence {
