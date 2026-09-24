@@ -438,7 +438,8 @@
     {
       "path": "/memory",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "seed": "library-connected"
     },
     {
       "path": "/news",

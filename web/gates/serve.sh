@@ -62,8 +62,17 @@ esac
 # marker, and the second `start` deletes the first server's live state underneath it.
 DATA_MARKER=".agnes-gate-data"
 LOCKDIR="$OUT/start-$PORT.lock"
+# Beside the data directory rather than under $OUT, because it has to be the SAME lock for
+# every port pointed at that directory. The marker above says which port owns the data, but a
+# start that has stamped it and not yet launched uvicorn owns it invisibly: no pidfile, no
+# process to find, nothing `other_port_running` can see. A second port reads "owned by a server
+# that is not running" and deletes the state the first one is still building. This lock is what
+# spans that window.
+DATA_LOCKDIR="$DATA.lock"
 HELD_LOCK=""
+HELD_DATA_LOCK=""
 READY_TIMEOUT="${AGNES_GATES_READY_TIMEOUT:-90}"
+STOP_TIMEOUT="${AGNES_GATES_STOP_TIMEOUT:-15}"
 
 if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/uvicorn" ]; then
   UVICORN="$VIRTUAL_ENV/bin/uvicorn"
@@ -114,34 +123,103 @@ give_up() {
   exit 1
 }
 
-release_start_lock() { [ -n "$HELD_LOCK" ] && rm -rf "$LOCKDIR"; return 0; }
+release_start_lock() {
+  [ -n "$HELD_LOCK" ] && rm -rf "$LOCKDIR"
+  [ -n "$HELD_DATA_LOCK" ] && rm -rf "$DATA_LOCKDIR"
+  return 0
+}
 
-# Reserve this port for the length of a `start`. `running` and `port_busy` below are checks,
-# not reservations: nothing between them and the bind stops a SECOND `start` on this port
-# from passing the very same checks, and both would then reach the `rm -rf` below — each
-# deleting the data directory the other is initializing, each reporting a green server on a
-# database with half of itself missing. `mkdir` either creates a directory or fails; that is
-# the whole test-and-set, and it holds from the checks through the pidfile write.
-acquire_start_lock() {
-  mkdir -p "$OUT"
-  if ! mkdir "$LOCKDIR" 2>/dev/null; then
-    HOLDER="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
-    if [ -n "$HOLDER" ] && kill -0 "$HOLDER" 2>/dev/null; then
-      echo "another \`serve.sh start\` is already starting port $PORT (pid $HOLDER)." >&2
-      echo "Two starts on one port delete each other's data directory. Wait for it, or give" >&2
-      echo "this session a port of its own:" >&2
-      echo "  AGNES_GATES_PORT=8101 web/gates/serve.sh start" >&2
-      exit 1
-    fi
-    # A start killed mid-sequence leaves its lock behind. A lock whose holder is gone is
-    # stale, and treating it as held would need a hand-deleted directory before this port
-    # could ever be started again.
-    rm -rf "$LOCKDIR"
-    mkdir "$LOCKDIR" 2>/dev/null || { echo "could not take the start lock for port $PORT ($LOCKDIR)" >&2; exit 1; }
+# How long a lock directory may sit with no pid in it before its holder counts as gone. Taking
+# a lock is two steps — `mkdir`, then the pid write — and a contender that looks in between
+# sees a directory nobody appears to own. Reading that as "stale" is how BOTH of them end up
+# holding the lock and deleting each other's data directory, which is the one thing the lock
+# exists to prevent. So an ownerless lock is waited on first, and only one that is STILL
+# ownerless after the grace period is treated as a corpse.
+LOCK_PID_GRACE="${AGNES_GATES_LOCK_GRACE:-5}"
+
+# The pid holding lock $1, or nothing. A pid is a number: anything else in that file is a
+# half-written or foreign one, and says as little about who holds the lock as an empty file.
+lock_holder() {
+  local holder
+  holder="$(cat "$1/pid" 2>/dev/null || true)"
+  case "$holder" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$holder"
+}
+
+# Reserve $1 for the length of this `start`, or explain and exit. `mkdir` either creates a
+# directory or fails, and that is the whole test-and-set; $2 names what is already in flight
+# and $3 says what to do instead.
+take_lock() {
+  local dir="$1" busy="$2" advice="$3" holder="" waited=0
+  mkdir -p "$(dirname "$dir")"
+  if mkdir "$dir" 2>/dev/null; then
+    printf '%s\n' "$$" >"$dir/pid"
+    return 0
   fi
-  HELD_LOCK=1
+  while :; do
+    holder="$(lock_holder "$dir" || true)"
+    [ -n "$holder" ] && break
+    [ "$waited" -ge "$LOCK_PID_GRACE" ] && break
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    echo "$busy (pid $holder)." >&2
+    echo "$advice" >&2
+    exit 1
+  fi
+  # A start killed mid-sequence leaves its lock behind, and a lock whose holder is gone would
+  # otherwise have to be deleted by hand before this port could be started again. Only one
+  # contender may do that taking-over, though: two processes replacing the same stale lock
+  # would both believe they hold it, which is the original race by another route. The second
+  # `mkdir` is that second test-and-set, and the holder is read again under it, because the
+  # wait above may have raced an acquire that was merely slow rather than dead.
+  if ! mkdir "$dir.steal" 2>/dev/null; then
+    echo "$busy, and another start is already taking over its abandoned lock." >&2
+    echo "$advice" >&2
+    exit 1
+  fi
+  holder="$(lock_holder "$dir" || true)"
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    rmdir "$dir.steal"
+    echo "$busy (pid $holder)." >&2
+    echo "$advice" >&2
+    exit 1
+  fi
+  rm -rf "$dir"
+  if ! mkdir "$dir" 2>/dev/null; then
+    rmdir "$dir.steal"
+    echo "could not take the lock at $dir" >&2
+    exit 1
+  fi
+  printf '%s\n' "$$" >"$dir/pid"
+  rmdir "$dir.steal"
+}
+
+# Reserve this port — and the directory it is about to empty — for the length of a `start`.
+# `running` and `port_busy` below are checks, not reservations: nothing between them and the
+# bind stops a SECOND `start` from passing the very same checks, and both would then reach the
+# `rm -rf` below — each deleting the data directory the other is initializing, each reporting a
+# green server on a database with half of itself missing.
+acquire_start_lock() {
   trap release_start_lock EXIT
-  echo $$ >"$LOCKDIR/pid"
+  take_lock "$LOCKDIR" \
+    "another \`serve.sh start\` is already starting port $PORT" \
+    "Two starts on one port delete each other's data directory. Wait for it, or give
+this session a port of its own:
+  AGNES_GATES_PORT=8101 web/gates/serve.sh start"
+  HELD_LOCK=1
+  # The port lock reserves the port; this one reserves the DIRECTORY, which two ports can share
+  # by way of AGNES_GATES_DATA_DIR. `reset_data` can tell a live server's directory from an
+  # abandoned one, but not from one a start on another port is still filling. Held from before
+  # the wipe until this script exits — which, on the path that matters, is after the server is
+  # up and answering, and so visible to every check that looks for a running process.
+  take_lock "$DATA_LOCKDIR" \
+    "another \`serve.sh start\` is already using $DATA" \
+    "\`start\` empties its data directory before it launches, so this run would delete the
+state that start is still building. Wait for it, or give this port a directory of its own:
+  AGNES_GATES_DATA_DIR=\$(mktemp -d)/gates AGNES_GATES_PORT=$PORT web/gates/serve.sh start"
+  HELD_DATA_LOCK=1
 }
 
 # Empty the data directory so both sides of a comparison start from the same state — but
@@ -255,7 +333,25 @@ case "${1:-}" in
     if running; then
       STOP_PID="$(cat "$PIDFILE")"
       if is_ours "$STOP_PID"; then
-        kill "$STOP_PID"; echo "stopped"
+        kill "$STOP_PID"
+        # `kill` returns the moment the signal is delivered, but uvicorn holds the listening
+        # socket until it has finished shutting down. Printing "stopped" into that window made
+        # the obvious next command fail: `start` probes the port, finds the server it was just
+        # told to stop still listening, and refuses with "port 8100 already has something
+        # listening on it" — accurate, unhelpful, and indistinguishable from someone else's
+        # server. Wait for the process to go, so "stopped" describes what the next command finds.
+        stop_waited=0
+        while kill -0 "$STOP_PID" 2>/dev/null && [ "$stop_waited" -lt "$STOP_TIMEOUT" ]; do
+          sleep 1
+          stop_waited=$((stop_waited + 1))
+        done
+        if kill -0 "$STOP_PID" 2>/dev/null; then
+          # A server wedged past SIGTERM is not a reason to leave the port occupied: the point of
+          # `stop` is that the port is free afterwards.
+          echo "pid $STOP_PID ignored SIGTERM for ${STOP_TIMEOUT}s; killing it." >&2
+          kill -9 "$STOP_PID" 2>/dev/null || true
+        fi
+        echo "stopped"
       else
         # Not a refusal to clean up — a stale pidfile IS the whole thing to clean up here, and
         # removing it is what lets the next `start` past the "already running" guard.

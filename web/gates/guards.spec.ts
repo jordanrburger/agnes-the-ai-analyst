@@ -54,6 +54,36 @@ test.describe('gates: a page must still be itself when it is measured', () => {
     ).toContain(ELSEWHERE)
   })
 
+  test('a React route whose bundle never mounted fails the gate', async ({ page }) => {
+    // The shell exactly as the server sends it, with no bundle behind it: 200, the right path,
+    // and neither notice element — the state a manifest entry pointing at a missing script
+    // leaves behind. Two identical screenshots and zero axe findings, and both gates green.
+    await stub(page, '<!doctype html><title>probe</title><div id="agnes-spa"></div>')
+
+    let message = ''
+    try {
+      await gotoSettled(page, PROBE, probeEntry({ settleMs: 50 }))
+    } catch (error) {
+      message = (error as Error).message
+    }
+
+    expect(
+      message,
+      'an empty SPA shell renders no page at all, and nothing else about it looks wrong — the ' +
+        'gate must refuse it rather than adopt a blank screenshot as the baseline',
+    ).toContain('#agnes-spa')
+  })
+
+  test('a React route whose bundle mounted is accepted', async ({ page }) => {
+    await stub(
+      page,
+      '<!doctype html><title>probe</title><div id="agnes-spa"></div>' +
+        "<script>document.getElementById('agnes-spa').append(document.createElement('main'))</script>",
+    )
+    await gotoSettled(page, PROBE, probeEntry({ settleMs: 50 }))
+    expect(new URL(page.url()).pathname).toBe(PROBE)
+  })
+
   test('a page that stays on its path through the settle is accepted', async ({ page }) => {
     await stub(page, '<!doctype html><title>probe</title><p>probe</p>')
     await gotoSettled(page, PROBE, probeEntry({ settleMs: 50 }))

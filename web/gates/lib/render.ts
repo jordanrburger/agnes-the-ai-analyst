@@ -183,6 +183,28 @@ export async function assertNotANotice(
   ).toEqual([])
 }
 
+/** Fail when a React route's mount is still empty once the page has settled.
+ *
+ *  The shell renders `<div id="agnes-spa"></div>` and the bundle fills it. Every way the bundle
+ *  can fail to run — a manifest entry pointing at a script that 404s, a module that throws before
+ *  it mounts — leaves that div exactly as the server sent it, and nothing else about the page
+ *  looks wrong: the status is 200, the path is the requested one, and neither notice element is
+ *  present (the shell's own needs a MISSING manifest, the router's needs the router to be
+ *  running). An empty shell screenshots identically twice and gives axe nothing to find, so both
+ *  gates would go green over a route that renders no page at all — the exact failure
+ *  `assertNotANotice` exists to catch, by the one route it cannot see. A Jinja page has no mount
+ *  and is not asked for one. */
+export async function assertSpaMounted(page: Page, requested: string): Promise<void> {
+  const mount = page.locator('#agnes-spa')
+  if ((await mount.count()) === 0) return
+  expect(
+    await mount.evaluate((el) => el.childElementCount),
+    `${requested}: the SPA mount #agnes-spa is still empty after settling — the bundle never ` +
+      'rendered into it (a script the manifest names that the server does not serve, or one that ' +
+      'threw on the way to mounting). Run `pnpm --dir web build` and check the browser console.',
+  ).toBeGreaterThan(0)
+}
+
 /** Navigate, settle, and prove the landing a SECOND time — the entry point both gates use.
  *
  *  `gotoPage` checks the path the instant the document loads. `settle` then waits for fonts, an
@@ -203,6 +225,7 @@ export async function gotoSettled(page: Page, path: string, entry: PageEntry): P
   // asynchronously and typically renders AFTER the load event — so on load there is nothing to find
   // yet. Every measurement happens after `settle`, which is where a notice has to be absent.
   await assertNotANotice(page, path, 'after settling')
+  await assertSpaMounted(page, path)
 }
 
 export async function renderOnce(

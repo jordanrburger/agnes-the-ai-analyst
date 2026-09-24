@@ -21,9 +21,18 @@ Key responsibilities:
   command instead of hanging it past any timeout.
 - ``stop`` signals only a process it can identify as its own uvicorn: a pidfile
   outlives the process it names, and pid numbers are reused.
+- ``stop`` returns only once that process is gone, so the ``start`` that follows
+  does not meet the server it just stopped still holding the port — and a server
+  that ignores SIGTERM is killed rather than waited on forever.
 - Two concurrent ``start`` calls on one port do not both reach the wipe: the
   checks are reservations, not observations, so the second is refused with the
   first session's data directory still whole.
+- A lock is taken in two steps, and one seen between them — a directory with no
+  pid in it yet — is a start in mid-acquire, not a corpse: it is waited on, and
+  a lock nobody ever claims is taken over by one contender, not by every one.
+- Two ports pointed at ONE ``AGNES_GATES_DATA_DIR`` are serialized on that
+  directory, so a start that has stamped it but not yet launched its server —
+  invisible to every check that looks for a running process — still keeps it.
 - The recursive delete is reachable only for this script's own data directory,
   and the port it is named after has to be a number.
 - A relative ``AGNES_GATES_DATA_DIR`` names ONE directory: the one that gets
@@ -40,6 +49,8 @@ Design constraints:
 from __future__ import annotations
 
 import os
+import sys
+import shlex
 import socket
 import subprocess
 import threading
@@ -372,12 +383,15 @@ def test_a_server_that_never_becomes_healthy_is_not_left_running(free_port, tmp_
     assert not (REPO / "web" / "gates" / "output" / f"uvicorn-{free_port}.pid").exists()
 
 
-def run_serve(command: str, port: int, tmp_path: Path) -> subprocess.CompletedProcess:
+def run_serve(
+    command: str, port: int, tmp_path: Path, extra: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     env = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
         "HOME": str(tmp_path),
         "AGNES_GATES_PORT": str(port),
         "AGNES_GATES_DATA_DIR": str(tmp_path / "data"),
+        **(extra or {}),
     }
     return subprocess.run(
         [str(SERVE), command], capture_output=True, text=True, timeout=60, env=env, cwd=str(REPO), check=False
@@ -548,3 +562,152 @@ def test_a_relative_data_dir_names_one_directory_not_two(free_port, tmp_path, re
         f"`start` prepared {wiped} but handed the server {served} — a relative "
         "AGNES_GATES_DATA_DIR resolved against two different working directories"
     )
+
+
+def test_a_lock_with_no_owner_yet_is_waited_on_rather_than_stolen(
+    free_port, tmp_path, live_pid
+) -> None:
+    """A lock directory and the pid inside it are written one after the other, not at once.
+
+    A contender that looks in that gap sees a directory nobody appears to own. Treating that
+    as abandoned is the race the lock exists to prevent, arriving by the recovery path: both
+    starts end up holding the lock, and both reach the wipe. So an ownerless lock is waited
+    on long enough for its holder to say who it is.
+    """
+    out = REPO / "web" / "gates" / "output"
+    out.mkdir(parents=True, exist_ok=True)
+    lock = out / f"start-{free_port}.lock"
+    lock.mkdir(exist_ok=True)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / ".agnes-gate-data").write_text(f"{free_port}\n")
+    sentinel = data / "system.duckdb"
+    sentinel.write_text("the start that took the lock is still writing this")
+
+    finished: dict[str, subprocess.CompletedProcess] = {}
+
+    def start() -> None:
+        finished["result"] = run_start(
+            free_port, tmp_path, extra={"AGNES_GATES_LOCK_GRACE": "20"}
+        )
+
+    runner = threading.Thread(target=start)
+    runner.start()
+    try:
+        # Long enough that a start which steals on sight has already wiped, short enough to
+        # land well inside the grace period the waiting one is counting through.
+        time.sleep(2)
+        (lock / "pid").write_text(f"{live_pid}\n")
+        runner.join(60)
+    finally:
+        (lock / "pid").unlink(missing_ok=True)
+        if lock.exists():
+            lock.rmdir()
+    assert "result" in finished, "serve.sh start never returned"
+    result = finished["result"]
+
+    assert sentinel.exists(), "a lock seen mid-acquire was taken over, and the wipe followed"
+    assert result.returncode != 0, result.stdout
+    combined = result.stdout + result.stderr
+    assert str(live_pid) in combined, f"the refusal must name who holds the port:\n{combined}"
+
+
+def test_a_start_in_flight_on_another_port_keeps_its_data_directory(
+    free_port, tmp_path, live_pid
+) -> None:
+    """The marker says which port owns the directory; it does not say when that port is ready.
+
+    A start stamps the marker and only then launches uvicorn, so between the two it owns the
+    directory invisibly — no pidfile, no process for ``other_port_running`` to find. A second
+    port pointed at the same ``AGNES_GATES_DATA_DIR`` would read "owned by a server that is
+    not running" and delete a half-built state. The two are serialized on the directory
+    itself, which is the only thing both of them can see.
+    """
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / ".agnes-gate-data").write_text("8123\n")
+    sentinel = data / "system.duckdb"
+    sentinel.write_text("port 8123 is still initializing this")
+    holder = tmp_path / "data.lock"
+    holder.mkdir()
+    (holder / "pid").write_text(f"{live_pid}\n")
+
+    result = run_start(free_port, tmp_path)
+
+    assert sentinel.exists(), "a start still in flight on another port lost its data directory"
+    assert result.returncode != 0, result.stdout
+    combined = result.stdout + result.stderr
+    assert str(live_pid) in combined, f"the refusal must name who holds the directory:\n{combined}"
+
+
+def _uvicorn_lookalike(port: int, on_term: str) -> int:
+    """Start a process `is_ours` accepts — `app.main:app --port <port>` in its command line.
+
+    Detached through a shell that exits immediately, so it is nobody's child: a real gates server
+    is `nohup`ed and reparented, and a process still owned by this test would linger as a zombie
+    that every `kill -0` — the script's own included — reports as alive. `on_term` decides how it
+    answers SIGTERM: a server shutting down takes a moment, and a wedged one never answers at all.
+    """
+    code = {
+        "slow": "import signal,sys,time;"
+        "signal.signal(signal.SIGTERM, lambda *a: (time.sleep(3), sys.exit(0)));"
+        "time.sleep(120)",
+        "never": "import signal,time;signal.signal(signal.SIGTERM, signal.SIG_IGN);time.sleep(120)",
+    }[on_term]
+    argv = " ".join(
+        shlex.quote(part) for part in (sys.executable, "-c", code, "app.main:app", "--port", str(port))
+    )
+    spawned = subprocess.run(
+        # The background process must not inherit the pipe: reading to EOF would then wait for
+        # the lookalike itself, not for the shell that spawned it.
+        ["/bin/sh", "-c", f"{argv} >/dev/null 2>&1 </dev/null & echo $!"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return int(spawned.stdout.strip())
+
+
+def test_stop_returns_only_once_the_port_is_free(free_port, tmp_path, planted_pidfile) -> None:
+    """The word "stopped" has to describe what the next command finds, not what the signal asked for.
+
+    `kill` returns as soon as the signal is delivered; uvicorn keeps its listening socket until it
+    has finished shutting down. `stop` printed "stopped" into that window, so the obvious next
+    command — `start`, in CI's cleanup-then-restart and in every local retry — probed the port,
+    found the server it had just stopped still listening, and refused it as someone else's:
+    "port 8100 already has something listening on it". Accurate, and useless.
+    """
+    pid = _uvicorn_lookalike(free_port, "slow")
+    planted_pidfile(free_port, pid)
+    try:
+        result = run_serve("stop", free_port, tmp_path)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "stopped" in result.stdout, result.stdout + result.stderr
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)  # alive here means `stop` returned into the window it created
+    finally:
+        _reap(pid)
+
+
+def test_a_server_that_ignores_sigterm_does_not_keep_the_port(free_port, tmp_path, planted_pidfile) -> None:
+    """Waiting for a wedged server forever would leave the port occupied, which is the thing `stop` is for."""
+    pid = _uvicorn_lookalike(free_port, "never")
+    planted_pidfile(free_port, pid)
+    try:
+        result = run_serve("stop", free_port, tmp_path, extra={"AGNES_GATES_STOP_TIMEOUT": "2"})
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "ignored SIGTERM" in result.stderr, result.stdout + result.stderr
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    finally:
+        _reap(pid)
+
+
+def _reap(pid: int) -> None:
+    """Make sure a detached lookalike cannot outlive the test that started it."""
+    try:
+        os.kill(pid, 9)
+    except ProcessLookupError:
+        pass
