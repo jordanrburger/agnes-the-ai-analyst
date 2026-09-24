@@ -113,9 +113,11 @@ services:
     # Also joins agnes-apps-internal so chat sandboxes under
     # docker_egress_mode none/allowlist (their ONLY network) can still
     # reach the rails URL (AGNES_INTERNAL_URL=http://app:8000).
-    # Joins agnes-apps so the app can reach data-app runtime containers
-    # directly (e.g. readiness probes); apps-runner is the only process
-    # that talks to the Docker socket, but the app shares the network.
+    # Joins agnes-apps for app containers that predate
+    # `agnes-dataapps-internal` and have not been recreated onto it yet; the
+    # ingress proxy addresses them by name. Readiness is no longer probed over
+    # a network at all -- it is read from each container's own healthcheck
+    # through the Docker socket (services/apps_runner/api.py::_ready).
     #
     # `default` is pinned as the app's gateway network so its default route —
     # hence all its egress, including the GCP metadata server for BigQuery
@@ -145,6 +147,7 @@ services:
         gw_priority: 100
       agnes-apps: {}
       agnes-apps-internal: {}
+      agnes-dataapps-internal: {}
 
   # One-shot: run extractor then rebuild orchestrator views
   extract:
@@ -377,7 +380,14 @@ services:
     # DOCKER_GID is set, the same fail-safe posture as the empty token.
     group_add:
       - "${DOCKER_GID:-999}"
-    networks: [default, agnes-apps, agnes-kai-sandbox]
+    # NOT on `agnes-apps`. It reaches every container it manages through the
+    # Docker socket and opens no socket to one, so being on the apps' bridge
+    # bought nothing and cost the thing AGN-001 is about: an app running its
+    # author's code could reach the one process holding that socket. Leaving
+    # it off closes that for apps still on the old bridge too — they are not
+    # migrated by an upgrade, only by their next deploy. `agnes-kai-sandbox`
+    # stays: the sandbox gateway does reach each sandbox's envd by IP.
+    networks: [default, agnes-kai-sandbox]
     restart: unless-stopped
     mem_limit: 256m
     cpus: 0.25
@@ -434,6 +444,51 @@ services:
     # CONNECT/absolute-form and serves no health path, so a request probe
     # would report a healthy proxy as unhealthy. Port is read from
     # EGRESS_LISTEN so the probe cannot drift from the bind.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os,socket;p=os.environ.get('EGRESS_LISTEN','0.0.0.0:3128').rpartition(':')[2];socket.create_connection(('127.0.0.1',int(p) if p.isdigit() else 3128),timeout=3).close()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # A hosted data app's only way out. A second instance of the same proxy the
+  # chat sandboxes use, deliberately not a shared one: the two carry different
+  # policies, and pointing data apps at the chat allowlist would either widen
+  # what a sandbox may reach or break every app whose dependency host is not
+  # on it. Same image, same command, its own allowlist.
+  #
+  # Under the `apps` profile, so it starts exactly when hosted apps do. If it
+  # is down, an app's container has no route out at all: `agnes-dataapps-
+  # internal` is `internal: true`. That is fail-closed, and the healthcheck is
+  # what surfaces it rather than leaving every app silently unable to install
+  # its dependencies.
+  dataapps-egress-proxy:
+    build: .
+    command: python -m services.egress_proxy
+    container_name: agnes-dataapps-egress
+    profiles: ["apps"]
+    environment:
+      # Any host, and deliberately NOT configurable yet. The runtime image
+      # installs the app's dependencies at container start and apps are
+      # expected to call external APIs, so a narrow value breaks them; and a
+      # knob that only an operator editing .env by hand can reach is not one a
+      # fleet instance actually has. How this gets configured is a decision of
+      # its own, not a rider on the isolation. `*` widens the hostname check
+      # only — the metadata endpoints and the private ranges below stay
+      # denied, which is what keeps the Docker-socket sidecar out of reach.
+      - EGRESS_ALLOW_HOSTS=*
+      - EGRESS_LISTEN=0.0.0.0:3128
+      - EGRESS_BLOCK_PRIVATE=1
+    networks: [default, agnes-dataapps-internal]
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
     healthcheck:
       test:
         [
@@ -584,6 +639,14 @@ networks:
   # egress-proxy service above and the sandboxes land on the same bridge.
   agnes-apps-internal:
     name: agnes-apps-internal
+    internal: true
+  # The bridge hosted data-app containers join (src/data_apps/spec.py::NETWORK).
+  # `internal: true` is the enforcement behind their egress allowlist: without
+  # a default route a container that ignores HTTP_PROXY has no way out at all,
+  # rather than an unproxied one. `app` and the egress proxy are attached;
+  # `apps-runner`, which holds the Docker socket, deliberately is not.
+  agnes-dataapps-internal:
+    name: agnes-dataapps-internal
     internal: true
   # Bridge the kai-sandbox gateway's containers join (docs/cloud-chat.md →
   # "Sandbox backend: E2B or local Docker"). apps-runner is attached so it can

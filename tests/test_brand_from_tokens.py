@@ -73,3 +73,27 @@ def test_check_flag_exits_zero_when_fresh():
         [sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True, cwd=REPO, check=False
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_the_last_declaration_wins_the_way_css_resolves_it(mod):
+    """A token redeclared later is whatever the LAST declaration says. Scanning
+    for hex alone kept the first, obsolete colour — so the generated brand, and
+    `--check` with it, agreed with a value no browser paints."""
+    css = ':root[data-theme="paper"] {\n  --ds-primary: #0284c7;\n  --ds-primary: rgba(0, 0, 0, .5);\n}\n'
+    assert mod.paper_declarations(css)["--ds-primary"] == "rgba(0, 0, 0, .5)"
+    assert "--ds-primary" not in mod.paper_hex_tokens(css)
+
+
+def test_a_registry_token_that_stops_being_hex_fails_generation(mod):
+    """Silently dropping it would leave the brand claiming the stale hex."""
+    css = ':root[data-theme="paper"] {\n  --ds-primary: #0284c7;\n  --ds-primary: var(--brand-blue);\n}\n'
+    with pytest.raises(SystemExit) as excinfo:
+        mod.build_default_brand(css)
+    assert "--ds-primary" in str(excinfo.value)
+
+
+def test_an_unrelated_property_is_not_read_as_a_ds_token(mod):
+    """`--old--ds-primary` contains `--ds-primary`; it is not that token, and a
+    brand built from it would claim a colour the stylesheet never assigns."""
+    css = ':root[data-theme="paper"] {\n  --old--ds-primary: #ff0000;\n}\n'
+    assert mod.paper_hex_tokens(css) == {}
