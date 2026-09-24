@@ -119,3 +119,16 @@ class TestKnowledgeDigestsNav:
         resp = c.get("/me/profile", headers=_auth(token))
         assert resp.status_code == 200
         assert "/admin/knowledge-digests" not in resp.text
+
+
+class TestKnowledgeDigestsLegacyMirror:
+    def test_legacy_path_serves_the_same_page(self, seeded_app):
+        c = seeded_app["client"]
+        a = c.get("/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]))
+        b = c.get("/_legacy/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]))
+        assert a.status_code == b.status_code == 200
+        assert 'id="kd-table"' in b.text
+
+    def test_legacy_path_requires_admin(self, seeded_app):
+        r = seeded_app["client"].get("/_legacy/admin/knowledge-digests", follow_redirects=False)
+        assert r.status_code in (302, 401, 403)

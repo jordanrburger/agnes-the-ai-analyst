@@ -26,6 +26,7 @@ if sys.platform == "win32":
 
 from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
+from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
@@ -35,6 +36,7 @@ from cli.commands.config import config_app
 from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
 from cli.commands.describe import describe
+from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.docs import docs_app
@@ -372,19 +374,17 @@ app.add_typer(docs_app, name="docs")
 app.add_typer(collections_app, name="collections")
 app.add_typer(facts_app, name="facts")
 app.add_typer(issue_app, name="issue")
+# `tools`, not `connectors`: "Connector" = data source (Keboola/BigQuery/…)
+# throughout the docs, while these are optional MCP *tools* (Asana,
+# Atlassian, …), a different concept.
 app.add_typer(connectors_app, name="tools")
-# Deprecated aliases: `agnes connectors` was the original name, but it
-# collides with "Connector" = data source (Keboola/BigQuery/…) used
-# throughout the docs — these are optional MCP *tools* (Asana, Atlassian,
-# …), a different concept. `tools` is now canonical; `connectors`/
-# `connector` keep resolving to the SAME Typer so no script breaks.
-app.add_typer(connectors_app, name="connectors", help="(deprecated alias of `tools`)")
-app.add_typer(connectors_app, name="connector", hidden=True)
 app.add_typer(data_apps_app, name="app")
 app.add_typer(search_app, name="search")
 app.add_typer(config_app, name="config")
 app.add_typer(agent_app, name="agent")
 app.add_typer(global_app, name="global")
+app.add_typer(artifact_app, name="artifact")
+app.add_typer(design_system_app, name="design-system")
 
 
 def main() -> None:

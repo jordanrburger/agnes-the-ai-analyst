@@ -64,6 +64,19 @@ class BqAccessError(Exception):
         super().__init__(message)
 
 
+class BqQueryTimeout(TimeoutError):
+    """A caller-supplied deadline expired before the BigQuery job finished.
+
+    Raised by :func:`run_bq_query_to_arrow` after it asked BigQuery to cancel
+    the job. The message names only the deadline -- never SQL or engine text
+    -- so a policied caller may surface it without leaking a policy literal.
+    """
+
+    def __init__(self, timeout_s: float | None):
+        self.timeout_s = timeout_s
+        super().__init__(f"The BigQuery job did not finish within {float(timeout_s or 0):.0f}s and was cancelled.")
+
+
 _RESPONSE_TOO_LARGE_HINT = (
     "BigQuery refused to return the result inline; the query exceeded BQ's "
     "response size limit. Narrow the WHERE clause, aggregate further, "
@@ -269,6 +282,7 @@ def run_bq_query_to_arrow(
     *,
     labels: dict[str, str] | None = None,
     query_parameters: list | None = None,
+    timeout_s: float | None = None,
 ) -> tuple["pa.Table", dict]:
     """Run a billable BigQuery query via ``google-cloud-bigquery``
     ``client.query(labels=...)`` and return ``(arrow_table, job_info)``.
@@ -294,15 +308,32 @@ def run_bq_query_to_arrow(
     ``job_info`` has keys ``bq_job_id`` / ``bytes_scanned`` / ``bytes_billed``
     for the caller's audit log. SQL here is user-derived → BadRequest → 400
     (``bad_request_status="client_error"``).
+
+    ``timeout_s`` (the artifacts refresh's per-query deadline; ``None`` for
+    every other caller, which then behaves exactly as before) binds the job
+    twice: ``job_timeout_ms`` makes BigQuery itself stop the job past it, and
+    a bounded ``job.result(timeout=)`` wait releases this thread, cancels the
+    job and raises :class:`BqQueryTimeout`. The wait covers the job; the
+    result download after it is bounded by the caller's row cap, not the
+    clock.
     """
     from google.cloud import bigquery  # noqa: PLC0415
 
     client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
+    job_config = bigquery.QueryJobConfig(labels=labels or {}, query_parameters=query_parameters or [])
+    if timeout_s:
+        job_config.job_timeout_ms = max(1, int(timeout_s * 1000))
     try:
-        job = client.query(
-            sql,
-            job_config=bigquery.QueryJobConfig(labels=labels or {}, query_parameters=query_parameters or []),
-        )
+        job = client.query(sql, job_config=job_config)
+        if timeout_s:
+            try:
+                job.result(timeout=timeout_s)
+            except TimeoutError:  # concurrent.futures.TimeoutError is this alias
+                try:
+                    job.cancel()
+                except Exception:  # noqa: BLE001 -- best effort; job_timeout_ms still stops it
+                    logger.warning("BQ job %s could not be cancelled after its deadline", getattr(job, "job_id", None))
+                raise BqQueryTimeout(timeout_s) from None
         try:
             table = job.to_arrow()
         except Exception as storage_exc:
@@ -314,6 +345,8 @@ def run_bq_query_to_arrow(
                 table = job.to_arrow(create_bqstorage_client=False)
             else:
                 raise
+    except BqQueryTimeout:
+        raise
     except Exception as e:
         raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
 

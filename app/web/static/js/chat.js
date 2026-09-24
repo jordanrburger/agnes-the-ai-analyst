@@ -11894,10 +11894,117 @@ if (_recoveredDraftAttachments.length) {
   // header "Files" button opens an overlay listing the session's files
   // (GET .../files), each row with a preview action (GET .../files/preview,
   // rendered by the shared modal in static/js/file_preview.js), a download
-  // link (GET .../files/download — served attachment+nosniff) and a
-  // save-to-Library action (POST .../files/save-artefact). Rows are built
-  // with createElement + textContent — file names/paths are agent-chosen
+  // link (GET .../files/download — served attachment+nosniff), a
+  // save-to-Library action (POST .../files/save-artefact) and — for
+  // .html/.htm/.md/.markdown files — a Publish action (POST
+  // .../files/publish, plan Task 11 / spec §19). Rows are built with
+  // createElement + textContent — file names/paths are agent-chosen
   // strings, never innerHTML.
+
+  const PUBLISHABLE_FILE_EXTS = ["html", "htm", "md", "markdown"];
+  function _fileExt(name) {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  }
+
+  /** A small, dynamically-built form (title / visibility / design system) —
+   *  the "Publish" action's own dialog, built the same way modal.js builds
+   *  confirm/alert/prompt (same `.modal-backdrop`/`.modal-card`/
+   *  `.modal-actions` global classes) since this repo's design-system
+   *  contract keeps page CSS out of chat.js and there is no chat template
+   *  this task owns to carry static dialog markup instead.
+   *  Resolves `{title, visibility, design_system}` or `null` on cancel. */
+  function openPublishDialog(defaultTitle) {
+    return new Promise((resolve) => {
+      const backdrop = document.createElement("div");
+      backdrop.className = "modal-backdrop is-open";
+      backdrop.setAttribute("role", "dialog");
+      backdrop.setAttribute("aria-modal", "true");
+      backdrop.dataset.noEscClose = "1"; // this dialog owns its own Escape handling below
+
+      const card = document.createElement("div");
+      card.className = "modal-card";
+      card.innerHTML =
+        '<h3>Publish</h3>' +
+        '<p class="sub">Creates an Artifact at a stable link.</p>' +
+        '<label for="pub-dlg-title">Title</label>' +
+        '<input type="text" id="pub-dlg-title" placeholder="Derived from the content when left blank">' +
+        '<label for="pub-dlg-visibility">Visibility</label>' +
+        '<select id="pub-dlg-visibility">' +
+        '<option value="">Instance default</option>' +
+        '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
+        '<option value="public">Public — anyone with the link</option>' +
+        '</select>' +
+        '<label for="pub-dlg-design-system">Design system</label>' +
+        '<select id="pub-dlg-design-system"><option value="">None</option></select>';
+      backdrop.appendChild(card);
+
+      const titleInput = card.querySelector("#pub-dlg-title");
+      const visSelect = card.querySelector("#pub-dlg-visibility");
+      const dsSelect = card.querySelector("#pub-dlg-design-system");
+      titleInput.value = defaultTitle || "";
+
+      // Best-effort: an unreachable/disabled catalogue just leaves "None".
+      fetch("/api/design-systems", { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : { data: [] }))
+        .then((body) => {
+          (body.data || []).forEach((d) => {
+            // `design_system` is provenance and must pin a VERSION:
+            // `ArtifactsService._require_design_system` only accepts
+            // `<ref>@<number>`, so a bare slug 422s. A system with no
+            // version yet has nothing to render against, so it is not
+            // offered at all.
+            if (!d.head_version) return;
+            const opt = document.createElement("option");
+            opt.value = `${d.id}@${d.head_version}`;
+            opt.textContent = `${d.name} (${d.slug}) \u00b7 v${d.head_version}`;
+            dsSelect.appendChild(opt);
+          });
+        })
+        .catch(() => {});
+
+      const actions = document.createElement("div");
+      actions.className = "modal-actions";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-secondary";
+      cancelBtn.textContent = "Cancel";
+      const okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.className = "btn btn-primary";
+      okBtn.textContent = "Publish";
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      card.appendChild(actions);
+
+      let done = false;
+      function settle(value) {
+        if (done) return;
+        done = true;
+        document.removeEventListener("keydown", onKey, true);
+        backdrop.remove();
+        resolve(value);
+      }
+      function onKey(e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); settle(null); }
+        else if (e.key === "Enter" && e.target !== dsSelect && e.target !== visSelect) {
+          e.preventDefault();
+          settle({ title: titleInput.value.trim() || null, visibility: visSelect.value || null, design_system: dsSelect.value || null });
+        }
+      }
+      backdrop.addEventListener("click", (e) => { if (e.target === backdrop) settle(null); });
+      cancelBtn.addEventListener("click", () => settle(null));
+      okBtn.addEventListener("click", () => settle({
+        title: titleInput.value.trim() || null,
+        visibility: visSelect.value || null,
+        design_system: dsSelect.value || null,
+      }));
+      document.addEventListener("keydown", onKey, true);
+
+      document.body.appendChild(backdrop);
+      titleInput.focus();
+    });
+  }
 
   const filesListEl = $("chat-files-list");
   const filesStatusEl = $("chat-files-status");
@@ -12072,6 +12179,64 @@ if (_recoveredDraftAttachments.length) {
     actions.appendChild(preview);
     actions.appendChild(dl);
     actions.appendChild(save);
+
+    // Publish — only for the extensions an Artifact accepts (spec §9,
+    // §19). A stable button (never replaced on success, unlike Save above):
+    // publishing again creates a NEW Artifact rather than updating one,
+    // so there is no single "open it" state to collapse into.
+    if (PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name))) {
+      const ICON_PUBLISH =
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M8 1.5v8.5"/><path d="M4.5 5 8 1.5 11.5 5"/>' +
+        '<path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>';
+      const publish = document.createElement("button");
+      publish.type = "button";
+      publish.className = "cloud-chat-files-btn";
+      publish.innerHTML = ICON_PUBLISH;
+      publish.setAttribute("data-tip", "Publish — a stable link anyone with access can open");
+      publish.setAttribute("aria-label", "Publish " + f.name);
+      publish.addEventListener("click", async () => {
+        const opts = await openPublishDialog(f.name.replace(/\.[^.]+$/, ""));
+        if (!opts) return;
+        publish.disabled = true;
+        clearDialogError(filesErrorEl);
+        try {
+          const res = await fetch(
+            "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/publish",
+            {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ path: f.path, ...opts }),
+            }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const link = data.url || "";
+            showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
+            if (link && navigator.clipboard) {
+              try { await navigator.clipboard.writeText(link); } catch (_) { /* clipboard denied — toast still has it */ }
+            }
+          } else {
+            let msg = "Could not publish.";
+            try {
+              const j = await res.json();
+              const d = j && j.detail;
+              if (d && typeof d === "object") msg = d.message || d.error || msg;
+              else if (typeof d === "string" && d) msg = d;
+            } catch (_) {}
+            showDialogError(filesErrorEl, msg);
+          }
+        } catch (err) {
+          showDialogError(filesErrorEl, "Could not publish: " + String(err));
+        } finally {
+          publish.disabled = false;
+        }
+      });
+      actions.appendChild(publish);
+    }
+
     li.appendChild(icon);
     li.appendChild(meta);
     li.appendChild(actions);

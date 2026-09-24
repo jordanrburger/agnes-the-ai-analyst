@@ -833,7 +833,7 @@ def _render_summary(
         # launcher, and a seed template may or may not ship one. Both hints
         # below exist on every install.
         typer.echo('  Set one up: ask in the next Claude Code session (e.g. "set up Jira"),')
-        typer.echo("  or read the steps yourself with: agnes connectors show <slug>")
+        typer.echo("  or read the steps yourself with: agnes tools show <slug>")
 
     typer.echo("")
     typer.echo(_handoff_text(workspace, overall, rows))

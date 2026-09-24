@@ -247,6 +247,11 @@
                    "report.pdf · 2.1 MB") rides the row: the grid cards show it and
                    an in-place move updates it. #}
                 data-meta="{{ c.meta_text or '' }}"
+                {# 30-day usage ("N active · N calls · N installed") for a
+                   skill/plugin/agent template — the grid card prints it, the
+                   Marketplace table gives it a column. Absent when it could
+                   not be read, which prints nothing rather than zeros. #}
+                {% if c.usage_text %}data-usage="{{ c.usage_text }}"{% endif %}
                 {% if c.own_description %}data-desc="{{ c.own_description }}"{% endif %}
                 data-share-type="{{ c.share_type or '' }}"
                 data-visibility="{{ c.visibility }}"
@@ -490,6 +495,9 @@
                 </button>
                 {% endif %}
               </td>
+              {% if destination and destination.key == 'marketplace' %}
+              <td class="lib-cell-usage"><span class="lib-usage">{{ c.usage_text or '—' }}</span></td>
+              {% endif %}
               {# Actions: ONE fixed-width slot, rendered even when empty, so the
                  Stack control sits at the same x on every row of every section
                  and a row can never shift. Sharing is no longer here — the
@@ -1345,6 +1353,10 @@
   /* ≈ stack slot (142) + the primitive's cell padding (2×16). Sharing is no
      longer in here. */
   .lib-col-actions { width: 170px; }
+  /* "12 active · 340 calls · 9 installed" wraps to two lines at this width
+     rather than taking room from Name. */
+  .lib-col-usage   { width: 150px; }
+  .lib-usage { font-size: 12px; color: var(--ds-text-muted); }
   /* ── Every cell centres on the row ──
      A Library row is TWO lines in its Name cell (title + format/count/description)
      and one line in each of the others, so top-aligned cells left the owner, the
@@ -2915,6 +2927,10 @@
           <col>
           <col class="lib-col-owner">
           <col class="lib-col-sharing">
+          {# Marketplace only: every section there is a skill/plugin/agent
+             band, so all of its groups gain the column together and still
+             share one grid. #}
+          {% if destination and destination.key == 'marketplace' %}<col class="lib-col-usage">{% endif %}
           <col class="lib-col-actions">
         </colgroup>
         {# ── Sorting lives HERE, not in the toolbar ──
@@ -2961,6 +2977,9 @@
                control), and "Actions" promised the first for both. A trailing
                column whose content is self-describing does not need a word;
                the header stays for the grid, screen readers get the name. #}
+            {% if destination and destination.key == 'marketplace' %}
+            <th scope="col" title="Last 30 days">Usage</th>
+            {% endif %}
             <th scope="col" class="lib-cell-actions"><span class="lib-sr">Access</span></th>
           </tr>
         </thead>
@@ -3603,6 +3622,15 @@
       added || '',
     ].filter(Boolean).join(' · ');
     body.appendChild(meta);
+
+    // ── Usage: the listing's own answer to "does anyone use this?", the same
+    //    30-day numbers the detail page's telemetry chip shows.
+    if (row.dataset.usage) {
+      const usage = document.createElement('p');
+      usage.className = 'fbar-card__meta lib-card-usage';
+      usage.textContent = row.dataset.usage;
+      body.appendChild(usage);
+    }
 
     // ── Tags. Compact filled chips behind a tag glyph; anything past the first
     //    few collapses to "+N" so the row stays exactly one line. The row is

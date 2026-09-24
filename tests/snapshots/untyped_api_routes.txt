@@ -29,8 +29,6 @@ GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach
 GET /api/admin/issues
-GET /api/admin/knowledge-digests
-GET /api/admin/knowledge-digests/{digest_id}
 GET /api/admin/knowledge-packaging/status
 GET /api/admin/mcp-sources
 GET /api/admin/mcp-sources/{source_id}
@@ -289,7 +287,6 @@ POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
 POST /api/admin/keboola/test-connection
-POST /api/admin/knowledge-digests
 POST /api/admin/mcp-sources
 POST /api/admin/mcp-sources/builder/turn
 POST /api/admin/mcp-sources/preview-introspect
@@ -514,7 +511,6 @@ POST /api/v2/scan
 POST /api/v2/scan/estimate
 POST /api/webhooks/sharepoint/{connection_id}
 PUT /api/admin/data-packages/{pkg_id}
-PUT /api/admin/knowledge-digests/{digest_id}
 PUT /api/admin/mcp-sources/{source_id}
 PUT /api/admin/mcp-sources/{source_id}/oauth/client
 PUT /api/admin/mcp-tools/{tool_id}

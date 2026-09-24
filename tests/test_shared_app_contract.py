@@ -47,6 +47,11 @@ ALLOWED: dict[tuple[str, str], str] = {
         "same reason as seeded_app_both above. Its alembic run IS hoisted — "
         "it takes the module-scoped pg_engine_with_schema"
     ),
+    ("db_pg/test_agent_triggers_pg.py", "trig_env"): (
+        "Postgres-backed: AGNES_DB_URL must be set before the app is built, "
+        "same reason as pg_bridge_env above; alembic is hoisted to the "
+        "module-scoped pg_engine_with_schema"
+    ),
 }
 
 

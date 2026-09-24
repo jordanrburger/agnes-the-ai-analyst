@@ -1,36 +1,36 @@
-"""TCRD-347 item 8: doc links inside admin templates must point at a real
-file in this repo's `docs/` tree, not a path that was renamed or deleted.
+"""Shipped web UI must not link to documentation on the private repository.
 
-The wizard's Jira setup-recipe link pointed at `docs/connectors/jira.md`,
-which does not exist — Jira's setup docs live in `docs/DATA_SOURCES.md`.
+The GitHub repository is private and `docs/` is excluded from the image, so a
+`github.com/keboola/agnes-the-ai-analyst/blob/...` link in a template or static
+file is a 404 for every customer. Help belongs on the instance itself: an
+in-app page, a built-in skill page under
+`/marketplace/curated/agnes-builtin/<plugin>/skill/<skill>`, or inline text.
 """
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
-_GITHUB_BLOB_DOC_LINK = re.compile(r"https://github\.com/keboola/agnes-the-ai-analyst/blob/main/(docs/[\w./-]+\.md)")
+_WEB = _ROOT / "app" / "web"
+_PRIVATE_BLOB = "github.com/keboola/agnes-the-ai-analyst/blob/"
 
 
-def _admin_template_doc_links() -> list[tuple[Path, str]]:
-    found: list[tuple[Path, str]] = []
-    for path in (_ROOT / "app" / "web" / "templates").rglob("*.html"):
-        text = path.read_text(encoding="utf-8")
-        for m in _GITHUB_BLOB_DOC_LINK.finditer(text):
-            found.append((path, m.group(1)))
-    return found
+def test_no_shipped_web_file_links_to_the_private_repository():
+    offenders = []
+    for path in sorted(_WEB.rglob("*")):
+        if not path.is_file() or path.suffix in {".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".pyc"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if _PRIVATE_BLOB in line:
+                offenders.append(f"{path.relative_to(_ROOT)}:{lineno}")
+    assert not offenders, (
+        "Shipped web files link to the private repository (404 for customers). "
+        "Point at an in-app page or built-in skill page, or inline the help:\n  " + "\n  ".join(offenders)
+    )
 
 
-def test_every_admin_template_doc_link_resolves_to_a_real_file():
-    links = _admin_template_doc_links()
-    assert links, "expected at least one github-blob doc link in the admin templates"
-    for path, doc_path in links:
-        assert (_ROOT / doc_path).exists(), f"{path}: dead doc link to {doc_path}"
-
-
-def test_jira_wizard_step_links_to_data_sources_md():
-    wizard = (_ROOT / "app" / "web" / "templates" / "_add_data_wizard.html").read_text(encoding="utf-8")
-    assert "docs/connectors/jira.md" not in wizard
-    assert "docs/DATA_SOURCES.md" in wizard
+def test_jira_wizard_step_names_the_real_webhook_route():
+    wizard = (_WEB / "templates" / "_add_data_wizard.html").read_text(encoding="utf-8")
+    assert "/webhooks/jira" in wizard

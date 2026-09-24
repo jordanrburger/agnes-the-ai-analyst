@@ -628,7 +628,7 @@ class TestTheCli:
 
     Under ``admin`` since #1707 Block 6 — the endpoints are all
     ``require_admin``. The old ``agnes semantic-model coverage …`` spelling
-    still runs as a hidden deprecated alias (covered in
+    was a hidden deprecated alias and is gone (pinned in
     ``tests/test_cli_semantic_consolidation.py``).
 
     Lives here rather than in ``tests/test_cli_api_parity.py``: that harness

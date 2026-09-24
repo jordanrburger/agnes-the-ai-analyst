@@ -69,7 +69,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary {
     background: var(--ds-primary);
     border-color: var(--ds-primary);
-    color: #ffffff;
+    color: var(--ds-primary-ink);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary:hover {

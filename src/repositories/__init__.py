@@ -198,6 +198,8 @@ __all__ = [
     "agent_schedules_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
+    # Inbound agent triggers (0150_agent_triggers) — Postgres-only
+    "agent_triggers_repo",
     # Cross-domain semantic coverage (F4.1) — Postgres-only
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
@@ -226,6 +228,16 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
+    # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
+    "artifacts_repo",
+    "artifact_comments_repo",
+    "design_systems_repo",
+    # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
+    "artifact_data_repo",
+    "artifact_reads_repo",
+    "artifact_webhooks_repo",
+    "artifact_user_tags_repo",
+    "artifact_watches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
@@ -234,6 +246,12 @@ __all__ = [
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
+    # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
+    "agent_tool_approvals_repo",
+    # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
+    "agent_execution_profiles_repo",
+    # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
+    "agent_credentials_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
@@ -732,6 +750,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_runs": {
         PG: ("src.repositories.agent_runs_pg", "AgentRunsPgRepository"),
     },
+    # Inbound agent triggers + their deliveries (0150_agent_triggers) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_triggers": {
+        PG: ("src.repositories.agent_triggers_pg", "AgentTriggersPgRepository"),
+    },
     # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY, the first entry
     # registered under the A3 PG-first ratchet. No DUCKDB key by design: the
     # DuckDB app-state backend is frozen, so resolving this on a DuckDB
@@ -841,6 +864,41 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
     },
+    # Artifacts — the artifact row, its versions, above-read grants,
+    # quota counters and the blob-deletion outbox
+    # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # app-state tables, no DuckDB backend.
+    "artifacts": {
+        PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
+    },
+    "artifact_comments": {
+        PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
+    },
+    "design_systems": {
+        PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
+    },
+    # Artifacts wave 2 — live-data snapshots, readership and change webhooks
+    # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
+    # brand-new app-state tables, no DuckDB backend.
+    "artifact_data": {
+        PG: ("src.repositories.artifact_data_pg", "ArtifactDataPgRepository"),
+    },
+    "artifact_reads": {
+        PG: ("src.repositories.artifact_reads_pg", "ArtifactReadsPgRepository"),
+    },
+    "artifact_webhooks": {
+        PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
+    },
+    # Personal artifact tags (migration 0156_artifact_user_tags) —
+    # POSTGRES-ONLY, A3 ratchet: brand-new app-state table, no DuckDB backend.
+    "artifact_user_tags": {
+        PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
+    },
+    # Artifact watches (migration 0159_artifact_watches) — POSTGRES-ONLY,
+    # A3 ratchet: brand-new app-state table, no DuckDB backend.
+    "artifact_watches": {
+        PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
+    },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
@@ -856,6 +914,23 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY under the A3 ratchet.
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
+    },
+    # Unattended tool approvals per agent (0149_agent_tool_approvals) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_tool_approvals": {
+        PG: ("src.repositories.agent_tool_approvals_pg", "AgentToolApprovalsPgRepository"),
+    },
+    # Per-agent execution profiles (0151_agent_execution_profiles) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_execution_profiles": {
+        PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
+    },
+    # Credentials an agent holds in its own right (0148_agent_credentials) —
+    # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
+    # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
+    # the management routes answer the typed 501.
+    "agent_credentials": {
+        PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
     },
     # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY under
     # the A3 ratchet, same as session_facets above. No DuckDB siblings.
@@ -1339,6 +1414,12 @@ def agent_runs_repo() -> Any:
     return _build("agent_runs")
 
 
+# Inbound agent triggers (0150_agent_triggers) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_triggers_repo() -> Any:
+    return _build("agent_triggers")
+
+
 # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def resource_source_tags_repo() -> Any:
@@ -1443,6 +1524,54 @@ def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
 
 
+# Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; the
+# artifacts REST/reader/CLI/MCP surface lets that propagate to the
+# app-wide typed 501 handler.
+def artifacts_repo() -> Any:
+    """Artifacts metadata (PG-only)."""
+    return _build("artifacts")
+
+
+def artifact_comments_repo() -> Any:
+    """Artifact comment threads + replies (PG-only)."""
+    return _build("artifact_comments")
+
+
+def design_systems_repo() -> Any:
+    """Design systems + versions (PG-only)."""
+    return _build("design_systems")
+
+
+# Artifacts wave 2 (live data, readership, change webhooks) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; the artifacts
+# data/reads/webhooks surface lets that propagate to the app-wide typed 501
+# handler.
+def artifact_data_repo() -> Any:
+    """Stored live-data snapshots, one per (artifact, query) (PG-only)."""
+    return _build("artifact_data")
+
+
+def artifact_reads_repo() -> Any:
+    """Opt-in artifact readership rows (PG-only)."""
+    return _build("artifact_reads")
+
+
+def artifact_webhooks_repo() -> Any:
+    """Per-artifact change webhooks (PG-only)."""
+    return _build("artifact_webhooks")
+
+
+def artifact_user_tags_repo() -> Any:
+    """Private per-user artifact tags (PG-only)."""
+    return _build("artifact_user_tags")
+
+
+def artifact_watches_repo() -> Any:
+    """Readers' subscriptions to an artifact's changes (PG-only)."""
+    return _build("artifact_watches")
+
+
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
@@ -1459,6 +1588,26 @@ def session_annotations_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def session_saved_views_repo() -> Any:
     return _build("session_saved_views")
+
+
+# Unattended tool approvals per agent (0149_agent_tool_approvals) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_tool_approvals_repo() -> Any:
+    return _build("agent_tool_approvals")
+
+
+# Per-agent execution profiles (0151_agent_execution_profiles) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; enforcement
+# points read it through app.agent_execution_policy.load_effective_profile,
+# which turns that into "no profile".
+def agent_execution_profiles_repo() -> Any:
+    return _build("agent_execution_profiles")
+
+
+# Credentials an agent holds in its own right (0148_agent_credentials) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_credentials_repo() -> Any:
+    return _build("agent_credentials")
 
 
 # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as

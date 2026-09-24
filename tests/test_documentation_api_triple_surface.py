@@ -284,7 +284,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
     # Agent run history (agent-operations-surface design, wave 1).
     "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
-    "/api/v1/agents/{slug}/runs/{run_id}": ("agent run", "agent_run_get"),
+    # `agnes agent run` became a group (show | outcome) with §G; the bare
+    # `agnes agent run <slug> <run_id>` spelling still routes to `show`.
+    "/api/v1/agents/{slug}/runs/{run_id}": ("agent run show", "agent_run_get"),
+    # External outcomes (autonomous-coding-agents design §G).
+    "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
@@ -299,8 +303,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
     # — one cohort row per path, mirrors the /api/store/entities/{entity_id}
     # PUT/DELETE row above.
-    "/api/stack/artefacts/candidates": ("stack artefacts list", "stack_artefacts_candidates"),
-    "/api/stack/artefacts/{corpus_id}": ("stack artefacts add", "stack_artefact_add"),
+    "/api/stack/artefacts/candidates": ("stack collections list", "stack_artefacts_candidates"),
+    "/api/stack/artefacts/{corpus_id}": ("stack collections add", "stack_artefact_add"),
     # Wave 3B draft-iteration model (Task 8) — CLI (`agnes app draft
     # create/delete`, `agnes app git-credential`) and MCP tools
     # (`data_app_create_draft`/`data_app_delete_draft`/`data_app_git_credential`)
@@ -343,6 +347,108 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
+    # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
+    # methods), matching the MCP foundation tool list of spec §15:
+    # artifact_create/update/get/list/versions/diff/comments/comment/share,
+    # design_system_list/get. (2026-09-23: proposed versions were retired —
+    # only Editors publish, via `artifact update` / `artifact_update`.) The CLI (`agnes
+    # artifact ...` / `agnes design-system ...`, Task 9) and the MCP tools
+    # themselves (Task 10) shipped in the same plan.
+    "/api/artifacts": ("artifact list", "artifact_list"),
+    "/api/artifacts/{artifact_id}": ("artifact show", "artifact_get"),
+    "/api/artifacts/{artifact_id}/versions": ("artifact update", "artifact_update"),
+    # Wave 3: edit one version's summary + keywords after publishing.
+    "/api/artifacts/{artifact_id}/versions/{number}/summary": ("artifact summary", "artifact_set_summary"),
+    # On demand: the server-side model's suggestion, returned without saving.
+    "/api/artifacts/{artifact_id}/versions/{number}/summary/suggest": (
+        "artifact summary",
+        "artifact_suggest_summary",
+    ),
+    "/api/artifacts/{artifact_id}/diff/{spec}": ("artifact diff", "artifact_diff"),
+    "/api/artifacts/{artifact_id}/comments": ("artifact comments", "artifact_comments"),
+    # Live data (wave 2 Task 4, spec §2.1/§2.3/§6). REST landed in Task 4;
+    # the CLI/MCP names below are Task 7's — until it lands these three
+    # entries fail `test_cli_covers_all_endpoints`/`test_mcp_covers_all_
+    # endpoints` on purpose (the same forcing-function role every other
+    # `_COHORT` entry plays), not a Task 4 defect.
+    "/api/artifacts/{artifact_id}/data-settings": ("artifact data-settings", "artifact_data_settings"),
+    "/api/artifacts/{artifact_id}/data": ("artifact data", "artifact_data"),
+    # `agnes artifact data --refresh` is a flag on the `data` command, not a
+    # separate subcommand — the resolver below only walks group/command
+    # names, so the row points at `artifact data` itself (real coverage is
+    # this command's `--refresh` option plus the `artifact_refresh` MCP tool).
+    "/api/artifacts/{artifact_id}/data/refresh": ("artifact data", "artifact_refresh"),
+    # The viewer-data security review: one CLI command / MCP tool reads the
+    # status and (`--rerun` / `rerun=True`) asks for a fresh check; the admin
+    # override is its own command and tool.
+    "/api/artifacts/{artifact_id}/code-review": ("artifact code-review", "artifact_code_review"),
+    "/api/artifacts/{artifact_id}/code-review/rerun": ("artifact code-review", "artifact_code_review"),
+    "/api/admin/artifacts/{artifact_id}/code-review": (
+        "admin artifacts code-review",
+        "admin_artifacts_code_review",
+    ),
+    "/api/admin/service-accounts/{service_account_id}/artifact-audience": (
+        "admin artifacts audience",
+        "admin_artifacts_audience",
+    ),
+    # Readership + change webhooks (wave 2 Task 5/7, spec §3). List (this
+    # same path, GET) has a CLI command (`agnes artifact webhook list`) but
+    # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
+    # below (single-webhook path).
+    "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
+    # "Send test" from the detail page: an agent wiring up a receiver wants
+    # to verify it just as much as a person clicking the button does.
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test": ("artifact webhook test", "artifact_webhook_test"),
+    # Personal tags (list rebuild): the caller's private labels on one
+    # artifact. Listing by tag rides `artifact list --tag` / `artifact_list(tag=)`.
+    "/api/artifacts/{artifact_id}/tags": ("artifact tag", "artifact_tag"),
+    "/api/design-systems": ("design-system list", "design_system_list"),
+    "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
+    # Wave 3 item 3: every Artifacts web-UI action is on CLI and MCP too.
+    # These rows were `_EXEMPT` ("CLI only, no MCP tool") until the MCP half
+    # landed. One row per PATH; the other verbs on a path ride the same row
+    # (e.g. DELETE .../password is `artifact password --clear` /
+    # `artifact_password(clear=True)`; DELETE /{id} is `artifact trash` /
+    # `artifact_trash`; PATCH /{id} is `artifact settings` / `artifact_settings`).
+    "/api/artifacts/{artifact_id}/visibility": ("artifact visibility", "artifact_settings"),
+    "/api/artifacts/{artifact_id}/password": ("artifact password", "artifact_password"),
+    "/api/artifacts/{artifact_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
+    "/api/artifacts/{artifact_id}/restore": ("artifact restore", "artifact_restore"),
+    "/api/artifacts/{artifact_id}/purge": ("artifact purge", "artifact_purge"),
+    "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
+    "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    # One comment model (2026-09-23): GET is the thread (`artifact_comment_get`),
+    # PATCH sets its status (`artifact comment-status` / `artifact_comment_status`),
+    # DELETE removes it (`artifact_comment_delete`) — one row per path.
+    "/api/artifacts/{artifact_id}/comments/{thread_id}": ("artifact comment-status", "artifact_comment_status"),
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}": ("artifact webhook remove", "artifact_webhook_remove"),
+    "/api/artifacts/tags": ("artifact tags", "artifact_tag_list"),
+    "/api/admin/artifacts/usage": ("admin artifacts usage", "admin_artifacts_usage"),
+    "/api/admin/artifacts/{artifact_id}/transfer-ownership": (
+        "admin artifacts transfer",
+        "admin_artifacts_transfer",
+    ),
+    "/api/design-systems/{ref}/versions": ("design-system version", "design_system_version_add"),
+    "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
+    "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
+    "/api/admin/design-systems/import-examples": ("design-system import-examples", "design_system_import_examples"),
+    # Readers' watches: a user's own delivery channels (CRUD + test) and the
+    # artifacts routed into them. One row per PATH; the other verbs on a path
+    # ride the same row (GET/POST /api/me/artifact-watch-channels are
+    # `channel list`/`add`; PATCH/DELETE on the item are `update`/`remove`).
+    "/api/me/artifact-watch-channels": ("artifact channel add", "artifact_watch_channel_add"),
+    "/api/me/artifact-watch-channels/{channel_id}": ("artifact channel update", "artifact_watch_channel_update"),
+    "/api/me/artifact-watch-channels/{channel_id}/test": ("artifact channel test", "artifact_watch_channel_test"),
+    "/api/me/artifact-watches": ("artifact watch list", "artifact_watch_list"),
+    # "Send test" to a URL before it is saved as a webhook.
+    "/api/artifacts/{artifact_id}/webhooks/test-url": ("artifact webhook test-url", "artifact_webhook_test_url"),
+    "/api/artifacts/{artifact_id}/watches": ("artifact watch add", "artifact_watch_add"),
+    "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
+    # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
+    # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
+    "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
     # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
     # read/write paths join their `stack_browse` / `marketplace_*` siblings on
     # all three surfaces: an agent asking "what can I draw on" should not have
@@ -373,7 +479,7 @@ def test_cli_subcommands_registered():
     single token (a callback-style group registered at the top level, e.g.
     ``agnes search``), or a chain of groups ending in a command
     (``admin semantic coverage tables``). Hidden registrations count — a
-    deprecated alias is still a reachable surface.
+    hidden synonym is still a reachable surface.
     """
     from typer.models import DefaultPlaceholder
 
@@ -664,6 +770,13 @@ _AGENT_TOKENS_REASON = (
     "an agent must never be able to mint its own (or another agent's) PAT "
     "through a tool call."
 )
+_AGENT_CREDENTIALS_REASON = (
+    "agent credential vault (autonomous coding agents design §A) — reachable "
+    "via `agnes agent credential list|set|remove`. No MCP analogue by design: "
+    "credential provisioning stays human-witnessed. An agent must never be "
+    "able to store, rotate, remove or enumerate its own (or another agent's) "
+    "credentials through a tool call — the same posture as _AGENT_TOKENS_REASON."
+)
 _AGENT_JOBS_REASON = (
     "agent-runtime background-job poll (agent-api V1a) — reachable via "
     "`agnes agent ask`'s own polling loop after a 202 degrade, not a "
@@ -711,6 +824,17 @@ _AGENT_WEBHOOKS_REASON = (
     "registration — this is a standing-config exemption, not a landed-later "
     "gap."
 )
+_AGENT_TRIGGERS_REASON = (
+    "inbound agent triggers (autonomous-coding-agents design §C, "
+    "docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md) — "
+    "owner-scoped standing-config CRUD, reachable via `agnes agent trigger "
+    "list/create/delete/rotate/deliveries`. No MCP analogue by design: the "
+    "routes mint and return a signing secret exactly once and arm a public, "
+    "session-less entry point that starts UNATTENDED runs on the owner's "
+    "behalf — a human-witnessed action, the same self-service-authority-"
+    "widening class as _AGENT_SCHEDULES_REASON below."
+)
+
 _AGENT_SCHEDULES_REASON = (
     "scheduled agent runs (agent-schedules design, "
     "docs/superpowers/specs/2026-08-17-agent-schedules-design.md) — "
@@ -1079,7 +1203,7 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/tools": (
         "admin-console read behind /admin/session-analysis: which tools the "
         "analysed conversations called, summed across users. `agnes admin "
-        "usage` already covers scriptable tool telemetry; this one exists to "
+        "telemetry` already covers scriptable tool telemetry; this one exists to "
         "draw one bar chart beside the facet aggregates"
     ),
     "/api/admin/session-analysis/status": (
@@ -1336,6 +1460,17 @@ _EXEMPT: dict[str, str] = {
         "standing exemptions caution against, not a convenience"
     ),
     "/api/auth/keboola/projects": _KEBOOLA_LOGIN_PROJECTS_REASON,
+    "/api/admin/artifacts/summaries": (
+        "one instance-config switch (`artifacts.summaries.llm_enabled`) and "
+        "the read-only name of the configured model, on the "
+        "/admin/server-config page's own panel — instance configuration, "
+        "which, like the grandfathered GET/POST /api/admin/server-config it "
+        "sits beside, is neither an analyst CLI task nor an agent affordance "
+        "(an agent flipping which documents get sent to the model is the "
+        "blast-radius surface CONTRIBUTING.md's standing exemptions caution "
+        "against). The on-demand suggestion itself is triple-surface: "
+        "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
+    ),
     "/api/admin/server-config/overlay": (
         "raw editable-section-only instance.yaml overlay — the export "
         "projection behind `agnes admin config export`/`apply` (Track D3), "
@@ -1379,14 +1514,14 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/connectors/{slug}/prompt": (
         "connector setup prompt for the analyst-laptop install flow — "
-        "consumed by `agnes connectors show <slug>` (REST+CLI). Deliberately "
+        "consumed by `agnes tools show <slug>` (REST+CLI). Deliberately "
         "NOT an MCP tool on either transport: on the server-side foundation "
         "tools (app/api/mcp/foundation_tools.py) it would be a footgun — the "
         "prompt walks through storing credentials in the LOCAL OS keychain "
         "and registering local MCP servers, meaningless inside the chat "
         "sandbox; and the stdio server (cli/mcp/server.py) runs on the "
         "analyst's machine only because the agnes CLI is installed, so "
-        "`agnes connectors show` is already present in that exact venue — a "
+        "`agnes tools show` is already present in that exact venue — a "
         "tool there would duplicate the CLI surface without adding reach"
     ),
     "/api/me/display-name": (
@@ -1416,6 +1551,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}": _AGENT_DETAIL_REASON,
     "/api/v1/agents/{agent_id}/scope": _AGENT_SCOPE_REASON,
     "/api/v1/agents/{agent_id}/tokens": _AGENT_TOKENS_REASON,
+    "/api/v1/agents/{agent_id}/credentials": _AGENT_CREDENTIALS_REASON,
+    "/api/v1/agents/{agent_id}/credentials/{kind}/{ref}": _AGENT_CREDENTIALS_REASON,
     "/api/v1/jobs/{job_id}": _AGENT_JOBS_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
@@ -1423,6 +1560,19 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": _AGENT_TRIGGERS_REASON,
+    "/api/v1/triggers/{trigger_id}/fire": (
+        "public inbound agent-trigger receiver — system-to-system, admitted by the "
+        "delivery's HMAC signature under the trigger's own secret, never a "
+        "session/PAT; same webhook carve-out class as "
+        "/api/webhooks/sharepoint/{connection_id} and /api/slack/events "
+        "(CONTRIBUTING.md's standing 'health checks, webhooks, OAuth callbacks, "
+        "and internal/SSE routes' exemption). No analyst CLI/MCP analogue — the "
+        "external sender is the only caller."
+    ),
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
@@ -1434,6 +1584,34 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,
     "/api/v1/agents/{agent_id}/memories": _AGENT_MEMORY_ADMIN_REASON,
     "/api/v1/agents/{agent_id}/memories/{memory_id}": _AGENT_MEMORY_ADMIN_REASON,
+    # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
+    # design). CLI-reachable (`agnes agent approvals list|set|add|remove`),
+    # no MCP analogue, permanently: an approval lets the agent run a write
+    # tool with nobody watching, so it is a human-witnessed owner action —
+    # an agent's own tool call must never be able to grant itself one.
+    "/api/v1/agents/{agent_id}/tool-approvals": (
+        "owner-facing unattended tool approvals — which tools an agent may run "
+        "without asking in runs nobody is watching. Reachable via `agnes agent "
+        "approvals list/set/add/remove`; deliberately no MCP analogue: granting "
+        "an agent unattended write power must stay a human-witnessed action, "
+        "never something an agent's own tool call can reach (same posture as "
+        "_AGENT_SCOPE_REASON and _AGENT_MEMORY_ADMIN_REASON)"
+    ),
+    # Agent execution profile (2026-09-23 autonomous-coding-agents design
+    # section E). REST + CLI (`agnes agent profile show|set`); no MCP tool by
+    # design: the profile raises or lowers an agent's own turn, tool-timeout
+    # and per-run USD ceilings and its sandbox egress, which is the same
+    # self-service-authority-widening class _AGENT_SCOPE_REASON and
+    # _AGENT_TOKENS_REASON already keep human-witnessed (PUT requires an
+    # interactive session token; every PAT is refused).
+    "/api/v1/agents/{agent_id}/execution-profile": (
+        "agent execution profile (sandbox template, egress hosts, max turns, "
+        "tool timeout, per-run USD budget): REST + `agnes agent profile show|set`. "
+        "No MCP analogue by design -- an agent tool call that could raise its "
+        "own ceilings or widen its own egress is the self-service-authority-"
+        "widening class the scope and token routes already exempt; the write "
+        "requires an interactive session token"
+    ),
     # Outbound MCP OAuth sources (2026-07-30 spec §2, PR 1): CLI-reachable
     # (`agnes admin mcp source oauth-register` / `oauth-client`) but no MCP
     # analogue — one-time admin provisioning of Agnes's own OAuth client at
@@ -1585,32 +1763,32 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/{entity_id}/verification/request": _TRUST_LINE_REASON,
     "/api/admin/telemetry/chat-cost": (
         "admin-only cost telemetry read, and it DOES have a CLI surface "
-        "(`agnes admin usage chat-cost`) alongside the rest of `agnes admin "
-        "usage`. No MCP tool, matching its siblings `/api/admin/telemetry/"
+        "(`agnes admin telemetry chat-cost`) alongside the rest of `agnes admin "
+        "telemetry`. No MCP tool, matching its siblings `/api/admin/telemetry/"
         "summary` and `/export`: the MCP foundation tools are the ANALYST "
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
     ),
     "/api/admin/telemetry/next-actions": (
-        "admin-only telemetry read with a CLI surface (`agnes admin usage "
+        "admin-only telemetry read with a CLI surface (`agnes admin telemetry "
         "next-actions`), same reasoning as chat-cost above: no MCP tool, an "
         "agent has no business reading every user's chips."
     ),
     "/api/admin/telemetry/llm-cost": (
         "admin-only cross-workload cost telemetry read (LLM observability "
         "design 2026-09-08), same shape as its sibling `/api/admin/"
-        "telemetry/chat-cost` right above. CLI surface `agnes admin usage "
+        "telemetry/chat-cost` right above. CLI surface `agnes admin telemetry "
         "llm-cost`. No MCP tool: an agent has no business reading every "
         "user's spend."
     ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
-        "llm-cost above. CLI surface `agnes admin usage llm-calls`. No MCP "
+        "llm-cost above. CLI surface `agnes admin telemetry llm-calls`. No MCP "
         "tool."
     ),
     "/api/admin/telemetry/feedback": (
         "admin-only chat feedback queue read, same reasoning as llm-cost "
-        "above. CLI surface `agnes admin usage feedback`. No MCP tool: an "
+        "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
@@ -2235,7 +2413,7 @@ _EXEMPT: dict[str, str] = {
         "(#1707 Block 3) — admin/scheduler maintenance op, mirrors the "
         "run-bq-metadata-refresh / run-knowledge-digests exemptions; no "
         "analyst CLI/MCP analogue (the per-source `agnes admin "
-        "semantic-source sync <id>` manual command already exists and is "
+        "semantic source sync <id>` manual command already exists and is "
         "unrelated to this scheduled sweep). It replaced the retired "
         "run-keboola-semantic-layer-refresh / "
         "run-databricks-semantic-layer-refresh triggers, which carried the "
@@ -2289,13 +2467,13 @@ _EXEMPT: dict[str, str] = {
     # Thumbs on a completed assistant bubble (LLM observability design §3.5) —
     # a web-chat UI affordance keyed on the live turn id the client learns
     # from the WS frames. The admin read side is GET
-    # /api/admin/telemetry/feedback with `agnes admin usage feedback`; no
+    # /api/admin/telemetry/feedback with `agnes admin telemetry feedback`; no
     # analyst CLI/MCP analogue — an agent rating its own answers is not a
     # signal.
     "/api/chat/sessions/{chat_id}/feedback": (
         "web-chat UI affordance keyed on the live turn id the client learns "
         "from the WS frames; the admin read side is GET "
-        "/api/admin/telemetry/feedback with `agnes admin usage feedback`; no "
+        "/api/admin/telemetry/feedback with `agnes admin telemetry feedback`; no "
         "analyst CLI/MCP analogue — an agent rating its own answers is not a "
         "signal"
     ),
@@ -2320,7 +2498,7 @@ _EXEMPT: dict[str, str] = {
     "/api/chat/sessions/{chat_id}/next-actions/accept": (
         "web-chat telemetry keyed on the live turn id the client learns from "
         "the WS frames; the admin read side is GET /api/admin/telemetry/"
-        "next-actions with `agnes admin usage next-actions`; an agent "
+        "next-actions with `agnes admin telemetry next-actions`; an agent "
         "accepting its own suggestions is not a signal"
     ),
     # The memory follow-up chip under an answer (spec 2026-09-16 §2.4): a
@@ -2436,6 +2614,16 @@ _EXEMPT: dict[str, str] = {
         "`agnes app git-credential` / `data_app_git_credential` mints, and "
         "THAT pair carries the triple-surface contract."
     ),
+    "/api/broker/git/{host}/{owner}/{repo}/{path}": (
+        "git broker for agents (§D of the 2026-09-23 autonomous-coding-agents "
+        "design): git smart-HTTP from an agent's sandbox to GitHub with the "
+        "agent's own credential injected server-side; ticket-gated (`git` / "
+        "`kai_git`, not user auth) like the other /api/broker/* routes. Its "
+        "consumer is the `git` binary inside the sandbox — a CLI or MCP wrapper "
+        "would have nothing to wrap. The credential it relays is managed via "
+        "/api/v1/agents/{agent_id}/credentials + `agnes agent credential`, "
+        "which carry the triple-surface contract (MCP exempt by design)."
+    ),
     # reap-idle is a scheduler-triggered admin maintenance op (Task 9) —
     # mirrors the run-knowledge-digests/run-corporate-memory exemptions
     # regardless of the CLI/MCP question above; no analyst CLI/MCP analogue.
@@ -2524,6 +2712,32 @@ _EXEMPT: dict[str, str] = {
         "a live agent a tool that reads back the whole corpus (other users' "
         "conversations, tool call bodies) under the content-export policy is a "
         "bulk admin export, not an agent-facing query"
+    ),
+    # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
+    # and sits in _COHORT above. What stays here is not an action a user
+    # takes: the compare modal's frame credential and link resolution.
+    "/api/artifacts/{artifact_id}/embed-codes": (
+        "UI-only helper for the compare modal's side-by-side frames: mints single-use "
+        "codes the reader host redeems instead of its session cookie, which a "
+        "cross-site frame never carries. Refused to agent principals by design; a CLI "
+        "or MCP caller reads a version through artifact show / the reader host with its "
+        "own credentials, so there is nothing to wrap"
+    ),
+    "/api/artifacts/by-share/{share_id}": (
+        "link resolution, not a feature of its own: every `agnes artifact ...` command and every "
+        "single-artifact `artifact_*` MCP tool calls it to turn a reader link or share id into the "
+        "artifact id (src/artifacts/refs.py) -- there is nothing for a human to run on it directly"
+    ),
+    # The chat/Library "Publish" actions reuse artifact_create's shape
+    # once it exists (spec §15) but the file-selection step itself is a
+    # web/CLI affordance, not a distinct agent-facing tool.
+    "/api/chat/sessions/{chat_id}/files/publish": (
+        "the chat Files panel's Publish action; artifact_create (Task 10 MCP) covers "
+        "publishing new content directly, this convenience endpoint (source = an existing "
+        "session file) is web-only"
+    ),
+    "/api/collections/{collection_id}/files/{file_id}/publish": (
+        "the Library file detail page's Publish action; same reasoning as the chat publish endpoint above"
     ),
     # Per-user session status stream (2026-09-16). The ticket exists solely to
     # open the browser's live status socket (WS /api/chat/status/stream) — the

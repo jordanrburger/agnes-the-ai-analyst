@@ -253,6 +253,22 @@ Self-contained services with own `__main__.py`, run via Docker Compose profiles.
 
 Table definitions are stored in DuckDB `table_registry` table (not in config files).
 
+### 8. Artifacts (`src/artifacts/`, `app/api/artifacts*.py`)
+
+Self-contained HTML/Markdown documents published at a stable link on a
+dedicated host (`artifacts.host`), with versions, proposals and review,
+inline comments, guests, passwords and versioned design systems — off by
+default, PG-only. Metadata lives in Postgres; blobs in an S3-compatible
+bucket reached through the same `ObjectStore` protocol the distribution
+mirror uses, under a separate `artifacts.object_store` config. Two hosts,
+one process: `app/api/artifacts.py` answers the main-origin REST API, and
+`app/api/artifacts_reader.py` answers `/p/{share_id}` on the dedicated
+host under an enforced sandboxed CSP with no access to the main-origin
+session cookie by construction. `app/worker/kinds.py` runs the three GC job
+kinds (blob-delete outbox, reserved-upload expiry, bucket reconcile).
+See [`docs/artifacts.md`](docs/artifacts.md) and
+[`docs/superpowers/specs/2026-09-15-publications-design.md`](docs/superpowers/specs/2026-09-15-publications-design.md).
+
 ## Config Loading Chain
 
 ```

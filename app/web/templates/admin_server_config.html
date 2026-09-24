@@ -216,6 +216,15 @@
     font-size: 12px; color: var(--text-secondary, #6b7280); margin-top: 4px;
   }
   .cfg-section .section-body { padding: 18px; }
+  .cfg-section .cfg-help { margin-top: 8px; }
+  .cfg-section .cfg-help summary { cursor: pointer; color: var(--ds-primary); }
+  .cfg-section .cfg-help ol { margin: 6px 0 0; padding-left: 18px; }
+  .cfg-section .cfg-help pre {
+    margin: 6px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto;
+    background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-md); font-family: var(--ds-font-mono);
+    font-size: 11px; line-height: 1.5; white-space: pre;
+  }
   .cfg-section .section-actions {
     padding: 12px 18px;
     background: var(--border-light, #fafafa);
@@ -440,14 +449,22 @@
           here. Storing a token requires <code>AGNES_VAULT_KEY</code> on the
           server.
           <br>
-          Create the Slack app from the shipped manifest —
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/slack-manifest-http.md"
-             target="_blank" rel="noopener">docs/slack-manifest-http.md</a>
-          (or the
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/slack-manifest-socket.md"
-             target="_blank" rel="noopener">Socket&nbsp;Mode variant</a>)
-          — never by hand-picking scopes. The manifest is the minimal
-          bot-token scope set; the bot needs no user scopes at all.
+          Create the Slack app from the manifest below (api.slack.com/apps →
+          <em>Create New App</em> → <em>From a manifest</em>) — never by
+          hand-picking scopes. It is the minimal bot-token scope set; the bot
+          needs no user scopes at all. This instance's host is already filled in.
+          <details class="cfg-help">
+            <summary>Manifest — HTTP transport (default)</summary>
+            <pre id="slack-manifest-http">{{ slack_manifest_http }}</pre>
+          </details>
+          <details class="cfg-help">
+            <summary>Manifest — Socket&nbsp;Mode variant</summary>
+            For an instance with no publicly reachable webhook URL. Also needs
+            <code>SLACK_APP_TOKEN</code> (<code>xapp-…</code>, with
+            <code>connections:write</code>), <code>chat.slack.transport: socket</code>
+            and a single server worker.
+            <pre id="slack-manifest-socket">{{ slack_manifest_socket }}</pre>
+          </details>
         </div>
       </div>
     </header>
@@ -490,9 +507,30 @@
           <strong>required</strong> and deliberately not inherited from
           <code>auth.allowed_domain</code>: list only domains the external
           tenant is entitled to assert identities for. Requires the Postgres
-          app-state backend. Setup checklist:
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/auth-sso-entra.md"
-             target="_blank" rel="noopener">docs/auth-sso-entra.md</a>.
+          app-state backend.
+          <details class="cfg-help">
+            <summary>Setup checklist</summary>
+            <ol>
+              <li>Ask the customer's Entra admin to register a <em>Web</em> app with
+                redirect URI <code>{{ sso_callback_url }}</code> (one per hostname
+                users sign in from — each host sends its own callback) and
+                delegated scopes <code>openid email profile</code>; to set
+                <em>Assignment required?</em> to <strong>Yes</strong> on its
+                Enterprise Application and assign the intended users or groups
+                (otherwise any account in the tenant can authenticate); and to grant
+                admin consent once for the organization.</li>
+              <li>Get back the directory (tenant) ID, the application (client) ID,
+                the client secret value and its expiry date — calendar the rotation,
+                an expired secret only shows up as a failed sign-in.</li>
+              <li>Save the config here with <em>Enabled</em> off, store the secret,
+                then run <em>Test config</em> and <em>Test sign-in</em>. The test
+                sign-in shows the email Agnes resolves for a real user; derive the
+                allowed domains from it (a tenant without a vanity domain asserts
+                <code>…@&lt;tenant&gt;.onmicrosoft.com</code>).</li>
+              <li>Enable. If <code>auth.providers</code> pins a list, add
+                <code>sso</code> to it too — otherwise no button appears.</li>
+            </ol>
+          </details>
         </div>
       </div>
     </header>
@@ -544,6 +582,37 @@
       <button type="button" class="btn btn-secondary" id="sso-clear-secret-btn">Clear secret</button>
       <button type="button" class="btn btn-secondary" id="sso-delete-btn">Delete config</button>
       <span id="sso-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
+    </div>
+  </section>
+
+  <!-- Artifact summaries — bespoke panel: ONE leaf of the `artifacts`
+       section (`artifacts.summaries.llm_enabled`). The section as a whole is
+       not editable here (it holds the reader host and bucket credentials),
+       so this leaf has its own route: GET/PUT /api/admin/artifacts/summaries,
+       written to the same overlay and audited as `instance_config.update`. -->
+  <section class="cfg-section" id="artifact-summaries-section">
+    <header>
+      <div>
+        <h3>Artifact summaries</h3>
+        <div class="section-help">
+          When on, a version published without a summary gets one-to-two
+          sentences and a few keywords from the server-side model, in the
+          background. An author's own summary is never replaced. Independent
+          of this switch, people who may edit a summary can always press
+          <strong>Generate with AI</strong> in its editor while a model is
+          configured. The document's text is sent to the model below.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="asum-model" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label><input type="checkbox" id="asum-enabled"> Write a summary automatically when a version is published without one</label>
+      </div>
+      <div id="asum-lock" class="section-help" hidden></div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-primary" id="asum-save-btn">Save</button>
     </div>
   </section>
 
@@ -1296,6 +1365,7 @@ const SECTION_GROUPS = [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "sso-section",           title: "External SSO sign-in" },
+    { id: "artifact-summaries-section", title: "Artifact summaries" },
     { id: "feature-flags-section", title: "Feature flags" },
   ]},
   { label: "Danger zone",  sections: ["auth", "server"], isDanger: true },
@@ -2524,5 +2594,73 @@ document.getElementById("sso-delete-btn").addEventListener("click", (e) =>
     "Delete the SSO configuration? Linked identities are kept; the login button disappears.",
     "SSO configuration deleted."));
 ssoLoad();
+
+// ════════════════════════════════════════════════════════════════════════
+// Artifact summaries — the one editable leaf `artifacts.summaries.
+// llm_enabled`, plus which model a summary would come from (provider, model
+// name, an OpenAI-compatible server's host — never a key).
+// ════════════════════════════════════════════════════════════════════════
+
+const ASUM_API = "/api/admin/artifacts/summaries";
+
+function asumRender(s) {
+  const modelEl = document.getElementById("asum-model");
+  const box = document.getElementById("asum-enabled");
+  const lockEl = document.getElementById("asum-lock");
+  const btn = document.getElementById("asum-save-btn");
+  const m = s.model || {};
+  modelEl.className = "";
+  if (m.configured) {
+    let text = "Model: <code>" + escHtml(m.model || "(provider default)") + "</code> via <code>" + escHtml(m.provider || "?") + "</code>";
+    if (m.endpoint) text += " at <code>" + escHtml(m.endpoint) + "</code>";
+    modelEl.innerHTML = text;
+  } else {
+    modelEl.innerHTML = '<span class="badge badge--warn">No server-side model configured — set one in the AI config</span>';
+  }
+  box.checked = !!s.llm_enabled;
+  const locked = !!s.locked_by_env;
+  box.disabled = locked;
+  btn.disabled = locked;
+  lockEl.hidden = !locked;
+  lockEl.textContent = locked ? "Set by the deployment (" + s.locked_by_env + ") — change it there." : "";
+}
+
+async function asumLoad() {
+  const modelEl = document.getElementById("asum-model");
+  try {
+    const r = await fetch(ASUM_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    asumRender(await r.json());
+  } catch (e) {
+    modelEl.className = "";
+    modelEl.textContent = "Failed to load: " + e.message;
+  }
+}
+
+async function asumSave(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(ASUM_API, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ llm_enabled: document.getElementById("asum-enabled").checked }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const d = body.detail;
+      throw new Error((d && (d.message || d)) || "HTTP " + r.status);
+    }
+    asumRender(body);
+    showBanner(body.llm_enabled ? "Automatic summaries are on." : "Automatic summaries are off.", "success");
+  } catch (e) {
+    showBanner("Could not save: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("asum-save-btn").addEventListener("click", (e) => asumSave(e.currentTarget));
+asumLoad();
 </script>
 {% endblock %}

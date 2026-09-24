@@ -319,7 +319,7 @@
            be our gradient tinting their brand. #}
         {% if config.LOGO_SVG and config.LOGO_MARK_SVG %}
         <span class="cld-orb is-brand" aria-hidden="true">
-          <span class="cld-brand-mark">{{ config.LOGO_MARK_SVG | safe }}</span>
+          <span class="cld-brand-mark">{{ config.LOGO_MARK_SVG | svg_scope('chat-hero') }}</span>
         </span>
         {% elif config.LOGO_SVG %}
         <span class="cld-orb is-brand" aria-hidden="true">

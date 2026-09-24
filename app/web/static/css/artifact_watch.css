@@ -1,0 +1,151 @@
+/* Artifact webhooks and watches — the Webhooks / Watch this artifact section
+   of the artifact detail page, the artifacts list's Watch toggle + dialog, and
+   /me/artifact-watches (templates/_artifact_watch_form.html,
+   js/artifact_watch.js). Design-system tokens only. */
+
+/* ── Form layout ── one grid: labels above fields (the ds.drawer_field
+   convention), two equal columns, long fields across both, one column on a
+   phone. Every field in it has the same width as its neighbour. */
+.aw-form { display: flex; flex-direction: column; gap: 14px; }
+.aw-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
+.aw-grid[hidden] { display: none; }
+.aw-grid > .aw-full, .aw-grid > .ds-drawer__field.aw-full { grid-column: 1 / -1; }
+.aw-grid .ds-drawer__field { margin: 0; min-width: 0; }
+/* A labelled select stacks like a text field (drawer.css lays a bare one out
+   as a row, which put the label and hint beside the control). */
+.aw-grid .ds-drawer__select { display: block; }
+.aw-grid .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+.aw-grid .ds-drawer__select > .fbar-select { display: flex; width: 100%; }
+.aw-grid .ds-drawer__select select { width: 100%; }
+.aw-grid textarea { width: 100%; min-height: 72px; }
+/* A field with a button beside it, bottom-aligned with the input. */
+.aw-inline, .aw-agent-pick { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+.aw-inline > .aw-grow, .aw-agent-pick > .aw-grow { flex: 1 1 auto; min-width: 0; }
+.aw-inline > .btn, .aw-agent-pick > .btn { flex: 0 0 auto; margin-bottom: 1px; }
+.aw-agent-pick[hidden] { display: none; }
+@media (max-width: 640px) {
+  .aw-grid { grid-template-columns: minmax(0, 1fr); }
+  .aw-inline, .aw-agent-pick { flex-wrap: wrap; }
+  .aw-inline > .aw-grow, .aw-agent-pick > .aw-grow { flex-basis: 100%; }
+}
+
+.aw-new { display: flex; flex-direction: column; gap: 14px; padding: 14px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-sunken); }
+.aw-new[hidden], .aw-url[hidden], .aw-agent[hidden], [data-aw-target-agent][hidden] { display: none; }
+.aw-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* ── Choice cards ── the whole card is the control (radio or checkbox),
+   title over a one-line description. */
+.aw-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.aw-cards--stack { grid-template-columns: minmax(0, 1fr); }
+.aw-cards--grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.aw-cards legend { padding: 0; margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-primary); }
+.aw-cards > .aw-note { grid-column: 1 / -1; margin-bottom: 2px; }
+.aw-card-opt {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 9px; row-gap: 2px; align-items: start; align-content: start;
+  padding: 9px 11px; cursor: pointer; min-width: 0;
+  border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface);
+}
+.aw-card-opt input { grid-row: 1 / span 2; margin: 2px 0 0; accent-color: var(--ds-primary); }
+/* Explicit placement: a dialog's own `label` rules must not flatten the card. */
+.aw-form .aw-card-opt, .aw-add .aw-card-opt { display: grid; }
+.aw-card-opt__title, .aw-card-opt__desc { display: block; grid-column: 2; }
+.aw-card-opt__title { font-size: 13px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+.aw-card-opt__desc { font-size: 12.5px; color: var(--ds-text-muted); overflow-wrap: anywhere; }
+.aw-card-opt:has(input:checked) { border-color: var(--ds-primary); }
+.aw-card-opt:hover { border-color: var(--ds-text-muted); }
+.aw-card-opt:has(input:checked):hover { border-color: var(--ds-primary); }
+.aw-card-opt:focus-within { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.aw-card-opt.is-disabled { cursor: default; background: var(--ds-surface-sunken); }
+.aw-card-opt.is-disabled:hover { border-color: var(--ds-border); }
+.aw-card-opt.is-disabled .aw-card-opt__title { color: var(--ds-text-muted); }
+@media (max-width: 640px) {
+  .aw-cards { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── "Create a watcher agent" ── a call to action, not a dead select. */
+.aw-cta { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px dashed var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); }
+.aw-cta[hidden] { display: none; }
+.aw-cta p { margin: 0; }
+.aw-cta__title { font-size: 13.5px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+.aw-cta__text { font-size: 13px; color: var(--ds-text-secondary); }
+.aw-cta__quote { margin: 0; white-space: normal; overflow-wrap: anywhere; padding: 8px 10px; border-left: 3px solid var(--ds-primary); background: var(--ds-surface-sunken); font-size: 13px; color: var(--ds-text-primary); }
+.aw-cta [hidden] { display: none; }
+
+.aw-note { margin: 0; font-size: 12.5px; color: var(--ds-text-muted); }
+.aw-note[hidden], .aw-err[hidden] { display: none; }
+.aw-err { margin: 0; font-size: 13px; color: var(--ds-accent-danger-ink); }
+.aw-intro { margin: 0 0 12px; font-size: 13.5px; color: var(--ds-text-secondary); }
+.aw-part .aw-aside { margin-top: 16px; }
+.aw-part a:not(.btn), .aw-form a:not(.btn), .aw-dialog a:not(.btn) { color: var(--ds-primary); }
+.aw-list { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.aw-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); font-size: 13px; }
+.aw-item__main { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.aw-item__title { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+.aw-item__meta { display: block; margin-top: 2px; font-size: 12.5px; color: var(--ds-text-muted); }
+.aw-item__meta.is-failed { color: var(--ds-accent-danger-ink); }
+.aw-item__actions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.aw-default { margin-left: 6px; }
+.aw-result { display: block; margin-top: 4px; font-size: 12.5px; }
+.aw-result:empty { display: none; }
+.aw-result.is-ok { color: var(--ds-accent-success-ink); }
+.aw-result.is-failed { color: var(--ds-accent-danger-ink); }
+.aw-section { margin-bottom: 24px; }
+.aw-section h2 { margin: 0 0 8px; font-size: 16px; }
+
+/* ── Webhooks (your artifact) ─────────────────────────────────────────── */
+.aw-part { padding-top: 4px; }
+.aw-part__title { margin: 0 0 10px; font-size: 14.5px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+.aw-add { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--ds-border); }
+.aw-hooks td { vertical-align: top; }
+.aw-kind { display: inline-block; margin-right: 6px; padding: 0 6px; font-size: 11px; font-weight: var(--font-semibold); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-muted); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
+.aw-mono { font-family: var(--ds-font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.aw-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--ds-text-muted); }
+.aw-sub.is-failed { color: var(--ds-accent-danger-ink); }
+.aw-row-actions { white-space: nowrap; }
+.aw-row-actions .btn + .btn { margin-left: 6px; }
+@media (max-width: 640px) {
+  .aw-row-actions { white-space: normal; }
+  .aw-row-actions .btn { margin: 0 6px 6px 0; }
+}
+
+/* ── The artifacts list: Watch toggle + first-watch dialog ────────────── */
+.aw-toggle {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 9px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-secondary);
+  border: 1px solid var(--ds-border); border-radius: 999px; background: var(--ds-surface);
+}
+.aw-toggle:hover { border-color: var(--ds-text-muted); color: var(--ds-text-primary); }
+.aw-toggle.is-on { color: var(--ds-primary); border-color: var(--ds-primary); }
+.aw-toggle:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.aw-toggle[disabled] { opacity: 0.6; cursor: progress; }
+.aw-dialog .modal-card {
+  max-width: min(640px, 96vw); width: 100%; max-height: 92vh; overflow: auto; padding: 20px 22px;
+  display: flex; flex-direction: column; gap: 12px;
+  background: var(--ds-surface); color: var(--ds-text-primary);
+}
+.aw-dialog__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.aw-dialog__head h3 { margin: 0; font-size: 16px; }
+.aw-dialog__head p { margin: 4px 0 0; font-size: 13px; color: var(--ds-text-muted); }
+
+/* ── "Webhook created" guide ─────────────────────────────────────────── */
+.aw-guide .modal-card {
+  max-width: min(760px, 96vw); width: 100%; max-height: 92vh; padding: 20px 22px;
+  display: flex; flex-direction: column; gap: 10px;
+  background: var(--ds-surface); color: var(--ds-text-primary);
+}
+.aw-guide__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.aw-guide__head h3 { margin: 0; }
+.aw-guide__body { overflow: auto; min-height: 0; font-size: 13.5px; line-height: 1.55; }
+.aw-guide__body h4 { margin: 14px 0 4px; font-size: 13.5px; }
+.aw-guide__body p { margin: 0 0 8px; color: var(--ds-text-secondary); }
+.aw-guide__secret { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-sunken); }
+.aw-guide__secret[hidden] { display: none; }
+.aw-guide__secret label { font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); }
+.aw-guide__secret .aw-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.aw-guide__mono { flex: 1 1 320px; min-width: 0; font-family: var(--ds-font-mono); font-size: 13px; padding: 6px 8px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-primary); }
+.aw-guide__warn { margin: 0; font-size: 12.5px; color: var(--ds-accent-danger-ink); }
+.aw-guide__code { margin: 8px 0; padding: 10px 12px; overflow-x: auto; font-family: var(--ds-font-mono); font-size: 12.5px; line-height: 1.5; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.aw-guide__code[hidden] { display: none; }
+/* The global inline-<code> style (padding, background, border) must not
+   apply inside a block: it indented the first line and boxed every line. */
+.aw-guide__code code { display: block; padding: 0; margin: 0; background: none; border: 0; border-radius: 0; font: inherit; color: inherit; white-space: pre; }

@@ -404,6 +404,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifacts",
+        config_keys=("artifacts", "enabled"),
+        env_var="AGNES_ARTIFACTS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
+            "under the instance's wildcard) and an object-store bucket "
+            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
+            "startup. Configure both in instance.yaml and restart."
+        ),
+        description=(
+            "Artifacts: self-contained HTML/Markdown documents published at a stable "
+            "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
+            "and design systems. Off by default."
+        ),
+    ),
+    Switch(
         name="library_show_unverified_trust",
         config_keys=("library", "show_unverified_trust"),
         env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
@@ -736,6 +757,28 @@ SWITCHES: tuple[Switch, ...] = (
             "Agent profiles surface — /agents builder, /api/v1/agents* management + "
             "runtime API, `agnes agent`/`agnes chat` CLI. Grandfathered on by default; "
             "an instance opts out via AGNES_AGENT_PROFILES_ENABLED=0."
+        ),
+    ),
+    Switch(
+        name="agent_inbound_triggers",
+        config_keys=("agents", "inbound_triggers", "enabled"),
+        env_var="AGNES_AGENT_INBOUND_TRIGGERS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Deliberate security lock: this switch opens an endpoint that starts agent runs "
+            "without a session credential (admission is only each trigger's HMAC signature). "
+            "Turn it on in instance.yaml (agents.inbound_triggers.enabled) or via "
+            "AGNES_AGENT_INBOUND_TRIGGERS_ENABLED, not from the admin UI."
+        ),
+        description=(
+            "Inbound agent triggers — the public POST /api/v1/triggers/{trigger_id}/fire "
+            "endpoint that starts an unattended agent run from a signed webhook (agnes, "
+            "github or linear verifier). Off: every fire URL answers 404; owners can still "
+            "create and manage triggers. Needs the Postgres app-state backend."
         ),
     ),
     Switch(

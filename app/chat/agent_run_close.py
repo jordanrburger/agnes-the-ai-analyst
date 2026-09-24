@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +59,29 @@ def parse_schema_validation_error(error: str) -> Optional[dict]:
         "session_id": payload.get("session_id"),
         "usage": payload.get("usage") or {},
         "answer": payload.get("raw_answer"),
+        "message": payload.get("message"),
+    }
+
+
+def parse_turn_failed_error(error: str) -> Optional[dict]:
+    """The structured body behind a ``turn_failed`` job error (an engine
+    error with no answer, ``app/worker/kinds.py::TURN_FAILED_ERROR_PREFIX``),
+    or ``None`` for any other error or a malformed payload."""
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    idx = error.find(TURN_FAILED_ERROR_PREFIX)
+    if idx == -1:
+        return None
+    try:
+        payload = json.loads(error[idx + len(TURN_FAILED_ERROR_PREFIX) :])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "session_id": payload.get("session_id"),
+        "usage": payload.get("usage") or {},
+        "code": payload.get("code"),
         "message": payload.get("message"),
     }
 
@@ -126,6 +149,15 @@ def close_agent_run_for_job(
                 result = {**parsed, **result}
                 error_code = "schema_validation_failed"
                 error_message = str(parsed.get("message") or error or job.get("error"))
+            else:
+                # The job's turn ended on an engine error with no answer
+                # (`TURN_FAILED_ERROR_PREFIX`): the error's own kind and the
+                # session/usage the turn spent, not a generic `job_failed`.
+                failed_turn = parse_turn_failed_error(str(error or job.get("error")))
+                if failed_turn is not None:
+                    result = {**failed_turn, **result}
+                    error_code = str(failed_turn.get("code") or "turn_failed")
+                    error_message = str(failed_turn.get("message") or error_code)
 
         usage = result.get("usage") or {}
         session_id = result.get("session_id") or result.get("chat_id")
@@ -153,12 +185,33 @@ def close_agent_run_for_job(
                 "the turn may have continued server-side — open the session to check"
             )
 
+        # A turn that ended on an `error` frame with no answer (the engine
+        # refused it, the runner crashed, a budget cap) still COMPLETES its
+        # job — the wait itself ended normally — but nothing succeeded: an
+        # unattended run's owner reads this row, not the transcript, so an
+        # empty `succeeded` would hide the failure entirely.
+        turn_error = result.get("error")
+        if run_status == "succeeded" and isinstance(turn_error, dict) and not result.get("answer"):
+            run_status = "failed"
+            error_code = str(turn_error.get("kind") or "turn_failed")
+            error_message = str(turn_error.get("message") or error_code)
+
+        # A still-`succeeded` run whose turn auto-denied a tool call nobody
+        # was there to approve is flagged rather than closed clean — see
+        # `src.agent_runs.unattended_denial_outcome`. Never touches a run
+        # already `failed`: that status already has the owner's attention,
+        # and demoting it here would overwrite the real failure reason.
+        from src.agent_runs import unattended_denial_outcome
+
+        run_status, attention_reason = unattended_denial_outcome(result, run_status)
+
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
         repo.close_by_job_id(
             job["id"],
             run_status,
             summary=summarize_answer(result.get("answer")),
             session_id=session_id,
+            attention_reason=attention_reason,
             error_code=error_code,
             error_message=error_message,
             tokens_input=usage.get("input"),

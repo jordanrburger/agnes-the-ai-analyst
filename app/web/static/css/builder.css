@@ -136,13 +136,13 @@ body.ag-building .idx > footer { display: none; }
 /* Softer rule, more room, rounder. The border was a full-strength
    `--ds-border` on a white card, which made every input the loudest thing in
    its section and the column a stack of identical boxes. */
-.ag-field input[type=text], .ag-field textarea { width: 100%; padding: 10px 13px;
+.ag-field input[type=text], .ag-field input[type=password], .ag-field textarea { width: 100%; padding: 10px 13px;
   border: 1px solid color-mix(in srgb, var(--ds-border) 78%, transparent);
   border-radius: 10px; font: inherit; font-size: 14px; background: var(--ds-surface);
   color: var(--ds-text-primary); resize: vertical;
   transition: border-color var(--ds-motion-fast) var(--ds-ease-standard),
               box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
-.ag-field input[type=text]:hover, .ag-field textarea:hover { border-color: var(--ds-border); }
+.ag-field input[type=text]:hover, .ag-field input[type=password]:hover, .ag-field textarea:hover { border-color: var(--ds-border); }
 /* A halo, not a 2px inset outline. The outline drew a hard second rectangle
    1px inside the border — two edges on one control, and the thing that most
    dated the form the moment you clicked into it. */

@@ -511,6 +511,41 @@ class ChatMessagePgRepository:
             ).first()
         return row is not None
 
+    def latest_turn_id(
+        self,
+        session_id: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        among: list[str] | None = None,
+    ) -> str | None:
+        """The newest ``turn_id`` among ``session_id``'s messages written in
+        ``[since, until]`` (either bound optional), restricted to ``among``
+        when given (an empty ``among`` matches nothing). One indexed query —
+        the external-outcome endpoint's lookup, which must resolve a run's
+        last turn however many later messages the session has since grown.
+        """
+        if not session_id or (among is not None and not among):
+            return None
+        clauses = ["session_id = :session_id", "turn_id IS NOT NULL"]
+        params: dict[str, object] = {"session_id": session_id}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        if until is not None:
+            clauses.append("created_at <= :until")
+            params["until"] = until
+        stmt_text = f"SELECT turn_id FROM chat_messages WHERE {' AND '.join(clauses)}"
+        if among is not None:
+            stmt_text += " AND turn_id IN :among"
+            params["among"] = list(among)
+        stmt = sa.text(stmt_text + " ORDER BY created_at DESC, id DESC LIMIT 1")
+        if among is not None:
+            stmt = stmt.bindparams(sa.bindparam("among", expanding=True))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, params).first()
+        return str(row[0]) if row is not None else None
+
     def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
         """The assistant message of ``turn_id`` in ``session_id`` — the row the
         next-actions accept endpoint verifies a chip text against and the

@@ -909,13 +909,33 @@ def get_nav_style() -> str:
     old ``ui_layout`` knob.
 
     Resolution: ``AGNES_NAV_STYLE`` env > ``instance.nav_style`` in
-    instance.yaml > ``"rail"`` — delegated to the ``nav_style`` entry in
+    instance.yaml > the operator brand file's ``shell`` (``sidebar``→rail,
+    ``topnav``→topbar; only when an operator brand is active, see
+    :func:`app.branding.brand_nav_style`) > ``"rail"``. The first two and the
+    default are delegated to the ``nav_style`` entry in
     :data:`app.switches.SWITCHES` (kind ``select``, ``on_invalid="default"``),
     so the knob rides the same registry every operator switch is derived
-    from instead of a hand-rolled ``os.environ.get`` / ``get_value`` pair
-    (the sync-map row for a new user-visible switch). An unrecognised value
-    falls back to ``"rail"`` rather than stripping the navigation.
+    from. An unrecognised value falls back to ``"rail"`` rather than
+    stripping the navigation — and a knob that is SET but empty is one of
+    those: it counts as an explicit override, so it lands on ``"rail"``
+    rather than deferring to the brand.
     """
+    # `is None`, not `or`: `switch_value` stops at the env var the moment it is
+    # SET, empty included, and resolves `""` through `on_invalid="default"` to
+    # rail. Asking with `or` would read past an empty `AGNES_NAV_STYLE` to
+    # instance.yaml — and past both to the brand's shell — and then hand the
+    # answer to a `switch_value` that never looked at either. The check has to
+    # mirror the resolution it is gating.
+    explicit = os.environ.get("AGNES_NAV_STYLE")
+    if explicit is None:
+        explicit = get_value("instance", "nav_style", default=None)
+    if explicit is None:
+        # Local import: app.branding imports this module at module level.
+        from app.branding import brand_nav_style
+
+        from_brand = brand_nav_style()
+        if from_brand is not None:
+            return from_brand
     from app.switches import switch_value
 
     return switch_value("nav_style")
@@ -1172,6 +1192,38 @@ def get_agent_profiles_enabled() -> bool:
     ``/admin/server-config`` inventory panel.
     """
     return feature_enabled("agent_profiles", "enabled", env_var="AGNES_AGENT_PROFILES_ENABLED", default=True)
+
+
+def get_agent_inbound_triggers_enabled() -> bool:
+    """Whether the public inbound-trigger endpoint
+    (``POST /api/v1/triggers/{trigger_id}/fire``) answers at all.
+
+    OFF by default: it is an endpoint that acts without a session credential
+    — admission is only the trigger's own HMAC signature — so an operator
+    opts in explicitly. ``agent_profiles.enabled`` is not a sufficient gate
+    for that. While off the fire route answers ``404`` for every id, exactly
+    like an unknown trigger. The owner-facing management routes stay
+    available so triggers can be prepared before the switch is flipped.
+
+    Resolution: ``AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`` env >
+    ``agents.inbound_triggers.enabled`` YAML > False — the
+    ``agent_inbound_triggers`` entry in ``app.switches.SWITCHES``.
+    """
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_inbound_triggers"))
+
+
+def get_agent_execution_config() -> dict:
+    """``agents.execution`` block — the operator's bounds on agent execution
+    profiles (``app/agent_execution_policy.py``): ``allowed_templates``,
+    ``allowed_egress_hosts``, ``max_turns_ceiling``, ``tool_timeout_s_ceiling``,
+    ``run_budget_usd_ceiling``. Always a dict (an absent or explicitly null
+    block is ``{}``); defaults and coercion live in
+    ``app.agent_execution_policy.policy_from_config``.
+    """
+    block = get_value("agents", "execution", default={})
+    return block if isinstance(block, dict) else {}
 
 
 _GENERIC_INSTANCE_NAME = "AI Harness"
@@ -2147,21 +2199,31 @@ THEME_CSS_VAR_MAP: dict[str, tuple[str, ...]] = {
 
 
 def get_theme_css_overrides() -> dict[str, str]:
-    """CSS custom-property overrides for the operator `theme:` block.
+    """CSS custom-property overrides for ``_theme.html``.
 
-    Returns ``{css_var_name: value}`` for every key the operator actually
-    set (never an empty value) — both the legacy `--*` family and, per
-    :data:`THEME_CSS_VAR_MAP`, the matching `--ds-*` design-system token.
-    Rendered by ``_theme.html`` into one inline `<style>` block whose
-    selector is deliberately at least as specific as every
-    `:root[data-theme="…"]` block in ``design-tokens.css``, so the
-    override reliably wins regardless of which theme palette is active —
-    see that template for the selector rationale.
+    Two layers, in this order:
+
+    1. The operator **brand file** (``app.branding.brand_css_overrides``) —
+       contributes nothing unless ``AGNES_BRAND_FILE``/``instance.brand_file``
+       points at a valid file, because the selector ``_theme.html`` renders
+       under matches every ``data-theme`` palette.
+    2. The operator ``theme:`` block — both the legacy ``--*`` family and, per
+       :data:`THEME_CSS_VAR_MAP`, the matching ``--ds-*`` token. Applied last,
+       so a hand-set ``theme.primary`` still wins over a brand.
+
+    Returns ``{css_var_name: value}`` for every key actually set (never an
+    empty value). Rendered by ``_theme.html`` into one inline `<style>` block
+    whose selector is deliberately at least as specific as every
+    `:root[data-theme="…"]` block in ``design-tokens.css`` — see that template
+    for the selector rationale.
     """
+    # Local import: app.branding imports this module at module level.
+    from app.branding import brand_css_overrides
+
+    overrides: dict[str, str] = dict(brand_css_overrides())
     theme = get_theme()
     if not isinstance(theme, dict):
-        return {}
-    overrides: dict[str, str] = {}
+        return overrides
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
@@ -2597,7 +2659,7 @@ def get_agent_scope_snapshots_retention_days() -> int:
 
 def get_usage_events_retention_days() -> int:
     """How many days to keep ``usage_events`` rows before ``POST
-    /api/admin/usage/prune`` (``agnes admin usage prune``) deletes them.
+    /api/admin/telemetry/prune`` (``agnes admin telemetry prune``) deletes them.
 
     ``USAGE_EVENTS_RETENTION_DAYS`` env var wins when set (back-compat with
     the original Phase C.4 knob, still the documented CLI-facing name);
@@ -2871,6 +2933,185 @@ def distribution_object_store_config() -> dict | None:
         "access_key": access_key,
         "secret_key": secret_key,
     }
+
+
+# --- Artifacts (spec docs/superpowers/specs/2026-09-15-publications- --
+# --- design.md, §16-17) ---------------------------------------------------
+
+_DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX = "agnes/artifacts"
+
+_ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
+    "max_html_bytes": 31457280,
+    "max_versions_per_day": 200,
+    "max_comments_per_hour": 100,
+    "max_live_versions": 50,
+    "max_concurrent_streams": 32,
+    "max_exports_per_hour": 20,
+    "diff_max_bytes": 2097152,
+    # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
+    # default a query's own `max_rows` is clamped to; the hard ceiling no
+    # setting can raise lives in `src/artifacts/queries.py`.
+    "max_rows_per_query": 5000,
+    "query_timeout_s": 60,
+    "max_result_bytes": 5242880,
+    "max_refreshes_per_day": 500,
+    # Floor under the author-set cadence: a document that could refresh every
+    # second would turn every reader's tab into a query generator.
+    "min_refresh_interval_s": 60,
+    "default_refresh_interval_s": 3600,
+    # Readership + change webhooks (wave 2 Task 5, spec §3).
+    "max_webhooks_per_artifact": 5,
+    "max_reads_listed": 200,
+    # Readers' watch channels (src/artifacts/watches.py): one user's reusable
+    # delivery targets. Watches themselves are uncapped beyond one per
+    # (artifact, channel) — the channel's digest window bounds the cost.
+    "max_watch_channels_per_user": 20,
+    # "Send test" to a URL that is not a webhook yet (an arbitrary URL, so
+    # capped per caller per hour).
+    "max_webhook_tests_per_hour": 20,
+}
+
+_ARTIFACTS_DS_LIMIT_DEFAULTS: dict = {
+    "max_bundle_bytes": 2097152,
+    "max_per_owner": 20,
+    "max_versions": 50,
+    "max_versions_per_day": 20,
+    "max_tokens": 5000,
+    "max_token_depth": 16,
+    "max_alias_depth": 32,
+    "max_components": 100,
+    "max_component_bytes": 65536,
+    "max_guidance_bytes": 262144,
+    "max_palette": 12,
+    "max_description_chars": 500,
+    "max_font_links": 4,
+    "font_hosts": ["fonts.googleapis.com"],
+}
+
+
+def _artifacts_section(*path: str, default=None):
+    """``artifacts.<path>`` from instance.yaml."""
+    return get_value("artifacts", *path, default=default)
+
+
+def _artifacts_env(name: str) -> str | None:
+    """``AGNES_ARTIFACTS_<name>`` from the environment."""
+    return os.environ.get(f"AGNES_ARTIFACTS_{name}")
+
+
+def _positive_int(value: Any, default: int) -> int:
+    """``value`` as an int >= 1, else ``default`` (a typo never becomes 0)."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number >= 1 else default
+
+
+def artifacts_config() -> dict:
+    """``artifacts:`` block — the Artifacts feature (spec 2026-09-15).
+
+    ``enabled`` is the switch ``artifacts``; ``host`` is the dedicated
+    reader hostname (REQUIRED when enabled, see ``validate_artifacts``).
+    """
+    raw = dict(_artifacts_section(default={}) or {})
+    _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
+    _code_review_raw = raw.get("code_review") if isinstance(raw.get("code_review"), dict) else {}
+    cfg = {
+        "enabled": bool(raw.get("enabled", False)),
+        "host": str(raw.get("host") or "").strip().lower().rstrip("."),
+        "external_access": str(raw.get("external_access") or "allow"),
+        "default_visibility": str(raw.get("default_visibility") or "instance"),
+        "reader_menu_default": bool(raw.get("reader_menu_default", True)),
+        "upload_grace_seconds": int(raw.get("upload_grace_seconds") or 900),
+        # Wave 3: ask the server-side LLM for a summary + keywords when a
+        # version is published without an author summary. Off by default —
+        # it sends the document's text to the instance's `ai:` provider.
+        "summaries_llm_enabled": coerce_flag_value(
+            (raw.get("summaries") or {}).get("llm_enabled") if isinstance(raw.get("summaries"), dict) else None,
+            default=False,
+        ),
+        # "Generate with AI" in the summary editor (on demand, independent
+        # of the switch above): per-user calls per minute and the whole-call
+        # model budget in seconds.
+        "summaries_suggest_per_minute": _positive_int(_summaries_raw.get("suggest_per_minute"), 10),
+        "summaries_suggest_timeout_seconds": _positive_int(_summaries_raw.get("suggest_timeout_seconds"), 60),
+        # The security review a version needs before `viewer`-mode data
+        # reaches its script (src/artifacts/code_review.py). ON by default:
+        # switched off (or with no server-side model), viewer data waits for
+        # an admin to approve each version. The deterministic scan runs
+        # either way. `model` overrides the `ai:` block's model for this job
+        # only; the timeout is the whole review's budget (all chunks).
+        "code_review_enabled": coerce_flag_value(_code_review_raw.get("enabled"), default=True),
+        "code_review_model": str(_code_review_raw.get("model") or "").strip() or None,
+        "code_review_timeout_seconds": _positive_int(_code_review_raw.get("timeout_seconds"), 120),
+        "code_review_max_input_chars": _positive_int(_code_review_raw.get("max_input_chars"), 200_000),
+        "code_review_chunk_chars": _positive_int(_code_review_raw.get("chunk_chars"), 60_000),
+        # An Editor's re-runs of a failed check (each is one model call):
+        # at most `rerun_limit` per version per `rerun_window_seconds`, and
+        # none within `error_cooldown_seconds` of the failure. Admins exempt.
+        "code_review_rerun_limit": _positive_int(_code_review_raw.get("rerun_limit"), 3),
+        "code_review_rerun_window_seconds": _positive_int(_code_review_raw.get("rerun_window_seconds"), 86_400),
+        "code_review_error_cooldown_seconds": _positive_int(_code_review_raw.get("error_cooldown_seconds"), 600),
+    }
+    env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
+    if env_code_review is not None:
+        cfg["code_review_enabled"] = coerce_flag_value(env_code_review, default=True)
+    env_summaries = _artifacts_env("SUMMARIES_LLM_ENABLED")
+    if env_summaries is not None:
+        cfg["summaries_llm_enabled"] = coerce_flag_value(env_summaries, default=False)
+    env_enabled = _artifacts_env("ENABLED")
+    if env_enabled is not None:
+        cfg["enabled"] = coerce_flag_value(env_enabled, default=False)
+    env_host = _artifacts_env("HOST")
+    if env_host is not None:
+        cfg["host"] = env_host.strip().lower().rstrip(".")
+    env_ext = _artifacts_env("EXTERNAL_ACCESS")
+    if env_ext in ("allow", "deny"):
+        cfg["external_access"] = env_ext
+    if cfg["external_access"] not in ("allow", "deny"):
+        cfg["external_access"] = "allow"
+    if cfg["default_visibility"] not in ("instance", "public"):
+        cfg["default_visibility"] = "instance"
+    return cfg
+
+
+def artifacts_object_store_config() -> dict | None:
+    """Resolved bucket config for artifact blobs, or ``None`` when no
+    bucket is configured. Same shape and ``*_env`` indirection as
+    ``distribution_object_store_config``; a separate namespace so the
+    artifact bucket can differ from the parquet-distribution one."""
+
+    def _v(name: str, default=None):
+        return _artifacts_env(f"OBJECT_STORE_{name.upper()}") or _artifacts_section(
+            "object_store", name, default=default
+        )
+
+    bucket = (_v("bucket") or "").strip()
+    if not bucket:
+        return None
+    access_key_env = _v("access_key_env")
+    secret_key_env = _v("secret_key_env")
+    return {
+        "bucket": bucket,
+        "endpoint_url": (_v("endpoint_url") or "").strip() or None,
+        "prefix": (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip()
+        or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX,
+        "region": (_v("region") or "").strip() or None,
+        "access_key": os.environ.get(access_key_env) if access_key_env else None,
+        "secret_key": os.environ.get(secret_key_env) if secret_key_env else None,
+    }
+
+
+def artifacts_limits() -> dict:
+    raw = dict(_artifacts_section("limits", default={}) or {})
+    out: dict = {k: int(raw.get(k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
+    out["design_systems"] = {
+        k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
+        for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
+    }
+    return out
 
 
 #: The four per-feature SharePoint switches that `sharepoint.enabled` replaced.
