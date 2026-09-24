@@ -57,6 +57,8 @@ def resolve_activity_view(raw: str | None) -> str:
     key = (raw or "").strip().lower()
     key = _LEGACY_VIEW_ALIASES.get(key, key)
     return key if key in ACTIVITY_VIEWS else ACTIVITY_VIEWS[0]
+
+
 DEFAULT_PERIOD_DAYS = 30
 
 #: Active-day milestones shown in the "Your activity" strip, ascending.
@@ -113,7 +115,7 @@ def _resource_label(raw: str) -> str:
     if res == "adhoc":
         return "Ad-hoc SQL"
     if res.startswith("table:"):
-        return res[len("table:"):].replace(",", ", ")
+        return res[len("table:") :].replace(",", ", ")
     return res
 
 

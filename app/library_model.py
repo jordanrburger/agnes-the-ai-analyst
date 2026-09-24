@@ -2897,7 +2897,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     #: has been shared with you yet" off an unrelated data package or plugin
     #: existing elsewhere in the (unnarrowed) Library, which is not a true
     #: statement about the page they are looking at.
-    _sec_in_scope = lambda key: not query.sections or key in query.sections
+    def _sec_in_scope(key: str) -> bool:
+        return not query.sections or key in query.sections
+
     library_grantable_exists = False
     if not library_sections:
         library_grantable_exists = (_sec_in_scope("data_package") and bool(pkg_slugs)) or (
