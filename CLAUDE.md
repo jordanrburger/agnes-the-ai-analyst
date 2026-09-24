@@ -211,6 +211,14 @@ the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
 Design:
 [`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
+### Artifacts
+
+Self-contained HTML/Markdown documents published at a stable link on a
+dedicated host (`artifacts.host`), with versions, Reader/Commenter/Editor
+sharing, passage and document comments, password-protected public links,
+live data, watches and versioned design systems — off by default,
+PG-only. See [`docs/artifacts.md`](docs/artifacts.md) and
+[`docs/superpowers/specs/2026-09-15-publications-design.md`](docs/superpowers/specs/2026-09-15-publications-design.md).
 ### Session analysis (conversation facet extraction)
 
 `src/session_analysis/` is a pure core (no DB/HTTP/LLM client) that turns one
@@ -597,7 +605,7 @@ surfaces share ONE definition of a chargeable token via `budget_tokens()`:
 `input + output + cache_creation`, cache reads excluded. The chat path
 records all four kinds per message (`chat_messages.cache_read_tokens` /
 `cache_creation_tokens`, PG-only, migration `0092`), which is what makes
-`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`; `usage` is a deprecated alias) a
+`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`) a
 measurement rather than a model — see
 [`docs/observability.md`](docs/observability.md) → *Chat cost*. The same
 message row carries the turn's LLM latency as the secret broker measured

@@ -329,6 +329,18 @@ class _TurnState:
         return "\n\n".join(p for p in ("".join(deltas).strip() for deltas in self.parts.values()) if p)
 
 
+def _resolution_label(decision: str, approved: bool) -> str:
+    """The ``approval_resolved`` frame's ``decision``: the one submitted, or
+    ``deny`` for anything not approved — except an unattended auto-denial,
+    which keeps its own label exactly as the native runner reports it, so the
+    manager can tell "nobody was there to approve" from a human's deny
+    (``ChatManager`` counts those for the run's ``needs_attention`` status).
+    The engine itself still only ever receives ``approved: false``."""
+    if approved:
+        return decision
+    return "unattended" if decision == "unattended" else "deny"
+
+
 class KaiEngineHandle:
     """SandboxHandle adapter driving one chat's turns against the engine.
 
@@ -1077,7 +1089,7 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": request_id,
-                        "decision": "deny" if not approved else decision,
+                        "decision": _resolution_label(decision, approved),
                         "remembered": True,
                     }
                 )
@@ -1086,7 +1098,7 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": request_id,
-                        "decision": "deny" if not approved else decision,
+                        "decision": _resolution_label(decision, approved),
                     }
                 )
         try:

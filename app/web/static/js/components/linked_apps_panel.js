@@ -603,6 +603,30 @@
         o.candidates = candidates || [];
         resetContext();
       },
+      /* The host's current answer to "what may this panel read through", for a
+         host whose candidates move under it — the builder's tool toggles, a fresh
+         connection check. `setSource` is for a context that changed on purpose;
+         calling it on every change would also throw away a read that is still good.
+
+         The tool the panel is reading through stays while it is still offered,
+         including one the admin picked in the chooser, and so does what was
+         read. When it is not offered any more (switched off, no longer listed)
+         the read moves to the best candidate and what was read is dropped, for
+         the reason `setSource` drops it: a list read through one tool must not
+         sit under another tool's name. Offered nothing, there is nothing to read
+         through. The candidate list is refreshed either way. */
+      sync: function (sourceId, candidates) {
+        var cands = candidates || [];
+        var src = sourceId || null;
+        var next = cands.some(function (c) { return c.tool_id === o.toolId; })
+          ? o.toolId
+          : (cands.length ? cands[0].tool_id : null);
+        o.candidates = cands;
+        if (o.sourceId === src && o.toolId === next) return;
+        o.sourceId = src;
+        o.toolId = next;
+        resetContext();
+      },
       sourceId: function () { return o.sourceId; },
       /* Read-only view of the panel's progress, for a host that renders
          something ABOUT the catalogue rather than the catalogue itself (the

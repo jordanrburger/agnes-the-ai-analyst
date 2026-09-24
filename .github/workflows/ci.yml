@@ -412,6 +412,40 @@ jobs:
       - name: Build Docker image
         run: docker build -t data-analyst:test .
 
+      # Boot the image the way a deployed VM runs it and render the pages.
+      # Building alone proved nothing about runtime: an image whose every HTML
+      # page answered 500 built green, merged, and was caught only by the
+      # instance that upgraded to it. docker-compose.ci.yml mounts an EMPTY
+      # directory over /app/config, as the VM's /opt/agnes/config is, so a
+      # file the app reads from the repo's config/ fails here, not there.
+      - name: Boot the image as deployed and run the smoke test
+        # Same compose chain as release.yml's smoke-test, Postgres overlay
+        # included, so app-state runs on the backend deployments use. Only the
+        # public postgres image is pulled.
+        env:
+          EXPECT_APP_STATE_BACKEND: postgres
+        run: |
+          # A local-only image name, so compose boots THIS build and never a
+          # registry image — on a fork, ghcr.io/<repo> would not be the name
+          # docker-compose.prod.yml asks for.
+          docker tag data-analyst:test agnes-ci-local:ci-pr
+          touch .env
+          mkdir -p .ci-host-config
+          export AGNES_IMAGE_REPO=agnes-ci-local
+          export AGNES_TAG=ci-pr
+          POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+          export POSTGRES_PASSWORD
+          compose="docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml"
+          # `up -d app` brings up postgres -> migrate -> data-migrate first.
+          $compose up -d --no-build app
+          timeout 180 bash -c 'until curl -sf http://localhost:8000/api/health | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d[\"status\"]!=\"unhealthy\" else 1)"; do sleep 3; done'
+          bash scripts/smoke-test.sh http://localhost:8000
+
+      - name: Collect logs on failure
+        if: failure()
+        run: |
+          AGNES_IMAGE_REPO=agnes-ci-local AGNES_TAG=ci-pr POSTGRES_PASSWORD=x docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml logs 2>&1 | tail -400
+
   rich-extras:
     # The extras-present half of tests/test_ingest_optional_extras.py. Every
     # other job installs `.[dev,server]`, where the docling tests skip

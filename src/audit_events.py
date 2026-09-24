@@ -1858,6 +1858,220 @@ CATALOG: dict[str, AuditEvent] = {
         "A conversation-corpus export was delivered -- an admin's pull request or a "
         "scheduled push-sink batch -- under the content-export policy.",
     ),
+    # -- 2026-09-15 Artifacts (spec docs/superpowers/specs/2026-09-15-
+    # artifacts-design.md, #2502) -- self-contained HTML/Markdown documents
+    # published at a stable link, with versions, comments, passwords and
+    # design systems (proposals and guests until migration 0156). Every action below is explicit
+    # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
+    # the catalog stays a precise description of what Agnes can write for
+    # this feature, per Task 3 of the implementation plan.
+    "artifact.create": AuditEvent("artifact.create", "mutation", "An artifact was created (version 1 submitted)."),
+    "artifact.version.submit": AuditEvent(
+        "artifact.version.submit", "mutation", "An Editor published a new version of an artifact."
+    ),
+    "artifact.version.delete": AuditEvent("artifact.version.delete", "mutation", "A version was deleted."),
+    "artifact.head.pin": AuditEvent(
+        "artifact.head.pin",
+        "mutation",
+        "The artifact's head was pinned to a specific version (or unpinned back to latest).",
+    ),
+    "artifact.settings.update": AuditEvent(
+        "artifact.settings.update",
+        "mutation",
+        "An artifact's settings changed (modes, reader menu, title, draft/final).",
+    ),
+    "artifact.visibility.update": AuditEvent(
+        "artifact.visibility.update", "mutation", "An artifact's visibility changed (instance <-> public)."
+    ),
+    "artifact.password.set": AuditEvent(
+        "artifact.password.set", "mutation", "A password was set (or replaced) on an artifact."
+    ),
+    "artifact.password.clear": AuditEvent("artifact.password.clear", "mutation", "An artifact's password was removed."),
+    "artifact.link.rotate": AuditEvent(
+        "artifact.link.rotate", "mutation", "An artifact's share_id was rotated, invalidating the old link."
+    ),
+    "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
+    "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),
+    "artifact.purge": AuditEvent(
+        "artifact.purge", "mutation", "An artifact was permanently deleted (blobs enqueued for deletion)."
+    ),
+    "artifact.comment.create": AuditEvent(
+        "artifact.comment.create",
+        "mutation",
+        "A comment was added to an artifact version — a passage comment or a document comment.",
+    ),
+    "artifact.comment.reply": AuditEvent(
+        "artifact.comment.reply", "mutation", "A reply was added to a comment thread."
+    ),
+    "artifact.comment.delete": AuditEvent("artifact.comment.delete", "mutation", "A comment thread was deleted."),
+    "artifact.share.update": AuditEvent(
+        "artifact.share.update",
+        "mutation",
+        "An artifact's group grants and/or contribute/manage levels were changed.",
+    ),
+    "artifact.ownership.transfer": AuditEvent(
+        "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
+    ),
+    "artifact.data_settings.update": AuditEvent(
+        "artifact.data_settings.update",
+        "mutation",
+        "An artifact's live-data settings changed (mode, backing account, cadence, remote/snapshot flags).",
+    ),
+    "artifact.audience.update": AuditEvent(
+        "artifact.audience.update",
+        "mutation",
+        "A service account's artifact audience (the groups it may serve live data to) was changed.",
+    ),
+    "artifact.viewer_session": AuditEvent(
+        "artifact.viewer_session",
+        "auth",
+        "A one-time handoff code was redeemed on the artifacts host.",
+    ),
+    "artifact.viewer_session.end": AuditEvent(
+        "artifact.viewer_session.end",
+        "auth",
+        "A browser signed out of its session on the artifacts host.",
+    ),
+    "artifact.embed_code.create": AuditEvent(
+        "artifact.embed_code.create",
+        "auth",
+        "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
+    ),
+    "artifact.data.refresh": AuditEvent(
+        "artifact.data.refresh",
+        "mutation",
+        "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
+    ),
+    "artifact.code_review.complete": AuditEvent(
+        "artifact.code_review.complete",
+        "system",
+        "The security review that viewer-mode live data waits for reached a verdict on one artifact version "
+        "(approved, flagged, needs_admin or error; reviewer = model id or 'scan').",
+    ),
+    "artifact.code_review.rerun": AuditEvent(
+        "artifact.code_review.rerun",
+        "mutation",
+        "An artifact Editor or an admin asked for a fresh security review of one version.",
+    ),
+    "artifact.code_review.override": AuditEvent(
+        "artifact.code_review.override",
+        "mutation",
+        "An admin approved a version's viewer-mode live data despite the security review ('approve anyway'), "
+        "or revoked an approval; the reason is stored on the version.",
+    ),
+    "artifact.unlock": AuditEvent(
+        "artifact.unlock",
+        "auth",
+        "A password-protected artifact was unlocked on the artifacts host.",
+    ),
+    "artifact.read": AuditEvent(
+        "artifact.read", "read", "An artifact's metadata or content was read through the main API."
+    ),
+    "artifact.usage": AuditEvent("artifact.usage", "read", "An admin read artifacts storage/usage statistics."),
+    # Wave 2 Task 5 (spec §3): readership and change webhooks.
+    "artifact.reads.read": AuditEvent(
+        "artifact.reads.read", "read", "A manager read an artifact's readership summary and recent reads."
+    ),
+    "artifact.webhook.create": AuditEvent(
+        "artifact.webhook.create", "mutation", "A change webhook was registered on an artifact."
+    ),
+    "artifact.webhook.delete": AuditEvent(
+        "artifact.webhook.delete", "mutation", "A change webhook was deleted from an artifact."
+    ),
+    "artifact.webhook.test": AuditEvent(
+        "artifact.webhook.test",
+        "mutation",
+        "A manager sent one test delivery to an artifact's change webhook (an outbound request).",
+    ),
+    "artifact.tags.update": AuditEvent(
+        "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
+    ),
+    # Readers' watches (src/artifacts/watches.py): a user's own delivery
+    # channels and the artifacts routed into them. The owner never sees them.
+    "artifact.webhook.test_url": AuditEvent(
+        "artifact.webhook.test_url",
+        "mutation",
+        "A manager sent one test delivery to a URL before saving it as a webhook (an outbound request).",
+    ),
+    "artifact.watch_channel.create": AuditEvent(
+        "artifact.watch_channel.create",
+        "mutation",
+        "A user created a watch channel (their URL or their agent) for artifact change digests.",
+    ),
+    "artifact.watch_channel.update": AuditEvent(
+        "artifact.watch_channel.update",
+        "mutation",
+        "A user renamed, retuned or switched on/off one of their artifact watch channels.",
+    ),
+    "artifact.watch_channel.delete": AuditEvent(
+        "artifact.watch_channel.delete",
+        "mutation",
+        "A user deleted one of their artifact watch channels and every watch using it.",
+    ),
+    "artifact.watch_channel.test": AuditEvent(
+        "artifact.watch_channel.test",
+        "mutation",
+        "A user sent one test through their watch channel (a signed POST, or one run of their agent).",
+    ),
+    "artifact.watch.create": AuditEvent(
+        "artifact.watch.create", "mutation", "A user started watching an artifact through one of their channels."
+    ),
+    "artifact.watch.delete": AuditEvent(
+        "artifact.watch.delete", "mutation", "A user stopped watching an artifact through one of their channels."
+    ),
+    "artifact.watch.list_all": AuditEvent(
+        "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
+    ),
+    "artifact.version.summary.update": AuditEvent(
+        "artifact.version.summary.update",
+        "mutation",
+        "A version's author or an artifact manager edited that version's summary or keywords.",
+    ),
+    "artifact.version.summary.suggest": AuditEvent(
+        "artifact.version.summary.suggest",
+        "mutation",
+        "A version's author or an artifact manager asked the server-side model for a summary "
+        "suggestion (returned to them, not saved; the model call itself is in the llm_calls ledger).",
+    ),
+    "artifact.gc": AuditEvent(
+        "artifact.gc",
+        "system",
+        "The artifacts garbage collector ran (outbox drain, reserved expiry, reconcile).",
+    ),
+    # Task 8: the reconcile pass's own finding, one row per key the metadata
+    # database still references but the bucket no longer has -- a real
+    # integrity problem, distinct from "artifact.gc"'s per-run summary.
+    "artifact.blob_missing": AuditEvent(
+        "artifact.blob_missing",
+        "system",
+        "The reconcile pass found an artifact or design-system blob the database "
+        "still references, but the object store no longer has.",
+    ),
+    "design_system.create": AuditEvent("design_system.create", "mutation", "A design system was created."),
+    "design_system.read": AuditEvent(
+        "design_system.read",
+        "read",
+        "A design system's bundle, tokens or starter were read.",
+    ),
+    "design_system.version": AuditEvent(
+        "design_system.version", "mutation", "A new version of a design system's token bundle was added."
+    ),
+    "design_system.fork": AuditEvent(
+        "design_system.fork", "mutation", "A design system was forked into a new, independent one."
+    ),
+    "design_system.update": AuditEvent(
+        "design_system.update", "mutation", "A design system's name/description was updated."
+    ),
+    "design_system.delete": AuditEvent("design_system.delete", "mutation", "A design system was deleted."),
+    # Migration 0156 (2026-09-23): one comment model. An Editor marks a
+    # thread addressed in a version, dismisses or reopens it; its author may
+    # withdraw it. Replaces "artifact.comment.resolve" and
+    # "artifact.feedback.status" (see LEGACY_ALIASES).
+    "artifact.comment.status": AuditEvent(
+        "artifact.comment.status",
+        "mutation",
+        "A comment's status changed — addressed in a version, dismissed, withdrawn by its author, or reopened.",
+    ),
 }
 
 

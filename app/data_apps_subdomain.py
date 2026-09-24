@@ -72,6 +72,12 @@ def _user_from_session_cookie(scope) -> "str | None":
     payload = verify_token(token)
     if not payload:
         return None
+    from app.auth.pat_resolver import GENERAL_AUTH_TOKEN_TYPES
+
+    # Same signing key as the artifacts reader tokens; only a token the
+    # general resolver would accept may attribute an access to a user.
+    if payload.get("typ") not in GENERAL_AUTH_TOKEN_TYPES:
+        return None
     return payload.get("sub")
 
 

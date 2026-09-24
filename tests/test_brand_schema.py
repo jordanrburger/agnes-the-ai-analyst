@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-SCHEMA_PATH = Path(__file__).parent.parent / "config" / "schemas" / "brand.schema.json"
+SCHEMA_PATH = Path(__file__).parent.parent / "app" / "brand_assets" / "brand.schema.json"
 
 MINIMAL_BRAND = {
     "id": "example-brand",

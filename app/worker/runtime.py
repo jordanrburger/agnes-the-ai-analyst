@@ -411,6 +411,13 @@ def _notify_agent_response_webhooks(job: dict, status: str) -> None:
         enqueue_job_event_webhooks(agent_id=agent_id, job_id=job["id"], status=status)
     except Exception:
         logger.warning("worker: agent_response webhook notify failed for job %s (non-fatal)", job["id"], exc_info=True)
+    # A run started by a reader's artifact watch also relays its answer to
+    # the watch channel's surface (in-app, Telegram, Slack). Same terminal
+    # seam, same best-effort contract — `enqueue_relay` never raises and is a
+    # no-op for every run a watch did not start.
+    from app.artifacts.watch_delivery import enqueue_relay
+
+    enqueue_relay(job, status)
 
 
 #: Re-exported so existing importers (and tests) keep one name to reach.

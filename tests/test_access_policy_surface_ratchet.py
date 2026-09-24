@@ -243,8 +243,10 @@ def scan_policy_relevant_nodes(files: list[Path] | None = None) -> dict[str, set
 COVERED: frozenset[str] = frozenset(
     {
         # Task 7 -- rewrite_sql substitutes every policied table reference
-        # in the caller's own SQL text before it reaches DuckDB.
-        "app/api/query.py::execute_query",
+        # in the caller's own SQL text before it reaches DuckDB. The body of
+        # `POST /api/query` (execute_query) lives in run_catalog_query, which
+        # the route and the Artifacts live-data runner both call.
+        "app/api/query.py::run_catalog_query",
         "app/api/query.py::run_remote_select_to_arrow",
         # Task 8 -- table_id-shaped surfaces: policied_relation +
         # policied_from_sql build the FROM clause (these have no caller SQL

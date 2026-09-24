@@ -4615,6 +4615,58 @@ async def get_server_config_overlay(
     }
 
 
+def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
+    """Deep-merge ``sections`` into the writable overlay file and replace it
+    atomically (0600). The caller holds ``_overlay_write_lock`` and has
+    already validated every section; shared by ``POST /server-config`` and
+    the dedicated single-key toggles (e.g. ``PUT /api/admin/artifacts/
+    summaries``) so both write the overlay exactly the same way."""
+    import yaml
+
+    overlay_payload: dict[str, Any] = {}
+    if config_path.exists():
+        try:
+            overlay_payload = yaml.safe_load(config_path.read_text()) or {}
+        except Exception as e:
+            # A corrupt overlay used to be silently replaced — that masked
+            # disk corruption / partial writes / hand-edits and dropped
+            # every previously-saved section on the next save. Refuse and
+            # surface so the operator can investigate.
+            logger.exception("server-config: refusing to overwrite corrupt overlay at %s", config_path)
+            raise HTTPException(
+                status_code=500,
+                detail=f"refusing to overwrite corrupt overlay at {config_path} ({e}); "
+                "back up and remove the file, or fix it by hand",
+            ) from e
+    for section, patch in sections.items():
+        # Deep-merge the patch into the existing overlay slot (or static-
+        # backed `before` if overlay had nothing for this section). This
+        # preserves any unrelated keys the operator didn't touch in this
+        # request — e.g. patching `email.smtp_host` doesn't blow away the
+        # `email.smtp_password: ${SMTP_PASSWORD}` reference.
+        existing = overlay_payload.get(section)
+        if not isinstance(existing, dict):
+            existing = {}
+        overlay_payload[section] = _deep_merge(existing, patch)
+
+    # Atomic via tmp + os.replace so two concurrent admin saves can't
+    # interleave bytes and produce corrupt YAML (especially harmful since
+    # auth.* is editable here — half-written file → operator lockout).
+    tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
+    tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
+    # 0600 BEFORE the rename, not after: os.replace is atomic, so the
+    # file is never observable at the umask default this way. instance.yaml
+    # holds the Postgres URL (password inline) and any operator-set
+    # connector credentials, yet it was landing world-readable on the data
+    # volume — which several non-root containers mount — while the
+    # equivalent /opt/agnes/.env is 0600. The app and the state applier
+    # both run as uid 999, the file's owner, so nothing legitimate loses
+    # access. Mirrors src/db_state_machine.py::write_backend_state and
+    # scripts/ops/agnes-state-applier.sh, which already do this.
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, config_path)
+
+
 @router.post("/server-config")
 async def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -4633,8 +4685,6 @@ async def update_server_config(
     ``{section: "live"|"restart"|"deploy"}`` map so the UI can say which
     section forced it.
     """
-    import yaml
-
     if not request.sections:
         raise HTTPException(status_code=422, detail="sections cannot be empty")
 
@@ -4782,50 +4832,10 @@ async def update_server_config(
         #      ${SMTP_PASSWORD}` into `smtp_password: hunter2` in the overlay.
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
-        overlay_payload: dict[str, Any] = {}
-        if config_path.exists():
-            try:
-                overlay_payload = yaml.safe_load(config_path.read_text()) or {}
-            except Exception as e:
-                # A corrupt overlay used to be silently replaced — that masked
-                # disk corruption / partial writes / hand-edits and dropped
-                # every previously-saved section on the next save. Refuse and
-                # surface so the operator can investigate.
-                logger.exception("server-config: refusing to overwrite corrupt overlay at %s", config_path)
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"refusing to overwrite corrupt overlay at {config_path} ({e}); "
-                    "back up and remove the file, or fix it by hand",
-                ) from e
-        for section, patch in scrubbed_sections.items():
-            if section not in _EDITABLE_SECTIONS:
-                continue
-            # Deep-merge the patch into the existing overlay slot (or static-
-            # backed `before` if overlay had nothing for this section). This
-            # preserves any unrelated keys the operator didn't touch in this
-            # request — e.g. patching `email.smtp_host` doesn't blow away the
-            # `email.smtp_password: ${SMTP_PASSWORD}` reference.
-            existing = overlay_payload.get(section)
-            if not isinstance(existing, dict):
-                existing = {}
-            overlay_payload[section] = _deep_merge(existing, patch)
-
-        # Atomic via tmp + os.replace so two concurrent admin saves can't
-        # interleave bytes and produce corrupt YAML (especially harmful since
-        # auth.* is editable here — half-written file → operator lockout).
-        tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-        tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
-        # 0600 BEFORE the rename, not after: os.replace is atomic, so the
-        # file is never observable at the umask default this way. instance.yaml
-        # holds the Postgres URL (password inline) and any operator-set
-        # connector credentials, yet it was landing world-readable on the data
-        # volume — which several non-root containers mount — while the
-        # equivalent /opt/agnes/.env is 0600. The app and the state applier
-        # both run as uid 999, the file's owner, so nothing legitimate loses
-        # access. Mirrors src/db_state_machine.py::write_backend_state and
-        # scripts/ops/agnes-state-applier.sh, which already do this.
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, config_path)
+        _write_overlay_sections(
+            config_path,
+            {section: patch for section, patch in scrubbed_sections.items() if section in _EDITABLE_SECTIONS},
+        )
         logger.info("server-config: wrote %d section(s) to %s", len(request.sections), config_path)
 
         # Invalidate cached instance config so subsequent reads pick up the
