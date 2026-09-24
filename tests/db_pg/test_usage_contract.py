@@ -2865,6 +2865,29 @@ def test_tokens_top_sessions_since_narrows_to_the_window(usage_repo):
     assert at_boundary == ["tw/recent.jsonl"]
 
 
+def test_tokens_daily_series_since_is_the_windows_opening_instant(usage_repo):
+    """``since`` replaces the rolling cutoff on both backends: a session at
+    the boundary is in, one a second earlier is out — the Activity center's
+    calendar-day window (Devin Review on #2756)."""
+    repo, _raw, _backend = usage_repo
+    boundary = datetime(2026, 9, 18, 0, 0, tzinfo=UTC)
+    _seed_summary(
+        repo, session_file="ds/at.jsonl", username="ola", user_id="uid-ola", started_at=boundary, input_tokens=5
+    )
+    _seed_summary(
+        repo,
+        session_file="ds/before.jsonl",
+        username="ola",
+        user_id="uid-ola",
+        started_at=boundary - timedelta(seconds=1),
+        input_tokens=7,
+    )
+    days = repo.tokens_daily_series("uid-ola", 7, since=boundary)
+    assert [d["day"] for d in days] == ["2026-09-18"]
+    assert days[0]["input"] == 5
+    assert days[0]["sessions"] == 1
+
+
 class TestBothBackendsCoverTheListingVocabulary:
     """Review of #2690. Saved-view validation used to import
     `usage_pg._SESSION_SORT_KEYS` — one backend's private name — which tied

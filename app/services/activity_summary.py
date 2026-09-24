@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+
+from app.services.usage_stats import period_start as _period_start
 from typing import Any
 
 from src.repositories import (
@@ -83,17 +85,10 @@ _TOOLS_SCAN_LIMIT = 200
 _LEADERBOARD_TOP_N = 10
 
 
-def period_start(period_days: int) -> datetime:
-    """The UTC instant a ``period_days`` window opens: 00:00 on the first of
-    the ``period_days`` calendar days that end today. Every read on
-    ``/me/activity`` — the strip's aggregate, the leaderboard, the per-day
-    chart, the audit reads and the detail views' ``?days=`` — uses THIS
-    boundary, so a session on the window's first day is counted, charted
-    and listed alike. A rolling ``now - period_days`` cutoff left the first,
-    partial day counted but without a bar (Devin Review on #2756)."""
-    today = datetime.now(UTC).date()
-    first_day = today - timedelta(days=max(period_days, 1) - 1)
-    return datetime.combine(first_day, time.min, tzinfo=UTC)
+#: Re-exported: the one window boundary every ``days`` read shares — see
+#: ``app.services.usage_stats.period_start``. Imported here so this module's
+#: callers (and tests) keep one name for it.
+period_start = _period_start
 
 
 def resolve_period_days(raw: str | None) -> int:
@@ -323,7 +318,9 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         "prompts": {
             "total": prompts,
             "prompted_sessions": prompted_sessions,
-            "per_session": round(prompts / sessions, 1) if sessions else None,
+            # Averaged over the sessions that contain a prompt, as the card says
+            # — a silent session would only water the figure down.
+            "per_session": round(prompts / prompted_sessions, 1) if prompted_sessions else None,
         },
     }
 

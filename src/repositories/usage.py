@@ -1104,9 +1104,16 @@ class UsageRepository:
     # Keyed on ``user_id`` (see list_sessions_for_user_self).
     # ------------------------------------------------------------------
 
-    def tokens_daily_series(self, user_id: str, days: int) -> list[dict]:
+    def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
+        """Per-day token sums. ``since`` is the window's opening instant
+        (the Activity center's calendar-day ``period_start``); without it the
+        window is the rolling last ``days`` days, as before."""
+        if since is not None:
+            window, params = "started_at >= ?", [user_id, since]
+        else:
+            window, params = "started_at >= current_timestamp - INTERVAL (?) DAY", [user_id, days]
         rows = self.conn.execute(
-            """
+            f"""
             SELECT
                 CAST(started_at AS DATE) AS day,
                 COALESCE(SUM(input_tokens), 0)          AS input_tokens,
@@ -1116,11 +1123,11 @@ class UsageRepository:
                 COUNT(*) AS sessions
             FROM usage_session_summary
             WHERE user_id = ?
-              AND started_at >= current_timestamp - INTERVAL (?) DAY
+              AND {window}
             GROUP BY 1
             ORDER BY 1
             """,
-            [user_id, days],
+            params,
         ).fetchall()
         return [
             {

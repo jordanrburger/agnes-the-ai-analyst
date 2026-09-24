@@ -434,6 +434,44 @@ class TestSectionsAreActuallyNarrowed:
         assert 'id="lib-crosstab"' in verified_text
 
 
+@pytest.mark.usefixtures("_named_on")
+class TestBuilderHandOff:
+    """The skill/plugin builders redirect to `/library?new=<id>`. Under the
+    switch that Library holds no skills, so the arrival is routed to the
+    destination that owns the item, on the tab that shows it (Devin Review
+    on #2756). Off, `/library?new=` renders the Library exactly as before."""
+
+    def test_new_store_entity_redirects_to_marketplace_on_its_tab(self, seeded_app):
+        eid = _skill_entity(owner="analyst1", owner_name="analyst", name="Fresh Skill", verified=False)
+        r = seeded_app["client"].get(
+            f"/library?new={eid}", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
+        )
+        assert r.status_code == 302
+        assert r.headers["location"] == f"/marketplace?new={eid}"
+        page = _get(seeded_app, r.headers["location"]).text
+        # The Community tab is open (the author's own skill is not verified)…
+        strip = page.split('id="lib-tabs"', 1)[1].split("</div>", 1)[0]
+        assert 'data-own="community"' in strip.split("is-active", 1)[0] or (
+            "is-active" in strip.split('data-own="community"', 1)[0].rsplit("<a", 1)[-1]
+        )
+        # …and the new row is in the document for the reveal to find.
+        assert f'data-item-id="{eid}"' in page
+
+    def test_unknown_new_id_stays_on_the_library(self, seeded_app):
+        r = seeded_app["client"].get(
+            "/library?new=does-not-exist", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
+        )
+        assert r.status_code == 200
+
+    def test_off_state_new_id_is_untouched(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        eid = _skill_entity(owner="analyst1", owner_name="analyst", name="Off Skill", verified=False)
+        r = seeded_app["client"].get(
+            f"/library?new={eid}", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
+        )
+        assert r.status_code == 200
+
+
 def _enable_chat(seeded_app, monkeypatch) -> None:
     """Chat enabled AND an explicit grant — the rail gates its whole chat zone
     on `has_explicit_grant`, which admin god-mode does not short-circuit (same

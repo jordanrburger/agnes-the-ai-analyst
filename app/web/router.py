@@ -2668,6 +2668,24 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
         return RedirectResponse(url="/marketplace", status_code=302)
     if (qp.get("scope") or "") == "available":
         return RedirectResponse(url="/marketplace", status_code=302)
+    # The skill/plugin builders hand off to `/library?new=<id>` to reveal the
+    # item just saved. Under the switch that page no longer holds skills,
+    # plugins or agent templates, so resolve the id to its owning destination
+    # (Devin Review on #2756) — the builders keep one hand-off in both states.
+    new_id = (qp.get("new") or "").strip()
+    if new_id:
+        try:
+            from src.repositories import store_entities_repo
+
+            entity = store_entities_repo().get(new_id)
+        except Exception:
+            logger.debug("could not resolve /library?new=%s to a store entity", new_id, exc_info=True)
+            entity = None
+        dest = section_owner((entity or {}).get("type") or "") if entity else None
+        if dest is not None:
+            from urllib.parse import urlencode
+
+            return RedirectResponse(url=f"{dest.href}?{urlencode({'new': new_id})}", status_code=302)
     return None
 
 
@@ -3007,6 +3025,15 @@ async def _render_library(
         if _trust_tab not in destination.tabs:
             _trust_tab = destination.tabs[0]
         _by_trust_tab = {"verified": _verified_rows, "community": _community_rows}
+        # An arrival (`?new=<id>`, the builders' hand-off) opens the tab that
+        # holds the new row — an author's fresh skill is Community, and the
+        # reveal below cannot flash a row the other tab keeps hidden.
+        _new_id = request.query_params.get("new") or ""
+        if _new_id and not request.query_params.get("tab"):
+            for _tab_key, _rows in _by_trust_tab.items():
+                if any(c.get("id") == _new_id for c in _rows):
+                    _trust_tab = _tab_key
+                    break
         destination_tabs = [
             {
                 "key": key,

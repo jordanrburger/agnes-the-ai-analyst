@@ -234,15 +234,34 @@ def test_tokens_endpoint_aggregates(stats_conn):
     assert {s["session_file"] for s in res["top_sessions"]} == {"x.jsonl", "y.jsonl"}
     assert res["top_sessions"][0]["total"] >= res["top_sessions"][1]["total"]
 
+    # A session in the first hour of the window's FIRST calendar day is in
+    # every block too — the token reads open at the same 00:00 UTC boundary
+    # the strip and the record use, not at a rolling `now - 7 days`.
+    from app.services.usage_stats import period_start
+    first_hour = (period_start(7) + __import__("datetime").timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
+    _seed_session(stats_conn, sf="w.jsonl", user_id="ua",
+                  started_sql=f"TIMESTAMP '{first_hour}'",
+                  model="claude-sonnet-4-6",
+                  input_tokens=10, output_tokens=0)
+    res_edge = get_tokens(
+        days=7,
+        user={"id": "ua", "email": "alice@example.com"},
+        conn=stats_conn,
+    )
+    assert res_edge["totals"]["sessions"] == 3
+    assert res_edge["totals"]["input"] == 310
+    assert "w.jsonl" in {s["session_file"] for s in res_edge["top_sessions"]}
+    assert sum(d["sessions"] for d in res_edge["daily"]) == 3
+
     # The wide window brings the old row back everywhere.
     res_all = get_tokens(
         days=365,
         user={"id": "ua", "email": "alice@example.com"},
         conn=stats_conn,
     )
-    assert res_all["totals"]["sessions"] == 3
-    assert res_all["totals"]["total"] == 1687
-    assert {s["session_file"] for s in res_all["top_sessions"]} == {"x.jsonl", "y.jsonl", "z.jsonl"}
+    assert res_all["totals"]["sessions"] == 4
+    assert res_all["totals"]["total"] == 1697
+    assert {s["session_file"] for s in res_all["top_sessions"]} == {"x.jsonl", "y.jsonl", "z.jsonl", "w.jsonl"}
 
 
 # ---------------------------------------------------------------------------

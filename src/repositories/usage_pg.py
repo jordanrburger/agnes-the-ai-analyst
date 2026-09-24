@@ -1175,12 +1175,21 @@ class UsagePgRepository:
     # Keyed on ``user_id`` (see list_sessions_for_user_self).
     # ------------------------------------------------------------------
 
-    def tokens_daily_series(self, user_id: str, days: int) -> list[dict]:
+    def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.tokens_daily_series`` (explicit ``since``
+        boundary, else the rolling last ``days`` days)."""
         # PARITY: PG interval window mirrors delete_older_than's dialect.
+        if since is not None:
+            window, params = "started_at >= :since", {"uid": user_id, "since": since}
+        else:
+            window, params = (
+                "started_at >= (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day'))",
+                {"uid": user_id, "days": days},
+            )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """
+                    f"""
                     SELECT
                         CAST((started_at AT TIME ZONE 'UTC') AS DATE) AS day,
                         COALESCE(SUM(input_tokens), 0)          AS input_tokens,
@@ -1190,12 +1199,12 @@ class UsagePgRepository:
                         COUNT(*) AS sessions
                     FROM usage_session_summary
                     WHERE user_id = :uid
-                      AND started_at >= (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day'))
+                      AND {window}
                     GROUP BY 1
                     ORDER BY 1
                     """
                 ),
-                {"uid": user_id, "days": days},
+                params,
             ).fetchall()
         return [
             {

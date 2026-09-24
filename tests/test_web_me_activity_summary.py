@@ -253,7 +253,8 @@ class TestBuildActivityStrip:
         assert strip["tools_per_session"] == 1.0
         assert strip["prompts"]["total"] == 5
         assert strip["prompts"]["prompted_sessions"] == 1
-        assert strip["prompts"]["per_session"] == 2.5
+        # 5 prompts over the ONE session that contains a prompt, as the card says.
+        assert strip["prompts"]["per_session"] == 5.0
 
     def test_a_user_with_no_sessions_gets_the_zero_shape_not_an_error(self, conn):
         strip = act.build_activity_strip("nobody", 30)

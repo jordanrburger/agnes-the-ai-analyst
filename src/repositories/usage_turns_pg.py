@@ -200,7 +200,9 @@ class UsageTurnsPgRepository:
             "cache_creation_tokens": int(row["cache_creation_tokens"]),
         }
 
-    def totals_for_user(self, user_id: Optional[str], since_days: Optional[int] = None) -> Dict[str, Any]:
+    def totals_for_user(
+        self, user_id: Optional[str], since_days: Optional[int] = None, *, since: Optional[datetime] = None
+    ) -> Dict[str, Any]:
         """Token totals plus a per-model breakdown.
 
         ``user_id=None`` means instance-wide (admin surfaces only — the
@@ -224,7 +226,13 @@ class UsageTurnsPgRepository:
         if user_id is not None:
             where.append("user_id = :user_id")
             params["user_id"] = user_id
-        if since_days is not None:
+        # ``since`` is the caller's own boundary (the Activity center passes
+        # its calendar-day ``period_start``); ``since_days`` alone keeps the
+        # rolling cutoff for older callers.
+        if since is not None:
+            where.append("occurred_at >= :since")
+            params["since"] = since
+        elif since_days is not None:
             where.append("occurred_at >= :since")
             params["since"] = datetime.now(timezone.utc) - timedelta(days=since_days)
         clause = " AND ".join(where)
