@@ -112,7 +112,15 @@ def load_brand(path: Path) -> Brand:
 
 
 def configured_brand_path() -> Path | None:
-    """The operator's brand file, or ``None`` when none is configured."""
+    """The operator's brand file, or ``None`` when none is configured.
+
+    ``AGNES_BRAND_FILE`` wins over ``instance.brand_file``. The relative-path
+    rule is the same for both: a path that is not absolute — whichever knob it
+    came from — resolves against ``CONFIG_DIR``, exactly as ``instance.yaml``
+    does. An env var is usually read verbatim, so say it rather than leave an
+    operator to discover that ``AGNES_BRAND_FILE=brands/acme.json`` is not
+    relative to the working directory.
+    """
     raw = os.environ.get(BRAND_FILE_ENV) or _cfg.get_value("instance", "brand_file", default=None)
     if not raw:
         return None
@@ -127,7 +135,12 @@ def is_brand_configured() -> bool:
     return configured_brand_path() is not None
 
 
-_BRAND_CACHE: dict[tuple[str, int], Brand] = {}
+#: Brands keyed on ``(path, mtime_ns)`` — and, under the same key, the
+#: ``BrandError`` a file that failed to load produced. Caching the failure
+#: matters as much as caching the success: an operator brand that fails the
+#: schema is read and revalidated on the fallback path otherwise, once per
+#: request, for as long as the file stays broken.
+_BRAND_CACHE: dict[tuple[str, int], Brand | BrandError] = {}
 _warned_keys: set[str] = set()
 
 
@@ -145,17 +158,32 @@ def reset_brand_cache() -> None:
 
 
 def _load_cached(path: Path) -> Brand:
+    """The brand at ``path``, read and validated at most once per mtime.
+
+    Storing an entry evicts only the *other mtimes of the same path*, never the
+    whole cache: an operator brand and the bundled default are both live at
+    once on the fallback path, and clearing wholesale made each eviction cost
+    the other a re-read.
+    """
     try:
         mtime_ns = path.stat().st_mtime_ns
     except OSError as exc:
         raise BrandError(f"brand file not found: {path}") from exc
     key = (str(path), mtime_ns)
-    brand = _BRAND_CACHE.get(key)
-    if brand is None:
-        brand = load_brand(path)
-        _BRAND_CACHE.clear()
-        _BRAND_CACHE[key] = brand
-    return brand
+    cached = _BRAND_CACHE.get(key)
+    if cached is None:
+        try:
+            cached = load_brand(path)
+        except BrandError as exc:
+            cached = exc
+        for stale in [k for k in _BRAND_CACHE if k[0] == key[0]]:
+            del _BRAND_CACHE[stale]
+        _BRAND_CACHE[key] = cached
+    if isinstance(cached, BrandError):
+        # A fresh error: re-raising the stored instance would accrete one
+        # traceback frame per call for the life of the process.
+        raise BrandError(str(cached))
+    return cached
 
 
 def get_brand() -> Brand:
@@ -175,9 +203,21 @@ def get_brand() -> Brand:
     return brand
 
 
+def is_operator_brand(brand: Brand) -> bool:
+    """True when ``brand`` came from an operator file rather than the fallback.
+
+    Takes the brand rather than resolving one, so a caller that needs both the
+    gate and the values asks :func:`get_brand` exactly once. Two resolutions
+    can disagree — the file may be rewritten, or become invalid, between them —
+    and the pair that disagrees emits the fallback's own colours as if an
+    operator had chosen them.
+    """
+    return brand.path != DEFAULT_BRAND_PATH
+
+
 def is_operator_brand_active() -> bool:
     """True when the effective brand came from an operator file (not the fallback)."""
-    return get_brand().path != DEFAULT_BRAND_PATH
+    return is_operator_brand(get_brand())
 
 
 # --------------------------------------------------------------------------
@@ -263,9 +303,10 @@ def brand_css_overrides() -> dict[str, str]:
     selector matches every ``data-theme`` value, so emitting it would repaint the
     blue/navy/dark palettes with paper colours. Hence the gate.
     """
-    if not is_operator_brand_active():
+    brand = get_brand()
+    if not is_operator_brand(brand):
         return {}
-    return brand_to_ds_overrides(get_brand())
+    return brand_to_ds_overrides(brand)
 
 
 # --------------------------------------------------------------------------
@@ -306,9 +347,10 @@ SHELL_TO_NAV_STYLE: Final[dict[str, str]] = {"sidebar": "rail", "topnav": "topba
 def brand_nav_style() -> str | None:
     """``"rail"``/``"topbar"`` implied by the operator brand's ``shell``; ``None``
     when no operator brand is active (the caller then uses the switch default)."""
-    if not is_operator_brand_active():
+    brand = get_brand()
+    if not is_operator_brand(brand):
         return None
-    return SHELL_TO_NAV_STYLE.get(get_brand().shell)
+    return SHELL_TO_NAV_STYLE.get(brand.shell)
 
 
 # --------------------------------------------------------------------------
