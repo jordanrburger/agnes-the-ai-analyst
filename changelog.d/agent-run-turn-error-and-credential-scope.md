@@ -3,7 +3,14 @@
   `succeeded`.** A scheduled or triggered run whose engine refused the turn
   (or whose runner crashed, or hit a budget cap) finished its job normally
   with no answer, and the run history showed an empty success; it now shows
-  `failed` with the error's kind and message.
+  `failed` with the error's kind and message. A synchronous
+  `POST /api/v1/agents/{slug}/responses` for such a turn now answers
+  `502 {code, message, session_id, usage}` instead of a `200` with an empty
+  `answer`.
+- **An unattended approval for an Agnes tool is refused unless the tool is
+  offered on this instance.** An admin-only tool, or one hidden because its
+  feature is off, can no longer be stored as `agnes:<name>` and start
+  auto-allowing calls the day the feature is enabled.
 - **The `/agents` builder's Credentials section offers only MCP sources in
   the agent's connection scope.** A source outside it could only be refused
   on save; the picker now says how many were left out and why, and the

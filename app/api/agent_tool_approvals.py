@@ -144,8 +144,12 @@ def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] |
         if mcp_sources_repo().get(ref) is None:
             return "no such MCP source"
         return None
-    if ref not in ta.approvable_agnes_tool_names():
-        return "not an approvable Agnes tool (unknown, or read-only and never asks)"
+    # The same set `available` offers: never an admin-only tool, and never
+    # one hidden on this instance right now — otherwise a stored grant would
+    # auto-allow a tool the moment an operator enables it, without the owner
+    # ever having been offered it.
+    if ref not in _approvable_foundation_names():
+        return "not an approvable Agnes tool (unknown, read-only, admin-only, or not enabled on this instance)"
     return None
 
 

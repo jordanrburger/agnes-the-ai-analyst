@@ -177,6 +177,11 @@ class TestValidation:
             "grant:report_issue",  # unknown kind
             "agnes:catalog",  # read-only — never asks, so an approval means nothing
             "agnes:no_such_tool",
+            # Admin-only: an agent never holds the admin short-circuit.
+            "agnes:admin_config_surface",
+            # Hidden on this instance (data apps are off by default): a stored
+            # grant would auto-allow it the moment an operator enabled it.
+            "agnes:data_app_deploy",
             "tool:no_such_tool",
             "source:no_such_source",
         ],

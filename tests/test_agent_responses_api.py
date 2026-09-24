@@ -93,11 +93,11 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
     )
 
 
-def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None):
+def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, error=None):
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         if calls is not None:
             calls.append({"user_email": user_email, "agent_id": agent_id, "prompt": prompt, "timeout_s": timeout_s})
-        return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out}
+        return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out, "error": error}
 
     from app.api import agent_runtime
 
@@ -133,6 +133,34 @@ def test_sync_happy_path_returns_answer(env, monkeypatch):
 # ---------------------------------------------------------------------------
 # auth chain
 # ---------------------------------------------------------------------------
+
+
+def test_sync_turn_that_ended_on_an_error_is_a_502_not_an_empty_200(env, monkeypatch):
+    """The same failure the background path records as a failed run: an
+    `error` frame and no answer is never served as success."""
+    _patch_run_one_shot(monkeypatch, answer="", error={"kind": "run_budget_exhausted", "message": "budget spent"})
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "what's up"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 502, r.text
+    body = r.json()
+    assert body["code"] == "run_budget_exhausted"
+    assert body["message"] == "budget spent"
+    assert body["session_id"] == "chat-1"
+    assert "answer" not in body
+
+
+def test_sync_turn_with_an_answer_despite_an_error_frame_still_answers(env, monkeypatch):
+    _patch_run_one_shot(monkeypatch, answer="partial but real", error={"kind": "engine_error", "message": "late"})
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "what's up"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["answer"] == "partial but real"
 
 
 def test_unknown_slug_returns_404(env, monkeypatch):

@@ -709,7 +709,21 @@ async def _create_agent_response_impl(
                 # same Idempotency-Key replays this 422 verbatim instead of
                 # re-running `run_one_shot`.
                 ok, parsed, validation_error = validate(run_result["answer"], response_format)
-                if response_format is not None and not ok:
+                turn_error = run_result.get("error")
+                if isinstance(turn_error, dict) and not run_result["answer"]:
+                    # The turn ended on an `error` frame with nothing answered
+                    # (the engine refused it, the runner crashed, a budget cap):
+                    # a failure, exactly as the background path records it
+                    # (app/chat/agent_run_close.py) — never a 200 with an
+                    # empty answer. 502: the upstream turn failed, not the call.
+                    status_code = 502
+                    result_body = {
+                        "code": str(turn_error.get("kind") or "turn_failed"),
+                        "message": str(turn_error.get("message") or turn_error.get("kind") or "turn_failed"),
+                        "session_id": run_result["chat_id"],
+                        "usage": usage,
+                    }
+                elif response_format is not None and not ok:
                     status_code = 422
                     result_body = {
                         "code": "schema_validation_failed",
