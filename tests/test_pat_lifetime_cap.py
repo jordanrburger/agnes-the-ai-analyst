@@ -78,6 +78,14 @@ def test_ttl_seconds_alone_is_an_expiry(session_client):
     assert claims["exp"] - claims["iat"] == pytest.approx(7200, abs=5)
 
 
+def test_ttl_seconds_wins_over_an_unused_days_value(session_client):
+    r = session_client.post("/auth/tokens", json={"name": "ci", "ttl_seconds": 7200, "expires_in_days": 366})
+
+    assert r.status_code == 201, r.text
+    claims = _jwt.decode(r.json()["token"], options={"verify_signature": False})
+    assert claims["exp"] - claims["iat"] == pytest.approx(7200, abs=5)
+
+
 @pytest.mark.parametrize("days", [None, 366])
 def test_service_account_mint_shares_the_cap(e2e_env, days):
     from app.api.tokens import CreateTokenRequest, mint_pat
