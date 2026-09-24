@@ -505,7 +505,7 @@ def _has_data_app_authoring(user: dict) -> bool:
     the API process is a single uvicorn worker, so running it on the event
     loop would stall every other in-flight request for its duration. The
     dependency form is a plain ``def`` for the same reason — FastAPI offloads
-    it. (Devin Review on this PR.)
+    it.
 
     Mirrors ``require_resource_access`` rather than calling ``can_access``
     directly: a restricted principal resolves through the live intersection,
@@ -1014,7 +1014,7 @@ def _require_owner_can_author(row: dict) -> None:
     push. Deliberately NOT inside ``mint_git_token``: the broker mints that
     same token for clone and fetch, and reading an app's source is not
     authoring — ``data_apps_git`` keeps ``upload-pack`` open to the owner for
-    exactly that reason. (Devin Review on this PR.)
+    exactly that reason.
     """
     owner = users_repo().get_by_id(row["owner_user_id"])
     if owner is None:
@@ -1707,7 +1707,7 @@ async def patch_data_app(
             # app's branch — resending the current value alongside a
             # description edit changes nothing and must not need authoring.
             # Ahead of the backend check below so an unauthorised caller reads
-            # 403 rather than a 501 about Postgres. (Devin Review on this PR.)
+            # 403 rather than a 501 about Postgres.
             if payload.data_identity != previous_identity:
                 await run_in_threadpool(_require_data_app_authoring, user)
             _reject_linked(row)

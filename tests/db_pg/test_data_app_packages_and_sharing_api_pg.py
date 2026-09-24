@@ -742,7 +742,7 @@ def test_resending_the_current_identity_needs_no_authoring_capability(tmp_path, 
     """A client that PATCHes its whole body resends the identity it already
     has. That changes nothing and redeploys nothing, so it must not need the
     authoring capability — only an actual change does, because only a change
-    re-clones the app's branch. (Devin Review on keboola/agnes-the-ai-analyst#2791.)"""
+    re-clones the app's branch."""
     client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
     owner_token, _ = _owner()
     from src.repositories import data_apps_repo, resource_grants_repo

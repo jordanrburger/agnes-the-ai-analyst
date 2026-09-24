@@ -948,9 +948,7 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "tables_file_invalid_json"
 
-    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(
-        self, client_as_user, fake_runner, api_env
-    ):
+    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(self, client_as_user, fake_runner, api_env):
         """A well-formed file that CAN be parsed still can't be applied here
         — `data_app_tables` is Postgres-only (A3 PG-first ratchet) — but that
         must surface as a distinct, named error rather than an unhandled 500
@@ -968,9 +966,7 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "requires_postgres_backend"
 
-    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(
-        self, client_as_user, fake_runner, api_env
-    ):
+    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(self, client_as_user, fake_runner, api_env):
         """Mirrors `redeploy_current`'s own clone-slug resolution: a draft
         shares its parent's repo and reads `agnes-config/tables.json` off
         its OWN pinned branch, not `agnes-live`. Landing on
@@ -2502,9 +2498,7 @@ class TestAuthoringCapabilityGate:
         r = client_as_other_user.get("/api/data-apps")
         assert r.status_code == 200, r.text
 
-    def test_changing_data_identity_is_refused_when_the_capability_is_withdrawn(
-        self, api_env, seeded_repo_with_commit
-    ):
+    def test_changing_data_identity_is_refused_when_the_capability_is_withdrawn(self, api_env, seeded_repo_with_commit):
         """Changing `data_identity` redeploys, and a redeploy re-clones the
         app's branch — for an external repo that can start code that never went
         through the gated deploy. Found by an adversarial review of the first
@@ -2543,7 +2537,7 @@ class TestAuthoringCapabilityGate:
         """The draft's credential is minted for the PARENT's owner, so an owner
         without the capability refuses the call. Refusing after the row and
         branch were written would leave an orphan whose retry then reads as
-        `slug_exists`. (Devin Review on this PR.)"""
+        `slug_exists`."""
         _withdraw_authoring_grant()
         r = admin_client.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
         assert r.status_code == 409, r.text

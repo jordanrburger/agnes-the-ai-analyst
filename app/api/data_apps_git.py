@@ -108,7 +108,7 @@ def _can_author(user: dict) -> bool:
     `require_resource_access` does that retry, so a user just added to an
     authoring group reaches the REST routes without signing in again. A push
     is often that user's FIRST request, and a bare `can_access` here would
-    refuse it against a stale membership snapshot. (Devin Review on this PR.)
+    refuse it against a stale membership snapshot.
     """
     rtype = ResourceType.DATA_APP_AUTHORING.value
     if can_access(user["id"], rtype, "data_app_authoring"):

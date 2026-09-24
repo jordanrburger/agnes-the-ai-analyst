@@ -403,7 +403,7 @@ class TestDataAppsGitHttp:
         (`app.api.broker.data_apps_git_broker`), so refusing it when the owner
         may not author would take away brokered READS — which the direct
         endpoint deliberately keeps open. The owner check belongs on the
-        write-credential wrapper, not here. (Devin Review on this PR.)"""
+        write-credential wrapper, not here."""
         from app.api.data_apps import mint_git_token
         from src.db import get_system_db
         from src.repositories.data_apps import DataAppsRepository

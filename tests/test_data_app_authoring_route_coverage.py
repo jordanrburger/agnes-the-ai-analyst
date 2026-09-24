@@ -115,8 +115,7 @@ class TestTheGateNeverRunsOnTheEventLoop:
     asks Google for the caller's groups on a miss. The API process is a single
     uvicorn worker, so running that on the event loop stalls every other
     in-flight request until it returns. Every async caller must therefore
-    reach it through `run_in_threadpool`. (Devin Review on
-    keboola/agnes-the-ai-analyst#2791.)
+    reach it through `run_in_threadpool`.
     """
 
     #: Callables that can reach the resync. A direct call from an `async def`
