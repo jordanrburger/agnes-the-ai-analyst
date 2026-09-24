@@ -119,6 +119,11 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
 #: only performs it when an answer reaches the reference, i.e. after the turn.
 _REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
 
+#: Keywords that apply a caller-supplied regex to the model's answer. A regex
+#: cannot be proven linear-time, and ``^(a+)+$`` against a near-match pins the
+#: worker on every tick (security playbook section 5).
+_REGEX_KEYWORDS = ("pattern", "patternProperties")
+
 #: The ONLY keywords whose value holds subschemas. jsonschema ignores every
 #: other keyword, so their values — extension keywords, annotations, ``enum`` /
 #: ``const`` / ``default`` / ``examples`` data — are opaque: a literal
@@ -151,35 +156,23 @@ _SUBSCHEMA_MAP_KEYWORDS = frozenset(
 _MAX_SCHEDULED_SCHEMA_CHARS = 20_000
 
 
-def _regex_problem(pattern: str) -> Optional[str]:
-    """Why Python's ``re`` — which jsonschema evaluates ``pattern`` and
-    ``patternProperties`` with — cannot compile ``pattern``, or ``None``."""
-    try:
-        re.compile(pattern)
-    except (re.error, RecursionError, OverflowError) as exc:
-        return str(exc)
-    return None
-
-
 def _schema_problem(schema: Any) -> Optional[str]:
-    """The first thing in the (sub)schema ``schema`` that would only fail when
-    an answer reaches it — after the turn was paid for — or ``None``: a
-    reference keyword, or a regex that does not compile. Descends only through
-    the keywords that hold subschemas, so property names and annotation or
-    extension data are never mistaken for keywords."""
+    """The first thing in the (sub)schema ``schema`` that a scheduled schema may
+    not carry — a reference keyword, or a regex — or ``None``. Each only bites
+    when an answer reaches it, after the turn was paid for, on every tick.
+    Descends only through the keywords that hold subschemas, so property names
+    and annotation or extension data are never mistaken for keywords."""
     if not isinstance(schema, dict):
         return None
     for keyword in _REFERENCE_KEYWORDS:
         if isinstance(schema.get(keyword), str):
             return f"uses {keyword}, which a scheduled schema may not (inline the definition instead)"
-    pattern = schema.get("pattern")
-    if isinstance(pattern, str) and (problem := _regex_problem(pattern)) is not None:
-        return f"has a pattern that is not a valid regular expression ({problem}): {pattern[:80]!r}"
-    pattern_properties = schema.get("patternProperties")
-    if isinstance(pattern_properties, dict):
-        for name in pattern_properties:
-            if (problem := _regex_problem(name)) is not None:
-                return f"has a patternProperties key that is not a valid regular expression ({problem}): {name[:80]!r}"
+    for keyword in _REGEX_KEYWORDS:
+        if keyword in schema:
+            return (
+                f"uses {keyword}, which a scheduled schema may not "
+                "(a regex is applied to every answer and cannot be proven linear-time)"
+            )
     children: list[Any] = []
     for keyword, value in schema.items():
         if keyword in _SUBSCHEMA_KEYWORDS:
@@ -207,14 +200,15 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     saved. ``None`` means no structured output was requested, which is fine.
 
     Beyond the shape and the JSON Schema itself, three more things are refused
-    because each only fails when an answer reaches it — after the turn was paid
+    because each only bites when an answer reaches it — after the turn was paid
     for, on every tick: a reference (``$ref`` and its dynamic/recursive kin —
     checking one soundly means re-implementing JSON Schema's own resolution,
-    and a scheduled schema is small enough to inline), a ``pattern`` or
-    ``patternProperties`` key that Python's ``re`` cannot compile
-    (``check_schema`` only refuses one when the installed jsonschema applies
-    the metaschema's ``regex`` format, which this must not depend on), and a
-    schema so large that repeating it in every prompt is itself the cost.
+    and a scheduled schema is small enough to inline), a regex
+    (``pattern``/``patternProperties``: applied to the model's answer on every
+    tick it cannot be proven linear-time, and one pathological pattern against
+    a near-match pins the worker — the security playbook's rule on regexes
+    over untrusted text), and a schema so large that repeating it in every
+    prompt is itself the cost.
     """
     if response_format is None:
         return None

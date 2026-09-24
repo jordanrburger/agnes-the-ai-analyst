@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
-from app.chat.structured_output import _schema_problem, response_format_error, schema_directive, validate
+from app.chat.structured_output import response_format_error, schema_directive, validate
 
 # ---------------------------------------------------------------------------
 # structured_output.validate / schema_directive — pure unit tests
@@ -579,30 +579,39 @@ def test_response_format_error_does_not_mistake_names_or_data_for_references():
 @pytest.mark.parametrize(
     "schema",
     [
-        {"type": "string", "pattern": "["},
-        {"properties": {"x": {"type": "string", "pattern": "(unclosed"}}},
-        {"patternProperties": {"[": {"type": "string"}}},
-        {"items": {"pattern": "*bad"}},
+        {"type": "string", "pattern": "^[a-z]+$"},  # an ordinary, harmless regex
+        {"type": "string", "pattern": "^(a+)+$"},  # catastrophic backtracking
+        {"properties": {"x": {"type": "string", "pattern": "^(a|aa)+$"}}},
+        {"patternProperties": {"^x-": {"type": "string"}}},
+        {"propertyNames": {"pattern": "^[a-z]+$"}},
+        {"items": {"pattern": "^(a*)*$"}},
     ],
 )
-def test_response_format_error_refuses_a_regex_python_cannot_compile(schema):
-    """A malformed `pattern` only fails when an answer reaches it — every tick,
-    after the paid turn. Whether `check_schema` itself already refuses it depends
-    on the installed jsonschema's handling of the metaschema's `regex` format, so
-    the walker's own compile is pinned directly as well."""
+def test_response_format_error_refuses_a_regex_in_a_scheduled_schema(schema):
+    """The regex is applied to the model's answer on every tick. A caller-supplied
+    one cannot be proven linear-time, and `^(a+)+$` against a near-match pins the
+    worker (security playbook: regexes over untrusted input must be linear-time),
+    so a schema that runs unattended may not carry one."""
+    message = response_format_error({"type": "json_schema", "schema": schema})
+    assert message and "may not" in message
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [{"type": "string", "pattern": "["}, {"patternProperties": {"[": {"type": "string"}}}],
+)
+def test_response_format_error_refuses_a_malformed_regex_too(schema):
     assert response_format_error({"type": "json_schema", "schema": schema})
-    assert "regular expression" in _schema_problem(schema)
 
 
-def test_response_format_error_accepts_valid_regexes_and_properties_named_like_keywords():
+def test_response_format_error_accepts_properties_named_like_the_regex_keywords():
     schema = {
         "type": "object",
         "properties": {
-            "code": {"type": "string", "pattern": "^[A-Z]{3}-[0-9]+$"},
+            "code": {"type": "string", "minLength": 3, "maxLength": 12},
             "pattern": {"type": "string"},  # a property NAMED pattern is not the keyword
             "patternProperties": {"type": "integer"},
         },
-        "patternProperties": {"^x-": {"type": "string"}},
     }
     assert response_format_error({"type": "json_schema", "schema": schema}) is None
 

@@ -292,7 +292,7 @@ def test_patch_schedule_with_a_null_response_format_is_accepted_on_duckdb(owner_
         {"type": "json_schema"},
         {},
         {"type": "json_schema", "schema": {"properties": {"x": {"$ref": "#/$defs/missing"}}}},
-        {"type": "json_schema", "schema": {"type": "string", "pattern": "["}},
+        {"type": "json_schema", "schema": {"type": "string", "pattern": "^(a+)+$"}},
         {
             "type": "json_schema",
             "schema": {"$defs": {"n": {"type": "integer"}}, "properties": {"x": {"$ref": "#/$defs/n"}}},
