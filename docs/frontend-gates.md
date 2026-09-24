@@ -100,6 +100,17 @@ directory that the next `start` deletes. Never point it at a real
 after a gate run (`serve.sh stop`) — on a shared or port-forwarded host,
 anyone who can reach the port is an admin on it.
 
+Two things follow from `start` deleting that directory on every run. It
+takes a lock on the port (`output/start-<port>.lock`) for the length of the
+start, so two sessions racing on one port cannot both pass the "is anything
+running?" checks and then delete the directory the other is filling — the
+second is refused and told to pick a port of its own. And it will only
+empty a directory it created itself: `AGNES_GATES_DATA_DIR` moves the
+server's state somewhere else, but a directory without this script's
+`.agnes-gate-data` marker in it stops the run instead of being recursed
+into, because the paths a mistake reaches for are exactly the ones whose
+contents nobody wants deleted.
+
 Failures write `web/gates/output/diffs/<mode>-<page>.{a,b,diff}.png` and an
 HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright
 show-report gates/output/report`). CI uploads the same files as the
@@ -163,6 +174,20 @@ Viewport 1280×800, device scale 1, reduced motion, light colour scheme,
 with animations disabled and the caret hidden. It is defined once, in
 `web/playwright.config.ts`. Changing it invalidates every tolerance in
 `pages.json`, so do not.
+
+**One theme, deliberately.** The app ships `paper` (the default),
+`blue`, `navy`, `dark` and `auto`; the gates measure `paper` under
+`prefers-color-scheme: light` and nothing else. That is a scope decision,
+not an oversight, and it is worth stating because a green accessibility
+gate does not mean "accessible in every theme": a contrast regression that
+only exists in `dark` passes here. The cost of the alternative is what
+keeps it out — a theme axis multiplies every screenshot baseline *and*
+every allowlist entry (which is pinned per element, per page) by the number
+of themes, for a set of findings that is identical between themes except in
+the contrast rules. When a theme regression is worth gating, the cheap
+shape is a second accessibility pass under one more theme restricted to the
+contrast rules, not a full parity matrix — a page's structure is the same
+in all five.
 
 ## `web/gates/pages.json`
 

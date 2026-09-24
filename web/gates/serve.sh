@@ -23,6 +23,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/web/gates/output"
 PORT="${AGNES_GATES_PORT:-8000}"
+# A port is a number. It is interpolated into uvicorn's --port and into every per-port path
+# below, including the directory `start` deletes, so the one place to establish that it is a
+# number is before anything is built out of it — a value that is not one is a mistake to
+# refuse, never a path fragment to pass on to `rm -rf`.
+case "$PORT" in
+  ''|*[!0-9]*) echo "AGNES_GATES_PORT must be a port number, got '$PORT'" >&2; exit 2 ;;
+esac
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  echo "AGNES_GATES_PORT must be between 1 and 65535, got '$PORT'" >&2; exit 2
+fi
 # Per port, not per checkout: two sessions share this output directory, and with one
 # pidfile between them the second `start` reads the first session's live pid, says
 # "already running", and leaves its own port with nothing listening on it.
@@ -32,6 +42,13 @@ LOG="$OUT/uvicorn-$PORT.log"
 # put both sides of a comparison in the same empty state. Shared between ports, that
 # delete lands on the database of a server that is still running.
 DATA="${AGNES_GATES_DATA_DIR:-$OUT/data-$PORT}"
+# Stamped into every data directory this script creates, and required before it deletes one
+# it did not create itself: AGNES_GATES_DATA_DIR exists to move the server's state somewhere
+# else, and a value naming a directory that is somebody's real state — a home directory, a
+# live DATA_DIR, a mistyped path — must stop the run, not be recursed into.
+DATA_MARKER=".agnes-gate-data"
+LOCKDIR="$OUT/start-$PORT.lock"
+HELD_LOCK=""
 READY_TIMEOUT="${AGNES_GATES_READY_TIMEOUT:-90}"
 
 if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/uvicorn" ]; then
@@ -73,8 +90,55 @@ give_up() {
   exit 1
 }
 
+release_start_lock() { [ -n "$HELD_LOCK" ] && rm -rf "$LOCKDIR"; return 0; }
+
+# Reserve this port for the length of a `start`. `running` and `port_busy` below are checks,
+# not reservations: nothing between them and the bind stops a SECOND `start` on this port
+# from passing the very same checks, and both would then reach the `rm -rf` below — each
+# deleting the data directory the other is initializing, each reporting a green server on a
+# database with half of itself missing. `mkdir` either creates a directory or fails; that is
+# the whole test-and-set, and it holds from the checks through the pidfile write.
+acquire_start_lock() {
+  mkdir -p "$OUT"
+  if ! mkdir "$LOCKDIR" 2>/dev/null; then
+    HOLDER="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
+    if [ -n "$HOLDER" ] && kill -0 "$HOLDER" 2>/dev/null; then
+      echo "another \`serve.sh start\` is already starting port $PORT (pid $HOLDER)." >&2
+      echo "Two starts on one port delete each other's data directory. Wait for it, or give" >&2
+      echo "this session a port of its own:" >&2
+      echo "  AGNES_GATES_PORT=8101 web/gates/serve.sh start" >&2
+      exit 1
+    fi
+    # A start killed mid-sequence leaves its lock behind. A lock whose holder is gone is
+    # stale, and treating it as held would need a hand-deleted directory before this port
+    # could ever be started again.
+    rm -rf "$LOCKDIR"
+    mkdir "$LOCKDIR" 2>/dev/null || { echo "could not take the start lock for port $PORT ($LOCKDIR)" >&2; exit 1; }
+  fi
+  HELD_LOCK=1
+  trap release_start_lock EXIT
+  echo $$ >"$LOCKDIR/pid"
+}
+
+# Empty the data directory so both sides of a comparison start from the same state — but
+# only ever this script's own. The default path is ours by construction; any other one has
+# to carry the marker, which is to say this script created it on an earlier run.
+reset_data() {
+  if [ "$DATA" != "$OUT/data-$PORT" ] && [ -e "$DATA" ] && [ ! -e "$DATA/$DATA_MARKER" ]; then
+    echo "AGNES_GATES_DATA_DIR points at $DATA, which this script did not create" >&2
+    echo "(no $DATA_MARKER in it). \`start\` wipes its data directory on every run, so it" >&2
+    echo "refuses to delete that one. Point it at a directory of its own:" >&2
+    echo "  AGNES_GATES_DATA_DIR=\$(mktemp -d)/gates AGNES_GATES_PORT=$PORT web/gates/serve.sh start" >&2
+    exit 1
+  fi
+  rm -rf "$DATA"
+  mkdir -p "$DATA"
+  : >"$DATA/$DATA_MARKER"
+}
+
 case "${1:-}" in
   start)
+    acquire_start_lock
     if running; then
       # A live pid is not a usable server: a wedged one, or one whose startup timed out
       # before this guard existed, would be adopted here and the gates would run against
@@ -111,7 +175,7 @@ case "${1:-}" in
       echo "  AGNES_GATES_BASE_URL=\$(AGNES_GATES_PORT=8101 web/gates/serve.sh url) pnpm --dir web gates" >&2
       exit 1
     fi
-    rm -rf "$DATA"; mkdir -p "$OUT" "$DATA"
+    reset_data
     (
       cd "$ROOT"
       LOCAL_DEV_MODE=1 TESTING=1 \

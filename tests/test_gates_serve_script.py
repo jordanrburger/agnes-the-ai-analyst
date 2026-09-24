@@ -21,6 +21,11 @@ Key responsibilities:
   command instead of hanging it past any timeout.
 - ``stop`` signals only a process it can identify as its own uvicorn: a pidfile
   outlives the process it names, and pid numbers are reused.
+- Two concurrent ``start`` calls on one port do not both reach the wipe: the
+  checks are reservations, not observations, so the second is refused with the
+  first session's data directory still whole.
+- The recursive delete is reachable only for this script's own data directory,
+  and the port it is named after has to be a number.
 
 Design constraints:
 - No uvicorn: the script resolves it from ``$VIRTUAL_ENV/bin/uvicorn`` first, so
@@ -130,6 +135,34 @@ def planted_pidfile():
 
 
 @pytest.fixture
+def planted_lock():
+    """Plant the per-port start lock, the way a `start` still in flight holds it."""
+    planted: list[Path] = []
+
+    def plant(port: int, pid: int) -> Path:
+        out = REPO / "web" / "gates" / "output"
+        lock = out / f"start-{port}.lock"
+        lock.mkdir(parents=True, exist_ok=True)
+        (lock / "pid").write_text(f"{pid}\n")
+        planted.append(lock)
+        return lock
+
+    yield plant
+    for lock in planted:
+        (lock / "pid").unlink(missing_ok=True)
+        if lock.exists():
+            lock.rmdir()
+
+
+@pytest.fixture
+def dead_pid() -> int:
+    """A pid number nothing holds: what a `start` killed mid-sequence leaves in its lock."""
+    proc = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+    proc.wait()
+    return proc.pid
+
+
+@pytest.fixture
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -159,7 +192,7 @@ def idle_venv(tmp_path) -> Path:
 
 
 def run_start(
-    port: int,
+    port: int | str,
     tmp_path: Path,
     venv: Path | None = None,
     *,
@@ -337,3 +370,94 @@ def test_stop_never_signals_a_pid_it_did_not_start(free_port, tmp_path, live_pid
     assert not pidfile.exists(), "a stale pidfile must still be cleaned up, or `start` stays blocked"
     assert "stopped" not in result.stdout, result.stdout
     assert "stale" in (result.stdout + result.stderr), result.stdout + result.stderr
+
+
+def test_start_refuses_a_port_that_is_not_a_number(tmp_path) -> None:
+    """The port is a path fragment as much as it is a port.
+
+    It names the pidfile, the log and the data directory ``start`` deletes, so a value that
+    is not a number has to stop the run before anything is built out of it — there is no
+    reading of ``$OUT/data-$PORT`` under which a non-numeric ``$PORT`` is the directory this
+    script meant to recurse into.
+    """
+    result = run_start("8000/../../..", tmp_path)
+    assert result.returncode != 0, f"serve.sh accepted a non-numeric port:\n{result.stdout}{result.stderr}"
+    combined = result.stdout + result.stderr
+    assert "AGNES_GATES_PORT" in combined, combined
+    assert "ready" not in result.stdout, result.stdout
+
+
+def test_start_never_deletes_a_data_directory_it_did_not_create(free_port, tmp_path, stub_venv) -> None:
+    """``AGNES_GATES_DATA_DIR`` moves the server's state; it must not move the ``rm -rf``.
+
+    ``start`` wipes its data directory on every run. The variable exists so a session can put
+    that state somewhere else, and the paths a mistake reaches for — a home directory, a real
+    ``DATA_DIR``, a typo — are exactly the ones whose contents nobody wants deleted. A
+    directory this script did not create is one it refuses to empty.
+    """
+    theirs = tmp_path / "somebody-elses-state"
+    theirs.mkdir()
+    sentinel = theirs / "real.duckdb"
+    sentinel.write_text("not the gates'")
+
+    result = run_start(free_port, tmp_path, venv=stub_venv, data_dir=False, extra={"AGNES_GATES_DATA_DIR": str(theirs)})
+
+    assert sentinel.exists(), "start deleted a data directory it had never created"
+    assert result.returncode != 0, result.stdout
+    assert "AGNES_GATES_DATA_DIR" in result.stdout + result.stderr, result.stderr
+
+
+def test_a_directory_start_created_is_reset_without_complaint(free_port, tmp_path, stub_venv) -> None:
+    """The guard is about provenance, not about being empty: its own directory stays reusable."""
+    ours = tmp_path / "gate-state"
+    run_start(free_port, tmp_path, venv=stub_venv, data_dir=False, extra={"AGNES_GATES_DATA_DIR": str(ours)})
+    assert (ours / ".agnes-gate-data").exists(), sorted(p.name for p in ours.iterdir())
+    leftover = ours / "system.duckdb"
+    leftover.write_text("from the last run")
+
+    result = run_start(free_port, tmp_path, venv=stub_venv, data_dir=False, extra={"AGNES_GATES_DATA_DIR": str(ours)})
+
+    assert not leftover.exists(), "start left the previous run's state in place"
+    assert "AGNES_GATES_DATA_DIR" not in result.stderr, f"refused its own directory:\n{result.stderr}"
+
+
+def test_a_second_start_on_one_port_cannot_wipe_the_first_ones_data(
+    free_port, tmp_path, live_pid, planted_lock
+) -> None:
+    """``running`` and ``port_busy`` are checks, not reservations.
+
+    Two ``start`` calls on one port can both pass them — neither server is up yet — and both
+    then reach the wipe, each deleting the directory the other is filling. The second one has
+    to be refused while the first one's data is still whole, which is only true if the port is
+    reserved across the whole sequence rather than merely observed at the top of it.
+    """
+    planted_lock(free_port, live_pid)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / ".agnes-gate-data").touch()
+    sentinel = data / "system.duckdb"
+    sentinel.write_text("the first start is still writing this")
+
+    result = run_start(free_port, tmp_path)
+
+    assert sentinel.exists(), "a concurrent start wiped the data directory of the start already in flight"
+    assert result.returncode != 0, result.stdout
+    assert str(live_pid) in result.stdout + result.stderr, "the refusal must name who holds the port"
+
+
+def test_a_start_lock_left_by_a_dead_process_is_taken_over(
+    free_port, tmp_path, stub_venv, dead_pid, planted_lock
+) -> None:
+    """A lock is a reservation for the length of a start, not a tombstone.
+
+    A ``start`` killed between taking the lock and releasing it leaves the directory behind;
+    if that counted as held, the port could never be started again without a hand-deleted
+    lock — a worse failure than the race the lock exists to prevent.
+    """
+    planted_lock(free_port, dead_pid)
+
+    result = run_start(free_port, tmp_path, venv=stub_venv)
+
+    combined = result.stdout + result.stderr
+    assert "already starting" not in combined, f"refused on a lock nobody holds:\n{combined}"
+    assert "Address already in use" in combined, f"the start never got as far as its own uvicorn:\n{combined}"
