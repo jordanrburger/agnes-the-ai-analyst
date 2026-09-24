@@ -40,6 +40,7 @@ from app.api.mcp_policy import (
     PerUserCredentialMissing,
     RateLimited,
     SourceUrlRefused,
+    agent_call_authority,
     caller_authority,
     connection_scope_ids,
     credential_agent_id,
@@ -162,18 +163,23 @@ def _visible_passthrough_tools(user: Any) -> List[Dict[str, Any]]:
 
 @router.get("/tools", response_model=List[PassthroughToolDTO])
 async def list_passthrough_tools(
+    request: Request,
     user: dict = Depends(get_current_user),
 ) -> List[PassthroughToolDTO]:
     """List passthrough MCP tools visible to the caller.
 
     Used by the stdio MCP server (``agnes mcp``) at startup so analyst
     workspaces dynamically gain access to upstream MCP tools their admin
-    has curated and granted to their groups.
+    has curated and granted to their groups. A call made for an agent (the
+    passthrough agent's owner JWT with a ``chat_session_id`` claim) lists
+    under the same restricted authority the call seam gates with.
     """
+    agent_id = credential_agent_id(user, chat_session_id=getattr(request.state, "chat_session_id", None))
+    authority = agent_call_authority(user, agent_id)
     # Index sources once so each tool can resolve its source name cheaply.
     source_names: Dict[str, str] = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
     out: List[PassthroughToolDTO] = []
-    for tool in _visible_passthrough_tools(user):
+    for tool in _visible_passthrough_tools(authority):
         source_name = source_names.get(tool["source_id"])
         if source_name is None:
             # Source disabled or absent — skip silently, matches the
@@ -198,7 +204,14 @@ async def invoke_passthrough_tool(
     MCP sources in its ``connection`` scope — enforced HERE, at the call seam,
     not merely by omission from ``/tools``.
     """
-    authority = caller_authority(user)
+    # The agent this forward runs for, if any — an AgentPrincipal's own, or
+    # the session's agent behind a passthrough agent's plain owner JWT
+    # (``chat_session_id`` claim). One helper shared with the Streamable MCP
+    # transport so both seams agree on whose credential rides. Resolved
+    # BEFORE the gate: once an agent is known the call is gated as that agent
+    # (restricted, never the owner's admin short-circuit).
+    agent_id = credential_agent_id(user, chat_session_id=getattr(request.state, "chat_session_id", None))
+    authority = agent_call_authority(user, agent_id)
     if not authority.user_id:
         # A restricted principal with no single owner (co-session) — nothing
         # to resolve grants or per-user credentials from. Fail closed.
@@ -214,7 +227,7 @@ async def invoke_passthrough_tool(
     # mutating → connection scope → rate-limit. PII redaction is applied
     # *after* a successful forward, below.
     try:
-        enforce_passthrough_access(tool, user)
+        enforce_passthrough_access(tool, authority)
     except (GrantDenied, MutatingNotAllowed) as exc:
         log_safe(
             user_id=authority.user_id,
@@ -289,11 +302,6 @@ async def invoke_passthrough_tool(
     # can't drift: an identified caller on a per_user source must have their own
     # stored credential, else the forward would connect anonymously and degrade
     # to an opaque upstream auth error.
-    # The agent this forward runs for, if any — an AgentPrincipal's own, or
-    # the session's agent behind a passthrough agent's plain owner JWT
-    # (``chat_session_id`` claim). One helper shared with the Streamable MCP
-    # transport so both seams agree on whose credential rides.
-    agent_id = credential_agent_id(user, chat_session_id=getattr(request.state, "chat_session_id", None))
     try:
         enforce_per_user_credential(source, authority.user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:

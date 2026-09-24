@@ -707,7 +707,9 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
     # Pass the registered names so the filter's hide-set is fixed at install
     # time and a runtime grant-resolution error fails closed (see the helper).
     try:
-        install_grant_filtered_list_tools(mcp, caller_id_fn=_current_caller_id, passthrough_names=names)
+        install_grant_filtered_list_tools(
+            mcp, caller_id_fn=_current_caller_id, passthrough_names=names, caller_agent_fn=_current_caller_agent_id
+        )
     except Exception:
         logger.exception("Streamable MCP: grant-filtered tools/list install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,

@@ -325,6 +325,13 @@ class TestForward:
             exposed_name="do",
             mode=PASSTHROUGH,
         )
+        # Granted to admin1's own group explicitly: an agent never takes its
+        # owner's admin short-circuit (``agent_call_authority``), so without
+        # this grant the agent-session call would be refused by the gate.
+        from src.db import SYSTEM_ADMIN_GROUP
+        from src.repositories import user_groups_repo
+
+        tool_registry_repo().add_grant(f"{source_id}.do", user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)["id"])
         return f"{source_id}.do"
 
     def _agent_session_token(self, agent_id):
@@ -345,8 +352,8 @@ class TestForward:
         seen = self._probe(monkeypatch)
         sid = _source("src_fwd", scope="per_user")
         tool_id = self._tool(sid)
-        # admin1 owns the agent: admin short-circuits the tool grant, so the
-        # only variable here is the credential.
+        # admin1 owns the agent and the tool is granted to admin1's group, so
+        # the only variable here is the credential.
         agent_id = _create_agent(c, pg["admin"])
         from src.repositories import per_user_secrets_repo
 

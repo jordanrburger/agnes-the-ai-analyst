@@ -79,6 +79,7 @@ async def _forward_with_gates(
             PerUserCredentialMissing,
             RateLimited,
             SourceUrlRefused,
+            agent_call_authority,
             enforce_passthrough_access,
             enforce_per_user_credential,
             enforce_source_url_runtime_policy,
@@ -90,7 +91,9 @@ async def _forward_with_gates(
         if fresh is None or fresh.get("mode") != PASSTHROUGH or not fresh.get("enabled", True):
             raise RuntimeError(f"passthrough tool {tool_id!r} not found or disabled")
         try:
-            enforce_passthrough_access(fresh, caller_user_id)
+            # A resolved agent gates as a restricted authority, never with
+            # its owner's admin short-circuit — see ``agent_call_authority``.
+            enforce_passthrough_access(fresh, agent_call_authority(caller_user_id, caller_agent_id))
         except (GrantDenied, MutatingNotAllowed, RateLimited) as exc:
             raise RuntimeError(str(exc)) from exc
         # Re-fetch the source row fresh too (not the one captured at
@@ -359,7 +362,7 @@ def register_passthrough_tools(
     return registered
 
 
-def _allowed_passthrough_names(caller_user_id: Optional[str]) -> set[str]:
+def _allowed_passthrough_names(caller_user_id: Optional[str], caller_agent_id: Optional[str] = None) -> set[str]:
     """Exposed names of the passthrough tools ``caller_user_id`` may see —
     admin sees all enabled passthrough tools, everyone else the intersection
     of ``tool_grants`` with their groups, an unresolved caller sees none. This
@@ -376,24 +379,34 @@ def _allowed_passthrough_names(caller_user_id: Optional[str]) -> set[str]:
     principal (not an id) into ``caller_authority`` here and in
     ``_forward_with_gates`` — otherwise the connection filter silently
     disappears on that path.
+
+    ``caller_agent_id`` is the agent the Streamable transport resolved for
+    the call (the kai ``/api/kai/mcp`` bridge). When set, the listing uses the
+    same restricted authority ``_forward_with_gates`` gates with
+    (``agent_call_authority``): no admin short-circuit, plus the agent's
+    connection scope — so listing and calling agree.
     """
-    from app.auth.access import _user_group_ids, is_user_admin
+    from app.api.mcp_policy import agent_call_authority, connection_scope_ids, visible_mcp_source_ids
+    from app.auth.access import _user_group_ids
 
     if not caller_user_id:
         return set()
+    authority = agent_call_authority(caller_user_id, caller_agent_id)
     repo = tool_registry_repo()
-    if is_user_admin(caller_user_id):
-        return {t["exposed_name"] for t in repo.list_by_mode(PASSTHROUGH, enabled_only=True)}
-    group_ids = list(_user_group_ids(caller_user_id))
-    rows = repo.list_passthrough_for_groups(group_ids)
-    # TCRD-236: same ResourceType.MCP_SOURCE AND-gate _visible_passthrough_
-    # tools applies — kept in lockstep here (rather than delegating) because
-    # this function's whole reason to exist is mirroring that one without a
-    # shared caller-shape, per its own docstring above.
-    from app.api.mcp_policy import visible_mcp_source_ids
-
-    visible_sources = visible_mcp_source_ids(caller_user_id, {t.get("source_id") for t in rows})
-    return {t["exposed_name"] for t in rows if t.get("source_id") in visible_sources}
+    if authority.is_admin:
+        rows = repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+    else:
+        rows = repo.list_passthrough_for_groups(list(_user_group_ids(caller_user_id)))
+        # TCRD-236: same ResourceType.MCP_SOURCE AND-gate _visible_passthrough_
+        # tools applies — kept in lockstep here (rather than delegating) because
+        # this function's whole reason to exist is mirroring that one without a
+        # shared caller-shape, per its own docstring above.
+        visible_sources = visible_mcp_source_ids(caller_user_id, {t.get("source_id") for t in rows})
+        rows = [t for t in rows if t.get("source_id") in visible_sources]
+    allowed_sources = connection_scope_ids(authority)
+    if allowed_sources is not None:
+        rows = [t for t in rows if t.get("source_id") in allowed_sources]
+    return {t["exposed_name"] for t in rows}
 
 
 def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
@@ -449,6 +462,7 @@ def install_grant_filtered_list_tools(
     mcp_instance: FastMCP,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
     passthrough_names: Optional[Iterable[str]] = None,
+    caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> Callable[[], Any]:
     """Replace the FastMCP ``tools/list`` handler with one that hides
     passthrough tools the current caller has no grant on.
@@ -523,7 +537,8 @@ def install_grant_filtered_list_tools(
         if not universe:
             return all_tools
         try:
-            allowed = _allowed_passthrough_names(caller_user_id)
+            caller_agent_id = caller_agent_fn() if caller_agent_fn else None
+            allowed = _allowed_passthrough_names(caller_user_id, caller_agent_id)
         except Exception:
             # Never let a filtering error expose the unfiltered list — fail
             # closed by dropping every passthrough tool in the known universe,

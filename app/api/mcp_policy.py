@@ -151,6 +151,10 @@ def caller_authority(caller: Any) -> CallerAuthority:
 
     if caller is None:
         return CallerAuthority(user_id=None)
+    if isinstance(caller, CallerAuthority):
+        # Already normalized (see :func:`agent_call_authority`) — pass through
+        # unchanged so a restriction built by the call site is never re-widened.
+        return caller
     if isinstance(caller, PRINCIPAL_TYPES):
         if isinstance(caller, AgentPrincipal):
             return CallerAuthority(
@@ -165,6 +169,41 @@ def caller_authority(caller: Any) -> CallerAuthority:
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
     return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+
+
+def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthority:
+    """The authority a passthrough call runs under once ``agent_id`` — the
+    agent the call is made FOR (:func:`credential_agent_id`) — is known.
+
+    With no agent this is plain :func:`caller_authority`. With one, the call
+    runs as a restricted principal on the owner's groups with ``is_admin``
+    forced false — the same shape an ``AgentPrincipal`` resolves to — even
+    when ``caller`` is the owner's bare id or user dict (the kai
+    ``/api/kai/mcp`` bridge; a passthrough agent's plain owner JWT carrying a
+    ``chat_session_id`` claim). Without this an admin-owned agent took the
+    admin short-circuit on tool grants, source visibility and the mutating
+    gate, i.e. inherited its owner's admin authority. Every passthrough
+    listing and call seam builds its authority here, so discovery and
+    authorization agree.
+
+    The one agent that stays on the owner's own authority is the owner's
+    DEFAULT agent (``is_default``): every web chat session is attributed to
+    it (``app/api/chat._default_agent_id``, "behavior otherwise unchanged"),
+    so it is the owner's own interactive chat, not a separate identity. A
+    lookup failure fails closed — restricted.
+    """
+    base = caller_authority(caller)
+    if not agent_id or base.restricted or not base.user_id:
+        return base
+    try:
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(str(agent_id))
+        if agent and agent.get("is_default") and str(agent.get("owner_user_id")) == base.user_id:
+            return base
+    except Exception:
+        logger.warning("agent_call_authority: agent %s lookup failed; gating as restricted", agent_id, exc_info=True)
+    return CallerAuthority(user_id=base.user_id, is_admin=False, agent_id=str(agent_id), restricted=True)
 
 
 def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -> Optional[str]:
