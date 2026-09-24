@@ -99,6 +99,20 @@ def test_set_then_status_reports_vault_and_never_the_value(seeded_app):
     assert r.json()["min_length"] == 32
 
 
+def test_the_vault_row_is_named_by_feature_not_by_variable(seeded_app):
+    """The path names the secret by its variable; the row follows the
+    ``<feature>/<name>`` vault convention, and DELETE clears that same row."""
+    from src.repositories import system_secrets_repo
+
+    client = seeded_app["client"]
+    client.put(f"{_API}/{_PUSH}", headers=_admin(seeded_app), json={"value": LONG_SECRET})
+    assert system_secrets_repo().get("support/push_secret") == LONG_SECRET
+    assert system_secrets_repo().get(_PUSH) is None
+
+    assert client.delete(f"{_API}/{_PUSH}", headers=_admin(seeded_app)).status_code == 204
+    assert system_secrets_repo().get("support/push_secret") is None
+
+
 def test_the_value_is_stored_stripped(seeded_app):
     from app import support_config
 

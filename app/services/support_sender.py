@@ -1646,8 +1646,9 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
 
     **Never before the first row, though**, or a short retry interval strands
     the queue for ever. The worker gives a tick ``retry_interval * 0.6`` and
-    ``retry_interval_seconds`` accepts any positive value, so an interval of
-    50 s or less yields a budget smaller than the margin: the test would be
+    ``retry_interval_seconds`` can return as little as 60 (any positive value,
+    rounded up to whole minutes), which leaves a budget barely over the
+    margin, and a budget under it would make the test
     true on entry, every tick would break before doing anything, and nothing
     would ever drain. Guaranteeing one call costs at most one timeout's
     overrun, and the lock keeps that from compounding.

@@ -900,6 +900,8 @@ issues:
 #   retry_interval: 900            # Seconds between retry-worker runs. Delivery is
 #                                  # immediate (a background task on the write), so
 #                                  # this only picks up what failed. Default 900.
+#                                  # Whole minutes: a multiple of 60 (the
+#                                  # scheduler rounds anything else up).
 #                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
 
 # --- Jira integration (optional) ---

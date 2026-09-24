@@ -2,7 +2,8 @@
 - **The support mirror's two shared secrets can now live in the server vault,
   and its other settings are editable in `/admin/server-config`.**
   `AGNES_SUPPORT_INTAKE_SECRET` and `AGNES_SUPPORT_PUSH_SECRET` resolve from
-  the environment first, then from the encrypted vault, and are read on every
+  the environment first, then from the encrypted vault (rows
+  `support/intake_secret` and `support/push_secret`), and are read on every
   request, so a write takes effect without a restart. Set them in the new
   *Support mirror secrets* card, with `agnes admin support-secret
   status|set|clear`, or through `GET`/`PUT`/`DELETE
@@ -12,7 +13,9 @@
   same name still wins. `support.intake_url`, `support.cutover_at` and
   `support.retry_interval` are a new *Support mirror* section of the
   server-config editor; a field an `AGNES_SUPPORT_*` variable sets renders
-  read-only, and the secret keys are refused there because they are never
+  read-only, `retry_interval` must be a whole number of minutes (a multiple
+  of 60 seconds, since the scheduler runs on whole minutes), and the secret
+  keys are refused there because they are never
   read from `instance.yaml`. This matters on hosts that rewrite their env file
   at every boot, where a hand-set secret disappeared at the next boot and
   switched the mirror off. The scheduler still registers the retry job, and

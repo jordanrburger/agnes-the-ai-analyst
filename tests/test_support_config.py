@@ -262,6 +262,15 @@ class TestRetryInterval:
         config["retry_interval"] = value
         assert support_config.retry_interval_seconds() == support_config.DEFAULT_RETRY_INTERVAL_SECONDS
 
+    def test_a_value_between_whole_minutes_is_rounded_up_and_warned_about(self, config, caplog):
+        """The editor refuses it, but a hand edit or the env can still carry
+        one; the scheduler runs on whole minutes, so every reader gets the
+        cadence that actually runs."""
+        config["retry_interval"] = 90
+        with caplog.at_level(logging.WARNING):
+            assert support_config.retry_interval_seconds() == 120
+        assert "using 120" in caplog.text
+
 
 class TestTheOutboundGap:
     """An instance that mirrors nothing has to be able to say so (#2655).
@@ -720,7 +729,7 @@ class TestTheRealVaultSeam:
     def test_it_reads_and_strips_the_repository_value(self, monkeypatch, real):
         class _Repo:
             def get(self, name):
-                return f"  {LONG_SECRET}\n" if name == "AGNES_SUPPORT_PUSH_SECRET" else None
+                return f"  {LONG_SECRET}\n" if name == "support/push_secret" else None
 
         monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: _Repo())
         assert support_config.push_secret() == LONG_SECRET

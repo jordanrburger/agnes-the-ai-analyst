@@ -1900,6 +1900,7 @@ class TestSupportSecretParity:
     """
 
     NAME = "AGNES_SUPPORT_PUSH_SECRET"
+    VAULT_KEY = "support/push_secret"
     VALUE = "parity-support-secret-" + "x" * 20
 
     @pytest.fixture(autouse=True)
@@ -1920,12 +1921,12 @@ class TestSupportSecretParity:
         conn = get_system_db()
         audit = _snapshot_audit_actions(conn, prefix="support.secret.")
         conn.close()
-        return system_secrets_repo().get(self.NAME), audit
+        return system_secrets_repo().get(self.VAULT_KEY), audit
 
     def _reset(self):
         from src.repositories import system_secrets_repo
 
-        system_secrets_repo().delete(self.NAME)
+        system_secrets_repo().delete(self.VAULT_KEY)
         conn = get_system_db()
         conn.execute("DELETE FROM audit_log WHERE action LIKE 'support.secret.%'")
         conn.close()
@@ -1951,7 +1952,7 @@ class TestSupportSecretParity:
         from src.repositories import system_secrets_repo
 
         self._reset()
-        system_secrets_repo().upsert(self.NAME, self.VALUE)
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
         r = parity_env["client"].delete(
             f"/api/admin/support-secrets/{self.NAME}", headers=_auth(parity_env["admin_token"])
         )
@@ -1959,7 +1960,7 @@ class TestSupportSecretParity:
         delta_api = self._snapshot()
 
         self._reset()
-        system_secrets_repo().upsert(self.NAME, self.VALUE)
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
         parity_env["run_cli"](["admin", "support-secret", "clear", self.NAME, "--yes"])
         delta_cli = self._snapshot()
 

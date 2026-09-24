@@ -51,6 +51,11 @@ logger = logging.getLogger(__name__)
 #: load for no reduction in the time a reporter actually waits.
 DEFAULT_RETRY_INTERVAL_SECONDS = 900
 
+#: The scheduler's resolution: ``services/scheduler/__main__.py::
+#: _seconds_to_schedule`` rounds a retry interval UP to whole minutes, so only
+#: a multiple of this is honored as set. Also the editor's floor and step.
+RETRY_INTERVAL_STEP_SECONDS = 60
+
 #: Shortest secret this module will accept; anything shorter is treated as
 #: unset. Matches the floor ``APPS_RUNNER_TOKEN`` applies to the other
 #: machine-to-machine shared secret in this codebase. 32 characters is
@@ -64,10 +69,19 @@ _ENV_PUSH_SECRET = "AGNES_SUPPORT_PUSH_SECRET"
 _ENV_CUTOVER_AT = "AGNES_SUPPORT_CUTOVER_AT"
 _ENV_RETRY_INTERVAL = "AGNES_SUPPORT_RETRY_INTERVAL"
 
+#: Secret name -> the ``system_secrets`` row that holds it. A secret keeps its
+#: variable name as its identity on every surface (API path, CLI argument,
+#: bundle key), but the vault row follows the ``<feature>/<name>`` naming
+#: CLAUDE.md prescribes for new vault secrets.
+VAULT_KEYS = {
+    _ENV_INTAKE_SECRET: "support/intake_secret",
+    _ENV_PUSH_SECRET: "support/push_secret",
+}
+
 #: The only names the vault fallback will resolve. The allow-list keeps the
 #: ``system_secrets`` namespace from becoming a way to read arbitrary names,
 #: the same guard ``services/slack_bot/secrets.py`` applies to its three.
-SECRET_NAMES = (_ENV_INTAKE_SECRET, _ENV_PUSH_SECRET)
+SECRET_NAMES = tuple(VAULT_KEYS)
 
 #: ``support.<key>`` -> the variable that overrides it, for the non-secret
 #: settings. Public so ``/admin/server-config`` locks exactly the leaves
@@ -134,7 +148,7 @@ def _vault_secret(name: str) -> str:
     try:
         from src.repositories import system_secrets_repo
 
-        return (system_secrets_repo().get(name) or "").strip()
+        return (system_secrets_repo().get(VAULT_KEYS[name]) or "").strip()
     except Exception:  # noqa: BLE001 - an unreadable vault == unset, fail closed
         # Once per process: the inbound receiver resolves this before it
         # authenticates anything, so a per-call line would let any caller
@@ -164,10 +178,13 @@ def _resolve_secret(env_name: str) -> tuple[str, str]:
 
 def vault_has_row(name: str) -> bool:
     """Whether the vault holds a row for ``name``, readable or not. Never raises."""
+    key = VAULT_KEYS.get(name)
+    if key is None:
+        return False
     try:
         from src.repositories import system_secrets_repo
 
-        return bool(system_secrets_repo().has(name))
+        return bool(system_secrets_repo().has(key))
     except Exception:  # noqa: BLE001 - an unreadable vault reports no row
         return False
 
@@ -395,6 +412,18 @@ def retry_interval_seconds() -> int:
             DEFAULT_RETRY_INTERVAL_SECONDS,
         )
         return DEFAULT_RETRY_INTERVAL_SECONDS
+    if value % RETRY_INTERVAL_STEP_SECONDS:
+        # The editor refuses one, but an env value or a hand edit can still
+        # carry it. The scheduler runs on whole minutes, so return the
+        # cadence that actually runs rather than one nothing honors.
+        rounded = -(-value // RETRY_INTERVAL_STEP_SECONDS) * RETRY_INTERVAL_STEP_SECONDS
+        _warn_once(
+            "retry_interval_minutes",
+            "support.retry_interval %d is not a whole number of minutes; using %d",
+            value,
+            rounded,
+        )
+        return rounded
     return value
 
 

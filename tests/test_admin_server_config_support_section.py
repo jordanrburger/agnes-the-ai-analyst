@@ -168,6 +168,20 @@ def test_a_retry_interval_the_resolver_would_drop_is_refused(seeded_app, value):
     assert r.status_code == 422, r.text
 
 
+@pytest.mark.parametrize("value", [61, 90, 959])
+def test_a_retry_interval_between_whole_minutes_is_refused(seeded_app, value):
+    """The scheduler rounds up to whole minutes, so 61 would run every 2m:
+    refuse it rather than store a cadence that never takes effect."""
+    r = _post(seeded_app, {"retry_interval": value})
+    assert r.status_code == 422, r.text
+    assert "multiple of 60" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("value", [60, 120, 3600])
+def test_a_whole_minute_retry_interval_is_accepted(seeded_app, value):
+    assert _post(seeded_app, {"retry_interval": value}).status_code == 200
+
+
 def test_empty_values_clear_and_are_accepted(seeded_app):
     assert _post(seeded_app, {"intake_url": "https://intake.example.com/x"}).status_code == 200
     r = _post(seeded_app, {"intake_url": "", "cutover_at": "", "retry_interval": None})

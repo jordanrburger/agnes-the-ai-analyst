@@ -6,8 +6,10 @@
 
 Same contract as ``app/api/admin_slack_secrets.py``. All gated by
 ``require_admin``. The value lives only in the request body, then
-Fernet-encrypted at rest in ``system_secrets``; it is never returned by any
-endpoint and never placed in an audit record (audit params are empty).
+Fernet-encrypted at rest in ``system_secrets`` (row ``support/intake_secret``
+or ``support/push_secret``, :data:`support_config.VAULT_KEYS`); it is never
+returned by any endpoint and never placed in an audit record (audit params
+are empty).
 
 The environment stays authoritative (``app/support_config.py``): a secret
 reported as ``env`` resolves from the environment whatever the vault holds,
@@ -105,7 +107,7 @@ async def set_support_secret(
             ),
         )
     try:
-        system_secrets_repo().upsert(name, value)
+        system_secrets_repo().upsert(support_config.VAULT_KEYS[name], value)
     except VaultKeyNotConfiguredError as exc:
         raise HTTPException(
             status_code=409,
@@ -122,5 +124,5 @@ async def delete_support_secret(
 ):
     """Drop the vault row for ``name``. Resolution falls back to env / unset."""
     _require_known(name)
-    system_secrets_repo().delete(name)
+    system_secrets_repo().delete(support_config.VAULT_KEYS[name])
     log_safe(user_id=user["id"], action="support.secret.clear", resource=f"support_secret:{name}", params={})

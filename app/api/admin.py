@@ -861,10 +861,10 @@ _SUPPORT_ENV_LOCKS: dict[str, str] = support_config.SETTING_ENV_NAMES
 #: Never written by the editor; see ``_validate_support_section``.
 _SUPPORT_SECRET_KEYS = frozenset({"intake_secret", "push_secret"})
 
-#: Floor for ``support.retry_interval``. The scheduler's grammar is minute
-#: resolution (``_seconds_to_schedule`` rounds anything smaller up to one
-#: minute), so a smaller value would be stored and never honored.
-_SUPPORT_RETRY_INTERVAL_MIN = 60
+#: Floor and step for ``support.retry_interval``: the scheduler's minute
+#: resolution, so a value below a minute, or between two, would be stored and
+#: never honored.
+_SUPPORT_RETRY_INTERVAL_MIN = support_config.RETRY_INTERVAL_STEP_SECONDS
 
 
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -882,7 +882,9 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
       refuses (not https, or no host), a cutover that does not parse, a
       retry interval that is not a whole number of seconds >= 60. Each of
       those reads as "unset" at runtime, so the save is the only moment the
-      admin who made the typo is still looking. An empty value clears the
+      admin who made the typo is still looking. A retry interval that is
+      not a multiple of 60 is refused too: the scheduler rounds it up to
+      whole minutes, so it would be stored and never honored. An empty value clears the
       key and is always accepted.
     """
     patch = sections.get("support")
@@ -952,13 +954,17 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
 
     interval = patch.get("retry_interval")
     if not _blank(interval) and (
-        not isinstance(interval, int) or isinstance(interval, bool) or interval < _SUPPORT_RETRY_INTERVAL_MIN
+        not isinstance(interval, int)
+        or isinstance(interval, bool)
+        or interval < _SUPPORT_RETRY_INTERVAL_MIN
+        or interval % _SUPPORT_RETRY_INTERVAL_MIN
     ):
         raise HTTPException(
             status_code=422,
             detail=(
-                f"support.retry_interval must be a whole number of seconds, at least "
-                f"{_SUPPORT_RETRY_INTERVAL_MIN}, got {interval!r}"
+                f"support.retry_interval must be a whole number of minutes in seconds (a multiple "
+                f"of {_SUPPORT_RETRY_INTERVAL_MIN}, at least {_SUPPORT_RETRY_INTERVAL_MIN}): the "
+                f"scheduler runs on whole minutes, got {interval!r}"
             ),
         )
 
@@ -1902,7 +1908,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 900,
             "hint": (
-                "Seconds between retries of sends that did not complete (min 60, default 900). "
+                "Seconds between retries of sends that did not complete, minutes-granular: a "
+                "multiple of 60, min 60, default 900. "
                 "The retry job is registered when the scheduler starts, so a change here, or "
                 "turning the mirror on for the first time, is retried on the new footing only "
                 "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."

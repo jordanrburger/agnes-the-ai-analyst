@@ -2939,8 +2939,9 @@ value clears the 32-character floor (never a value); `PUT {name}` with
 `{"value": "..."}` stores or rotates it (400 `unknown_support_secret`, 400 for
 an empty value or one shorter than 32 characters, 409
 `vault_key_not_configured` without `AGNES_VAULT_KEY`); `DELETE {name}` clears
-it. An environment variable of the same name always wins over the vault. Read
-on every request, so a write takes effect without a restart. Audit actions
+it. `{name}` is the variable name; the vault rows themselves are
+`support/intake_secret` and `support/push_secret`. An environment variable of
+the same name always wins over the vault. Read on every request, so a write takes effect without a restart. Audit actions
 `support.secret.set|clear|read`, params always empty. CLI:
 `agnes admin support-secret status|set|clear` (the value comes from a hidden
 prompt). Deliberately not MCP-exposed.
@@ -3551,8 +3552,9 @@ caller has authenticated.
 Config: `support.intake_url`, `support.cutover_at`,
 `support.retry_interval` in `instance.yaml`, editable in `/admin/server-config`
 (each overridden by its `AGNES_SUPPORT_*` variable, which renders the field
-read-only). `AGNES_SUPPORT_INTAKE_SECRET` and `AGNES_SUPPORT_PUSH_SECRET`
-resolve from the environment, then the vault (`/api/admin/support-secrets`
+read-only; the editor refuses a `retry_interval` that is not a multiple of 60,
+since the scheduler runs on whole minutes). `AGNES_SUPPORT_INTAKE_SECRET` and
+`AGNES_SUPPORT_PUSH_SECRET` resolve from the environment, then the vault (`/api/admin/support-secrets`
 below), and never from `instance.yaml`. All five are read per call, so a
 change needs no restart, with one exception: the scheduler registers the
 `support-sync` retry row, and its cadence, when it starts.

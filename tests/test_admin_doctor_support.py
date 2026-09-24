@@ -344,9 +344,10 @@ class TestSupportMirrorSection:
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
         _reset_ephemeral_key_for_tests()
         try:
-            system_secrets_repo().upsert("AGNES_SUPPORT_PUSH_SECRET", self.SECRET)
+            system_secrets_repo().upsert("support/push_secret", self.SECRET)
             report = _run(seeded_app["client"], seeded_app["admin_token"])
         finally:
+            system_secrets_repo().delete("support/push_secret")
             _reset_ephemeral_key_for_tests()
         assert self.SECRET not in str(report)
         assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is True
@@ -375,6 +376,45 @@ class TestSupportMirrorSection:
             _reset_ephemeral_key_for_tests()
         assert report["secrets"]["SLACK_BOT_TOKEN"] is True
         assert "xoxb-" + "t" * 30 not in str(report)
+
+    def test_a_vault_row_for_an_env_only_name_is_not_present(self, seeded_app, monkeypatch):
+        """SMTP_PASSWORD is read from the environment only, so a vault row of
+        that name is nothing its reader would use and must not read present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SMTP_PASSWORD", "p" * 40)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("SMTP_PASSWORD")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SMTP_PASSWORD"] is False
+
+    def test_a_support_row_under_the_variable_name_is_not_present(self, seeded_app, monkeypatch):
+        """The support secrets live under ``support/<name>``; a row keyed by
+        the variable name is not what the resolver reads."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("AGNES_SUPPORT_PUSH_SECRET", self.SECRET)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("AGNES_SUPPORT_PUSH_SECRET")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"]["AGNES_SUPPORT_PUSH_SECRET"] == "unset"
 
     def test_the_bundle_and_the_deploy_gate_grade_the_same_instance_alike(self, seeded_app, monkeypatch):
         """One verdict, two surfaces. They had no shared owner before, and a
