@@ -20,7 +20,7 @@ instance:
                                      # product name + running build — it never
                                      # invents an attribution.
   # privacy_policy_url: "https://example.com/legal/privacy"
-                                     # Your organization's own privacy policy (http(s), mailto: or a
+                                     # Your organization's own privacy policy (an http(s) URL or a
                                      # relative path). When set, /privacy
                                      # redirects there instead of rendering the built-in page.
                                      # Agnes is self-hosted, so YOU are the data controller — the
@@ -59,9 +59,9 @@ instance:
                                      # above still win. Env override: AGNES_BRAND_FILE.
                                      # Unset → the bundled look, byte-for-byte as today.
                                      # See docs/branding.md.
-  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name (letters, digits, spaces, . _ -
-                                     # and parentheses; no quotes or shell syntax: the install guide
-                                     # pastes it into a shell command) for the analyst's local
+  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name (letters, digits, . _ - only: the
+                                     # install guide prints it unquoted in shell commands, and a space
+                                     # or parenthesis is not safe there) for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from
                                      # `brand` by stripping non-alphanumerics ("Foundry AI" ->
                                      # "FoundryAI"). Set explicitly only if you want a folder

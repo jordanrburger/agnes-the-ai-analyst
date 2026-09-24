@@ -759,15 +759,18 @@ that are raw markup by design — `logo_svg`, `logo_mark_svg`, `support`, `overv
 unescaped for everyone, the pre-auth login page included. Only an actual change to
 a non-empty value counts: resending the stored value, resending a blank default or
 clearing the field needs no confirmation. `GET /api/admin/server-config` lists these
-as `danger_fields`. Comparison ignores line breaks: the editor's text inputs strip them, so
-a multi-line value resent flattened is not a change (and keeps its stored form). Three
-leaves that are not markup but reach a page in a way HTML escaping cannot fix are
-validated instead of confirmed, and only when the save CHANGES them (a stored value that
-predates the check never blocks an unrelated save): `instance.privacy_policy_url` (a link
-on the login page and in every footer) may not use a scheme other than `http`, `https` or
-`mailto`; `instance.workspace_dir` (pasted into a shell command) must be a plain folder
-name without shell syntax (letters, digits, spaces, `.`, `_`, `-` and parentheses); a
-`theme.*` colour, font or radius value
+as `danger_fields`. The editor's text inputs strip line breaks, so a multi-line value it
+resends untouched arrives flattened: a resend that is exactly the stored value minus its
+line breaks is not a change and keeps the stored form, while any other change of line
+breaks is one (in a script a newline ends a `//` comment). Three leaves that are not
+markup but reach a page in a way HTML escaping cannot fix are validated instead of
+confirmed, and only when the save CHANGES them (a stored value that predates the check
+never blocks an unrelated save): `instance.privacy_policy_url` (a link on the login page
+and in every footer, and the target `/privacy` redirects to) must be an `http(s)` URL or a
+relative link, so `javascript:`, `data:` and `mailto:` are refused; `instance.workspace_dir`
+(printed unquoted inside shell commands, where a space splits it and a parenthesis lets zsh
+run code) may only hold letters, digits, `.`, `_` and `-`; a `theme.*` colour, font or
+radius value
 (written into a `<style>` declaration) may not contain `;`, quotes, `&`, braces, `<`, `>`,
 `@`, a backslash, a comment, `url(` or `expression(` — all answer 422. The retired
 `theme.font_url` reaches no declaration and is not checked.

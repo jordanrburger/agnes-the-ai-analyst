@@ -20,6 +20,11 @@ folder name pasted into a shell command (escaping is not shell quoting).
 from __future__ import annotations
 
 import ast
+import html as html_lib
+import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -183,9 +188,10 @@ def _html_get_routes(app) -> list[str]:
 
 
 def test_no_page_renders_a_text_leaf_unescaped(seeded_app, tmp_path, monkeypatch):
-    """The six pages above are the ones somebody knew about. This walks EVERY parameter-free HTML page, as an
-    admin and as an anonymous visitor, so a leaf that turns up somewhere nobody looked is caught too (a
-    `{{ instance_brand | safe }}` on /how-it-works left the six-page sweep green)."""
+    """The six pages above are the ones somebody knew about. This walks every parameter-free HTML page that
+    renders under the test fixture (most of them: `/chat` and `/chats` need the chat config the lifespan sets
+    and answer 500 here), as an admin and as an anonymous visitor, so a leaf that turns up somewhere nobody
+    looked is caught too (a `{{ instance_brand | safe }}` on /how-it-works left the six-page sweep green)."""
     leaves = (*TEXT_LEAVES, *EXTRA_SWEPT_LEAVES)
     _write_overlay(tmp_path, monkeypatch, {leaf: _canary(leaf) for leaf in leaves})
     from fastapi.testclient import TestClient
@@ -264,12 +270,17 @@ def _instance_leaves_read_by_the_app() -> set[str]:
         "java\tscript:alert(1)",
         "java\nscript:alert(1)",
         "\x01javascript:alert(1)",
+        "\u00a0javascript:alert(1)",
         "data:text/html,<script>alert(1)</script>",
         "vbscript:msgbox(1)",
         "file:///etc/passwd",
+        # `/privacy` redirects to this value and a crawler cannot follow these
+        "mailto:privacy@example.com",
+        "ftp://files.example/privacy",
+        "tel:+420123456789",
     ],
 )
-def test_a_script_scheme_privacy_policy_url_from_the_environment_is_not_rendered_as_a_link(
+def test_a_privacy_policy_url_that_is_not_http_or_relative_from_the_environment_is_not_rendered_as_a_link(
     value, seeded_app, monkeypatch
 ):
     monkeypatch.setenv("AGNES_PRIVACY_POLICY_URL", value)
@@ -286,13 +297,12 @@ def test_a_script_scheme_privacy_policy_url_from_the_environment_is_not_rendered
     [
         "https://example.com/legal/privacy",
         "http://intranet.example/policy",
-        "mailto:privacy@example.com",
         "//cdn.example.com/policy",
         "/legal/privacy",
         "www.example.com/privacy",
     ],
 )
-def test_a_link_that_cannot_run_script_is_rendered_as_the_link(value, seeded_app, monkeypatch):
+def test_an_http_or_relative_privacy_policy_url_is_rendered_as_the_link(value, seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_PRIVACY_POLICY_URL", value)
     html = _get(seeded_app, "/login", None)
     assert f'href="{value}"' in html
@@ -345,14 +355,39 @@ def test_a_theme_value_is_rendered_as_the_declaration_it_is(seeded_app, tmp_path
     assert "--font-primary: Inter, system-ui, sans-serif;" in html
 
 
-@pytest.mark.parametrize(
-    "value",
-    ["x'; touch /tmp/pwned; echo '", "a;b", "a&b", "a|b", "a`id`", "../x", "x/y", "$(id)", "-rf", ".hidden", "x" * 65],
-)
-def test_a_workspace_dir_that_is_not_a_plain_folder_name_is_not_used(value, seeded_app, tmp_path, monkeypatch):
-    """`instance.workspace_dir` is pasted, unquoted, into `mkdir -p ~/<name>` by the install guide. HTML
-    escaping does not make a shell command safe, so the resolver falls back to the name derived from the
-    brand instead of honouring it."""
+#: Names the resolver must never honour: the guide prints the folder UNQUOTED in `mkdir -p ~/<name>`, `cd ~/<name>`
+#: and a `yolo()` function appended to ~/.zshrc, where a space splits the word and shell syntax runs.
+HOSTILE_WORKSPACE_DIRS = [
+    "x'; touch /tmp/pwned; echo '",
+    "a;b",
+    "a&b",
+    "a|b",
+    "a`id`",
+    'a"b',
+    "../x",
+    "x/y",
+    "$(id)",
+    "-rf",
+    ".hidden",
+    "x" * 65,
+    "a b",
+    "My Team AI",
+    "Team (Prod)",
+    # zsh runs code from a glob qualifier on a word like `.`: `(e<delim>code<delim>)`
+    "a .(e0marker pwned0)",
+    "a .(e:marker pwned:)",
+    "a =(marker)",
+    "a <(marker)",
+    "a\nb",
+]
+
+
+@pytest.mark.parametrize("value", HOSTILE_WORKSPACE_DIRS)
+def test_a_workspace_dir_that_the_guides_unquoted_commands_cannot_carry_is_not_used(
+    value, seeded_app, tmp_path, monkeypatch
+):
+    """HTML escaping does not make a shell command safe, so the resolver falls back to the name derived from the
+    brand instead of honouring the override."""
     _write_overlay(tmp_path, monkeypatch, {"brand": "Acme", "workspace_dir": value})
     import app.instance_config as ic
 
@@ -362,11 +397,46 @@ def test_a_workspace_dir_that_is_not_a_plain_folder_name_is_not_used(value, seed
     assert f"~/{value}" not in html
 
 
-@pytest.mark.parametrize(
-    "value", ["FoundryAI", "agnes-workspace", "Účetnictví", "a.b_c-d", "My Team AI", "Team (Prod)"]
-)
+@pytest.mark.parametrize("value", ["FoundryAI", "agnes-workspace", "Účetnictví", "a.b_c-d"])
 def test_a_plain_workspace_dir_is_used_as_given(value, tmp_path, monkeypatch):
     _write_overlay(tmp_path, monkeypatch, {"brand": "Acme", "workspace_dir": value})
     import app.instance_config as ic
 
     assert ic.get_workspace_dir_name() == value
+
+
+def _guide_command(page: str, element_id: str) -> str:
+    match = re.search(rf'id="{element_id}">(.*?)</(?:span|pre)>', page, re.DOTALL)
+    assert match, f"{element_id} is not on the page"
+    return html_lib.unescape(match.group(1)).strip()
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+def test_the_guides_command_cannot_run_code_whatever_workspace_dir_says(shell, seeded_app, tmp_path, monkeypatch):
+    """The name reaches a real shell here, not a regex: the command the page prints is run for every hostile
+    name (and one fine one) with a `marker` executable on PATH that leaves a file behind if it is ever run. The
+    zsh case is the one the first allowlist failed: `.(e0marker pwned0)` is a glob qualifier that runs code."""
+    if shutil.which(shell) is None:
+        pytest.skip(f"{shell} is not installed")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ran = tmp_path / "marker-ran"
+    marker = bin_dir / "marker"
+    marker.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+    marker.chmod(0o755)
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme")
+    for index, name in enumerate([*HOSTILE_WORKSPACE_DIRS, "Acme-Data.2026_x"]):
+        monkeypatch.setenv("AGNES_WORKSPACE_DIR_NAME", name)
+        command = _guide_command(_get(seeded_app, "/home", "analyst_token"), "install-cmd-mkdir-unix")
+        home = tmp_path / f"home{index}"
+        home.mkdir()
+        subprocess.run(
+            [shell, "-c", command],
+            cwd=home,
+            env={"HOME": str(home), "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert not ran.exists(), f"{shell} ran code from workspace_dir={name!r}: {command!r}"
+        assert len(list(home.iterdir())) == 1, f"{command!r} made {sorted(p.name for p in home.iterdir())}"

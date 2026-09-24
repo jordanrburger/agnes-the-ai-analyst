@@ -1718,7 +1718,7 @@ def get_instance_brand() -> str:
 _URL_DROPPED = str.maketrans("", "", "\t\n\r")
 _URL_EDGE_CHARS = "".join(map(chr, range(0x21)))
 _URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*(?=:)")
-_SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto"})
+_SAFE_LINK_SCHEMES = frozenset({"http", "https"})
 
 
 def is_safe_link_href(value: str) -> bool:
@@ -1726,9 +1726,10 @@ def is_safe_link_href(value: str) -> bool:
 
     The privacy policy link is an ``<a href>`` on the pre-auth /login page and in every footer.
     Jinja autoescape keeps a quote from leaving the attribute but does nothing about the SCHEME, so
-    ``javascript:`` or ``data:`` would run on click. Allowed: ``http:``, ``https:``, ``mailto:`` and
-    anything with no scheme (a path, ``//host/path``, ``?q``, ``#anchor``), which inherits the page's
-    own. The value is read the way a browser's URL parser reads it (see ``_URL_DROPPED``).
+    ``javascript:`` or ``data:`` would run on click. Allowed: ``http:``, ``https:`` and anything with no
+    scheme (a path, ``//host/path``, ``?q``, ``#anchor``), which inherits the page's own; ``mailto:`` is not,
+    because ``/privacy`` redirects to this value and a crawler cannot follow it. The value is read the way a
+    browser's URL parser reads it (see ``_URL_DROPPED``).
     """
     candidate = str(value or "").translate(_URL_DROPPED).strip(_URL_EDGE_CHARS)
     match = _URL_SCHEME_RE.match(candidate)
@@ -1752,9 +1753,9 @@ def get_privacy_policy_url() -> str:
     Resolution: ``AGNES_PRIVACY_POLICY_URL`` env > ``instance.privacy_policy_url``
     YAML > ``""`` (render the built-in page).
 
-    A scheme other than ``http(s):`` and ``mailto:`` (see :func:`is_safe_link_href`)
-    resolves to ``""`` so the built-in page renders instead of a link a browser should not
-    follow. ``str()`` because YAML can hand back a scalar that is not a string.
+    A scheme other than ``http(s):`` (see :func:`is_safe_link_href`) resolves to ``""`` so the
+    built-in page renders instead of a link a browser should not follow. ``str()`` because YAML
+    can hand back a scalar that is not a string.
     """
     raw = os.environ.get("AGNES_PRIVACY_POLICY_URL")
     if raw is None:
@@ -2106,16 +2107,17 @@ def get_custom_scripts() -> list[dict]:
     return out
 
 
-_WORKSPACE_DIR_NAME_RE = re.compile(r"\w[\w .()-]{0,63}")
+_WORKSPACE_DIR_NAME_RE = re.compile(r"\w[\w.-]{0,63}")
 
 
 def is_safe_workspace_dir_name(value: str) -> bool:
-    """True for a single-segment folder name free of shell syntax.
+    """True for a single-segment folder name that the install guide's UNQUOTED commands can carry.
 
-    The install guide pastes it into ``mkdir -p ~/<name>``, and HTML escaping is not shell quoting. Letters
-    and digits of any script, spaces, ``_``, ``.``, ``-`` and parentheses are kept (an operator may name the
-    folder "My Team (Prod)"); nothing that can start a second command gets through: no quotes, ``;``,
-    ``&``, ``|``, ``<``, ``>``, ``$``, backticks, backslashes, slashes or globs.
+    The guide prints it inside ``mkdir -p ~/<name>``, ``cd ~/<name>`` and a ``yolo()`` function it tells the
+    analyst to append to ``~/.zshrc`` (a PowerShell profile on Windows), and HTML escaping is not shell
+    quoting. Letters and digits of any script, ``_``, ``.`` and ``-`` (never first), and nothing else: a
+    space splits the word, and a parenthesis is enough for zsh to run code (``.(e:cmd:)`` is a glob
+    qualifier), so neither is allowed.
     """
     return _WORKSPACE_DIR_NAME_RE.fullmatch(value) is not None
 

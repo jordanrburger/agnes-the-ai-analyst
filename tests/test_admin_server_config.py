@@ -1269,19 +1269,24 @@ class TestDangerFields:
         )
         assert follow_up.status_code == 200, follow_up.text
 
-    def test_the_gate_is_evaluated_while_the_overlay_lock_is_held(self, seeded_app, tmp_path, monkeypatch):
-        """A gate computed from a snapshot read BEFORE the lock could disagree with the merge and the audit diff
-        under a concurrent save; this fails if the check moves back out."""
+    def test_the_gate_and_the_sink_checks_run_while_the_overlay_lock_is_held(self, seeded_app, tmp_path, monkeypatch):
+        """Both read the STORED snapshot the merge and the audit diff are computed from. Read before the lock they
+        could disagree with those under a concurrent save; this fails if either check moves back out."""
         import app.api.admin as admin_module
 
-        real = admin_module._danger_fields_touched
-        seen: list[bool] = []
+        seen: dict[str, bool] = {}
 
-        def spy(current, sections):
-            seen.append(admin_module._overlay_write_lock.locked())
-            return real(current, sections)
+        def spy(name):
+            real = getattr(admin_module, name)
 
-        monkeypatch.setattr(admin_module, "_danger_fields_touched", spy)
+            def wrapper(*args):
+                seen[name] = admin_module._overlay_write_lock.locked()
+                return real(*args)
+
+            monkeypatch.setattr(admin_module, name, wrapper)
+
+        spy("_danger_fields_touched")
+        spy("_validate_sink_values_in_patch")
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         resp = seeded_app["client"].post(
@@ -1290,7 +1295,7 @@ class TestDangerFields:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200, resp.text
-        assert seen == [True]
+        assert seen == {"_danger_fields_touched": True, "_validate_sink_values_in_patch": True}
 
     def test_a_multiline_leaf_resent_flattened_is_not_a_change_and_keeps_its_form(
         self, seeded_app, tmp_path, monkeypatch
@@ -1327,22 +1332,73 @@ class TestDangerFields:
         assert resp.status_code == 400, resp.text
         assert "instance.logo_svg" in resp.json()["detail"]
 
-    def test_adding_line_breaks_alone_is_no_danger_change_and_is_applied_as_sent(
-        self, seeded_app, tmp_path, monkeypatch
-    ):
+    def test_a_newline_only_edit_of_a_script_needs_confirmation(self, seeded_app, tmp_path, monkeypatch):
+        """A newline ends a `//` comment, so moving one can change what runs: it is an edit, not formatting.
+        `custom_scripts` is edited as a JSON textarea that keeps its newlines, so it gets no flatten tolerance."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
         overlay = state / "instance.yaml"
-        overlay.write_text(yaml.dump({"instance": {"logo_svg": "<svg><g/></svg>"}}))
-        pretty = "<svg>\n<g/>\n</svg>"
+
+        def entry(html):
+            return {"name": "a", "enabled": True, "placement": "body_end", "html": html}
+
+        overlay.write_text(
+            yaml.dump({"instance": {"custom_scripts": [entry("<script>window.a = 1; // window.b = 2;</script>")]}})
+        )
+        edited = [entry("<script>window.a = 1; //\nwindow.b = 2;</script>")]
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        refused = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"custom_scripts": edited}}},
+            headers=_auth(token),
+        )
+        assert refused.status_code == 400, refused.text
+        assert "instance.custom_scripts" in refused.json()["detail"]
+        accepted = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"custom_scripts": edited}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert yaml.safe_load(overlay.read_text())["instance"]["custom_scripts"] == edited
+
+    @pytest.mark.parametrize(
+        "stored, edited",
+        [
+            ("<svg><g/></svg>", "<svg>\n<g/>\n</svg>"),  # line breaks added to a one-line leaf
+            ("<svg>\n  <g/>\n</svg>\n", "<svg>\n<g/>\n</svg>"),  # line breaks moved in a multi-line leaf
+        ],
+    )
+    def test_changing_the_line_breaks_of_a_leaf_is_an_edit(self, stored, edited, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(yaml.dump({"instance": {"logo_svg": stored}}))
         resp = seeded_app["client"].post(
             "/api/admin/server-config",
-            json={"sections": {"instance": {"logo_svg": pretty}}},
+            json={"sections": {"instance": {"logo_svg": edited}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 400, resp.text
+        assert "instance.logo_svg" in resp.json()["detail"]
+
+    def test_a_confirmed_flattened_and_changed_leaf_is_applied_as_sent(self, seeded_app, tmp_path, monkeypatch):
+        """The stored value is only kept for a resend that is nothing but flattened: an edit, confirmed, wins."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        overlay = state / "instance.yaml"
+        overlay.write_text(yaml.dump({"instance": {"logo_svg": "<svg>\n  <g/>\n</svg>\n"}}))
+        changed = "<svg>  <g/><script>1</script></svg>"
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_svg": changed}}, "confirm_danger": True},
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200, resp.text
-        assert yaml.safe_load(overlay.read_text())["instance"]["logo_svg"] == pretty
+        assert yaml.safe_load(overlay.read_text())["instance"]["logo_svg"] == changed
 
 
 class TestSinkValueValidation:
@@ -1376,13 +1432,20 @@ class TestSinkValueValidation:
             " javascript:alert(1)",
             "java\tscript:alert(1)",
             "\x01javascript:alert(1)",
+            "\u00a0javascript:alert(1)",
             "data:text/html,<script>alert(1)</script>",
             "vbscript:msgbox(1)",
             "file:///etc/passwd",
+            # `/privacy` REDIRECTS to this value, and a crawler cannot follow these:
+            "mailto:privacy@example.com",
+            "ftp://files.example/privacy",
+            "tel:+420123456789",
             5,
         ],
     )
-    def test_a_script_scheme_privacy_policy_url_is_refused(self, value, seeded_app, tmp_path, monkeypatch):
+    def test_a_privacy_policy_url_that_is_not_http_or_relative_is_refused(
+        self, value, seeded_app, tmp_path, monkeypatch
+    ):
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"privacy_policy_url": value}})
         assert resp.status_code == 422, resp.text
         assert "privacy_policy_url" in resp.json()["detail"]
@@ -1392,7 +1455,6 @@ class TestSinkValueValidation:
         [
             "https://example.com/legal/privacy",
             "http://intranet.example/policy",
-            "mailto:privacy@example.com",
             "//cdn.example.com/policy",
             "/legal/privacy",
             "www.example.com/privacy",
@@ -1400,7 +1462,7 @@ class TestSinkValueValidation:
             None,
         ],
     )
-    def test_a_link_that_cannot_run_script_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
+    def test_an_http_or_relative_privacy_policy_url_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"privacy_policy_url": value}})
         assert resp.status_code == 200, resp.text
 
@@ -1424,6 +1486,12 @@ class TestSinkValueValidation:
             "a`id`",
             "a\nb",
             'a"b',
+            "a b",
+            "My Team AI",
+            "Team (Prod)",
+            # zsh runs code from a glob qualifier on a word like `.`: `(e<delim>code<delim>)`
+            "a .(e0marker pwned0)",
+            "a .(e:marker pwned:)",
             "../x",
             "x/y",
             "$(id)",
@@ -1445,9 +1513,6 @@ class TestSinkValueValidation:
             "agnes-workspace",
             "Účetnictví",
             "a.b_c-d",
-            "My Team AI",
-            "Team (Prod)",
-            "My Team (Prod) v2.0",
             "",
         ],
     )

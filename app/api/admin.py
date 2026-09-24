@@ -277,10 +277,10 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
     if value is not None:
         if not isinstance(value, str):
             raise HTTPException(status_code=422, detail="instance.privacy_policy_url must be a string")
-        if value.strip() and not is_safe_link_href(value):
+        if value.strip() and not is_safe_link_href(value.strip()):
             raise HTTPException(
                 status_code=422,
-                detail="instance.privacy_policy_url must be an http(s) or mailto: URL, or a relative path",
+                detail="instance.privacy_policy_url must be an http(s) URL or a relative path",
             )
 
     value = changed_value("instance", "workspace_dir")
@@ -288,8 +288,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
     if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
         raise HTTPException(
             status_code=422,
-            detail="instance.workspace_dir must be a plain folder name: letters, digits, spaces, '.', '_', '-' and "
-            "parentheses",
+            detail="instance.workspace_dir must be a plain folder name: letters, digits, '.', '_' and '-'",
         )
 
     for key in THEME_CSS_VAR_MAP:
@@ -1495,43 +1494,40 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
             new_value = patch[field]
             if not _is_meaningfully_set(new_value):
                 continue
-            if _newline_free(new_value) != _newline_free(current_section.get(field)):
-                touched.append(f"{section}.{field}")
+            stored = current_section.get(field)
+            if new_value == stored or _is_flatten_artifact(stored, new_value):
+                continue
+            touched.append(f"{section}.{field}")
     return touched
 
 
-def _has_newline(value: Any) -> bool:
-    if isinstance(value, str):
-        return "\n" in value or "\r" in value
-    if isinstance(value, list):
-        return any(_has_newline(v) for v in value)
-    if isinstance(value, dict):
-        return any(_has_newline(v) for v in value.values())
-    return False
+def _has_newline(value: str) -> bool:
+    return "\n" in value or "\r" in value
 
 
-def _newline_free(value: Any) -> Any:
-    """``value`` with every CR and LF removed from every string in it.
+def _is_flatten_artifact(stored: Any, new: Any) -> bool:
+    """``new`` is ``stored`` with its line breaks stripped and carries none of its own.
 
-    The editor renders the raw-markup leaves as ``<input type="text">``, and the value of a text input has no
-    line breaks. A leaf stored as a YAML block scalar (the way ``config/instance.yaml.example`` writes them)
-    therefore comes back flattened on every save, whether or not the operator touched it.
+    That is what the editor's ``<input type="text">`` sends back for an UNTOUCHED multi-line string leaf (the
+    way ``config/instance.yaml.example`` writes a logo, as a ``|`` block scalar): the value of a text input
+    has no line breaks. It is not an edit. Anything else is one, a change of line breaks included: in a
+    script a newline ends a ``//`` comment, so moving one can change what runs. Lists (``custom_scripts``,
+    edited as a JSON textarea that keeps its newlines) get no such tolerance.
     """
-    if isinstance(value, str):
-        return value.replace("\r", "").replace("\n", "")
-    if isinstance(value, list):
-        return [_newline_free(v) for v in value]
-    if isinstance(value, dict):
-        return {k: _newline_free(v) for k, v in value.items()}
-    return value
+    return (
+        isinstance(stored, str)
+        and isinstance(new, str)
+        and _has_newline(stored)
+        and not _has_newline(new)
+        and stored.replace("\r", "").replace("\n", "") == new
+    )
 
 
 def _restore_flattened_danger_leaves(current: dict, sections: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Keep a stored multi-line raw-markup leaf that the editor sent back flattened.
+    """Keep a stored multi-line raw-markup leaf that the editor sent back flattened (see ``_is_flatten_artifact``).
 
-    That is not an edit, and for a script whose ``//`` comment ran to the end of its line it would be a break.
-    So when a resent leaf equals the stored one apart from line breaks and carries none of its own, the stored
-    value is kept. A value WITH line breaks, or one that differs in anything else, is applied as sent.
+    The resend is not an edit, and rewriting the stored value with it would, for a script whose ``//`` comment
+    ran to the end of its line, break it. Anything that is an edit is applied as sent.
     """
     out = dict(sections)
     for section, fields in _DANGER_FIELDS.items():
@@ -1541,16 +1537,12 @@ def _restore_flattened_danger_leaves(current: dict, sections: dict[str, dict[str
             continue
         kept = dict(patch)
         for field in fields:
-            if field not in patch or field not in current_section:
-                continue
-            new_value, stored = patch[field], current_section[field]
             if (
-                new_value != stored
-                and _has_newline(stored)
-                and not _has_newline(new_value)
-                and _newline_free(new_value) == _newline_free(stored)
+                field in patch
+                and field in current_section
+                and _is_flatten_artifact(current_section[field], patch[field])
             ):
-                kept[field] = stored
+                kept[field] = current_section[field]
         out[section] = kept
     return out
 

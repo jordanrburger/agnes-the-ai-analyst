@@ -22,12 +22,22 @@
   records `danger_fields`. The gate is per leaf, not per section, and fires only
   on an actual change to a non-empty value: the editor resends every leaf of the
   section it saves, so a routine edit to `instance.name`, `subtitle` or `theme`
-  is unaffected, and so is resending the stored value or clearing a field. Line
-  breaks do not count as a change: the editor's text inputs strip them, so a
+  is unaffected, and so is resending the stored value or clearing a field. One
+  more resend is not an edit: the editor's text inputs strip line breaks, so a
   multi-line value (the way `config/instance.yaml.example` writes a logo) comes
-  back flattened on every save; that is not an edit, and the stored value is kept
-  as it was. Automation that applies one of these leaves without the flag now
-  gets the 400.
+  back flattened on every save, and a resend that is exactly the stored value
+  minus its line breaks keeps the stored value untouched. Any other change of
+  line breaks is an edit, because in a script a newline ends a `//` comment.
+  Automation that applies one of these leaves without the flag now gets the 400.
+- **BREAKING (rare)** An `instance.workspace_dir` (or
+  `AGNES_WORKSPACE_DIR_NAME`) with a space, a parenthesis or any character other
+  than letters, digits, `.`, `_` and `-` (at most 64, not starting with `.` or
+  `-`) is no longer used: the name derived from the brand is used instead, and a
+  warning names the value once. The install guide prints the folder name
+  unquoted inside `mkdir -p ~/<name>`, `cd ~/<name>` and a `yolo()` function it
+  tells the analyst to append to `~/.zshrc`; a space splits the word there, and in
+  zsh a parenthesis is enough to run code (`.(e:cmd:)` is a glob qualifier). A
+  value that cannot be used is also refused when saved (422).
 
 ### Fixed
 - **Four more ways a config value reached other people in a form that HTML
@@ -35,19 +45,15 @@
   the subtitle of `/mcp-connect` (open to any signed-in user),
   `/admin/data-sources` and `/admin/mcp-sources` and rendered raw; it is now
   escaped there, as it already is on `/home`. `instance.privacy_policy_url`, a
-  link on the pre-auth `/login` page and in every footer, may not use a script
-  scheme (`javascript:`, `data:`, `vbscript:`, ...): such a value is refused when
-  saved (422) and ignored when it comes from the environment; `http(s):`,
-  `mailto:` and relative links are fine. A `theme.*` value is written into a
-  `<style>` block, which does not decode the entities escaping produces, so an
-  escaped quote (`&#39;`) ends the declaration and what follows becomes a
+  link on the pre-auth `/login` page, in every footer and the target `/privacy`
+  redirects to, must be an `http(s)` URL or a relative link: `javascript:`,
+  `data:`, `mailto:`, `ftp:` and every other scheme are refused when saved (422)
+  and ignored when they come from the environment. A `theme.*` value is written
+  into a `<style>` block, which does not decode the entities escaping produces,
+  so an escaped quote (`&#39;`) ends the declaration and what follows becomes a
   declaration of its own: a value with a quote, `&`, `;`, braces, `<`, `>`, `@`,
   a backslash, a comment, `url(` or `expression(` is refused when saved and
   skipped when rendered. A quoted font family therefore never worked; write
-  `Inter, system-ui, sans-serif`. A trailing `;` is dropped, not refused.
-  `instance.workspace_dir`, which the install guide pastes into `mkdir -p
-  ~/<name>`, may not carry shell syntax (quotes, `;`, `&`, `|`, `<`, `>`, `$`,
-  backticks, backslashes, slashes); spaces and parentheses stay allowed, and
-  anything else falls back to the name derived from the brand. Only a value a
-  save changes is checked, so one that is already stored never blocks an
-  unrelated save.
+  `Inter, system-ui, sans-serif`. A trailing `;` is dropped, not refused. These
+  checks apply to a value a save changes, so one that is already stored never
+  blocks an unrelated save; the page skips it at render.

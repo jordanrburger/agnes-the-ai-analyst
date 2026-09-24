@@ -1995,24 +1995,23 @@ function diffPreview(section, patch) {
   const rows = [];
   for (const [k, v] of Object.entries(patch)) {
     const b = before[k];
-    if (JSON.stringify(stripNewlines(b)) !== JSON.stringify(stripNewlines(v))) {
+    if (JSON.stringify(b) !== JSON.stringify(v) && !isFlattenArtifact(b, v)) {
       rows.push({ path: `${section}.${k}`, before: b, after: v });
     }
   }
   return rows;
 }
 
-// The value with every CR and LF removed from every string in it. The raw-markup
-// leaves are rendered as <input type="text">, whose value has no line breaks, so a
-// leaf stored as a multi-line YAML block scalar comes back flattened on every save
-// whether or not it was touched. Mirrors `_newline_free` in app/api/admin.py.
-function stripNewlines(v) {
-  if (typeof v === "string") return v.replace(/[\r\n]/g, "");
-  if (Array.isArray(v)) return v.map(stripNewlines);
-  if (v && typeof v === "object") {
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripNewlines(x)]));
-  }
-  return v;
+// True when `next` is `stored` with its line breaks stripped and carries none of its own —
+// what the <input type="text"> the editor renders for a string leaf sends back for an
+// UNTOUCHED multi-line value (a YAML block scalar), because the value of a text input has
+// no line breaks. It is not an edit. Anything else is one, a change of line breaks
+// included (in a script a newline ends a `//` comment). Mirrors `_is_flatten_artifact`
+// in app/api/admin.py.
+function isFlattenArtifact(stored, next) {
+  return typeof stored === "string" && typeof next === "string"
+    && /[\r\n]/.test(stored) && !/[\r\n]/.test(next)
+    && stored.replace(/[\r\n]/g, "") === next;
 }
 
 // False for "nothing here" — undefined/null/""/[]/{}. `collectSection`
@@ -2042,7 +2041,7 @@ function dangerFieldsTouched(section, patch) {
     if (!(field in patch)) continue;
     const newVal = patch[field];
     if (!isMeaningfullySet(newVal)) continue;
-    if (JSON.stringify(stripNewlines(newVal)) !== JSON.stringify(stripNewlines(before[field]))) {
+    if (JSON.stringify(newVal) !== JSON.stringify(before[field]) && !isFlattenArtifact(before[field], newVal)) {
       touched.push(`${section}.${field}`);
     }
   }
