@@ -56,6 +56,10 @@ SOURCE_TYPES: tuple[str, ...] = ("html", "markdown")
 #: Who wrote a version's summary (wave 3): the publisher or their assistant
 #: (trusted as given), or the optional server-side LLM job.
 SUMMARY_SOURCES: tuple[str, ...] = ("author", "llm")
+#: The security review a version needs before ``viewer``-mode data flows to
+#: its script (migration ``0157``, ``src/artifacts/code_review.py``). NULL on
+#: the row means "never requested"; anything but ``approved`` holds the data.
+CODE_REVIEW_STATES: tuple[str, ...] = ("pending", "approved", "flagged", "needs_admin", "error")
 
 #: Wave 2 (live data). ``none`` is the default and the only mode that
 #: needs no backing identity: ``shared`` runs every query once under the
@@ -171,12 +175,30 @@ class ArtifactVersion(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     keywords: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     summary_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    # -- migration ``0157`` -- the security review ``viewer``-mode data waits
+    # for (``src/artifacts/code_review.py``). ``code_review_run`` fences a
+    # result write to the request it answers; an admin override clears it.
+    code_review_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    code_review_findings: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    code_review_reviewer: Mapped[str | None] = mapped_column(String, nullable=True)
+    code_review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    code_review_binding: Mapped[str | None] = mapped_column(String, nullable=True)
+    code_review_policy: Mapped[str | None] = mapped_column(String, nullable=True)
+    code_review_run: Mapped[str | None] = mapped_column(String, nullable=True)
+    code_review_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    code_review_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    __table_args__ = (Index("ix_artifact_versions_state", "artifact_id", "state"),)
+    __table_args__ = (
+        Index("ix_artifact_versions_state", "artifact_id", "state"),
+        CheckConstraint(
+            "code_review_state IS NULL OR code_review_state IN ('pending', 'approved', 'flagged', 'needs_admin', 'error')",
+            name="ck_artifact_versions_code_review_state",
+        ),
+    )
 
 
 class ArtifactGrant(Base):

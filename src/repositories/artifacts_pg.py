@@ -864,6 +864,139 @@ class ArtifactsPgRepository:
             )
         return bool(result.rowcount)
 
+    # -- the viewer-data security review (migration ``0157``) -------------
+
+    def request_code_review(self, artifact_id: str, number: int, *, run: str, force: bool = False) -> bool:
+        """Mark a LIVE version's review ``pending`` under fence token ``run``.
+
+        Not forced, only a version that was never reviewed is touched, so the
+        many "make sure this version is reviewed" call sites (publish, mode
+        switch, a reader's first data call) cannot reset a verdict. Forced (a
+        re-run), the previous verdict and findings are cleared. Returns
+        whether the row was written — the caller enqueues a job only then.
+        """
+        guard = "" if force else " AND code_review_state IS NULL"
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    f"""
+                    UPDATE artifact_versions
+                       SET code_review_state = 'pending', code_review_run = :run,
+                           code_review_findings = '[]'::jsonb, code_review_reviewer = NULL,
+                           code_review_note = NULL, code_review_binding = NULL, code_review_policy = NULL,
+                           code_review_requested_at = now(),
+                           code_review_reviewed_at = NULL
+                     WHERE artifact_id = :pid AND number = :n AND state = 'live'{guard}
+                    """
+                ),
+                {"pid": artifact_id, "n": number, "run": run},
+            )
+        return bool(result.rowcount)
+
+    def set_code_review_result(
+        self,
+        artifact_id: str,
+        number: int,
+        *,
+        run: str,
+        state: str,
+        findings: list[dict],
+        reviewer: str | None,
+        note: str | None,
+        binding: str | None = None,
+        policy: str | None = None,
+    ) -> bool:
+        """Record a review outcome — ONLY while ``run`` is still the request
+        in flight. A newer request or an admin override moved (or cleared)
+        the token, and a slow job's answer to the old question is dropped.
+        ``binding`` is the content hash the verdict is about (see
+        ``src/artifacts/code_review.py::binding_for``); an approval is
+        honoured only while the version still hashes to it.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """
+                    UPDATE artifact_versions
+                       SET code_review_state = CAST(:state AS varchar), code_review_findings = CAST(:findings AS jsonb),
+                           code_review_reviewer = :reviewer, code_review_note = :note,
+                           code_review_binding = :binding, code_review_policy = :policy,
+                           code_review_reviewed_at = CASE WHEN CAST(:state AS varchar) = 'pending' THEN NULL ELSE now() END
+                     WHERE artifact_id = :pid AND number = :n AND code_review_run = :run
+                    """
+                ),
+                {
+                    "pid": artifact_id,
+                    "n": number,
+                    "run": run,
+                    "state": state,
+                    "findings": _json(list(findings)),
+                    "reviewer": reviewer,
+                    "note": note,
+                    "binding": binding,
+                    "policy": policy,
+                },
+            )
+        return bool(result.rowcount)
+
+    def override_code_review(
+        self,
+        artifact_id: str,
+        number: int,
+        *,
+        reviewer: str,
+        note: str,
+        state: str = "approved",
+        binding: str | None = None,
+        policy: str | None = None,
+    ) -> dict[str, Any] | None:
+        """An admin's decision on ONE version: ``approved`` ("approve
+        anyway") or ``needs_admin`` (an approval revoked), attributed, with
+        the reason, bound to the content hash it was made about, and the run
+        token cleared so a job in flight cannot overturn it. Findings are
+        kept — they are what the admin decided over. Returns the row BEFORE
+        the change (for the audit trail), or ``None`` when there is no such
+        live version.
+        """
+        with self._engine.begin() as conn:
+            before = (
+                conn.execute(
+                    sa.text(
+                        "SELECT code_review_state FROM artifact_versions "
+                        "WHERE artifact_id = :pid AND number = :n AND state = 'live' FOR UPDATE"
+                    ),
+                    {"pid": artifact_id, "n": number},
+                )
+                .mappings()
+                .first()
+            )
+            if before is None:
+                return None
+            conn.execute(
+                sa.text(
+                    """
+                    UPDATE artifact_versions
+                       SET code_review_state = CAST(:state AS varchar), code_review_reviewer = :reviewer,
+                           code_review_note = :note, code_review_run = NULL,
+                           code_review_binding = :binding, code_review_policy = :policy,
+                           code_review_findings = COALESCE(code_review_findings, '[]'::jsonb),
+                           code_review_requested_at = COALESCE(code_review_requested_at, now()),
+                           code_review_reviewed_at = now()
+                     WHERE artifact_id = :pid AND number = :n
+                    """
+                ),
+                {
+                    "pid": artifact_id,
+                    "n": number,
+                    "reviewer": reviewer,
+                    "note": note,
+                    "state": state,
+                    "binding": binding,
+                    "policy": policy,
+                },
+            )
+        return dict(before)
+
     def get_version(self, artifact_id: str, number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
