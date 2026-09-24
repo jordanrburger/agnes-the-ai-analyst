@@ -253,6 +253,39 @@ def test_responses_timed_out_partial_answer_persists_no_outcome(env, monkeypatch
     assert fake_repo.closed[0]["outcome"] is None
 
 
+def test_responses_flagged_needs_attention_still_persists_the_validated_outcome(env, monkeypatch):
+    """An unattended turn that auto-denied a tool call closes `needs_attention`:
+    it COMPLETED with an answer, and the validated answer is real, so it is
+    recorded alongside the attention flag."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+
+    async def _denied_run(manager, **_kwargs):
+        return {
+            "chat_id": "chat-1",
+            "answer": '{"name": "Ada", "age": 30}',
+            "timed_out": False,
+            "unattended_denials": 1,
+            "unattended_denied_tool": "Bash",
+        }
+
+    monkeypatch.setattr(runtime, "run_one_shot", _denied_run)
+    monkeypatch.setattr(runtime, "get_current_chat_manager", lambda: object())
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert fake_repo.closed[0]["status"] == "needs_attention"
+    assert fake_repo.closed[0]["attention_reason"]
+    assert fake_repo.closed[0]["outcome"] == {"name": "Ada", "age": 30}
+
+
 def test_responses_without_response_format_persists_no_outcome(env, monkeypatch):
     """No schema requested -> no outcome, ever — a bare text answer must
     never be manufactured into a structured outcome."""

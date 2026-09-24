@@ -634,6 +634,30 @@ class TestTheValidatedAnswerReachesOutcomeJson:
         assert calls[0]["status"] == "succeeded"
         assert calls[0]["outcome"] == {"summary": "ok"}
 
+    def test_a_run_flagged_needs_attention_keeps_its_validated_outcome(self, monkeypatch):
+        """`needs_attention` (an unattended turn auto-denied a tool call) flags a
+        run that COMPLETED with an answer for review — the validated answer is
+        real, so the demotion must not drop it."""
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={
+                "answer": '{"summary": "ok"}',
+                "session_id": "sess_1",
+                "usage": {},
+                "timed_out": False,
+                "parsed": {"summary": "ok"},
+                "unattended_denials": 1,
+                "unattended_denied_tool": "Bash",
+            },
+        )
+        assert calls[0]["status"] == "needs_attention"
+        assert calls[0]["attention_reason"]
+        assert calls[0]["outcome"] == {"summary": "ok"}
+
     def test_no_response_format_means_no_outcome(self, monkeypatch):
         """A run with no schema requested never sets result["parsed"] at
         all — a bare text answer must not be manufactured into an outcome."""
