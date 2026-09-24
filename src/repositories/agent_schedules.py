@@ -13,7 +13,7 @@ concurrent sweep tick can't double-fire the same row (optimistic
 concurrency, no row lock needed).
 
 NOTE (A3 PG-first ratchet): ``response_format`` is a Postgres-only column
-(``migrations/versions/0153_sched_response_format.py`` — this
+(``migrations/versions/0164_sched_response_format.py`` — this
 DuckDB ladder is frozen at v124 and does not gain it). ``create()``/
 ``update()`` take the parameter because a shared API handler
 (``app/api/agent_schedules.py``) calls both repos identically, but a

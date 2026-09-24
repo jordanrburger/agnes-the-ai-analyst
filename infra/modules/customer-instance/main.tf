@@ -223,7 +223,10 @@ locals {
   # module-wide map plus the instance's own, the latter winning.
   merged_runtime_secret_env = {
     for inst in local.all_instances :
-    inst.name => merge(var.runtime_secret_env, inst.runtime_secret_env)
+    # local.artifacts_secret_env are the module's own two HMAC entries —
+    # module-wide like var.runtime_secret_env, and still overridable by a
+    # per-VM map, which is why they sit in the middle of the merge.
+    inst.name => merge(var.runtime_secret_env, local.artifacts_secret_env, inst.runtime_secret_env)
   }
 
   # Per-VM additions to runtime_secret_env: the secret names that appear on
@@ -436,6 +439,115 @@ resource "google_service_account" "vm" {
   project      = var.gcp_project_id
 }
 
+# --- Artifacts (docs/artifacts.md; spec 2026-09-15) ---------------
+#
+# Off by default (var.artifacts_enabled). A dedicated bucket — never the
+# distribution mirror's — because artifact blobs are author content with
+# their own retention (versioned, 30-day soft delete, noncurrent versions
+# purged after 30 days) and their own access story (an HMAC key scoped to
+# THIS bucket only, not the VM SA's general storage.objectAdmin, which does
+# not exist).
+
+resource "google_storage_bucket" "artifacts" {
+  count                       = var.artifacts_enabled ? 1 : 0
+  name                        = "agnes-${var.customer_name}-artifacts"
+  project                     = var.gcp_project_id
+  location                    = var.region
+  uniform_bucket_level_access = true
+
+  lifecycle {
+    precondition {
+      condition     = length(local.artifacts_hosts_in_use) > 0
+      error_message = "artifacts_enabled = true needs a reader host on at least one VM — set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
+    }
+    precondition {
+      condition     = length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
+      error_message = "two VMs resolve to the same artifacts_host — each instance needs its own reader hostname (DNS can point a name at only one of them)."
+    }
+    precondition {
+      condition = alltrue([
+        for inst in local.all_instances : !contains(
+          compact([inst.domain, try(inst.domain_alias, "")]),
+          local.artifacts_host_by_vm[inst.name],
+        )
+      ])
+      error_message = "an instance's artifacts_host equals its domain or domain_alias — the reader host must be a separate hostname, and two Caddy site blocks sharing one address stop Caddy from starting."
+    }
+  }
+
+  versioning {
+    enabled = true
+  }
+
+  # Belt-and-suspenders retention: soft delete recovers a HARD delete (bucket
+  # or object) for 30 days; the lifecycle rule below only ever removes
+  # NONCURRENT versions the two-phase blob-delete outbox has already
+  # superseded, never a live object.
+  soft_delete_policy {
+    retention_duration_seconds = 2592000 # 30 days
+  }
+
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = 30
+    }
+    action {
+      type = "Delete"
+    }
+  }
+}
+
+# HMAC key on the VM's own service account — this is what
+# artifacts.object_store.access_key_env / secret_key_env resolve to (S3
+# SigV4 credentials for the GCS S3-interop endpoint). Scoped access below
+# (vm_artifacts_bucket) is what actually limits what the key can reach;
+# the key itself carries no permissions of its own.
+resource "google_storage_hmac_key" "artifacts" {
+  count                 = var.artifacts_enabled ? 1 : 0
+  project               = var.gcp_project_id
+  service_account_email = google_service_account.vm.email
+}
+
+resource "google_secret_manager_secret" "artifacts_access_key" {
+  count     = var.artifacts_enabled ? 1 : 0
+  secret_id = "agnes-${var.customer_name}-artifacts-access-key"
+  project   = var.gcp_project_id
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "artifacts_access_key" {
+  count       = var.artifacts_enabled ? 1 : 0
+  secret      = google_secret_manager_secret.artifacts_access_key[0].id
+  secret_data = google_storage_hmac_key.artifacts[0].access_id
+}
+
+resource "google_secret_manager_secret" "artifacts_secret_key" {
+  count     = var.artifacts_enabled ? 1 : 0
+  secret_id = "agnes-${var.customer_name}-artifacts-secret-key"
+  project   = var.gcp_project_id
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "artifacts_secret_key" {
+  count       = var.artifacts_enabled ? 1 : 0
+  secret      = google_secret_manager_secret.artifacts_secret_key[0].id
+  secret_data = google_storage_hmac_key.artifacts[0].secret
+}
+
+# roles/storage.objectAdmin scoped to the artifacts bucket ONLY — the VM
+# service account otherwise has no bucket-level storage grant at all, so this
+# is strictly additive and cannot reach any other bucket in the project.
+resource "google_storage_bucket_iam_member" "vm_artifacts_bucket" {
+  count  = var.artifacts_enabled ? 1 : 0
+  bucket = google_storage_bucket.artifacts[0].name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.vm.email}"
+}
+
 # Grant read access only to the JWT secret this module owns.
 # Not project-wide — if the customer adds unrelated secrets (e.g. Stripe key)
 # to the same project, Agnes VM must NOT be able to read them.
@@ -472,12 +584,39 @@ resource "google_secret_manager_secret_iam_member" "vm_runtime" {
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
 
+# The artifacts HMAC credentials ride the SAME runtime_secret_env
+# mechanism as every other app-level secret (Anthropic, Slack, ...) rather
+# than a bespoke template variable — the module merges its own two entries
+# into the caller-supplied map, so the generic IAM grant below and the
+# generic startup-script env-injection loop pick them up unmodified.
+locals {
+  artifacts_secret_env = var.artifacts_enabled ? {
+    (google_secret_manager_secret.artifacts_access_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY"
+    (google_secret_manager_secret.artifacts_secret_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY"
+  } : {}
+  runtime_secret_env_effective = merge(var.runtime_secret_env, local.artifacts_secret_env)
+
+  # The reader host each VM serves, "" = Artifacts off on that VM. A VM's own
+  # `artifacts_host` wins; the module-wide `var.artifacts_host` applies to the
+  # PROD VM only — module variables reach every VM of the call, and two VMs
+  # claiming one hostname means one of them serves a name DNS never sends it
+  # (and loops on its certificate). A dev VM gets Artifacts by naming its own.
+  artifacts_host_by_vm = {
+    for inst in local.all_instances : inst.name => (
+      !var.artifacts_enabled ? "" :
+      try(inst.artifacts_host, "") != "" ? inst.artifacts_host :
+      inst.name == var.prod_instance.name ? var.artifacts_host : ""
+    )
+  }
+  artifacts_hosts_in_use = compact(values(local.artifacts_host_by_vm))
+}
+
 # Grant read access to secrets that get auto-injected as .env entries (Anthropic,
-# Anthropic, Slack, etc.) per var.runtime_secret_env. The startup script
-# iterates this map and writes one `<env_var>=$(gcloud secrets ...)` line
-# per entry to /opt/agnes/.env.
+# Anthropic, Slack, etc.) per var.runtime_secret_env (plus the artifacts
+# entries merged in above). The startup script iterates this map and writes
+# one `<env_var>=$(gcloud secrets ...)` line per entry to /opt/agnes/.env.
 resource "google_secret_manager_secret_iam_member" "vm_runtime_env" {
-  for_each  = var.runtime_secret_env
+  for_each  = local.runtime_secret_env_effective
   project   = var.gcp_project_id
   secret_id = each.key
   role      = "roles/secretmanager.secretAccessor"
@@ -866,9 +1005,13 @@ resource "google_compute_instance" "vm" {
     # home_route / studio_enabled are likewise NOT forwarded as separate
     # template vars (D1, 2026-08) — see the theme note above; both
     # ride instance_branding_b64 now.
-    data_apps_enabled             = each.value.data_apps_enabled
-    data_apps_subdomain_base      = each.value.data_apps_subdomain_base
-    data_apps_runtime_image       = var.data_apps_runtime_image
+    data_apps_enabled        = each.value.data_apps_enabled
+    data_apps_subdomain_base = each.value.data_apps_subdomain_base
+    data_apps_runtime_image  = var.data_apps_runtime_image
+    # Artifacts: "" host renders no .env lines (feature off on this VM).
+    artifacts_host                = local.artifacts_host_by_vm[each.value.name]
+    artifacts_bucket              = try(google_storage_bucket.artifacts[0].name, "")
+    artifacts_prefix              = "agnes/artifacts/${each.value.name}"
     enable_watchdog               = var.enable_watchdog
     cloud_logging_logs_active     = local.cloud_logging_logs_active
     alert_webhook_url             = var.alert_webhook_url

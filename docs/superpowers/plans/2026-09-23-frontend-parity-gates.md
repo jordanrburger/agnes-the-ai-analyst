@@ -225,7 +225,14 @@ Design constraints:
   web router and the SPA shell router (``app/web/spa.py``, a later plan) are
   ``app.web.*`` too and must be gated the same way.
 - ``/_legacy/`` mirrors are excluded — they are the *reference* side of the
-  legacy comparison, not pages of their own.
+  legacy comparison, not pages of their own. A twin therefore NEVER has its
+  own ``pages.json`` entry: the legacy test renders it from the canonical
+  page's entry through ``legacyEntryOf`` (same masks and tolerance, the
+  ``legacyWaitFor``/``legacySettleMs`` overrides applied). Adding one by hand
+  fails ``test_manifest_matches_router`` as an entry with no route, so a test
+  that wants to prove a twin is covered asserts the CANONICAL path is in the
+  manifest and the ``/_legacy`` route is registered on the app — never that
+  the twin is in the manifest.
 - The ``HTMLResponse`` check keeps the *undeclared* redirect aliases out. A
   route declared ``response_class=HTMLResponse`` that redirects at runtime
   (a feature switch off, no session) IS listed, and the gate's
@@ -582,7 +589,7 @@ git commit -m "chore(web): frontend gate package, Playwright rendering contract,
 - Modify: `web/gates/pages.json` (masks / skips found by the first selftest run, each with a `reason`)
 
 **Interfaces:**
-- Consumes: `web/gates/pages.json` (Task 1 shape); `web/spa-routes.json` **if present** — `{ "routes": [ { "path": string, "spa": boolean, … } ] }`; only `path` and `spa` are read here. The SPA plan creates the file and the `/_legacy<path>` mirror.
+- Consumes: `web/gates/pages.json` (Task 1 shape); `web/spa-routes.json` **if present** — `{ "routes": [ { "path": string, "spa": boolean, "legacy"?: boolean, … } ] }`; only `path`, `spa` and `legacy` are read here. The SPA plan creates the file and the `/_legacy<path>` mirror.
 - Produces: `loadManifest(): Manifest`, `loadSpaRoutes(): SpaRoute[]` (empty when the file is absent), `installClock(page, entry, manifest)` (idempotent per page: Playwright installs a clock only once), `applyMasks(page, entry, manifest)` (idempotent; parity only — never before axe), `preparePage(page, entry, manifest)` (both), `settle(page, entry)`, `capture(page): Promise<Buffer>`, `assertLanded(page)`, `comparePng(a: Buffer, b: Buffer, mode: CompareMode = 'perceptual'): { diffRatio: number; diff: Buffer; width: number; height: number; sizeMismatch: boolean }` with `type CompareMode = 'exact' | 'perceptual'`, `runSeed(page, entry, manifest)` (calls `installClock` first, then the seed); optional per-page seed modules at `web/gates/seed/<name>.ts` exporting `seed(page: Page): Promise<void>` — run on a prepared page in the dev-mode session, seeding via `page.request` or `page.goto` — referenced as `"seed": "<name>"`.
 
 - [ ] **Step 1: Write the manifest loader**
@@ -632,6 +639,13 @@ export interface Manifest {
 export interface SpaRoute {
   path: string;
   spa: boolean;
+  /**
+   * Absent means true. `false` marks a page BUILT in React that never had a
+   * Jinja rendering — there is no `/_legacy` twin to compare it against, so it
+   * is gated by the selftest and a11y but not by the legacy parity test. Plan C
+   * writes the field; a route list from before it simply omits it.
+   */
+  legacy?: boolean;
 }
 
 export function loadManifest(): Manifest {
@@ -642,7 +656,11 @@ export function loadManifest(): Manifest {
 export function loadSpaRoutes(): SpaRoute[] {
   if (!existsSync(SPA_ROUTES_JSON)) return [];
   const parsed = JSON.parse(readFileSync(SPA_ROUTES_JSON, 'utf8')) as { routes?: SpaRoute[] };
-  return (parsed.routes ?? []).map((r) => ({ path: r.path, spa: Boolean(r.spa) }));
+  return (parsed.routes ?? []).map((r) => ({
+    path: r.path,
+    spa: Boolean(r.spa),
+    legacy: r.legacy !== false,
+  }));
 }
 
 export function slugForPath(path: string): string {
@@ -899,8 +917,11 @@ test.describe('parity: selftest (each page against itself)', () => {
 });
 
 test.describe('parity: legacy (React page against its Jinja mirror)', () => {
-  const pairs = loadSpaRoutes().filter((r) => r.spa);
-  test.skip(pairs.length === 0, 'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React');
+  // `legacy: false` is a page built in React with no Jinja twin: there is no
+  // /_legacy route to request, so including it here would fail the gate on a
+  // 404 rather than on a difference. Its selftest and a11y runs are unaffected.
+  const pairs = loadSpaRoutes().filter((r) => r.spa && r.legacy !== false);
+  test.skip(pairs.length === 0, 'no migrated spa:true route in web/spa-routes.json yet — nothing has been flipped from a Jinja page');
   for (const route of pairs) {
     const entry = manifest.pages.find((p) => p.path === route.path);
     test(`${route.path} matches /_legacy${route.path}`, async ({ page }) => {
@@ -1339,7 +1360,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 |---|---|---|
 | Page manifest | `scripts/list_web_routes.py`, `tests/test_web_pages_manifest.py` | `web/gates/pages.json` lists every parameter-free GET HTML route under `app/web`. A new page is gated the day it lands or the test fails. |
 | Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport — `'exact'` compare mode, zero unmasked pixels, `maxDiffRatio` is not consulted. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
-| Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json`, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
+| Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json` that was migrated from a Jinja page (`legacy` not `false`), the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. |
 
@@ -1417,6 +1438,19 @@ Mark the route `spa: true` in `web/spa-routes.json`. The legacy mode then
 compares it to `/_legacy<path>`. The per-page `maxDiffRatio` is measured on
 the first green run and committed with a `reason` naming what differs
 (sub-pixel table rounding, say). It is never raised afterwards.
+
+Then register the mirror: an entry in `web/mirrors.json` naming both heads and
+every CSS/JS file the two share (SPA plan, Task 8). The gate proves the two
+renderings match *today*; the registry is what tells the next agent — the one
+editing one of those shared files a month from now — that a second head exists.
+Both ends come off together in Phase 6, when the Jinja template is deleted.
+
+A page that was BUILT in React has no twin: `"legacy": false` in
+`web/spa-routes.json`, no `/_legacy` route registered for it, and no mirror
+entry. The legacy parity test filters those routes out, so it is gated by the
+selftest, a11y and its own tests — just not against a prior rendering that
+never existed. (No page has a `/_legacy` entry in `pages.json`; the twin is
+rendered from the canonical entry.)
 ```
 
 - [ ] **Step 2: Index line, sync-map rows, changelog**
@@ -1464,6 +1498,6 @@ git commit -m "docs: frontend gates reference, sync-map rows, changelog fragment
 
 **Placeholder scan:** no "TBD"/"similar to Task N". The one intentionally generated text (`RECORDED_REASON`) is data in the allowlist with an explicit removal rule, not a plan step. `maxDiffRatio` values for flipped routes are measured in Plan C, stated as such.
 
-**Type consistency:** `PageEntry` fields (`path`, `maxDiffRatio`, `masks`, `skip`, `reason`, `settleMs`, `waitFor`, `legacyWaitFor`, `legacySettleMs`, `seed`) match the Python `TUNING_KEYS` that `merged_manifest` preserves and the shape test in Task 1; `REDIRECT_ONLY_PATHS` (`scripts/list_web_routes.py`) and `REDIRECT_ONLY_ROUTES` (the test) agree on `/`; `loadSpaRoutes` reads `{routes:[{path,spa}]}` — Plan C must write exactly that. `keyOf` is `"<id>::<target>"` in both `allowlist.ts` and the spec. `serve.sh start|stop|url` is used verbatim in Task 5 and the docs. Action SHAs match the Global Constraints list.
+**Type consistency:** `PageEntry` fields (`path`, `maxDiffRatio`, `masks`, `skip`, `reason`, `settleMs`, `waitFor`, `legacyWaitFor`, `legacySettleMs`, `seed`) match the Python `TUNING_KEYS` that `merged_manifest` preserves and the shape test in Task 1; `REDIRECT_ONLY_PATHS` (`scripts/list_web_routes.py`) and `REDIRECT_ONLY_ROUTES` (the test) agree on `/`; `loadSpaRoutes` reads `{routes:[{path,spa,legacy?}]}` — Plan C must write exactly that, and its `legacy` field must default to true when absent on both sides. `keyOf` is `"<id>::<target>"` in both `allowlist.ts` and the spec. `serve.sh start|stop|url` is used verbatim in Task 5 and the docs. Action SHAs match the Global Constraints list.
 
 **Known limits stated, not hidden:** the workflow is not a required check until an admin adds it; Chromium only (WebKit/Firefox parity is not a goal — users' browsers see the same DOM and CSS either way, and the diff of interest is React-vs-Jinja, not browser-vs-browser); the selftest cannot see differences that only appear with data, which is what the `seed` hook is for.

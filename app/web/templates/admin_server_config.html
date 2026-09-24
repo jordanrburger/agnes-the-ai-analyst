@@ -585,6 +585,37 @@
     </div>
   </section>
 
+  <!-- Artifact summaries — bespoke panel: ONE leaf of the `artifacts`
+       section (`artifacts.summaries.llm_enabled`). The section as a whole is
+       not editable here (it holds the reader host and bucket credentials),
+       so this leaf has its own route: GET/PUT /api/admin/artifacts/summaries,
+       written to the same overlay and audited as `instance_config.update`. -->
+  <section class="cfg-section" id="artifact-summaries-section">
+    <header>
+      <div>
+        <h3>Artifact summaries</h3>
+        <div class="section-help">
+          When on, a version published without a summary gets one-to-two
+          sentences and a few keywords from the server-side model, in the
+          background. An author's own summary is never replaced. Independent
+          of this switch, people who may edit a summary can always press
+          <strong>Generate with AI</strong> in its editor while a model is
+          configured. The document's text is sent to the model below.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="asum-model" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label><input type="checkbox" id="asum-enabled"> Write a summary automatically when a version is published without one</label>
+      </div>
+      <div id="asum-lock" class="section-help" hidden></div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-primary" id="asum-save-btn">Save</button>
+    </div>
+  </section>
+
   <!-- Feature flags — read-only inventory (#1022). A flag is editable in
        the UI only if its config section is registered as editable
        (`app/api/admin.py::_EDITABLE_SECTIONS` — roughly twenty sections,
@@ -1334,6 +1365,7 @@ const SECTION_GROUPS = [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "sso-section",           title: "External SSO sign-in" },
+    { id: "artifact-summaries-section", title: "Artifact summaries" },
     { id: "feature-flags-section", title: "Feature flags" },
   ]},
   { label: "Danger zone",  sections: ["auth", "server"], isDanger: true },
@@ -2562,5 +2594,73 @@ document.getElementById("sso-delete-btn").addEventListener("click", (e) =>
     "Delete the SSO configuration? Linked identities are kept; the login button disappears.",
     "SSO configuration deleted."));
 ssoLoad();
+
+// ════════════════════════════════════════════════════════════════════════
+// Artifact summaries — the one editable leaf `artifacts.summaries.
+// llm_enabled`, plus which model a summary would come from (provider, model
+// name, an OpenAI-compatible server's host — never a key).
+// ════════════════════════════════════════════════════════════════════════
+
+const ASUM_API = "/api/admin/artifacts/summaries";
+
+function asumRender(s) {
+  const modelEl = document.getElementById("asum-model");
+  const box = document.getElementById("asum-enabled");
+  const lockEl = document.getElementById("asum-lock");
+  const btn = document.getElementById("asum-save-btn");
+  const m = s.model || {};
+  modelEl.className = "";
+  if (m.configured) {
+    let text = "Model: <code>" + escHtml(m.model || "(provider default)") + "</code> via <code>" + escHtml(m.provider || "?") + "</code>";
+    if (m.endpoint) text += " at <code>" + escHtml(m.endpoint) + "</code>";
+    modelEl.innerHTML = text;
+  } else {
+    modelEl.innerHTML = '<span class="badge badge--warn">No server-side model configured — set one in the AI config</span>';
+  }
+  box.checked = !!s.llm_enabled;
+  const locked = !!s.locked_by_env;
+  box.disabled = locked;
+  btn.disabled = locked;
+  lockEl.hidden = !locked;
+  lockEl.textContent = locked ? "Set by the deployment (" + s.locked_by_env + ") — change it there." : "";
+}
+
+async function asumLoad() {
+  const modelEl = document.getElementById("asum-model");
+  try {
+    const r = await fetch(ASUM_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    asumRender(await r.json());
+  } catch (e) {
+    modelEl.className = "";
+    modelEl.textContent = "Failed to load: " + e.message;
+  }
+}
+
+async function asumSave(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(ASUM_API, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ llm_enabled: document.getElementById("asum-enabled").checked }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const d = body.detail;
+      throw new Error((d && (d.message || d)) || "HTTP " + r.status);
+    }
+    asumRender(body);
+    showBanner(body.llm_enabled ? "Automatic summaries are on." : "Automatic summaries are off.", "success");
+  } catch (e) {
+    showBanner("Could not save: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("asum-save-btn").addEventListener("click", (e) => asumSave(e.currentTarget));
+asumLoad();
 </script>
 {% endblock %}

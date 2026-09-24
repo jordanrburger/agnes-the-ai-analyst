@@ -1,0 +1,1431 @@
+"""Artifacts metadata — POSTGRES-ONLY repository (A3 ratchet).
+
+PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
+no DuckDB sibling; registered ``PG``-only in
+:data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
+raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
+the API). Schema: migration ``0153_artifacts``, models
+``src/models/artifacts.py``. Spec:
+``docs/superpowers/specs/2026-09-15-publications-design.md`` §5.
+
+**Transaction ownership.** Publishing a version is a two-phase dance across
+the database and the object store (reserve a number and a row, upload the
+blob, finalize), and promoting or deleting a version has to move the head in
+the same breath. So the methods that take a ``conn`` run inside a
+transaction the CALLER opened — the service does
+``with repo.engine.begin() as conn:`` and passes it down — while the
+self-contained reads and settings writes open their own. :attr:`engine` is
+public for exactly that reason.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+_PUB_COLS = (
+    "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
+    "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
+    "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
+    "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, "
+    "created_at, updated_at"
+)
+
+#: The data settings that decide WHICH authority produces an artifact's live
+#: rows. A write that changes any of them moves ``data_generation``, which
+#: retires every stored snapshot (``src.artifacts.live_data``); the other
+#: data settings (cadence, readership, public snapshot) do not.
+_DATA_PRODUCER_FIELDS = ("data_mode", "data_identity_user_id", "remote_allowed")
+
+#: Wave 2 live-data/readership settings. Kept SEPARATE from
+#: ``_SETTINGS_WHITELIST`` rather than folded into it: these are written by a
+#: different route with a different authority check (and switching to
+#: ``shared`` has an audience precondition), so letting the generic settings
+#: patch reach them would route around that check.
+_DATA_SETTINGS_WHITELIST = frozenset(
+    {
+        "data_mode",
+        "data_identity_user_id",
+        "refresh_min_interval_s",
+        "remote_allowed",
+        "readership_enabled",
+        "public_snapshot_allowed",
+    }
+)
+
+#: Everything a settings write is allowed to touch. ``next_version`` is
+#: deliberately absent: it is the version allocator, and letting a settings
+#: call rewind it would hand out a number that already has a blob.
+_SETTINGS_WHITELIST = frozenset(
+    {
+        "title",
+        "status",
+        "head_mode",
+        "head_version",
+        "comments_open",
+        "comments_visible",
+        "reader_menu",
+        "visibility",
+        "instance_audience",
+        "design_system_ref",
+        "password_hash",
+        "trashed_at",
+        "owner_user_id",
+        # Wave 2 Task 5: readership is toggled through the generic settings
+        # PATCH (spec §3), unlike the other wave-2 columns in
+        # ``_DATA_SETTINGS_WHITELIST`` above — it carries no extra
+        # authority precondition (no audience check like `data_mode="shared"`
+        # does), so there is no separate-route reason to keep it out of here.
+        "readership_enabled",
+    }
+)
+
+#: The artifact columns, qualified for the list query's joins (``users``
+#: also has ``id``/``created_at``, so the bare list would be ambiguous there).
+_PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS.split(","))
+
+#: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
+#: the VISIBLE count, so an artifact whose readership the caller may not see
+#: sorts last rather than leaking its rank.
+_LIST_SORTS = {
+    "updated": "p.updated_at DESC",
+    "created": "p.created_at DESC",
+    "title": "lower(p.title) ASC",
+    "opens": "opens_total DESC NULLS LAST, p.updated_at DESC",
+}
+
+#: Who may see an artifact's open counts in the list: readership must be on,
+#: and the caller must be the owner, hold ``manage`` through a group, or be an
+#: admin — the audience of ``GET /api/artifacts/{id}/reads``.
+#: The caller is an Editor of the row: admin, owner, or a ``manage`` grant.
+_EDITS = (
+    "(:is_admin OR p.owner_user_id = :uid OR EXISTS ("
+    "SELECT 1 FROM artifact_grants mg WHERE mg.artifact_id = p.id "
+    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage'))"
+)
+_OPENS_VISIBLE = f"(p.readership_enabled AND {_EDITS})"
+
+#: The caller watches this artifact through any of their channels — the list
+#: page's "Watching" filter and each row's Watch toggle.
+_I_WATCH = "EXISTS (SELECT 1 FROM artifact_watches aw WHERE aw.artifact_id = p.id AND aw.user_id = :uid)"
+
+
+class ReservationLost(LookupError):
+    """``finalize_version`` found no ``reserved`` row to flip.
+
+    The only writer that removes a reservation behind a publish's back is
+    the expiry pass (:meth:`ArtifactsPgRepository.claim_expired_reserved`):
+    an upload that outlived the grace window lost its claim, and its blobs
+    are already on the deletion outbox. Finalizing anyway would publish a
+    version whose row no longer exists, so the publish must fail instead.
+    """
+
+
+def _escape_like(value: str) -> str:
+    """Make ``value`` a literal inside an ``ILIKE ... ESCAPE '\\'`` pattern."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+#: Ordering for "the strongest level these groups give me".
+_LEVEL_RANK = {"contribute": 1, "manage": 2}
+
+
+def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """Compile a settings patch into ``(statement, params)``.
+
+    Shared by ``update_settings`` and ``update_settings_in`` so the whitelist
+    and the password-epoch coupling below live in exactly one place.
+
+    An unknown key is a ``ValueError``, not a silent drop: the caller is a
+    route handler translating user input, and a settings write that quietly
+    does nothing is worse than a 400.
+    """
+    unknown = set(fields) - _SETTINGS_WHITELIST
+    if unknown:
+        raise ValueError(f"not a settings field: {sorted(unknown)}")
+    assignments = [f"{name} = :{name}" for name in fields]
+    # Setting AND clearing a password must invalidate every unlock cookie
+    # already issued, so the epoch moves on both.
+    if "password_hash" in fields:
+        assignments.append("password_epoch = password_epoch + 1")
+    statement = sa.text(
+        f"UPDATE artifacts SET {', '.join(assignments)}, updated_at = current_timestamp WHERE id = :__id"
+    )
+    return statement, dict(fields)
+
+
+#: The head version of ``p`` — where the list reads the summary it shows and
+#: searches. ``head_version`` is NULL on an artifact with no live version, and
+#: the LEFT JOIN then yields NULLs rather than dropping the row.
+_HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
+
+
+def _keywords(value: Any) -> list[str]:
+    """A ``keywords`` jsonb value as a list (the driver may hand back text)."""
+    if isinstance(value, str):
+        value = json.loads(value)
+    return [str(k) for k in value] if isinstance(value, list) else []
+
+
+def _json(value: Any) -> str | None:
+    return json.dumps(value) if value is not None else None
+
+
+def _row(mapping: Any) -> dict[str, Any] | None:
+    if mapping is None:
+        return None
+    row = dict(mapping)
+    ctx = row.get("created_by_context")
+    if isinstance(ctx, str):
+        row["created_by_context"] = json.loads(ctx)
+    return row
+
+
+class ArtifactsPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        """The SQLAlchemy engine, so a caller can own a multi-step transaction."""
+        return self._engine
+
+    @contextmanager
+    def reach_lock(self, artifact_id: str) -> Iterator[None]:
+        """Serialize every change to WHO an artifact's data reaches.
+
+        The sharing route (grant rows) and the data-settings / visibility
+        writes (backing account, ``data_mode``, public or instance-wide
+        reach) each validate the audience rule against the OTHER side's
+        stored state. Run concurrently, both can pass against the old state
+        and commit a combination neither would accept. Each takes this lock,
+        re-reads under it, validates, writes, and releases it only after its
+        writes committed — so the second always validates against the first.
+
+        A transaction-scoped advisory lock rather than ``SELECT … FOR
+        UPDATE`` on the artifact row: the writes it guards commit through
+        their own connections (the generic grants repository, the
+        share-generation bump), and a row lock held here would make those
+        UPDATEs wait on the very request that holds it.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"artifact-reach:{artifact_id}"},
+            )
+            yield
+
+    # -- the artifact row ------------------------------------------
+    def create(
+        self,
+        *,
+        owner_user_id: str,
+        title: str,
+        visibility: str,
+        instance_audience: str,
+        comments_open: bool = True,
+        comments_visible: bool = True,
+        reader_menu: bool,
+        created_by_agent_id: str | None = None,
+        created_by_context: dict[str, Any] | None = None,
+        design_system_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Create one artifact. ``share_id`` starts life equal to ``id``.
+
+        They are separate columns because ``rotate_share_id`` moves one and
+        not the other: the id is the stable handle every internal reference
+        uses, the share id is the part of the public URL a rotation burns.
+        """
+        pub_id = secrets.token_urlsafe(18)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO artifacts
+                      (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
+                       visibility, instance_audience, comments_open, comments_visible, reader_menu,
+                       design_system_ref)
+                    VALUES
+                      (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm, :ds)
+                    """
+                ),
+                {
+                    "id": pub_id,
+                    "owner": owner_user_id,
+                    "agent": created_by_agent_id,
+                    "ctx": _json(created_by_context),
+                    "title": title,
+                    "vis": visibility,
+                    "aud": instance_audience,
+                    "avm": bool(comments_open),
+                    "cm": bool(comments_visible),
+                    "rm": reader_menu,
+                    "ds": design_system_ref,
+                },
+            )
+        return self.get(pub_id)  # type: ignore[return-value]
+
+    def get(self, artifact_id: str) -> dict[str, Any] | None:
+        return self._one("id = :v", artifact_id)
+
+    def get_in(self, conn: Connection, artifact_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
+        """:meth:`get`, in the caller's transaction.
+
+        The live-data refresh needs it: its fencing check ("is this still the
+        head version, and is my generation still the newest?") has to read the
+        artifact inside the same transaction that writes the snapshots, or
+        the answer is already stale by the time it is acted on.
+
+        ``for_update`` row-locks the artifact until the caller commits. Every
+        change of the authority a snapshot answers for (data settings,
+        sharing, reach) UPDATEs this row, so the refresh commit and such a
+        change are serialized: the change either lands first and the fence
+        sees it, or waits for the snapshots and then retires them.
+        """
+        lock = " FOR UPDATE" if for_update else ""
+        row = (
+            conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = :v{lock}"), {"v": artifact_id})
+            .mappings()
+            .first()
+        )
+        return _row(row)
+
+    def get_by_share_id(self, share_id: str) -> dict[str, Any] | None:
+        return self._one("share_id = :v", share_id)
+
+    def list_for_user(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        status: str | None = None,
+        q: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Every artifact this user can read — :meth:`list_view` with ``view="all"``."""
+        rows, _total = self.list_view(user_id, group_ids=group_ids, view="all", status=status, q=q, limit=limit)
+        return rows
+
+    def list_view(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        view: str = "all",
+        is_admin: bool = False,
+        q: str | None = None,
+        tag: str | None = None,
+        keyword: str | None = None,
+        status: str | None = None,
+        include_trashed: bool = True,
+        has_live_data: bool | None = None,
+        watching: bool = False,
+        sort: str = "updated",
+        limit: int = 50,
+        offset: int = 0,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """One page of the artifacts list, fully decorated, in ONE query.
+
+        ``principal_ids`` (not ``None``) narrows the rows for a restricted
+        principal (agent or co-session credential acting for ``user_id``):
+        only ids in that live intersection, plus — with
+        ``principal_agent_id`` — the artifacts that agent created for
+        ``user_id``. The same rule as ``app.artifacts.access.effective_level``.
+        For such a principal the person's private tags take no part at all:
+        ``tag`` matches nothing, ``q`` does not search tags and ``my_tags``
+        is empty, so neither a row nor ``total`` can reveal a label.
+
+        ``view`` picks the rows:
+
+        - ``mine`` — the user owns it.
+        - ``shared`` — the user does not own it but can read it: a
+          ``resource_grants`` read grant to one of their groups (or an
+          everyone-scoped one), a ``artifact_grants`` contribute/manage
+          level on one of their groups, or instance-wide visibility
+          (``instance`` + ``everyone``). The same four ways
+          ``app.artifacts.access.effective_level`` answers "read", so the
+          list never shows a row the detail page would 404, nor hides one it
+          would open.
+        - ``all`` — ``mine`` plus ``shared``.
+        - ``instance`` — every artifact, no access filter. The CALLER gates
+          this to admins; the repository only runs it.
+
+        Each row carries, beside the artifact columns: ``owner_name`` /
+        ``owner_email``; ``via_group_ids`` (the caller's groups the row is
+        reachable through — ``"everyone"`` for an everyone-scoped grant or
+        instance-wide visibility — which is what "Shared with me, by group"
+        groups on); ``open_comments`` (open threads the caller may see);
+        ``opens_total`` /
+        ``opens_unique`` (NULL unless readership is on for the artifact AND
+        the caller may see its readership: owner, manage level, or admin —
+        the same audience as ``GET /api/artifacts/{id}/reads``); ``my_tags``
+        (the caller's private labels); and ``total_count``, the size of the
+        whole filtered set for pagination.
+
+        Wave 3 adds ``head_summary`` / ``head_keywords`` /
+        ``head_summary_source`` — the HEAD version's summary (a summary
+        belongs to its version; the list shows the one readers get).
+
+        ``q`` matches title, owner name/email, the caller's own tags and the
+        head version's summary and keywords, case-insensitively, as a literal
+        substring (``%``/``_`` escaped). ``tag`` must already be normalized;
+        ``keyword`` (normalized too) keeps rows whose head version carries
+        exactly that keyword. ``watching`` keeps only rows the caller watches
+        (``artifact_watches``), and every row carries ``i_watch``. Returns
+        ``(rows, total)``.
+        """
+        if view not in ("mine", "shared", "all", "instance"):
+            raise ValueError(f"unknown view: {view!r}")
+        if sort not in _LIST_SORTS:
+            raise ValueError(f"unknown sort: {sort!r}")
+        params: dict[str, Any] = {
+            "uid": user_id,
+            "groups": list(group_ids),
+            "is_admin": bool(is_admin),
+            "limit": max(1, min(int(limit), 1000)),
+            "offset": max(0, int(offset)),
+        }
+        own = "p.owner_user_id = :uid"
+        reachable = (
+            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
+            "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
+            "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
+            "AND pg.group_id = ANY(:groups)) "
+            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone'))"
+        )
+        where = {
+            "mine": own,
+            "shared": f"(NOT ({own}) AND {reachable})",
+            "all": f"({own} OR {reachable})",
+            "instance": "TRUE",
+        }[view]
+        if principal_ids is not None:
+            # A restricted principal: never wider than its live intersection,
+            # plus the artifacts that very agent published for this user.
+            where += " AND (p.id = ANY(:principal_ids)"
+            params["principal_ids"] = list(principal_ids)
+            if principal_agent_id:
+                where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
+                params["principal_agent_id"] = principal_agent_id
+            where += ")"
+        if status:
+            where += " AND p.status = :status"
+            params["status"] = status
+        elif not include_trashed:
+            where += " AND p.status <> 'trashed'"
+        if has_live_data is not None:
+            where += " AND p.data_mode <> 'none'" if has_live_data else " AND p.data_mode = 'none'"
+        # A restricted principal never sees the person's private tags, so
+        # they take no part in its filtering, search, total or projection —
+        # any of those would let it probe a label it cannot read.
+        personal = principal_ids is None
+        if tag:
+            if not personal:
+                where += " AND FALSE"
+            else:
+                where += (
+                    " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
+                    "AND ut.artifact_id = p.id AND ut.tag = :tag)"
+                )
+                params["tag"] = tag
+        if watching:
+            where += f" AND {_I_WATCH}"
+        if keyword:
+            where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
+            params["keyword"] = json.dumps([keyword])
+        if q and q.strip():
+            tag_match = (
+                "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
+                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                if personal
+                else ""
+            )
+            where += (
+                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
+                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
+                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
+                "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
+                "WHERE kw.k ILIKE :q ESCAPE '\\'))"
+            )
+            params["q"] = f"%{_escape_like(q.strip())}%"
+        sql = f"""
+            SELECT {_PUB_COLS_P},
+                   u.name AS owner_name, u.email AS owner_email,
+                   ARRAY(
+                     SELECT DISTINCT x FROM (
+                       SELECT CASE WHEN g.scope = 'everyone' THEN 'everyone' ELSE g.group_id END AS x
+                         FROM resource_grants g
+                        WHERE g.resource_type = 'artifact' AND g.resource_id = p.id
+                          AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')
+                       UNION
+                       SELECT pg.group_id FROM artifact_grants pg
+                        WHERE pg.artifact_id = p.id AND pg.group_id = ANY(:groups)
+                       UNION
+                       SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'
+                     ) via ORDER BY x
+                   ) AS via_group_ids,
+                   (SELECT COUNT(*) FROM artifact_comment_threads t
+                     WHERE t.artifact_id = p.id AND t.status = 'open'
+                       AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
+                   CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_total END AS opens_total,
+                   CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_unique END AS opens_unique,
+                   ARRAY(
+                     SELECT ut.tag FROM artifact_user_tags ut
+                      WHERE {"TRUE" if personal else "FALSE"} AND ut.user_id = :uid
+                        AND ut.artifact_id = p.id ORDER BY ut.tag
+                   ) AS my_tags,
+                   hv.summary AS head_summary,
+                   hv.keywords AS head_keywords,
+                   hv.summary_source AS head_summary_source,
+                   {_I_WATCH} AS i_watch,
+                   (SELECT COUNT(*) FROM artifact_webhooks wh WHERE wh.artifact_id = p.id AND wh.active) AS webhook_count,
+                   COUNT(*) OVER () AS total_count
+              FROM artifacts p
+              LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
+              LEFT JOIN LATERAL (
+                SELECT COUNT(*) AS opens_total,
+                       COUNT(DISTINCT r.user_id) FILTER (WHERE NOT r.anonymous) AS opens_unique
+                  FROM artifact_reads r WHERE r.artifact_id = p.id
+              ) rd ON TRUE
+             WHERE {where}
+             ORDER BY {_LIST_SORTS[sort]}, p.id
+             LIMIT :limit OFFSET :offset
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        out: list[dict[str, Any]] = []
+        total = 0
+        for r in rows:
+            row = _row(r) or {}
+            total = int(row.pop("total_count") or 0)
+            row["open_comments"] = int(row["open_comments"] or 0)
+            for key in ("opens_total", "opens_unique"):
+                if row[key] is not None:
+                    row[key] = int(row[key])
+            row["via_group_ids"] = list(row["via_group_ids"] or [])
+            row["my_tags"] = list(row["my_tags"] or [])
+            row["head_keywords"] = _keywords(row["head_keywords"])
+            out.append(row)
+        if not out and params["offset"]:
+            # Past the end of the set: the window function had no row to ride
+            # on, so ask for the size directly rather than reporting 0.
+            with self._engine.connect() as conn:
+                total = int(
+                    conn.execute(
+                        sa.text(
+                            "SELECT COUNT(*) FROM artifacts p LEFT JOIN users u ON u.id = p.owner_user_id "
+                            f"{_HEAD_VERSION_JOIN} WHERE {where}"
+                        ),
+                        {k: v for k, v in params.items() if k not in ("limit", "offset")},
+                    ).scalar_one()
+                )
+        return out, total
+
+    def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
+        return self._list("TRUE", {}, status=status, q=q, limit=limit)
+
+    def update_settings(self, artifact_id: str, **fields: Any) -> dict[str, Any]:
+        """Apply a whitelisted settings patch.
+
+        An unknown key is a ``ValueError``, not a silent drop: the caller is
+        a route handler translating user input, and a settings write that
+        quietly does nothing is worse than a 400.
+        """
+        if not fields:
+            return self.get(artifact_id)  # type: ignore[return-value]
+        statement, params = _settings_update(fields)
+        with self._engine.begin() as conn:
+            conn.execute(statement, {**params, "__id": artifact_id})
+        return self.get(artifact_id)  # type: ignore[return-value]
+
+    def update_settings_in(self, conn: Connection, artifact_id: str, **fields: Any) -> None:
+        """:meth:`update_settings`, in the caller's transaction.
+
+        Returns nothing, unlike its sibling: the fresh row could only be read
+        back on another connection, which cannot see this transaction's
+        uncommitted write — a "current" row that is one step stale is worse
+        than no row at all. The two share ``_settings_update`` so the
+        whitelist and the password-epoch coupling cannot drift apart.
+        """
+        if not fields:
+            return
+        statement, params = _settings_update(fields)
+        conn.execute(statement, {**params, "__id": artifact_id})
+
+    def rotate_share_id(self, artifact_id: str) -> str:
+        """Burn the public URL and mint a new one. Returns the new share id."""
+        share_id = secrets.token_urlsafe(18)
+        with self._engine.begin() as conn:
+            # The generation moves in the SAME statement: rotation exists to
+            # cut off everyone holding the old URL, and a data token minted
+            # under it would otherwise keep answering for up to 15 minutes.
+            conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
+                    "updated_at = current_timestamp WHERE id = :id"
+                ),
+                {"s": share_id, "id": artifact_id},
+            )
+        return share_id
+
+    def set_data_settings(self, artifact_id: str, **fields: Any) -> dict[str, Any]:
+        """Apply a whitelisted live-data/readership settings patch.
+
+        An unknown key is a ``ValueError``, not a silent drop — same contract
+        as :meth:`update_settings`, and for the same reason: the caller is a
+        route handler translating user input, and a settings write that
+        quietly does nothing is worse than a 400.
+
+        Every one of these fields changes what the artifact will serve, so
+        the write also bumps ``share_generation``: data tokens already in
+        readers' browsers were minted against the old settings and must stop
+        working the moment the settings move, not 15 minutes later.
+        """
+        unknown = set(fields) - _DATA_SETTINGS_WHITELIST
+        if unknown:
+            raise ValueError(f"not a data settings field: {sorted(unknown)}")
+        if not fields:
+            return self.get(artifact_id)  # type: ignore[return-value]
+        assignments = ", ".join(f"{name} = :{name}" for name in fields)
+        # SET expressions read the OLD row, so this compares the stored value
+        # with the new one: only an actual change of producer moves it.
+        # (A separate parameter per comparison: reusing ``:name`` in both the
+        # assignment and the comparison makes Postgres deduce two types.)
+        compared = {f"__was_{name}": fields[name] for name in _DATA_PRODUCER_FIELDS if name in fields}
+        changed = " OR ".join(f"{key[len('__was_') :]} IS DISTINCT FROM :{key}" for key in compared)
+        data_bump = f", data_generation = data_generation + CASE WHEN {changed} THEN 1 ELSE 0 END" if changed else ""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    f"UPDATE artifacts SET {assignments}, share_generation = share_generation + 1{data_bump}, "
+                    "updated_at = current_timestamp WHERE id = :__id"
+                ),
+                {**fields, **compared, "__id": artifact_id},
+            )
+        return self.get(artifact_id)  # type: ignore[return-value]
+
+    def bump_share_generation(self, conn: Connection, artifact_id: str) -> int:
+        """Invalidate every data token already minted; returns the new value.
+
+        Called by link rotation, trashing and any sharing change — in the
+        caller's transaction, so the generation moves atomically with the act
+        that justified it and no window exists where the old token is still
+        honoured against the new state.
+        """
+        return int(
+            conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET share_generation = share_generation + 1, "
+                    "updated_at = current_timestamp WHERE id = :id RETURNING share_generation"
+                ),
+                {"id": artifact_id},
+            ).scalar_one()
+        )
+
+    def set_version_queries(
+        self, conn: Connection, artifact_id: str, number: int, *, queries_key: str | None, queries_hash: str | None
+    ) -> None:
+        """Attach the published ``queries.json`` to one version.
+
+        In the caller's transaction because it is part of finalizing a
+        version: the content blob, its queries and the row flipping to
+        ``live`` have to commit together, or a reader could reach a version
+        whose queries are not yet recorded.
+        """
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET queries_key = :key, queries_hash = :hash "
+                "WHERE artifact_id = :pid AND number = :n"
+            ),
+            {"key": queries_key, "hash": queries_hash, "pid": artifact_id, "n": number},
+        )
+
+    def delete(self, artifact_id: str) -> list[str]:
+        """Delete an artifact and return every object key it referenced.
+
+        The keys come back so the caller can enqueue them on the deletion
+        outbox in the same transaction — the row is gone either way, and an
+        orphaned blob is recoverable where a live row pointing at a deleted
+        blob is not.
+        """
+        with self._engine.begin() as conn:
+            return self.delete_in(conn, artifact_id)
+
+    def delete_in(self, conn: Connection, artifact_id: str) -> list[str]:
+        """:meth:`delete`, in the caller's transaction.
+
+        This is the form a purge actually needs: the row delete and the
+        matching ``artifact_blob_deletions`` rows have to commit together
+        (spec §6), so the service opens ONE transaction and calls this plus
+        ``enqueue_blob_deletions`` inside it. A crash in between can then
+        only orphan a blob — which the reconcile pass finds — never leave a
+        live row pointing at content that is already gone.
+        """
+        keys = self._version_keys(conn, artifact_id)
+        # The live-data snapshot rows go with the artifact (ON DELETE
+        # CASCADE); their objects must go through the outbox with the rest.
+        keys += [
+            k
+            for k in conn.execute(
+                sa.text("SELECT object_key FROM artifact_data_snapshots WHERE artifact_id = :id"),
+                {"id": artifact_id},
+            ).scalars()
+            if k
+        ]
+        conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
+        return keys
+
+    # -- versions ------------------------------------------------------
+    def allocate_version_number(self, conn: Connection, artifact_id: str) -> int:
+        """Hand out the next version number inside the caller's transaction.
+
+        A single guarded ``UPDATE … RETURNING`` is the whole allocator: two
+        concurrent publishes serialize on the row, and a number is consumed
+        even if the upload that follows never lands. Gaps are normal; reuse
+        would be a correctness bug (a stale reader could hit a recycled key).
+        """
+        n = conn.execute(
+            sa.text(
+                "UPDATE artifacts SET next_version = next_version + 1, updated_at = current_timestamp "
+                "WHERE id = :id RETURNING next_version - 1"
+            ),
+            {"id": artifact_id},
+        ).scalar_one()
+        return int(n)
+
+    def reserve_version(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        number: int,
+        *,
+        author_user_id: str | None,
+        author_agent_id: str | None,
+        title: str,
+        note: str | None,
+        base_version: int | None,
+        source_type: str,
+        html_key: str,
+        source_key: str | None,
+        design_system_ref: str | None,
+        summary: str | None = None,
+        keywords: list[str] | None = None,
+    ) -> None:
+        """Write the ``reserved`` row that claims the object keys.
+
+        ``summary``/``keywords`` arrive already normalized
+        (``src/artifacts/summaries.py``); a summary given here is the
+        author's, so it is stamped ``summary_source='author'``.
+        """
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO artifact_versions
+                  (artifact_id, number, state, author_user_id, author_agent_id, title, note,
+                   base_version, source_type, html_key, source_key, design_system_ref,
+                   summary, keywords, summary_source)
+                VALUES
+                  (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
+                   :summary, CAST(:keywords AS jsonb), :ssource)
+                """
+            ),
+            {
+                "summary": summary,
+                "keywords": _json(keywords),
+                "ssource": "author" if summary else None,
+                "pid": artifact_id,
+                "n": number,
+                "author": author_user_id,
+                "agent": author_agent_id,
+                "title": title,
+                "note": note,
+                "base": base_version,
+                "stype": source_type,
+                "hkey": html_key,
+                "skey": source_key,
+                "ds": design_system_ref,
+            },
+        )
+
+    def finalize_version(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        number: int,
+        *,
+        state: str,
+        html_bytes: int,
+        source_bytes: int,
+        html_sha256: str | None,
+    ) -> None:
+        """Flip a ``reserved`` row to ``live`` once the blob is up.
+
+        Guarded on ``state = 'reserved'`` and fenced against the expiry pass
+        by the row itself: whichever of this UPDATE and the expiry's DELETE
+        takes the row lock first wins, and the other sees the outcome. Raises
+        :class:`ReservationLost` when the reservation is gone — the caller's
+        transaction then rolls back instead of publishing a row-less version.
+        """
+        result = conn.execute(
+            sa.text(
+                """
+                UPDATE artifact_versions
+                   SET state = :state, html_bytes = :hb, source_bytes = :sb, html_sha256 = :sha,
+                       finalized_at = current_timestamp
+                 WHERE artifact_id = :pid AND number = :n AND state = 'reserved'
+                """
+            ),
+            {
+                "state": state,
+                "hb": html_bytes,
+                "sb": source_bytes,
+                "sha": html_sha256,
+                "pid": artifact_id,
+                "n": number,
+            },
+        )
+        if not result.rowcount:
+            raise ReservationLost(f"{artifact_id}@v{number} is no longer reserved")
+
+    def set_version_summary(self, artifact_id: str, number: int, **fields: Any) -> dict[str, Any] | None:
+        """Edit a version's ``summary`` and/or ``keywords`` after publishing.
+
+        Only the keys passed are touched (already normalized by the caller).
+        Setting a summary marks it the author's unless the caller says it is
+        an unedited model suggestion (``summary_source='llm'``, verified by
+        the service); clearing it clears its source too, so a later LLM job
+        may fill it again. Returns the updated row, or ``None`` when the
+        version does not exist.
+        """
+        unknown = set(fields) - {"summary", "keywords", "summary_source"}
+        if unknown:
+            raise ValueError(f"not a summary field: {sorted(unknown)}")
+        source = fields.get("summary_source") or "author"
+        if source not in ("author", "llm"):
+            raise ValueError(f"not a summary source: {source!r}")
+        assignments: list[str] = []
+        params: dict[str, Any] = {"pid": artifact_id, "n": number}
+        if "summary" in fields:
+            assignments.append("summary = :summary")
+            assignments.append("summary_source = :ssource")
+            params["summary"] = fields["summary"]
+            params["ssource"] = source if fields["summary"] else None
+        if "keywords" in fields:
+            assignments.append("keywords = CAST(:keywords AS jsonb)")
+            params["keywords"] = _json(fields["keywords"])
+        if not assignments:
+            return self.get_version(artifact_id, number)
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"UPDATE artifact_versions SET {', '.join(assignments)} "
+                        "WHERE artifact_id = :pid AND number = :n RETURNING *"
+                    ),
+                    params,
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def set_llm_summary(self, artifact_id: str, number: int, *, summary: str, keywords: list[str]) -> bool:
+        """Store a model-written summary — ONLY while the version has none.
+
+        The ``summary IS NULL`` guard is in the UPDATE itself, so an author
+        summary that lands between the job's read and this write always
+        wins. Keywords the author already gave are kept; the model's fill an
+        empty list only. Returns whether the row was written.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """
+                    UPDATE artifact_versions
+                       SET summary = :summary, summary_source = 'llm',
+                           keywords = CASE WHEN keywords IS NULL OR jsonb_array_length(keywords) = 0
+                                           THEN CAST(:keywords AS jsonb) ELSE keywords END
+                     WHERE artifact_id = :pid AND number = :n AND summary IS NULL
+                       AND state = 'live'
+                    """
+                ),
+                {"pid": artifact_id, "n": number, "summary": summary, "keywords": _json(list(keywords))},
+            )
+        return bool(result.rowcount)
+
+    # -- the viewer-data security review (migration ``0157``) -------------
+
+    def request_code_review(self, artifact_id: str, number: int, *, run: str, force: bool = False) -> bool:
+        """Mark a LIVE version's review ``pending`` under fence token ``run``.
+
+        Not forced, only a version that was never reviewed is touched, so the
+        many "make sure this version is reviewed" call sites (publish, mode
+        switch, a reader's first data call) cannot reset a verdict. Forced (a
+        re-run), the previous verdict and findings are cleared. Returns
+        whether the row was written — the caller enqueues a job only then.
+        """
+        guard = "" if force else " AND code_review_state IS NULL"
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    f"""
+                    UPDATE artifact_versions
+                       SET code_review_state = 'pending', code_review_run = :run,
+                           code_review_findings = '[]'::jsonb, code_review_reviewer = NULL,
+                           code_review_note = NULL, code_review_binding = NULL, code_review_policy = NULL,
+                           code_review_requested_at = now(),
+                           code_review_reviewed_at = NULL
+                     WHERE artifact_id = :pid AND number = :n AND state = 'live'{guard}
+                    """
+                ),
+                {"pid": artifact_id, "n": number, "run": run},
+            )
+        return bool(result.rowcount)
+
+    def claim_code_review_rerun(self, artifact_id: str, number: int, *, limit: int, window_seconds: int) -> bool:
+        """Spend one of an Editor's ``limit`` re-runs of a LIVE version's
+        review in the rolling ``window_seconds`` (migration ``0158``). A
+        window older than that starts over at this re-run. Atomic: two
+        concurrent claims cannot both take the last one. Returns whether the
+        re-run may go ahead."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """
+                    UPDATE artifact_versions
+                       SET code_review_reruns = CASE
+                               WHEN code_review_rerun_window_at IS NULL
+                                 OR code_review_rerun_window_at < now() - make_interval(secs => :window)
+                               THEN 1 ELSE COALESCE(code_review_reruns, 0) + 1 END,
+                           code_review_rerun_window_at = CASE
+                               WHEN code_review_rerun_window_at IS NULL
+                                 OR code_review_rerun_window_at < now() - make_interval(secs => :window)
+                               THEN now() ELSE code_review_rerun_window_at END
+                     WHERE artifact_id = :pid AND number = :n AND state = 'live'
+                       AND (code_review_rerun_window_at IS NULL
+                            OR code_review_rerun_window_at < now() - make_interval(secs => :window)
+                            OR COALESCE(code_review_reruns, 0) < :limit)
+                    """
+                ),
+                {"pid": artifact_id, "n": number, "window": int(window_seconds), "limit": int(limit)},
+            )
+        return bool(result.rowcount)
+
+    def set_code_review_result(
+        self,
+        artifact_id: str,
+        number: int,
+        *,
+        run: str,
+        state: str,
+        findings: list[dict],
+        reviewer: str | None,
+        note: str | None,
+        binding: str | None = None,
+        policy: str | None = None,
+    ) -> bool:
+        """Record a review outcome — ONLY while ``run`` is still the request
+        in flight. A newer request or an admin override moved (or cleared)
+        the token, and a slow job's answer to the old question is dropped.
+        ``binding`` is the content hash the verdict is about (see
+        ``src/artifacts/code_review.py::binding_for``); an approval is
+        honoured only while the version still hashes to it.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """
+                    UPDATE artifact_versions
+                       SET code_review_state = CAST(:state AS varchar), code_review_findings = CAST(:findings AS jsonb),
+                           code_review_reviewer = :reviewer, code_review_note = :note,
+                           code_review_binding = :binding, code_review_policy = :policy,
+                           code_review_reviewed_at = CASE WHEN CAST(:state AS varchar) = 'pending' THEN NULL ELSE now() END
+                     WHERE artifact_id = :pid AND number = :n AND code_review_run = :run
+                    """
+                ),
+                {
+                    "pid": artifact_id,
+                    "n": number,
+                    "run": run,
+                    "state": state,
+                    "findings": _json(list(findings)),
+                    "reviewer": reviewer,
+                    "note": note,
+                    "binding": binding,
+                    "policy": policy,
+                },
+            )
+        return bool(result.rowcount)
+
+    def override_code_review(
+        self,
+        artifact_id: str,
+        number: int,
+        *,
+        reviewer: str,
+        note: str,
+        state: str = "approved",
+        binding: str | None = None,
+        policy: str | None = None,
+    ) -> dict[str, Any] | None:
+        """An admin's decision on ONE version: ``approved`` ("approve
+        anyway") or ``needs_admin`` (an approval revoked), attributed, with
+        the reason, bound to the content hash it was made about, and the run
+        token cleared so a job in flight cannot overturn it. Findings are
+        kept — they are what the admin decided over. Returns the row BEFORE
+        the change (for the audit trail), or ``None`` when there is no such
+        live version.
+        """
+        with self._engine.begin() as conn:
+            before = (
+                conn.execute(
+                    sa.text(
+                        "SELECT code_review_state FROM artifact_versions "
+                        "WHERE artifact_id = :pid AND number = :n AND state = 'live' FOR UPDATE"
+                    ),
+                    {"pid": artifact_id, "n": number},
+                )
+                .mappings()
+                .first()
+            )
+            if before is None:
+                return None
+            conn.execute(
+                sa.text(
+                    """
+                    UPDATE artifact_versions
+                       SET code_review_state = CAST(:state AS varchar), code_review_reviewer = :reviewer,
+                           code_review_note = :note, code_review_run = NULL,
+                           code_review_binding = :binding, code_review_policy = :policy,
+                           code_review_findings = COALESCE(code_review_findings, '[]'::jsonb),
+                           code_review_requested_at = COALESCE(code_review_requested_at, now()),
+                           code_review_reviewed_at = now()
+                     WHERE artifact_id = :pid AND number = :n
+                    """
+                ),
+                {
+                    "pid": artifact_id,
+                    "n": number,
+                    "reviewer": reviewer,
+                    "note": note,
+                    "state": state,
+                    "binding": binding,
+                    "policy": policy,
+                },
+            )
+        return dict(before)
+
+    def get_version(self, artifact_id: str, number: int) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
+                    {"pid": artifact_id, "n": number},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def list_versions(self, artifact_id: str, *, states: tuple[str, ...] = ("live",)) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_versions WHERE artifact_id = :pid AND state = ANY(:states) "
+                        "ORDER BY number DESC"
+                    ),
+                    {"pid": artifact_id, "states": list(states)},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def delete_version(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any]:
+        """Delete one version, RETURNING the row so the caller keeps its keys."""
+        row = (
+            conn.execute(
+                sa.text("DELETE FROM artifact_versions WHERE artifact_id = :pid AND number = :n RETURNING *"),
+                {"pid": artifact_id, "n": number},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise KeyError(f"{artifact_id}@v{number}")
+        return dict(row)
+
+    def recompute_head(self, conn: Connection, artifact_id: str) -> int | None:
+        """Re-seat ``head_version`` after a publish, delete or pin change.
+
+        A pin wins while the version it names is still live; otherwise the
+        head falls back to the highest live version, and an artifact with
+        no live version at all drops back to ``latest`` so the next publish
+        is served without a manual un-pin.
+        """
+        pub = (
+            conn.execute(
+                sa.text("SELECT head_mode, head_version FROM artifacts WHERE id = :id FOR UPDATE"),
+                {"id": artifact_id},
+            )
+            .mappings()
+            .one()
+        )
+        if pub["head_mode"] == "pinned" and pub["head_version"] is not None:
+            live = conn.execute(
+                sa.text("SELECT 1 FROM artifact_versions WHERE artifact_id = :id AND number = :n AND state = 'live'"),
+                {"id": artifact_id, "n": pub["head_version"]},
+            ).first()
+            if live:
+                return int(pub["head_version"])
+        latest = conn.execute(
+            sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
+            {"id": artifact_id},
+        ).scalar()
+        # The mode is decided here rather than in a SQL CASE over ``:h``:
+        # with no live version left the bind is NULL, and Postgres cannot
+        # infer a type for a parameter that appears only as ``$1 IS NULL``
+        # (psycopg AmbiguousParameter). We already hold the locked row, so
+        # the same decision is one Python expression.
+        head_mode = "latest" if latest is None else pub["head_mode"]
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET head_version = :h, head_mode = :mode, "
+                "updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"h": latest, "mode": head_mode, "id": artifact_id},
+        )
+        return int(latest) if latest is not None else None
+
+    def claim_expired_reserved(self, older_than: datetime) -> list[dict[str, Any]]:
+        """Take every ``reserved`` row whose upload never landed; the rows.
+
+        One transaction: the guarded ``DELETE … RETURNING`` removes exactly
+        the rows still ``reserved`` when it takes their locks, and their
+        object keys go on the deletion outbox in the same commit. A publish
+        that finalized first keeps its (now live) row — the DELETE re-checks
+        ``state`` after waiting on the lock — and one that finalizes later
+        finds nothing to flip (:class:`ReservationLost`). Selecting first and
+        deleting later is exactly the race this replaces: a version that went
+        live in between was deleted with its head still pointing at it.
+
+        ``queries_key`` is only written in the finalize transaction, so an
+        abandoned upload's ``queries.json`` is not on the row; the reconcile
+        pass collects it as an unreferenced object.
+        """
+        with self._engine.begin() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff RETURNING *"
+                    ),
+                    {"cutoff": older_than},
+                )
+                .mappings()
+                .all()
+            ]
+            for row in rows:
+                keys = [row.get("html_key"), row.get("source_key"), row.get("queries_key")]
+                self.enqueue_blob_deletions(conn, row["artifact_id"], [k for k in keys if k])
+        return sorted(rows, key=lambda r: r["reserved_at"])
+
+    def prune_stale_snapshots(self) -> int:
+        """Delete live-data snapshot rows the head version no longer serves.
+
+        A row is only ever served while its ``queries_hash`` matches the head
+        version's; once the head publishes a different query set (or none at
+        all, which a refresh can never run against), the row is dead weight
+        that keeps its object referenced. Dropping it here, in the reconcile
+        pass, covers every way the head can move — refresh-time pruning alone
+        misses a head that removed its last query.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_data_snapshots s USING artifacts p "
+                    "LEFT JOIN artifact_versions v "
+                    "  ON v.artifact_id = p.id AND v.number = p.head_version "
+                    "WHERE s.artifact_id = p.id "
+                    "  AND (v.queries_hash IS NULL OR s.queries_hash IS DISTINCT FROM v.queries_hash)"
+                )
+            )
+        return int(result.rowcount or 0)
+
+    def all_referenced_keys(self) -> set[str]:
+        """Every object key a live row still points at — the reconcile pass's
+        "keep" set, against which an orphan in the bucket is anything else."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    # The keep set has to be GLOBAL, not per-table: anything
+                    # the reconcile pass does not see here it treats as an
+                    # orphan and deletes. So the wave-2 blobs — each version's
+                    # queries.json and each stored live-data snapshot — are
+                    # unioned in even though another repository owns the last
+                    # table, because leaving them out would have the GC delete
+                    # live data.
+                    "SELECT html_key AS k FROM artifact_versions "
+                    "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
+                    "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
+                    "UNION SELECT object_key AS k FROM artifact_data_snapshots"
+                )
+            ).scalars()
+            return {k for k in rows if k}
+
+    def data_generations(self) -> dict[str, int]:
+        """``{artifact id: latest committed live-data generation}`` for every
+        existing artifact (0 when never refreshed) -- what the reconcile pass
+        needs to tell a superseded snapshot object from one a refresh is
+        still writing (:func:`src.artifacts.gc.data_key_sweepable`)."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, COALESCE(MAX(d.generation), 0) FROM artifacts p "
+                    "LEFT JOIN artifact_data_snapshots d ON d.artifact_id = p.id GROUP BY p.id"
+                )
+            ).all()
+        return {str(pid): int(gen) for pid, gen in rows}
+
+    def usage(self) -> dict[str, Any]:
+        """Per-owner and instance-wide artifact/version/byte totals."""
+        with self._engine.connect() as conn:
+            owners = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT p.owner_user_id,
+                               COUNT(DISTINCT p.id) AS artifacts,
+                               COUNT(v.number) AS versions,
+                               COALESCE(SUM(v.html_bytes + v.source_bytes), 0) AS bytes
+                          FROM artifacts p
+                          LEFT JOIN artifact_versions v ON v.artifact_id = p.id
+                         GROUP BY p.owner_user_id
+                         ORDER BY p.owner_user_id
+                        """
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            totals = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT (SELECT COUNT(*) FROM artifacts) AS artifacts,
+                               (SELECT COUNT(*) FROM artifact_versions) AS versions,
+                               (SELECT COALESCE(SUM(html_bytes + source_bytes), 0) FROM artifact_versions) AS bytes
+                        """
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {
+            "owners": [
+                {
+                    "owner_user_id": o["owner_user_id"],
+                    "artifacts": int(o["artifacts"]),
+                    "versions": int(o["versions"]),
+                    "bytes": int(o["bytes"]),
+                }
+                for o in owners
+            ],
+            "instance": {
+                "artifacts": int(totals["artifacts"]),
+                "versions": int(totals["versions"]),
+                "bytes": int(totals["bytes"]),
+            },
+        }
+
+    # -- above-read grants ---------------------------------------------
+    def grants_for(self, artifact_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM artifact_grants WHERE artifact_id = :pid ORDER BY group_id"),
+                    {"pid": artifact_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def set_grant(self, artifact_id: str, group_id: str, level: str, *, assigned_by: str | None = None) -> None:
+        """Upsert one above-read level.
+
+        This writes ``artifact_grants`` only. The matching plain-read
+        ``resource_grants`` row that makes the artifact visible at all is
+        the access layer's job, so that ``/admin/access`` stays the single
+        place a read grant is created and revoked.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO artifact_grants (artifact_id, group_id, level, assigned_by)
+                    VALUES (:pid, :gid, :level, :by)
+                    ON CONFLICT (artifact_id, group_id)
+                    DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
+                                  assigned_at = current_timestamp
+                    """
+                ),
+                {"pid": artifact_id, "gid": group_id, "level": level, "by": assigned_by},
+            )
+
+    def remove_grant(self, artifact_id: str, group_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM artifact_grants WHERE artifact_id = :pid AND group_id = :gid"),
+                {"pid": artifact_id, "gid": group_id},
+            )
+
+    def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
+        """The STRONGEST level these groups give, or ``None``.
+
+        Strongest, not first: a user in two groups must get the union of what
+        they were granted, and picking an arbitrary row would make the answer
+        depend on row order.
+        """
+        if not group_ids:
+            return None
+        with self._engine.connect() as conn:
+            levels = conn.execute(
+                sa.text("SELECT level FROM artifact_grants WHERE artifact_id = :pid AND group_id = ANY(:groups)"),
+                {"pid": artifact_id, "groups": list(group_ids)},
+            ).scalars()
+            best = max((lv for lv in levels), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None)
+        return best
+
+    # -- quota counters ------------------------------------------------
+    def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:
+        """Increment and read one counter atomically, in the caller's
+        transaction — so a quota check and the write it guards commit or roll
+        back together."""
+        return int(
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_counters (scope, key, bucket, value) VALUES (:s, :k, :b, 1) "
+                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = artifact_counters.value + 1 "
+                    "RETURNING value"
+                ),
+                {"s": scope, "k": key, "b": bucket},
+            ).scalar_one()
+        )
+
+    def read_counter(self, scope: str, key: str, bucket: str) -> int:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT value FROM artifact_counters WHERE scope = :s AND key = :k AND bucket = :b"),
+                {"s": scope, "k": key, "b": bucket},
+            ).scalar()
+        return int(value or 0)
+
+    # -- blob-deletion outbox ------------------------------------------
+    def enqueue_blob_deletions(self, conn: Connection, artifact_id: str | None, keys: list[str]) -> None:
+        """Queue object keys for deletion in the caller's transaction.
+
+        Enqueuing in the SAME transaction that removes the metadata is the
+        whole point: a crash in between can only orphan a blob (which the
+        reconcile pass finds), never leave a live row pointing at a blob that
+        is already gone.
+        """
+        rows = [{"id": f"pbd_{uuid4().hex[:16]}", "key": key, "pid": artifact_id} for key in keys if key]
+        if not rows:
+            return
+        conn.execute(
+            sa.text("INSERT INTO artifact_blob_deletions (id, object_key, artifact_id) VALUES (:id, :key, :pid)"),
+            rows,
+        )
+
+    def pending_blob_deletions(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_blob_deletions WHERE done_at IS NULL "
+                        "ORDER BY requested_at, id LIMIT :limit"
+                    ),
+                    {"limit": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def mark_blob_deletion(self, deletion_id: str, *, done: bool, error: str | None) -> None:
+        """Record one attempt. ``attempts`` moves either way — a row that keeps
+        failing is visible as a rising count, not as an unchanged row."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_blob_deletions "
+                    "SET attempts = attempts + 1, last_error = :err, "
+                    "    done_at = CASE WHEN :done THEN current_timestamp ELSE done_at END "
+                    "WHERE id = :id"
+                ),
+                {"err": error, "done": done, "id": deletion_id},
+            )
+
+    # -- helpers --------------------------------------------------------
+    def _one(self, where: str, value: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE {where}"), {"v": value})
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def _list(
+        self,
+        where: str,
+        params: dict[str, Any],
+        *,
+        status: str | None,
+        q: str | None,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        if status:
+            where += " AND p.status = :status"
+            params = {**params, "status": status}
+        if q:
+            where += " AND p.title ILIKE :q"
+            params = {**params, "q": f"%{q}%"}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_PUB_COLS} FROM artifacts p WHERE {where} "
+                        "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
+                    ),
+                    {**params, "limit": max(1, min(int(limit), 1000))},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row(r) for r in rows]  # type: ignore[misc]
+
+    def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
+        rows = conn.execute(
+            sa.text("SELECT html_key, source_key, queries_key FROM artifact_versions WHERE artifact_id = :id"),
+            {"id": artifact_id},
+        ).all()
+        keys: list[str] = []
+        for html_key, source_key, queries_key in rows:
+            for key in (html_key, source_key, queries_key):
+                if key:
+                    keys.append(key)
+        return keys

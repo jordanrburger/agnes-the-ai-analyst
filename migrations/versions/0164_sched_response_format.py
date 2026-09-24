@@ -24,8 +24,8 @@ matching column so ``test_no_model_migration_drift`` stays green — the ORM
 model exists for this table even though the repository itself reads/writes
 through raw ``sa.text(...)`` rather than the ORM session.
 
-Revision ID: 0153_sched_response_format
-Revises: 0152_feedback_external_outcome
+Revision ID: 0164_sched_response_format
+Revises: 0163_artifact_code_review_reruns
 Create Date: 2026-09-23
 """
 
@@ -36,8 +36,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0153_sched_response_format"
-down_revision: str | Sequence[str] | None = "0152_feedback_external_outcome"
+revision: str = "0164_sched_response_format"
+down_revision: str | Sequence[str] | None = "0163_artifact_code_review_reruns"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

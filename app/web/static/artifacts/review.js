@@ -1,0 +1,529 @@
+/* The review shell — the TRUSTED half of spec §8.4.
+ *
+ * The trust boundary, stated once: the document under review runs in an
+ * opaque origin inside `<iframe sandbox="allow-scripts">`, and everything it
+ * says arrives here as a `postMessage`. This file therefore treats every
+ * message as untrusted DATA:
+ *
+ *   - `event.source` must be the review frame's own window. `event.origin` is
+ *     the string "null" for a sandboxed frame, so it cannot be used as the
+ *     check — the source identity can.
+ *   - every field is schema-checked (`readSelection` / `readAnchored`): the
+ *     right type, a length bound, and nothing else carried through.
+ *   - nothing from a message is ever assigned to innerHTML. Thread bodies,
+ *     quotes and author names are set with textContent, on this side only.
+ *
+ * And the part that makes a forged selection harmless: the SERVER verifies
+ * that `selector.exact` occurs in the referenced version's text before it
+ * creates a thread (422 `anchor_not_found`). An author script can propose a
+ * wrong quote from its own document and nothing more.
+ *
+ * All comment reads and writes go to the reader host's own routes
+ * (`/p/{share_id}/comments…`) with `credentials: "same-origin"`, so the
+ * viewer cookie and the unlock cookie ride along and no main-origin
+ * credential is involved at any point.
+ *
+ * Two kinds of comment share the list: a PASSAGE comment (a quote, made by
+ * selecting text in the document) and a DOCUMENT comment (Markdown about the
+ * whole version — typically what someone's assistant sent). Each has a
+ * status: open / addressed (in vN) / dismissed, which only an Editor moves;
+ * the author may withdraw their own open comment.
+ */
+(function () {
+  "use strict";
+
+  var script = document.currentScript;
+  var SHARE = script ? String(script.getAttribute("data-share") || "") : "";
+  if (!SHARE) { return; }
+  var PATH = "/p/" + encodeURIComponent(SHARE);
+
+  var MAX_QUOTE = 2000;
+  var MAX_BODY = 20000;
+  var MAX_DOCUMENT_BODY = 200 * 1024;
+  var LIVE_INTERVAL_MS = 10000;
+  var SCROLL_GRACE_MS = 4000;
+
+  var threads = [];
+  var drafts = {};
+  var anchored = {};
+  var selection = null;
+  var activeId = null;
+  var headVersion = null;
+  var canComment = false;
+  var canModerate = false;
+  var docScrollY = null;
+  var docLoadedAt = Date.now();
+  var liveSnapshot = null;
+
+  function $(id) { return document.getElementById(id); }
+  function show(node, on) { if (node) { node.hidden = !on; } }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) { node.className = cls; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  function badge(text, kind) {
+    return el("span", "badge" + (kind ? " badge--" + kind : ""), text);
+  }
+
+  function setError(node, message) {
+    if (!node) { return; }
+    node.textContent = message || "";
+    node.hidden = !message;
+  }
+
+  function when(value) {
+    return String(value || "").replace("T", " ").replace("+00:00", "");
+  }
+
+  function who(row) {
+    if (row && row.author_name) { return String(row.author_name); }
+    return "unknown";
+  }
+
+  function statusLabel(thread) {
+    if (thread.status === "addressed") {
+      return thread.addressed_in_version ? "addressed in v" + thread.addressed_in_version : "addressed";
+    }
+    return thread.status === "dismissed" ? "dismissed" : "open";
+  }
+
+  /* ------------------------------------------------------------- fetch */
+
+  function headers(withBody) {
+    var out = {};
+    if (withBody) { out["Content-Type"] = "application/json"; }
+    return out;
+  }
+
+  function message(status, data, text) {
+    if (data && typeof data.message === "string") { return data.message; }
+    if (data && typeof data.error === "string") { return data.error; }
+    if (data && typeof data.detail === "string") { return data.detail; }
+    if (text) { return "HTTP " + status + ": " + text.slice(0, 300); }
+    return "HTTP " + status;
+  }
+
+  function call(path, options) {
+    var opts = options || {};
+    var hasBody = opts.body !== undefined;
+    return fetch(PATH + path, {
+      method: opts.method || "GET",
+      credentials: "same-origin",
+      headers: headers(hasBody),
+      body: hasBody ? JSON.stringify(opts.body) : undefined
+    }).then(function (resp) {
+      return resp.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (err) { data = null; }
+        if (!resp.ok) {
+          var err2 = new Error(message(resp.status, data, text));
+          err2.status = resp.status;
+          throw err2;
+        }
+        return data;
+      });
+    });
+  }
+
+  /* --------------------------------------------- message schema checks */
+
+  /* A selection the frame proposed. Every field is coerced to a bounded
+     string; anything else is rejected outright rather than "cleaned". */
+  function readSelection(data) {
+    if (!data || typeof data.exact !== "string") { return null; }
+    var exact = data.exact.slice(0, MAX_QUOTE);
+    if (!exact.replace(/\s+/g, "")) { return null; }
+    return {
+      exact: exact,
+      prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
+      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : ""
+    };
+  }
+
+  /* Which thread ids anchored. Only ids we ALREADY know are accepted, so the
+     frame cannot invent a thread by naming one. */
+  function readAnchored(data) {
+    var known = {};
+    threads.forEach(function (t) { known[String(t.id)] = true; });
+    var out = {};
+    var list = Array.isArray(data && data.tids) ? data.tids : [];
+    for (var i = 0; i < list.length; i++) {
+      var tid = String(list[i]);
+      if (known[tid]) { out[tid] = true; }
+    }
+    return out;
+  }
+
+  /* ------------------------------------------------------------ render */
+
+  function renderThreads() {
+    var list = $("rv-threads");
+    if (!list) { return; }
+    list.textContent = "";
+    $("rv-count").textContent = threads.length + (threads.length === 1 ? " thread" : " threads");
+    show($("rv-empty"), threads.length === 0);
+    threads.forEach(function (thread) { list.appendChild(threadCard(thread)); });
+    show($("rv-closed"), !canComment);
+  }
+
+  function threadCard(thread) {
+    var item = el("li", "rv-thread");
+    item.id = "rv-thread-" + thread.id;
+    var isDocument = thread.kind === "document";
+    if (thread.status && thread.status !== "open") { item.classList.add("is-resolved"); }
+    if (activeId === thread.id) { item.classList.add("is-active"); }
+
+    var top = el("div", "rv-thread-top");
+    top.appendChild(el("span", "rv-who", who(thread)));
+    top.appendChild(el("span", "rv-when", when(thread.created_at)));
+    if (thread.version_number !== headVersion) {
+      top.appendChild(badge("v" + thread.version_number));
+    }
+    if (isDocument) { top.appendChild(badge("document")); }
+    top.appendChild(badge(statusLabel(thread), thread.status === "open" ? "" : "live"));
+    item.appendChild(top);
+
+    if (isDocument) {
+      if (thread.title) { item.appendChild(el("strong", "rv-title", thread.title)); }
+    } else {
+      var selector = thread.selector || {};
+      item.appendChild(el("div", "rv-quote", selector.exact || ""));
+      if (!anchored[String(thread.id)]) {
+        item.appendChild(el("div", "rv-orphan", "quote not found on this version"));
+      }
+    }
+    if (thread.status_note) { item.appendChild(el("p", "rv-hint", "Note: " + thread.status_note)); }
+    /* textContent, never innerHTML: a comment body is Markdown authored by
+       somebody else and this is the trusted document. */
+    item.appendChild(el("p", "rv-text", thread.body || ""));
+
+    var replies = thread.replies || [];
+    if (replies.length) {
+      var replyList = el("ul", "rv-replies");
+      replies.forEach(function (reply) {
+        var row = document.createElement("li");
+        var head = el("div", "rv-thread-top");
+        head.appendChild(el("span", "rv-who", who(reply)));
+        head.appendChild(el("span", "rv-when", when(reply.created_at)));
+        row.appendChild(head);
+        row.appendChild(el("p", "rv-text", reply.body || ""));
+        replyList.appendChild(row);
+      });
+      item.appendChild(replyList);
+    }
+
+    /* The SERVER decides what each caller may actually do (an Editor moves
+       any thread, an author withdraws or deletes their own) and says so in
+       the error line; these buttons only follow what it told us. */
+    if (canComment || canModerate || thread.mine) { item.appendChild(threadActions(thread)); }
+    item.addEventListener("click", function () { activeId = thread.id; renderThreads(); });
+    return item;
+  }
+
+  function threadActions(thread) {
+    var wrap = el("div", null);
+    var errBox = el("p", "err");
+    errBox.hidden = true;
+
+    var box = el("textarea", "rv-field");
+    var draft = drafts[thread.id] || "";
+    box.value = draft;
+    /* An unfinished reply keeps the box open across re-renders; an empty one
+       folds away again. Drafts live OUTSIDE the DOM so a live refresh cannot
+       eat what somebody is typing. */
+    box.hidden = !draft;
+    box.placeholder = "Reply…";
+    box.addEventListener("input", function () {
+      if (box.value) { drafts[thread.id] = box.value; } else { delete drafts[thread.id]; }
+    });
+
+    function run(button, handler) {
+      button.disabled = true;
+      setError(errBox, "");
+      handler().then(function () {
+        button.disabled = false;
+      }, function (err) {
+        setError(errBox, err.message);
+        button.disabled = false;
+      });
+    }
+
+    var actions = el("div", "rv-actions");
+    var base = "/comments/" + encodeURIComponent(thread.id);
+
+    function button(label, cls, onClick) {
+      var node = el("button", "btn btn-sm" + (cls ? " " + cls : ""), label);
+      node.type = "button";
+      node.addEventListener("click", function (event) {
+        event.stopPropagation();
+        onClick(node);
+      });
+      actions.appendChild(node);
+      return node;
+    }
+
+    function setStatus(node, body) {
+      run(node, function () {
+        return call(base + "/status", { method: "POST", body: body }).then(loadThreads);
+      });
+    }
+
+    if (canComment) {
+      button("Reply", "", function (node) {
+        if (box.hidden) { box.hidden = false; box.focus(); return; }
+        var text = box.value.trim();
+        if (!text) { box.hidden = true; delete drafts[thread.id]; return; }
+        run(node, function () {
+          return call(base + "/replies", { method: "POST", body: { body: text.slice(0, MAX_BODY) } })
+            .then(function () { box.value = ""; delete drafts[thread.id]; return loadThreads(); });
+        });
+      });
+    }
+    if (canModerate) {
+      if (thread.status === "open") {
+        if (headVersion) {
+          button("Addressed in v" + headVersion, "", function (node) {
+            setStatus(node, { status: "addressed", addressed_in_version: headVersion });
+          });
+        }
+        button("Dismiss", "", function (node) { setStatus(node, { status: "dismissed" }); });
+      } else {
+        button("Reopen", "", function (node) { setStatus(node, { status: "open" }); });
+      }
+    } else if (thread.mine && thread.status === "open") {
+      button("Withdraw", "", function (node) { setStatus(node, { status: "dismissed" }); });
+    }
+    if (canModerate || thread.mine) {
+      button("Delete", "btn-danger", function (node) {
+        if (!window.confirm("Delete this comment? This is permanent.")) { return; }
+        run(node, function () {
+          return call(base, { method: "DELETE" }).then(loadThreads);
+        });
+      });
+    }
+
+    wrap.appendChild(box);
+    wrap.appendChild(actions);
+    wrap.appendChild(errBox);
+    return wrap;
+  }
+
+  function focusThread(tid) {
+    activeId = tid;
+    renderThreads();
+    var node = $("rv-thread-" + tid);
+    if (node && node.scrollIntoView) { node.scrollIntoView({ block: "center" }); }
+    show($("rv-side"), true);
+  }
+
+  /* --------------------------------------------------------- composer */
+
+  function openComposer(data) {
+    selection = data;
+    $("rv-quote").textContent = data.exact;
+    setError($("rv-composer-error"), "");
+    show($("rv-composer"), true);
+    show($("rv-side"), true);
+    $("rv-comment").focus();
+  }
+
+  function closeComposer() {
+    selection = null;
+    $("rv-comment").value = "";
+    show($("rv-composer"), false);
+  }
+
+  function submitComment() {
+    if (!selection) { return; }
+    if (!canComment) {
+      setError($("rv-composer-error"), "Commenting is not open to you on this artifact.");
+      return;
+    }
+    var text = $("rv-comment").value.trim();
+    if (!text) { setError($("rv-composer-error"), "Write something first."); return; }
+    var button = $("rv-post");
+    button.disabled = true;
+    setError($("rv-composer-error"), "");
+    call("/comments", {
+      method: "POST",
+      body: {
+        version: headVersion,
+        exact: selection.exact,
+        prefix: selection.prefix,
+        suffix: selection.suffix,
+        body: text.slice(0, MAX_BODY)
+      }
+    }).then(function () {
+      closeComposer();
+      return loadThreads();
+    }).catch(function (err) {
+      /* The quote and the typed text stay in the composer, so a refused
+         write can be corrected and re-sent rather than retyped. */
+      setError($("rv-composer-error"), err.message);
+    }).then(function () { button.disabled = false; });
+  }
+
+  function submitDocumentComment() {
+    var box = $("rv-doc-comment");
+    var errBox = $("rv-doc-error");
+    var text = box.value.trim();
+    if (!text) { setError(errBox, "Write something first."); return; }
+    if (text.length > MAX_DOCUMENT_BODY) { setError(errBox, "That is over 200 KB."); return; }
+    var button = $("rv-doc-post");
+    button.disabled = true;
+    setError(errBox, "");
+    call("/comments", { method: "POST", body: { version: headVersion, body: text } }).then(function () {
+      box.value = "";
+      return loadThreads();
+    }).catch(function (err) {
+      setError(errBox, err.message);
+    }).then(function () { button.disabled = false; });
+  }
+
+  /* ------------------------------------------------------------ loads */
+
+  function loadThreads() {
+    return call("/comments").then(function (data) {
+      threads = (data && data.threads) || [];
+      canComment = !!(data && data.may_comment);
+      canModerate = !!(data && data.may_moderate);
+      show($("rv-doc-composer"), canComment);
+      show($("rv-hint"), canComment);
+      if (!canComment) { closeComposer(); }
+      renderThreads();
+      sendAnchors();
+    }, function (err) {
+      setError($("rv-error"), err.message);
+    });
+  }
+
+  function viewedVersionNumber() {
+    var match = /[?&]v=(\d+)/.exec(location.search);
+    return match ? parseInt(match[1], 10) : null;
+  }
+
+  function loadVersions() {
+    return call("/versions").then(function (data) {
+      headVersion = data ? data.head_version : null;
+      $("rv-head").textContent = headVersion ? "commenting on v" + headVersion : "no live version";
+    }, function (err) {
+      setError($("rv-error"), err.message);
+    });
+  }
+
+  function sendAnchors() {
+    var frame = $("rv-frame");
+    if (!frame || !frame.contentWindow) { return; }
+    /* Only passage comments have a quote to highlight. */
+    var list = threads.filter(function (thread) { return thread.kind !== "document"; }).map(function (thread) {
+      var selector = thread.selector || {};
+      return {
+        tid: thread.id,
+        exact: selector.exact || "",
+        prefix: selector.prefix || "",
+        suffix: selector.suffix || ""
+      };
+    });
+    /* "*" is unavoidable in this direction: the frame's origin is opaque, so
+       there is no origin string to name. It is also harmless — the payload is
+       quotes from the frame's own document, which it already has. */
+    frame.contentWindow.postMessage({ type: "pub-anchors", anchors: list }, "*");
+  }
+
+  /* ------------------------------------------------------------- live */
+
+  function atTop() {
+    if (docScrollY === null) { return (Date.now() - docLoadedAt) < SCROLL_GRACE_MS; }
+    return docScrollY === 0;
+  }
+
+  /* True only when swapping the document destroys nothing and yanks nothing. */
+  function safeToSwap() {
+    if (!atTop()) { return false; }
+    var comment = $("rv-comment");
+    if (comment && comment.value.trim()) { return false; }
+    var docComment = $("rv-doc-comment");
+    if (docComment && docComment.value.trim()) { return false; }
+    for (var tid in drafts) {
+      if (Object.prototype.hasOwnProperty.call(drafts, tid) && String(drafts[tid]).trim()) { return false; }
+    }
+    var composer = $("rv-composer");
+    if (composer && !composer.hidden) { return false; }
+    return true;
+  }
+
+  function reloadFrame() {
+    var frame = $("rv-frame");
+    if (frame) {
+      frame.src = PATH + "/review/frame" + (headVersion ? "?v=" + headVersion : "");
+      docScrollY = null;
+      docLoadedAt = Date.now();
+    }
+    show($("rv-live"), false);
+  }
+
+  function pollLive() {
+    call("/live").then(function (data) {
+      var next = data ? String(data.head_version) + "/" + String(data.comment_threads) : "";
+      if (liveSnapshot === null) { liveSnapshot = next; return; }
+      if (next === liveSnapshot) { return; }
+      var headMoved = !data || String(data.head_version) !== String(headVersion);
+      liveSnapshot = next;
+      loadThreads();
+      if (!headMoved) { return; }
+      loadVersions().then(function () {
+        if (safeToSwap()) { reloadFrame(); return; }
+        $("rv-live-text").textContent =
+          "v" + (data ? data.head_version : "?") + " of this artifact has been published.";
+        show($("rv-live"), true);
+      });
+    }, function () { /* a poll failure is not news; the next one will tell */ });
+  }
+
+  /* ---------------------------------------------------------- messages */
+
+  window.addEventListener("message", function (event) {
+    var frame = $("rv-frame");
+    /* Source identity, not `event.origin`: a sandboxed frame's origin is the
+       literal string "null", which every other opaque origin also reports. */
+    if (!frame || event.source !== frame.contentWindow) { return; }
+    var data = event.data;
+    if (!data || typeof data !== "object") { return; }
+    if (data.type === "pub-ready") { sendAnchors(); return; }
+    if (data.type === "pub-scroll") {
+      var y = Number(data.y);
+      docScrollY = isFinite(y) && y > 0 ? y : 0;
+      return;
+    }
+    if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
+    if (data.type === "pub-select") {
+      var picked = readSelection(data);
+      /* A reader who may not comment gets no composer at all: opening one
+         and refusing only on "Comment" asked for text that could never be
+         sent. The "closed" note in its place says why. */
+      if (picked && canComment) { openComposer(picked); }
+      return;
+    }
+    if (data.type === "pub-open" && typeof data.tid === "string") { focusThread(data.tid); }
+  });
+
+  /* ----------------------------------------------------------- wiring */
+
+  $("rv-post").addEventListener("click", submitComment);
+  $("rv-doc-post").addEventListener("click", submitDocumentComment);
+  $("rv-cancel").addEventListener("click", closeComposer);
+  $("rv-toggle").addEventListener("click", function () {
+    var side = $("rv-side");
+    show(side, side.hidden);
+  });
+  $("rv-live-go").addEventListener("click", reloadFrame);
+
+  /* ------------------------------------------------------------ start */
+
+  loadVersions().then(loadThreads);
+  window.setInterval(pollLive, LIVE_INTERVAL_MS);
+})();
