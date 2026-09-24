@@ -128,6 +128,25 @@ describe('KnowledgeDigestsPage', () => {
     ).toEqual(['Edit', 'Delete'])
   })
 
+  it('registers its table wrap with the shared scroll-cue module', async () => {
+    // table_scroll_cue.js binds every .data-table-wrap it finds at
+    // DOMContentLoaded — which on an SPA page is before React has rendered one.
+    // Its MutationObserver watches an already-bound wrap's subtree, not the
+    // document, so a wrap mounted later is never adopted and the pinned-actions
+    // column loses the shadow that says the table continues underneath it.
+    const scan = vi.fn()
+    vi.stubGlobal('AgnesTableScrollCue', { scan, update: vi.fn() })
+    mount()
+    await screen.findByText('Architecture')
+    expect(scan).toHaveBeenCalled()
+  })
+
+  it('renders without the scroll-cue module present', async () => {
+    vi.stubGlobal('AgnesTableScrollCue', undefined)
+    mount()
+    await screen.findByText('Architecture')
+  })
+
   it('shows the empty state when there are no digests', async () => {
     mount({ 'GET /api/admin/knowledge-digests': () => json({ items: [] }) })
     await screen.findByText('No maintained digests yet')

@@ -1,4 +1,20 @@
+import { useEffect } from 'react'
 import type { DigestPreview } from './types'
+
+/* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
+   see at DOMContentLoaded, which on an SPA page is before React has rendered
+   one — and the MutationObserver it then parks watches an already-bound wrap's
+   own subtree, not the document, so a wrap mounted later is never adopted. The
+   module anticipates exactly this and exposes `scan()` for "a page that injects
+   one can say so"; without the call the pinned actions column keeps no
+   `is-cue-right`, and with it no shadow — the cue that says the table continues
+   underneath the frozen column. `watch()` is guarded by `data-cue-bound`, so
+   calling scan again is free. */
+declare global {
+  interface Window {
+    AgnesTableScrollCue?: { scan: () => void; update: (wrap: Element) => void }
+  }
+}
 
 const MUTED = { color: 'var(--ds-text-muted)' } as const
 
@@ -29,6 +45,11 @@ interface Props {
 export function DigestTable({ digests, filter, loading, loadingText, onEdit, onDelete }: Props) {
   const rows = digests.filter((d) => matchesFilter(d, filter))
   const showEmpty = !loading && digests.length === 0
+  /* Once on mount: the wrap element is stable across re-renders, and the
+     module's own observers take over rows arriving, leaving, or being filtered. */
+  useEffect(() => {
+    window.AgnesTableScrollCue?.scan()
+  }, [])
   const showNoMatch = digests.length > 0 && rows.length === 0
   return (
     <div className="data-table-wrap">
