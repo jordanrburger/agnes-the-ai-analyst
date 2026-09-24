@@ -33,7 +33,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
-from app.chat.session_status import build_status, derive_state, publish_session_status
+from app.chat.session_status import build_status, derive_state, publish_session_status, session_counts_toward_cap
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
@@ -1865,7 +1865,18 @@ class ChatManager:
         # this?", and asking twice would double the coordination probes per
         # create as well as let the two answers drift.
         open_ids, open_ids_complete = self._open_session_ids(user_email)
-        active = len(open_ids)
+        # `open_ids` answers "is anyone using this session" — also the set
+        # the empty-session GC below must spare, unfiltered. The cap asks a
+        # narrower question, "is it doing anything right now" (TEAG-214 /
+        # #2833): a finished conversation left open in a tab, or one waiting
+        # on a question card, used to hold a slot for as long as its sandbox
+        # stayed unpaused — sometimes the whole 30-minute question timeout,
+        # sometimes indefinitely. Filtering here, not inside
+        # `_open_session_ids`, leaves the GC's own set exactly as wide as it
+        # was: it only ever archives EMPTY (zero-message) sessions, and every
+        # id this filter drops already had at least one turn.
+        active_ids = {chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))}
+        active = len(active_ids)
         # Resolved per create, not read off the boot config — an admin who
         # raises the cap in /admin/server-config must not have to restart the
         # app (which kills every running conversation) to hand out the slot.
@@ -1880,7 +1891,7 @@ class ChatManager:
                 # same order on a retry — a set's iteration order is not, and
                 # a list that reshuffles between two identical refusals reads
                 # as two different facts.
-                session_ids=tuple(sorted(open_ids)),
+                session_ids=tuple(sorted(active_ids)),
             )
         if profile and profile_subject_id:
             # One live builder conversation per draft. Two tabs on the same
@@ -1968,8 +1979,14 @@ class ChatManager:
 
     def _open_session_ids(self, user_email: str) -> tuple[set[str], bool]:
         """``user_email``'s live chat sessions ACROSS gateways — the set the
-        per-user concurrency cap counts (spec §3.2: cap = count of live chat
-        leases per user) AND the set the empty-session GC must not archive.
+        empty-session GC must not archive, and the superset the per-user
+        concurrency cap starts from (spec §3.2: cap = count of live chat
+        leases per user). The cap itself counts a narrower thing: callers
+        pass this result through :func:`session_counts_toward_cap` to drop
+        the ones that are merely idle or awaiting an answer (TEAG-214 /
+        #2833) — filtered on the way OUT of this method, never in the query
+        below, so the GC's own "is anyone using this" set stays exactly as
+        wide as it always was.
 
         One predicate for both, because they ask the same thing — is anyone
         using this session? — and a second copy of the answer is how the GC
@@ -2028,11 +2045,15 @@ class ChatManager:
         return open_ids, True
 
     def _active_count_for_user(self, user_email: str) -> int:
-        """How many sessions of ``user_email`` are live — what the cap
-        compares against. The count of :meth:`_open_session_ids`, which owns
-        the predicate; a partial answer is used as-is here, since refusing a
-        conversation over a coordination outage is the worse error."""
-        return len(self._open_session_ids(user_email)[0])
+        """How many sessions of ``user_email`` are live AND doing something —
+        what the cap compares against. Starts from :meth:`_open_session_ids`,
+        which owns the "is anyone using this" predicate, then narrows to the
+        ones :func:`session_counts_toward_cap` says are not merely idle or
+        awaiting an answer (TEAG-214 / #2833); a partial answer is used as-is
+        here, since refusing a conversation over a coordination outage is the
+        worse error."""
+        open_ids, _ = self._open_session_ids(user_email)
+        return sum(1 for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id)))
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
@@ -8277,10 +8298,17 @@ def foreign_lease_session_ids(repo: ChatRepository, user_email: str, *, skip_cha
 
 
 def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_chat_ids=()) -> int:
-    """How many of ``user_email``'s sessions are live on another gateway —
-    the count :func:`foreign_lease_session_ids` implies, kept as its own name
-    because that is what the cap check reads."""
-    return len(foreign_lease_session_ids(repo, user_email, skip_chat_ids=skip_chat_ids))
+    """How many of ``user_email``'s sessions on another gateway are doing
+    something — what the cap check (and the Slack ``/status`` command) read.
+
+    Narrows :func:`foreign_lease_session_ids`'s raw "live somewhere else" set
+    with :func:`session_counts_toward_cap`, exactly like
+    ``ChatManager._active_count_for_user`` narrows its own local-plus-foreign
+    set — this process has no local live registry to pass, so every
+    candidate takes the foreign (status-snapshot) branch (TEAG-214 / #2833).
+    """
+    ids = foreign_lease_session_ids(repo, user_email, skip_chat_ids=skip_chat_ids)
+    return sum(1 for chat_id in ids if session_counts_toward_cap(chat_id, None))
 
 
 def resolve_or_create_slack_session(

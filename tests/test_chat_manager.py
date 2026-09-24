@@ -235,6 +235,175 @@ def test_create_session_enforces_the_cap_an_admin_just_saved(manager: ChatManage
         ic.reset_cache()
 
 
+# ---------------------------------------------------------------------------
+# TEAG-214 / #2833: idle and awaiting-answer conversations do not hold a slot
+# ---------------------------------------------------------------------------
+
+
+def _hold_at(manager: ChatManager, chat_id: str, user_email: str, **live_kwargs) -> None:
+    """Like the `_hold` helpers above, but lets the caller set the
+    turn-lifecycle fields `session_counts_toward_cap` reads (`turn_id`,
+    `turn_in_flight`, `pending_questions`, `pending_approvals`) instead of
+    leaving them at their brand-new defaults."""
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    manager._live[chat_id] = LiveSession(
+        chat_id=chat_id,
+        user_email=user_email,
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=datetime.now(timezone.utc),
+        last_activity=datetime.now(timezone.utc),
+        **live_kwargs,
+    )
+
+
+def test_a_finished_conversation_does_not_count_toward_the_cap(manager: ChatManager):
+    """A conversation that completed its turn and has nothing pending is
+    `idle` by `derive_state()` — left open in a tab, it must not block a 4th
+    conversation the way it did before TEAG-214 / #2833."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            # turn_id set + turn_in_flight False + nothing pending = a turn
+            # that ran and ended, not a session that never started one.
+            _hold_at(manager, s.id, "u@x", turn_id="t-1", turn_in_flight=False)
+        # Both cap slots are occupied by finished conversations — a 4th (here,
+        # a 3rd against a cap of 2) must still be allowed.
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    asyncio.run(_run())
+
+
+def test_a_conversation_awaiting_an_answer_does_not_count_toward_the_cap(manager: ChatManager):
+    """A question card can wait `chat.question_timeout_seconds` (30 min) for
+    an answer — it must not hold a slot for that whole span."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            _hold_at(
+                manager,
+                s.id,
+                "u@x",
+                turn_id="t-1",
+                turn_in_flight=True,
+                pending_questions={"q1": {}},
+            )
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    asyncio.run(_run())
+
+
+def test_a_conversation_awaiting_approval_still_counts_toward_the_cap(manager: ChatManager):
+    """Deliberately out of scope (Monika, 2026-09-24, TEAG-214 plan doc): the
+    ticket names idle and awaiting-answer only — an approval card still holds
+    its slot."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            _hold_at(
+                manager,
+                s.id,
+                "u@x",
+                turn_id="t-1",
+                turn_in_flight=True,
+                pending_approvals={"a1": {}},
+            )
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    from app.chat.manager import ConcurrencyCapHit
+
+    asyncio.run(_run())
+
+
+def test_a_running_conversation_still_counts_toward_the_cap(manager: ChatManager):
+    """The fix narrows what counts — it must not also stop counting the one
+    thing the cap actually exists to bound: a turn genuinely in flight."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            _hold_at(manager, s.id, "u@x", turn_id="t-1", turn_in_flight=True)
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    from app.chat.manager import ConcurrencyCapHit
+
+    asyncio.run(_run())
+
+
+def test_a_conversation_that_never_started_a_turn_still_counts_toward_the_cap(manager: ChatManager):
+    """A brand-new, unattached-to-yet session is indistinguishable from
+    `idle` by `derive_state()` alone (turn_id is None either way) — but
+    excluding it would let unlimited empty tabs bypass the cap, a bigger
+    change than "a finished or waiting conversation should not". It must
+    keep counting exactly as it always has."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            _hold_at(manager, s.id, "u@x")  # turn_id defaults to None
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    from app.chat.manager import ConcurrencyCapHit
+
+    asyncio.run(_run())
+
+
+def test_a_foreign_session_with_no_published_status_does_not_count(manager: ChatManager, monkeypatch):
+    """A session live on another gateway with no cross-replica status
+    snapshot (never published, expired, or an unreadable coordination read)
+    fails toward NOT counting — the same direction the cap already takes on
+    every other kind of cross-gateway uncertainty."""
+    import app.chat.manager as manager_mod
+
+    monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", lambda *_a, **_kw: {"foreign-1", "foreign-2"})
+
+    async def _run():
+        # Cap is 2 and both slots are, per the (mocked) foreign-lease term,
+        # held elsewhere — but neither has a published status, so neither
+        # counts and this create must succeed.
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    asyncio.run(_run())
+
+
+def test_a_foreign_session_published_as_running_counts(manager: ChatManager, monkeypatch):
+    """The cross-replica half of the same fix: a session on another gateway
+    that published `running` still occupies its slot."""
+    import app.chat.manager as manager_mod
+    from app.chat.session_status import publish_session_status
+
+    monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", lambda *_a, **_kw: {"foreign-1", "foreign-2"})
+    for chat_id in ("foreign-1", "foreign-2"):
+        publish_session_status(
+            "u@x",
+            {
+                "chat_id": chat_id,
+                "state": "running",
+                "outcome": None,
+                "turn_id": "t-1",
+                "at": "2026-09-24T00:00:00+00:00",
+            },
+        )
+
+    async def _run():
+        from app.chat.manager import ConcurrencyCapHit
+
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    asyncio.run(_run())
+
+
 def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: ChatManager, monkeypatch):
     """The sweep fails CLOSED.
 
@@ -1170,11 +1339,17 @@ def test_active_count_for_user_matches_private(monkeypatch):
     from app.chat.types import SessionState
 
     mgr = ChatManager.__new__(ChatManager)  # bypass __init__; we set only _live
+    # turn_id=None on each: none of these has ever had a turn, so
+    # session_counts_toward_cap short-circuits to True regardless of state —
+    # this test is about the ACTIVE/IDLE/DEAD split, not the cap's newer
+    # idle-after-a-turn/awaiting-answer exclusion (see
+    # test_a_conversation_that_finished_a_turn_does_not_count_toward_the_cap
+    # below for that).
     mgr._live = {
-        "a": SimpleNamespace(user_email="x@e.com", state=SessionState.ACTIVE),
-        "b": SimpleNamespace(user_email="x@e.com", state=SessionState.IDLE),
-        "c": SimpleNamespace(user_email="y@e.com", state=SessionState.ACTIVE),
-        "d": SimpleNamespace(user_email="x@e.com", state=SessionState.DEAD),
+        "a": SimpleNamespace(user_email="x@e.com", state=SessionState.ACTIVE, turn_id=None),
+        "b": SimpleNamespace(user_email="x@e.com", state=SessionState.IDLE, turn_id=None),
+        "c": SimpleNamespace(user_email="y@e.com", state=SessionState.ACTIVE, turn_id=None),
+        "d": SimpleNamespace(user_email="x@e.com", state=SessionState.DEAD, turn_id=None),
     }
     assert mgr.active_count_for_user("x@e.com") == 2
     assert mgr.active_count_for_user("x@e.com") == mgr._active_count_for_user("x@e.com")
@@ -1469,7 +1644,6 @@ def test_kill_between_turns_persists_nothing_extra(manager: ChatManager):
 # Task 8 tests: manager owns session lifecycle — detach/linger/pause/resume
 # ---------------------------------------------------------------------------
 
-from datetime import UTC
 
 from tests.chat_fakes import FakeProvider
 

@@ -82,6 +82,63 @@ def derive_state(live: Any) -> str:
     return "idle"
 
 
+#: Which `derive_state()` results a conversation must be in to hold a
+#: per-user concurrency-cap slot (TEAG-214 / #2833). Only `awaiting_answer`
+#: and `idle` are excluded here, on purpose: they are the two cases the
+#: ticket named — a question card can wait `chat.question_timeout_seconds`
+#: (30 min) for an answer, and a finished conversation can sit open in a tab
+#: indefinitely, and neither is "doing" anything for that whole span.
+#: `awaiting_approval` (a write-tool approval card, ~5 min wait) is left
+#: counting deliberately: the ticket does not ask for it, and treating it the
+#: same is a separate call for a later change, not this one.
+_CAP_EXEMPT_STATES = frozenset({"idle", "awaiting_answer"})
+
+
+def counts_toward_cap(state: str) -> bool:
+    """Whether a conversation in `derive_state()` state `state` should hold a
+    concurrency-cap slot. See `_CAP_EXEMPT_STATES` for which states do not."""
+    return state not in _CAP_EXEMPT_STATES
+
+
+def session_counts_toward_cap(chat_id: str, live: Any | None) -> bool:
+    """Whether `chat_id` currently holds real work that needs a
+    concurrency-cap slot — the per-session answer the cap filters `is this
+    session live at all` (`ChatManager._open_session_ids`,
+    `foreign_lease_session_ids`) down to.
+
+    `live` is the local `LiveSession` when this process hosts `chat_id`, else
+    `None` (it is live on another gateway, or the caller has no local
+    registry at all — the Slack-producer path). A session that has never had
+    a turn (`live.turn_id is None`) always counts: it is indistinguishable
+    from `idle` by `derive_state()` alone (no turn ever ran, so nothing is
+    pending and no turn is in flight either), and excluding it would stop a
+    freshly opened, unanswered tab from holding its slot — a bigger, untested
+    behavior change than "a finished or waiting conversation should not",
+    which is what this ticket actually asks for.
+
+    For a foreign session, the answer comes from the cross-replica status
+    snapshot (`read_session_status`) that every state change already
+    publishes for the sidebar badge — not a second channel invented for this.
+    A session with no snapshot yet (never published, expired past its TTL, or
+    an unreadable coordination read) does not count: matching the cap's
+    existing posture, any uncertainty here favors letting a user through over
+    wrongly refusing them. The one known gap this leaves — a foreign session
+    that has never had a turn has no snapshot to read either, so it is not
+    counted here the way its local equivalent always is — is the same shape
+    of approximation `_open_session_ids` already documents for a foreign
+    PAUSED session, and errs the same safe direction.
+    """
+    if live is not None:
+        if live.turn_id is None:
+            return True
+        return counts_toward_cap(derive_state(live))
+    status = read_session_status(chat_id)
+    if not status:
+        return False
+    state = status.get("state")
+    return isinstance(state, str) and counts_toward_cap(state)
+
+
 def build_status(live: Any, *, outcome: str | None, state: str | None = None) -> dict:
     """Build the wire payload for ``live``'s current state.
 
