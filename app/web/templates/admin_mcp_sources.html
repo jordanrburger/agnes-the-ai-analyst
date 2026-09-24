@@ -2,17 +2,25 @@
 {% block title %}MCP sources — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
-{# Design-system component macros — the toolbar's "+ Add MCP source" renders
+{# Design-system component macros — the toolbar's "+ Add custom MCP" renders
    via `ds.button`. JS-generated per-row actions use the shared `.icon-btn`
-   component (css/icon_btn.css).
+   component (css/icon_btn.css). The catalog cards reuse the visual language
+   of `.cc-*` (css/catalog_card.css, the same component /library, /skills and
+   /agents render their cards with) but NOT the shared `catalog_card()` macro
+   itself — that macro's footer action is an "add to my stack" RBAC toggle,
+   a different interaction model than "connect a credentialed external
+   server", so this page draws its own card markup in the same visual
+   language instead of overloading that contract (#2828).
 
    This page used to carry its own create modal, with three paired
-   `ds.dropdown()` selects. It is gone: registering a source is the guided
-   builder at /admin/mcp-sources/new, which refuses to save until it has
-   reached the server, and a second door with the opposite rule is what made
-   the admin nav the unsafe route. #}
+   `ds.dropdown()` selects. It is gone: registering a CUSTOM source is the
+   guided builder at /admin/mcp-sources/new, which refuses to save until it
+   has reached the server, and a second door with the opposite rule is what
+   made the admin nav the unsafe route. A well-known source is now the
+   catalog below instead — pre-filled, so there is nothing to guide. #}
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/icon_btn.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
 <style>
   .mcp-toolbar {
     display: flex; justify-content: space-between; align-items: center;
@@ -25,34 +33,71 @@
     background: var(--ds-surface) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='m21 21-4.35-4.35'/></svg>") no-repeat 10px center;
   }
 
-  .mcp-name {
-    font-weight: 500; color: var(--ds-text-primary);
-    text-decoration: none;
+  .mcp-section-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 12px; margin: 32px 0 12px;
   }
+  .mcp-section-head:first-of-type { margin-top: 0; }
+  .mcp-section-head h2 { font-size: 16px; font-weight: 700; margin: 0; color: var(--ds-text-primary); }
+  .mcp-section-sub { font-size: 12.5px; color: var(--ds-text-muted); margin: 2px 0 0; }
+
+  /* ── Icon / monogram — shared by the connected table and the catalog ── */
+  .mcp-icon-slot { flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; overflow: hidden; }
+  .mcp-icon-slot--row { width: 28px; height: 28px; }
+  .mcp-icon-slot--card { width: 36px; height: 36px; border-radius: 9px; }
+  .mcp-icon-slot--lg { width: 40px; height: 40px; border-radius: 10px; }
+  /* Real vendor marks ship as un-inlined <img> files, so they cannot inherit
+     the page's `color` the way an inline `--ds-kind-*` glyph can. A fixed
+     light swatch (not a `--ds-*` token, which would go dark in dark mode and
+     make a black brand mark disappear) is the standard "third-party logo
+     badge" treatment — npm, the GitHub Marketplace and the Slack App
+     Directory all do the same thing. */
+  .mcp-icon-slot.mcp-icon-swatch { background: white; border: 1px solid var(--ds-border); }
+  .mcp-icon-slot--row.mcp-icon-swatch img { width: 16px; height: 16px; }
+  .mcp-icon-slot--card.mcp-icon-swatch img,
+  .mcp-icon-slot--lg.mcp-icon-swatch img { width: 20px; height: 20px; }
+  .mcp-icon-slot.mcp-mono {
+    background: var(--ds-surface-dim); color: var(--ds-text-secondary);
+    font-weight: 700; font-size: 11px; letter-spacing: 0.02em;
+  }
+  .mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: 13px; }
+
+  /* ── Connected sources table ─────────────────────────────────────── */
+  .mcp-source-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .mcp-source-text { min-width: 0; }
+  .mcp-name { font-weight: 600; color: var(--ds-text-primary); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
   .mcp-name:hover { color: var(--ds-primary); text-decoration: underline; }
-
-  .mcp-endpoint {
+  .mcp-source-sub {
+    font-size: 11.5px; color: var(--ds-text-muted); margin-top: 2px;
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 12px; color: var(--ds-text-secondary);
-    max-width: 320px; overflow: hidden; text-overflow: ellipsis;
-    white-space: nowrap; display: inline-block; vertical-align: middle;
+    max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
 
-  .transport-pill {
-    display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.4px;
+  .mcp-dup-badge {
+    display: inline-flex; align-items: center; color: var(--ds-accent-warn-ink);
+    cursor: help;
   }
-  .transport-stdio { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
-  .transport-http  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .transport-sse   { background: var(--ds-accent-warn-bg);   color: var(--ds-accent-warn-ink); }
+  .mcp-dup-badge svg { width: 14px; height: 14px; }
+
+  .mcp-dup-banner {
+    display: flex; gap: 10px; align-items: flex-start;
+    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+    border: 1px solid var(--ds-accent-warn-ink); border-radius: 10px;
+    padding: 10px 14px; font-size: 13px; margin-bottom: 14px;
+  }
+  .mcp-dup-banner svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
+  .mcp-dup-banner b { font-weight: 700; }
+  .mcp-dup-banner .sub { font-size: 12px; opacity: 0.9; margin-top: 2px; }
 
   .status-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600;
+    font-size: 11px; font-weight: 600; white-space: nowrap;
   }
-  .status-enabled  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .status-disabled { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
+  .status-connected  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+  .status-needs-auth { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
+  .status-needs-setup{ background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-error       { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  .status-disabled   { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
 
   .secret-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
@@ -66,8 +111,17 @@
     font-size: 11px; font-weight: 600; text-align: center;
   }
 
-  .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
-  /* .icon-btn now shared — see css/icon_btn.css */
+  /* Detail stays the one PRIMARY action; Disable is a neutral icon-only
+     toggle; Delete is deliberately the smallest, quietest control of the
+     three — text-only, muted, only reading as dangerous on hover — so the
+     destructive action is never equal-weight with the two safe ones. */
+  .row-actions { display: flex; gap: 10px; justify-content: flex-end; align-items: center; flex-wrap: nowrap; }
+  .mcp-delete-link {
+    background: none; border: none; padding: 0; font-size: 12px;
+    color: var(--ds-text-muted); cursor: pointer; text-decoration: underline;
+    text-decoration-color: transparent; transition: color .12s, text-decoration-color .12s;
+  }
+  .mcp-delete-link:hover { color: var(--ds-accent-danger-ink); text-decoration-color: currentColor; }
 
   .mcp-empty, .mcp-loading {
     text-align: center; padding: 48px 16px;
@@ -75,7 +129,27 @@
   }
   .mcp-empty .big { font-size: 15px; color: var(--ds-text-primary); margin-bottom: 6px; font-weight: 500; }
 
-  /* Modal — identical to admin_marketplaces.html */
+  /* ── Catalog ──────────────────────────────────────────────────────── */
+  .mcp-catalog-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .mcp-cat-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .mcp-cat-chip {
+    border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);
+    border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .mcp-cat-chip:hover { background: var(--ds-surface-dim); }
+  .mcp-cat-chip.is-active { background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse); }
+
+  .mcp-catalog-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 14px;
+  }
+  .mcp-auth-tag {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+    color: var(--ds-text-muted);
+  }
+
+  /* Modal — identical to admin_marketplaces.html, plus the connect variant */
   .modal-backdrop {
     position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
     display: none; align-items: center; justify-content: center; z-index: 1000;
@@ -84,7 +158,7 @@
   .modal-backdrop.is-open { display: flex; }
   .modal-card {
     background: var(--ds-surface); border-radius: 12px;
-    padding: 24px; width: 100%; max-width: 520px;
+    padding: 24px; width: 100%; max-width: 480px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
     max-height: 90vh; overflow-y: auto;
   }
@@ -92,18 +166,21 @@
   .modal-card p.sub { margin: 0 0 18px; font-size: 13px; color: var(--ds-text-secondary); }
   .modal-card label { display: block; font-size: 12px; font-weight: 500; color: var(--ds-text-secondary); margin: 12px 0 6px; }
   .modal-card .help { font-size: 11px; color: var(--ds-text-muted); margin-top: 4px; }
-  .modal-card input[type="text"], .modal-card input[type="url"], .modal-card select, .modal-card textarea {
+  .modal-card input[type="text"], .modal-card input[type="password"], .modal-card input[type="url"] {
     width: 100%; padding: 9px 12px; border: 1px solid var(--ds-border);
     border-radius: 8px; font-size: 13px; box-sizing: border-box;
     background: var(--ds-surface); color: var(--ds-text-primary);
     font-family: inherit;
   }
-  .modal-card textarea { min-height: 60px; resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); }
-  .modal-card input:focus, .modal-card textarea:focus, .modal-card select:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
+  .modal-card input:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
   .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 
-  .transport-fields { display: none; }
-  .transport-fields.is-active { display: block; }
+  .mcp-connect-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+  .mcp-connect-error {
+    background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
+    border-radius: 8px; padding: 8px 12px; font-size: 12.5px; margin-top: 12px;
+  }
+  .mcp-connect-note { font-size: 12.5px; color: var(--ds-text-secondary); line-height: 1.5; }
 
   /* Toast — same vocabulary as the other admin pages */
   .toast-stack {
@@ -127,28 +204,28 @@
   {% set page_hero_eyebrow = "Agent Experience" %}
   {% set page_hero_title = "MCP sources" %}
   {% set page_hero_plain = True %}
-  {% set page_hero_subtitle = "Inbound Model Context Protocol servers " ~ (instance_brand or 'Agnes') ~ " connects to. Discovered tools can be materialized into the table registry or exposed as passthrough lookups." %}
+  {% set page_hero_subtitle = "Inbound Model Context Protocol servers " ~ (instance_brand or 'Agnes') ~ " connects to. Connect a popular service from the catalog in a couple of clicks, or add a custom one." %}
   {% include "_page_hero.html" %}
 
   <div class="mcp-toolbar">
-    <input id="mcp-search" type="search" class="mcp-search" placeholder="Filter by name, transport, or URL…" aria-label="Filter by name, transport, or URL" autocomplete="off">
-    {# The GUIDED path, not the modal that used to live here.
-
-       Two doors with opposite safety rules is worse than either: the builder
-       refuses to register until it has actually reached the server and read
-       its tool list, while this page's modal posted whatever was typed — so
-       the route the admin nav leads to was the one that produced enabled,
-       grantable sources exposing nothing. One creation path. #}
-    {{ ds.button('+ Add MCP source', variant='primary', href='/admin/mcp-sources/new') }}
+    <input id="mcp-search" type="search" class="mcp-search" placeholder="Filter connected sources by name, transport, or URL…" aria-label="Filter connected sources" autocomplete="off">
+    {{ ds.button('+ Add custom MCP', variant='secondary', href='/admin/mcp-sources/new') }}
   </div>
+
+  <div class="mcp-section-head">
+    <div>
+      <h2>Connected sources</h2>
+      <p class="mcp-section-sub">Servers already registered on this instance.</p>
+    </div>
+  </div>
+
+  <div id="mcp-dup-banner-slot"></div>
 
   <div class="data-table-wrap">
     <table class="data-table data-table--pinned-actions" id="mcp-sources-table">
       <thead>
         <tr>
-          <th>Name</th>
-          <th>Transport</th>
-          <th>Endpoint</th>
+          <th>Source</th>
           <th title="Tools registered for this source (materialize + passthrough)">Tools</th>
           <th>Status</th>
           <th class="num">Actions</th>
@@ -159,7 +236,41 @@
     <div id="mcp-loading" class="mcp-loading">Loading MCP sources…</div>
     <div id="mcp-empty" class="mcp-empty" style="display:none;">
       <div class="big">No MCP sources registered</div>
-      <div><a href="/admin/mcp-sources/new">Add an MCP source</a> to connect your first server.</div>
+      <div>Connect one from the catalog below, or <a href="/admin/mcp-sources/new">add a custom MCP</a>.</div>
+    </div>
+  </div>
+
+  <div class="mcp-section-head">
+    <div>
+      <h2>Catalog</h2>
+      <p class="mcp-section-sub">Popular MCP servers, pre-filled. Pick one to connect it in a couple of clicks.</p>
+    </div>
+  </div>
+
+  <div class="mcp-catalog-toolbar">
+    <input id="mcp-catalog-search" type="search" class="mcp-search" placeholder="Search the catalog…" aria-label="Search the catalog" autocomplete="off">
+  </div>
+  <div id="mcp-cat-chips" class="mcp-cat-chips" role="group" aria-label="Filter by category"></div>
+  <div id="mcp-catalog-grid" class="mcp-catalog-grid" style="margin-top: 14px;"></div>
+  <div id="mcp-catalog-loading" class="mcp-loading">Loading catalog…</div>
+  <div id="mcp-catalog-empty" class="mcp-empty" style="display:none;">
+    <div class="big">No catalog entries match "<span id="mcp-catalog-empty-term"></span>"</div>
+  </div>
+</div>
+
+<!-- Connect modal -->
+<div class="modal-backdrop" id="connect-modal" role="dialog" aria-modal="true" aria-labelledby="connect-title">
+  <div class="modal-card">
+    <div class="mcp-connect-head">
+      <div id="connect-icon-slot" class="mcp-icon-slot mcp-icon-slot--lg"></div>
+      <h3 id="connect-title" style="margin:0;">Connect</h3>
+    </div>
+    <p class="sub" id="connect-desc"></p>
+    <div id="connect-body"></div>
+    <div id="connect-error" class="mcp-connect-error" style="display:none;"></div>
+    <div class="modal-actions">
+      {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="connect-modal"') }}
+      {{ ds.button('Connect', variant='primary', id='connect-submit-btn') }}
     </div>
   </div>
 </div>
@@ -181,13 +292,8 @@
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script>
-const API = "/api/admin/mcp-sources";
-
-// Keep a paired `.ds-dropdown`'s label + aria-checked state in sync when JS
-// sets the underlying <select>'s value directly (form reset below), bypassing
-// ds_dropdown.js's own selectItem() — that module only reacts to clicks on
-// its own menu items, so a direct .value= assignment would otherwise leave
-// the custom dropdown showing a stale label under the paper theme.
+const SOURCES_API = "/api/admin/mcp-sources";
+const CATALOG_API = "/api/admin/mcp-catalog";
 
 /* Escapes both quote forms, not only `&`, `<`, `>`. The `textContent` ->
    `innerHTML` round-trip this replaced covers what a TEXT node needs, and
@@ -203,9 +309,6 @@ function esc(s) {
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-
-// Parse a KEY=VALUE-per-line textarea into an object. Blank lines and
-// lines without an `=` are skipped; only the first `=` splits the pair.
 
 function toast(msg, kind = "") {
   const el = document.createElement("div");
@@ -231,12 +334,93 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") document.querySelectorAll(".modal-backdrop.is-open").forEach(m => m.classList.remove("is-open"));
 });
 
-// Transport selector — show/hide the fields appropriate for the chosen transport.
+function readJson(r) {
+  return r.json().catch(() => ({})).then(j => {
+    if (!r.ok) {
+      const d = j && j.detail;
+      const msg = typeof d === "string" ? d : (d && (d.message || d.hint || d.kind)) || ("HTTP " + r.status);
+      const e = new Error(msg);
+      e.status = r.status;
+      e.detail = d;
+      throw e;
+    }
+    return j;
+  });
+}
+function api(url, opts) {
+  return fetch(url, Object.assign({ credentials: "same-origin" }, opts || {})).then(readJson);
+}
+function postJson(url, body, method) {
+  return api(url, {
+    method: method || "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
 
-// State
+/* ── Icon / monogram hydration — shared by both sections ─────────────── */
+function initials(name) {
+  const words = String(name || "?").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+}
+function hydrateIconSlots(root) {
+  (root || document).querySelectorAll(".mcp-icon-slot[data-hydrate]").forEach(slot => {
+    slot.removeAttribute("data-hydrate");
+    const slug = slot.dataset.slug;
+    const name = slot.dataset.name || "";
+    if (slug) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = `/static/icons/mcp/${encodeURIComponent(slug)}.svg`;
+      img.onerror = () => {
+        slot.classList.remove("mcp-icon-swatch");
+        slot.classList.add("mcp-mono");
+        slot.textContent = initials(name);
+      };
+      slot.classList.add("mcp-icon-swatch");
+      slot.appendChild(img);
+    } else {
+      slot.classList.add("mcp-mono");
+      slot.textContent = initials(name);
+    }
+  });
+}
+function iconSlotHtml(sizeClass, slug, name) {
+  return `<span class="mcp-icon-slot ${sizeClass}" data-hydrate data-slug="${esc(slug || "")}" data-name="${esc(name)}"></span>`;
+}
+
+/* ── Connected sources ────────────────────────────────────────────────── */
 let allSources = [];
 let filterText = "";
 let pendingDeleteId = null;
+
+function sourceStatus(s) {
+  if (!s.enabled) return { label: "Disabled", cls: "status-disabled" };
+  if (s.url_policy_verdict && s.url_policy_verdict.verdict === "would_refuse") {
+    return { label: "Error", cls: "status-error" };
+  }
+  if ((s.tool_count || 0) > 0) return { label: "Connected", cls: "status-connected" };
+  const auth = (s.auth_method || "").toLowerCase();
+  if (auth === "bearer" && !s.has_vault_secret) return { label: "Needs auth", cls: "status-needs-auth" };
+  if (auth === "oauth") return { label: "Needs auth", cls: "status-needs-auth" };
+  return { label: "Needs setup", cls: "status-needs-setup" };
+}
+
+function renderDupBanner() {
+  const slot = document.getElementById("mcp-dup-banner-slot");
+  const dups = allSources.filter(s => s.possible_duplicate);
+  if (!dups.length) { slot.innerHTML = ""; return; }
+  const names = dups.map(s => esc(s.name || s.id)).join(", ");
+  slot.innerHTML = `
+    <div class="mcp-dup-banner">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4M12 16.5h.01M10.29 3.86 1.82 18a1.5 1.5 0 0 0 1.3 2.25h17.76a1.5 1.5 0 0 0 1.3-2.25L13.71 3.86a1.5 1.5 0 0 0-2.42 0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <div>
+        <b>${dups.length} connected source${dups.length > 1 ? "s" : ""} share an endpoint with another one</b>
+        <div class="sub">${names} — likely duplicate registrations. Nothing is merged automatically; open Detail on each to compare and remove the one you don't need.</div>
+      </div>
+    </div>`;
+}
 
 function renderSources() {
   const tbody = document.getElementById("mcp-tbody");
@@ -252,6 +436,8 @@ function renderSources() {
                           || (s.command || "").toLowerCase().includes(ft))
     : allSources;
 
+  renderDupBanner();
+
   if (allSources.length === 0) {
     empty.style.display = "block";
     tbody.innerHTML = "";
@@ -260,7 +446,7 @@ function renderSources() {
   empty.style.display = "none";
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="mcp-loading">No matches for "${esc(filterText)}"</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="mcp-loading">No matches for "${esc(filterText)}"</td></tr>`;
     return;
   }
 
@@ -268,38 +454,47 @@ function renderSources() {
   for (const s of filtered) {
     const tr = document.createElement("tr");
     const endpoint = s.transport === "stdio"
-      ? (s.command ? `${esc(s.command)}${s.args && s.args.length ? " " + s.args.map(esc).join(" ") : ""}` : "<span style='color:var(--ds-text-muted)'>—</span>")
-      : (s.url ? esc(s.url) : "<span style='color:var(--ds-text-muted)'>—</span>");
-    const enabled = s.enabled !== false;
+      ? (s.command ? `${s.transport} · ${esc(s.command)}` : s.transport)
+      : (s.url ? `${esc(s.transport)} · ${esc(s.url)}` : esc(s.transport || ""));
     const toolCount = (typeof s.tool_count === "number") ? s.tool_count : 0;
+    const status = sourceStatus(s);
+    const dup = s.possible_duplicate
+      ? `<span class="mcp-dup-badge" title="Another connected source has the same endpoint — possible duplicate">
+           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4M12 16.5h.01M10.29 3.86 1.82 18a1.5 1.5 0 0 0 1.3 2.25h17.76a1.5 1.5 0 0 0 1.3-2.25L13.71 3.86a1.5 1.5 0 0 0-2.42 0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+         </span>`
+      : "";
     tr.innerHTML = `
       <td>
-        <a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}</a>
+        <div class="mcp-source-cell">
+          ${iconSlotHtml("mcp-icon-slot--row", s.catalog_slug, s.catalog_icon_name || s.name)}
+          <div class="mcp-source-text">
+            <a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}${dup}</a>
+            <div class="mcp-source-sub" title="${esc(s.url || s.command || "")}">${endpoint}</div>
+          </div>
+        </div>
       </td>
-      <td><span class="transport-pill transport-${esc(s.transport || "stdio")}">${esc(s.transport || "stdio")}</span></td>
-      <td><span class="mcp-endpoint" title="${esc(s.url || s.command || "")}">${endpoint}</span></td>
       <td>${toolCount > 0 ? `<span class="tool-count">${toolCount}</span>` : `<span style="color:var(--ds-text-muted)">0</span>`}</td>
       <td>
-        <span class="status-pill ${enabled ? "status-enabled" : "status-disabled"}">${enabled ? "Enabled" : "Disabled"}</span>
+        <span class="status-pill ${status.cls}">${status.label}</span>
         ${s.has_vault_secret ? `<span class="secret-pill" title="A vault-stored secret is set for this source">vault</span>` : ""}
       </td>
       <td>
         <div class="row-actions">
-          <button class="icon-btn" data-act="toggle" data-id="${esc(s.id)}" data-enabled="${enabled}">${enabled ? "Disable" : "Enable"}</button>
+          <button class="icon-btn" data-act="toggle" data-id="${esc(s.id)}" data-enabled="${s.enabled !== false}">${s.enabled !== false ? "Disable" : "Enable"}</button>
           <a class="icon-btn primary" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">Detail</a>
-          <button class="icon-btn danger" data-act="delete" data-id="${esc(s.id)}" data-name="${esc(s.name || s.id)}">Delete</button>
+          <button class="mcp-delete-link" data-act="delete" data-id="${esc(s.id)}" data-name="${esc(s.name || s.id)}">Delete</button>
         </div>
       </td>
     `;
     tbody.appendChild(tr);
   }
+  hydrateIconSlots(tbody);
 }
 
 document.getElementById("mcp-search").addEventListener("input", (e) => {
   filterText = e.target.value;
   renderSources();
 });
-
 
 document.getElementById("mcp-tbody").addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-act]");
@@ -317,7 +512,7 @@ document.getElementById("mcp-tbody").addEventListener("click", async (e) => {
     const enabled = btn.dataset.enabled === "true";
     btn.disabled = true;
     try {
-      const r = await fetch(`${API}/${encodeURIComponent(id)}`, {
+      const r = await fetch(`${SOURCES_API}/${encodeURIComponent(id)}`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: !enabled }),
@@ -343,14 +538,14 @@ document.getElementById("confirm-ok-btn").addEventListener("click", async () => 
   const btn = document.getElementById("confirm-ok-btn");
   btn.disabled = true;
   try {
-    const r = await fetch(`${API}/${encodeURIComponent(pendingDeleteId)}`, {
+    const r = await fetch(`${SOURCES_API}/${encodeURIComponent(pendingDeleteId)}`, {
       method: "DELETE", credentials: "include",
     });
     if (r.ok) {
       toast("MCP source deleted", "success");
       closeModal("confirm-modal");
       pendingDeleteId = null;
-      await loadSources();
+      await Promise.all([loadSources(), loadCatalog()]);
     } else {
       let detail = r.statusText;
       try { detail = (await r.json()).detail || detail; } catch (_) {}
@@ -366,11 +561,9 @@ document.getElementById("confirm-ok-btn").addEventListener("click", async () => 
 async function loadSources() {
   document.getElementById("mcp-loading").style.display = "block";
   try {
-    const r = await fetch(API, { credentials: "include" });
+    const r = await fetch(SOURCES_API, { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const data = await r.json();
-    // Backend currently returns a bare array; accept both shapes so a
-    // future ``{sources: [...]}`` wrapper doesn't break this page.
     allSources = Array.isArray(data) ? data : (Array.isArray(data.sources) ? data.sources : []);
     renderSources();
   } catch (e) {
@@ -379,6 +572,236 @@ async function loadSources() {
   }
 }
 
+/* ── Catalog ──────────────────────────────────────────────────────────── */
+let allCatalog = [];
+let catalogSearch = "";
+let catalogCategory = "All";
+
+const AUTH_LABEL = { none: "No auth needed", bearer: "API token", oauth: "OAuth" };
+
+function renderCategoryChips() {
+  const cats = ["All", ...Array.from(new Set(allCatalog.map(e => e.category))).sort()];
+  const host = document.getElementById("mcp-cat-chips");
+  host.innerHTML = cats.map(c =>
+    `<button type="button" class="mcp-cat-chip ${c === catalogCategory ? "is-active" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`
+  ).join("");
+  host.querySelectorAll("[data-cat]").forEach(btn => {
+    btn.addEventListener("click", () => { catalogCategory = btn.dataset.cat; renderCatalog(); });
+  });
+}
+
+function renderCatalog() {
+  document.getElementById("mcp-catalog-loading").style.display = "none";
+  const grid = document.getElementById("mcp-catalog-grid");
+  const empty = document.getElementById("mcp-catalog-empty");
+  const term = catalogSearch.trim().toLowerCase();
+
+  const filtered = allCatalog.filter(e => {
+    if (catalogCategory !== "All" && e.category !== catalogCategory) return false;
+    if (!term) return true;
+    return (e.name || "").toLowerCase().includes(term)
+        || (e.description || "").toLowerCase().includes(term)
+        || (e.category || "").toLowerCase().includes(term);
+  });
+
+  if (!filtered.length) {
+    grid.innerHTML = "";
+    document.getElementById("mcp-catalog-empty-term").textContent = catalogSearch || catalogCategory;
+    empty.style.display = "block";
+    return;
+  }
+  empty.style.display = "none";
+
+  grid.innerHTML = filtered.map(e => {
+    const action = e.connected
+      ? `<a class="cc-btn cc-btn--instack" href="/admin/mcp-sources/${encodeURIComponent(e.connected_source_id)}">
+           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> Connected
+         </a>`
+      : `<button type="button" class="cc-btn cc-btn--primary" data-connect-slug="${esc(e.slug)}">Connect</button>`;
+    return `
+      <article class="cc-card" data-search="${esc((e.name + " " + e.description).toLowerCase())}">
+        <div class="cc-head">
+          ${iconSlotHtml("mcp-icon-slot--card", e.slug, e.name)}
+          <div class="cc-titlewrap">
+            <h3 class="cc-title"><a href="${esc(e.docs_url)}" target="_blank" rel="noopener noreferrer">${esc(e.name)}</a></h3>
+            <div class="cc-eyebrow">
+              <span>${esc(e.category)}</span>
+              <span class="cc-sep">·</span>
+              <span class="mcp-auth-tag">${esc(AUTH_LABEL[e.auth_type] || e.auth_type)}</span>
+            </div>
+          </div>
+        </div>
+        <p class="cc-desc">${esc(e.description)}</p>
+        <div class="cc-foot">
+          <span class="cc-meta"></span>
+          ${action}
+        </div>
+      </article>`;
+  }).join("");
+  hydrateIconSlots(grid);
+}
+
+document.getElementById("mcp-catalog-search").addEventListener("input", (e) => {
+  catalogSearch = e.target.value;
+  renderCatalog();
+});
+
+document.getElementById("mcp-catalog-grid").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-connect-slug]");
+  if (!btn) return;
+  const entry = allCatalog.find(x => x.slug === btn.dataset.connectSlug);
+  if (entry) openConnectModal(entry);
+});
+
+async function loadCatalog() {
+  document.getElementById("mcp-catalog-loading").style.display = "block";
+  try {
+    const r = await fetch(CATALOG_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    allCatalog = Array.isArray(data.entries) ? data.entries : [];
+    renderCategoryChips();
+    renderCatalog();
+  } catch (e) {
+    document.getElementById("mcp-catalog-loading").textContent = "Failed to load catalog: " + e.message;
+    toast("Failed to load the catalog: " + e.message, "error");
+  }
+}
+
+/* ── Connect flow ─────────────────────────────────────────────────────── */
+let connectEntry = null;
+let connectNameOverride = null;
+let connectBusy = false;
+
+function showConnectError(msg) {
+  const el = document.getElementById("connect-error");
+  el.textContent = msg;
+  el.style.display = "block";
+}
+function hideConnectError() {
+  document.getElementById("connect-error").style.display = "none";
+}
+function setConnectBusy(busy) {
+  connectBusy = busy;
+  document.getElementById("connect-submit-btn").disabled = busy;
+  document.getElementById("connect-submit-btn").textContent = busy ? "Connecting…" : "Connect";
+}
+
+function openConnectModal(entry) {
+  connectEntry = entry;
+  connectNameOverride = null;
+  hideConnectError();
+  setConnectBusy(false);
+
+  document.getElementById("connect-title").textContent = `Connect ${entry.name}`;
+  document.getElementById("connect-desc").textContent = entry.description;
+  const iconSlot = document.getElementById("connect-icon-slot");
+  iconSlot.className = "mcp-icon-slot mcp-icon-slot--lg";
+  iconSlot.dataset.hydrate = "1";
+  iconSlot.dataset.slug = entry.slug;
+  iconSlot.dataset.name = entry.name;
+  iconSlot.innerHTML = "";
+  hydrateIconSlots(document.getElementById("connect-modal"));
+
+  const body = document.getElementById("connect-body");
+  if (entry.auth_type === "none") {
+    body.innerHTML = `<p class="mcp-connect-note">No credentials needed — ${esc(instanceBrand)} connects directly and runs a quick connection test.</p>`;
+  } else if (entry.auth_type === "bearer") {
+    body.innerHTML = `
+      <label for="connect-token">API token</label>
+      <input type="password" id="connect-token" placeholder="Paste your ${esc(entry.name)} token" autocomplete="off">
+      <p class="help">Stored encrypted in ${esc(instanceBrand)}'s credential vault, shared by everyone using this connection — see the <a href="${esc(entry.docs_url)}" target="_blank" rel="noopener noreferrer">${esc(entry.name)} docs</a> for where to generate one.</p>`;
+  } else if (entry.auth_type === "oauth") {
+    body.innerHTML = `<p class="mcp-connect-note">You'll sign in with ${esc(entry.name)} to authorize ${esc(instanceBrand)}. That finishes on your <a href="/me/connections">Connections</a> page — come back to MCP sources afterward to see it here.</p>`;
+  } else {
+    body.innerHTML = "";
+  }
+  openModal("connect-modal");
+}
+
+function suggestAltName(name) {
+  return `${name} (2)`;
+}
+
+async function runConnect() {
+  if (connectBusy || !connectEntry) return;
+  hideConnectError();
+
+  let token = null;
+  if (connectEntry.auth_type === "bearer") {
+    token = (document.getElementById("connect-token") || {}).value?.trim();
+    if (!token) { showConnectError("Enter a token to continue."); return; }
+  }
+
+  setConnectBusy(true);
+  const name = connectNameOverride || connectEntry.name;
+  try {
+    const createBody = {
+      name,
+      transport: connectEntry.transport,
+      url: connectEntry.endpoint,
+      enabled: true,
+      scope: connectEntry.auth_type === "oauth" ? "per_user" : "shared",
+    };
+    if (connectEntry.auth_type === "bearer") createBody.auth_method = "bearer";
+    if (connectEntry.auth_type === "oauth") createBody.auth_method = "oauth";
+
+    let created;
+    try {
+      created = await postJson(SOURCES_API, createBody);
+    } catch (e) {
+      if (e.status === 409) {
+        connectNameOverride = suggestAltName(name);
+        showConnectError(`A source named "${name}" already exists. Retrying as "${connectNameOverride}" — press Connect again, or open Detail on the existing one to check whether it's the same connection.`);
+        setConnectBusy(false);
+        return;
+      }
+      throw e;
+    }
+    const sourceId = created.id;
+
+    if (connectEntry.auth_type === "bearer") {
+      await api(`${SOURCES_API}/${encodeURIComponent(sourceId)}/secret`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: token }),
+      });
+    }
+
+    if (connectEntry.auth_type === "oauth") {
+      await postJson(`${SOURCES_API}/${encodeURIComponent(sourceId)}/oauth/register`, {});
+      // Full browser navigation — this is a real OAuth authorization-code
+      // redirect chain, not a fetch. It lands back on /me/connections when
+      // the vendor's sign-in completes (see the note in the modal above).
+      window.location.href = `/api/mcp/sources/${encodeURIComponent(sourceId)}/oauth/authorize`;
+      return;
+    }
+
+    let testResult = null;
+    try {
+      testResult = await postJson(`${SOURCES_API}/${encodeURIComponent(sourceId)}/test`, {});
+    } catch (e) {
+      testResult = { ok: false, error: e.message };
+    }
+    closeModal("connect-modal");
+    if (testResult && testResult.ok) {
+      const n = testResult.tool_count || 0;
+      toast(`Connected to ${connectEntry.name} — ${n} tool${n === 1 ? "" : "s"} found.`, "success");
+    } else {
+      toast(`Registered ${connectEntry.name}, but the connection test failed${testResult && testResult.error ? ": " + testResult.error : "."} Open Detail to fix it.`, "error");
+    }
+    await Promise.all([loadSources(), loadCatalog()]);
+  } catch (e) {
+    showConnectError(e.message || "Something went wrong.");
+  } finally {
+    setConnectBusy(false);
+  }
+}
+
+document.getElementById("connect-submit-btn").addEventListener("click", runConnect);
+
+const instanceBrand = {{ (instance_brand or "Agnes") | tojson }};
+
 loadSources();
+loadCatalog();
 </script>
 {% endblock %}
