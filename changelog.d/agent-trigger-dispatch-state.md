@@ -20,3 +20,15 @@
   raised while relaying to the upstream git host now closes the client
   before propagating, matching the existing cleanup for a plain connection
   failure.
+- **Retrying a trigger delivery whose claim expired is no longer
+  rate-limited by that same stale claim.** At a rate limit of 1 the retry
+  used to count its own abandoned row and answer `429`.
+- **A background agent run that resumes after an error-only turn already
+  ended reports that error at once** instead of waiting out the job timeout
+  and reporting `wait_exhausted`.
+- **The native sandbox's git relay now caps a request body at 512 MiB
+  itself** (the broker's own limit), answering `413` rather than streaming
+  an oversize push through the Agnes process first.
+- **An agent with its own credential for an MCP source that was switched to
+  OAuth uses that credential, never its owner's OAuth token**; an
+  unreadable one fails the call.

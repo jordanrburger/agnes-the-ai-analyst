@@ -627,6 +627,10 @@ class LiveSession:
     #: The ``kind`` of this turn's error frame, if one arrived — the turn
     #: span's status. A label, never the message.
     turn_error_kind: str | None = None
+    #: That error frame's message, kept in memory only (never exported) so a
+    #: headless continuation that attaches after the turn ended can still
+    #: report the cause (``app/chat/headless.py``). Reset with the kind.
+    turn_error_message: str | None = None
     #: The open ``agent_runs`` row this turn is being recorded as (#2594),
     #: or ``None`` when the turn opens none — a session with no agent, the
     #: ``api`` surface (whose runs ``app/api/agent_runtime.py`` already
@@ -4268,6 +4272,7 @@ class ChatManager:
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
+                live.turn_error_message = str(frame.get("message") or live.turn_error_kind)
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -5157,6 +5162,7 @@ class ChatManager:
                 live.turn_tool_calls = 0
                 live.turn_tool_spans = {}
                 live.turn_error_kind = None
+                live.turn_error_message = None
                 # A fresh turn starts with a clean slate: the previous
                 # turn's cancel or budget stall must not colour the idle
                 # status this one ends on.

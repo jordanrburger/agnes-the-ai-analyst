@@ -320,6 +320,20 @@ async def await_completion(
             await _harvest_after_turn(manager, chat_id, agent_id, owner_user_id)
             await manager.detach_sink(chat_id, sink)
             return {"chat_id": chat_id, "answer": answer, "timed_out": False}
+        error_kind = getattr(live, "turn_error_kind", None)
+        if isinstance(error_kind, str) and error_kind:
+            # The turn already ended on an error with no answer: its `done`
+            # went out before this sink attached, so waiting would only run
+            # out the job timeout and report `wait_exhausted` instead of the
+            # real cause.
+            await manager.detach_sink(chat_id, sink)
+            message = getattr(live, "turn_error_message", None) or error_kind
+            return {
+                "chat_id": chat_id,
+                "answer": None,
+                "timed_out": False,
+                "error": {"kind": error_kind, "message": str(message)},
+            }
 
     timed_out = await _wait_for_sink(
         manager,

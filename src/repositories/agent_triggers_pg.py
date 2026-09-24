@@ -413,9 +413,13 @@ class AgentTriggersPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT COUNT(*) FROM agent_trigger_deliveries "
-                        "WHERE trigger_id = :t AND status IN ('accepted', :dispatching) AND received_at >= :since"
+                        "WHERE trigger_id = :t AND status IN ('accepted', :dispatching) AND received_at >= :since "
+                        # This delivery's own (expired) claim is being retried,
+                        # not competing with it — counting it would rate-limit
+                        # its own takeover at limit=1.
+                        "AND delivery_id <> :d"
                     ),
-                    {"t": trigger_id, "since": since, "dispatching": _DISPATCHING_STATUS},
+                    {"t": trigger_id, "since": since, "dispatching": _DISPATCHING_STATUS, "d": delivery_id},
                 ).scalar()
                 or 0
             )

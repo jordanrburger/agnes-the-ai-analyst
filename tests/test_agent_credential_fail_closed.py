@@ -89,3 +89,54 @@ def test_without_an_agent_the_shared_chain_is_unchanged(monkeypatch):
 
     monkeypatch.setattr(repos, "shared_secrets_repo", lambda: _Shared())
     assert client.resolve_source_credential(_SOURCE, caller_user_id="u_owner") == ("shared-token", "shared")
+
+
+_OAUTH_SOURCE = {**_SOURCE, "auth_method": "oauth"}
+
+
+def _owner_oauth_must_not_be_used(monkeypatch):
+    from connectors.mcp import client
+
+    async def _owner_token(source, caller_user_id):
+        raise AssertionError("an agent with its own credential must never ride its owner's OAuth token")
+
+    monkeypatch.setattr(client, "_resolve_oauth_access_token", _owner_token)
+    return client
+
+
+def test_an_oauth_source_uses_the_agents_own_credential(monkeypatch):
+    import asyncio
+
+    client = _owner_oauth_must_not_be_used(monkeypatch)
+    _use(monkeypatch, _Repo(secret="agent-token", row={"kind": "mcp_source"}))
+    headers = asyncio.run(
+        client._resolve_http_headers_async(_OAUTH_SOURCE, caller_user_id="u_owner", caller_agent_id="ag_1")
+    )
+    assert headers == {"Authorization": "Bearer agent-token"}
+    assert client.credential_origin(_OAUTH_SOURCE, caller_user_id="u_owner", caller_agent_id="ag_1") == "agent"
+
+
+def test_an_oauth_source_with_an_unreadable_agent_credential_fails_closed(monkeypatch):
+    import asyncio
+
+    client = _owner_oauth_must_not_be_used(monkeypatch)
+    _use(monkeypatch, _Repo(secret=None, row={"kind": "mcp_source"}))
+    with pytest.raises(ac.AgentCredentialUnavailable):
+        asyncio.run(client._resolve_http_headers_async(_OAUTH_SOURCE, caller_user_id="u_owner", caller_agent_id="ag_1"))
+    assert client.credential_origin(_OAUTH_SOURCE, caller_user_id="u_owner", caller_agent_id="ag_1") == "agent"
+
+
+def test_an_oauth_source_without_an_agent_binding_keeps_the_callers_token(monkeypatch):
+    import asyncio
+
+    from connectors.mcp import client
+
+    async def _owner_token(source, caller_user_id):
+        return "user-oauth"
+
+    monkeypatch.setattr(client, "_resolve_oauth_access_token", _owner_token)
+    _use(monkeypatch, _Repo(secret=None, row=None))
+    headers = asyncio.run(
+        client._resolve_http_headers_async(_OAUTH_SOURCE, caller_user_id="u1", caller_agent_id="ag_1")
+    )
+    assert headers == {"Authorization": "Bearer user-oauth"}

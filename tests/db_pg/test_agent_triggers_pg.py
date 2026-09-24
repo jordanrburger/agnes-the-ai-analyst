@@ -865,6 +865,25 @@ class TestRepository:
         assert repo.claim_accepted_within_limit(t["id"], "c", run_id="r2", **kw) == "dispatching"
         assert repo.get_delivery(t["id"], "c")["run_id"] == "r2"
 
+    def test_a_stale_claim_is_taken_over_even_at_limit_one(self, trig_env):
+        """The retry of an expired claim must not be rate-limited by that
+        same claim: at limit=1 its own stale row is the only one in the
+        window, and counting it would answer 429 to the very retry that
+        recovers it."""
+        from src.repositories import agent_triggers_repo
+        from src.repositories.agent_triggers_pg import _DISPATCH_LEASE_SECONDS
+
+        t = _created(trig_env)
+        repo = agent_triggers_repo()
+        since = datetime.now(UTC) - timedelta(hours=1)
+        long_ago = datetime.now(UTC) - timedelta(seconds=_DISPATCH_LEASE_SECONDS + 5)
+        kw = {"limit": 1, "since": since}
+        assert repo.claim_accepted_within_limit(t["id"], "c", run_id="r1", received_at=long_ago, **kw) == "dispatching"
+        assert repo.claim_accepted_within_limit(t["id"], "c", run_id="r2", **kw) == "dispatching"
+        assert repo.get_delivery(t["id"], "c")["run_id"] == "r2"
+        # Another delivery still counts against the single slot.
+        assert repo.claim_accepted_within_limit(t["id"], "d", run_id="r3", **kw) == "rate_limited"
+
     def test_a_fresh_dispatching_claim_is_not_taken_over(self, trig_env):
         from src.repositories import agent_triggers_repo
 

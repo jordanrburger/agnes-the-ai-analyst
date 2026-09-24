@@ -120,11 +120,35 @@ async def _read_request_body(reader: "asyncio.StreamReader", headers: dict[str, 
 
 _BODY_READ_CHUNK = 64 * 1024
 
+#: The ``/git`` leg's own request-body cap — the same figure as the broker's
+#: ``app.api.broker_git.MAX_GIT_REQUEST_BYTES`` (pinned equal by a test), so a
+#: runaway in-sandbox client is cut off here instead of streaming unbounded
+#: bytes through this process before the broker refuses them.
+MAX_GIT_REQUEST_BYTES = 512 * 1024 * 1024
 
-async def _iter_request_body(reader: "asyncio.StreamReader", headers: dict[str, str]) -> AsyncIterator[bytes]:
+
+class _GitBodyTooLarge(Exception):
+    """The ``/git`` request body passed :data:`MAX_GIT_REQUEST_BYTES`."""
+
+
+async def _iter_request_body(
+    reader: "asyncio.StreamReader", headers: dict[str, str], *, limit: int = MAX_GIT_REQUEST_BYTES
+) -> AsyncIterator[bytes]:
     """The request body as a stream — the ``/git`` leg's twin of
     ``_read_request_body`` (same sized/chunked framing, same trailer
-    handling), yielding as bytes arrive instead of joining them first."""
+    handling), yielding as bytes arrive instead of joining them first.
+
+    Raises :class:`_GitBodyTooLarge` once more than ``limit`` bytes have been
+    read, whatever the framing claims."""
+    seen = 0
+    async for chunk in _iter_request_body_unbounded(reader, headers):
+        seen += len(chunk)
+        if seen > limit:
+            raise _GitBodyTooLarge()
+        yield chunk
+
+
+async def _iter_request_body_unbounded(reader: "asyncio.StreamReader", headers: dict[str, str]) -> AsyncIterator[bytes]:
     if "chunked" in headers.get("transfer-encoding", "").lower():
         while True:
             size_line = await reader.readline()
@@ -414,7 +438,10 @@ class Relay:
         A clone's pack and a push's pack are both unbounded, so neither side
         is buffered here — the body is read off the socket as the broker
         consumes it (``_iter_request_body``) and the response is written in
-        chunks as it arrives. The size cap lives at the broker.
+        chunks as it arrives. The request body is capped here too
+        (:data:`MAX_GIT_REQUEST_BYTES`, the broker's own figure) — a declared
+        oversize length is refused before dialing, a stream that runs past it
+        is cut off mid-send — both as ``413``.
         """
         try:
             url, out_headers = self._transparent_request(path, headers)
@@ -426,10 +453,17 @@ class Relay:
             return
         assert self._client is not None
         verb = method.upper()
+        declared = headers.get("content-length", "")
+        if declared.strip().isdigit() and int(declared) > MAX_GIT_REQUEST_BYTES:
+            await self._write_git_too_large(writer)
+            return
         content = _iter_request_body(reader, headers) if verb == "POST" else None
         req = self._client.build_request(verb, url, content=content, headers=out_headers)
         try:
             resp = await self._client.send(req, stream=True)
+        except _GitBodyTooLarge:
+            await self._write_git_too_large(writer)
+            return
         except httpx.HTTPError as exc:
             payload = f"git broker unreachable: {type(exc).__name__}".encode()
             writer.write(f"HTTP/1.1 502 Bad Gateway\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
@@ -441,6 +475,15 @@ class Relay:
             await self._stream_response(writer, resp, ctype)
         finally:
             await resp.aclose()
+
+    @staticmethod
+    async def _write_git_too_large(writer: asyncio.StreamWriter) -> None:
+        payload = f"git request body exceeds {MAX_GIT_REQUEST_BYTES} bytes".encode()
+        writer.write(
+            f"HTTP/1.1 413 Payload Too Large\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+        )
+        writer.write(payload)
+        await writer.drain()
 
     async def _stream_response(
         self,
