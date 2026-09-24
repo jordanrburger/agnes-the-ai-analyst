@@ -497,8 +497,19 @@ def _print_run_row(row: dict) -> None:
     typer.echo(
         f"{marker} {started:<19}  {row.get('status', ''):<12} {trigger:<28} "
         f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
-        f"{row.get('summary') or row.get('attention_reason') or ''}"
+        f"{_run_row_text(row)}"
     )
+
+
+def _run_row_text(row: dict) -> str:
+    """The row's text column. A `needs_attention` run has an answer AND a
+    reason it was flagged; the reason (which names the denied tool) leads,
+    since it is why the `~` row is worth looking at."""
+    summary = row.get("summary") or ""
+    reason = row.get("attention_reason") or ""
+    if row.get("status") == "needs_attention" and reason:
+        return f"{reason} — {summary}" if summary else reason
+    return summary or reason
 
 
 @agent_app.command("runs")

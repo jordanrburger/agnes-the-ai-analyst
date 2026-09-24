@@ -5718,7 +5718,9 @@ def register_foundation_tools(
     async def agent_attention(limit: int = 20) -> dict:
         """Which of your agents need you, across all of them.
 
-        Unacknowledged runs that either asked a question or failed. Scoped
+        Unacknowledged runs that asked a question, failed, or finished but
+        auto-denied a tool call nobody was there to approve
+        (``needs_attention``). Scoped
         to agents you OWN — an agent shared to you reports its runs on its
         own page, but its owner is who gets asked about them.
 

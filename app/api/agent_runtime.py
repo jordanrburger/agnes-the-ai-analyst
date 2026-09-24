@@ -1278,7 +1278,7 @@ async def list_agent_run_attention(
     limit: int = 50,
     user: dict = Depends(get_current_user),
 ) -> dict:
-    """Unacknowledged questions and failures across every agent you own.
+    """Unacknowledged questions, failures and needs_attention runs across every agent you own.
 
     The one query behind the rail's attention badge. Scoped to
     `owner_user_id` — an agent shared TO you surfaces its runs on the

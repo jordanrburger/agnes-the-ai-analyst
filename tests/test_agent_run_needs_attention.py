@@ -266,3 +266,20 @@ class TestTheManagerCountsAnUnattendedDenialOnTheLiveSession:
             assert live.turn_unattended_denied_tool is None
 
         asyncio.run(_run())
+
+
+def test_the_cli_run_row_names_the_denied_tool_before_the_summary(capsys):
+    from cli.commands.agent import _print_run_row
+
+    _print_run_row(
+        {
+            "needs_attention": True,
+            "status": "needs_attention",
+            "summary": "Updated the document",
+            "attention_reason": "auto-denied unattended tool call: Bash",
+            "started_at": "2026-09-24T10:00:00",
+        }
+    )
+    out = capsys.readouterr().out
+    assert out.startswith("~")
+    assert "auto-denied unattended tool call: Bash — Updated the document" in out
