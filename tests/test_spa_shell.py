@@ -5,13 +5,21 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
+from app.branding import DEFAULT_BRAND_PATH
 from app.web import spa
+
+
+def _brand(path: Path) -> SimpleNamespace:
+    """A stand-in carrying the one field `is_operator_brand` reads."""
+    return SimpleNamespace(path=path)
+
 
 # Captured before any fixture stubs it out, so a test can put the real one back.
 REAL_READ_MANIFEST = spa.read_manifest
@@ -76,17 +84,32 @@ def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:
 
 
 def test_brand_tokens_css_is_empty_without_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
     assert spa.brand_tokens_css() == ""
 
 
 def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
-    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
-    monkeypatch.setattr(spa, "get_brand", lambda: object())
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(Path("/operator/brand.json")))
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
     assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
+
+
+def test_brand_tokens_css_resolves_the_brand_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate and the values must come from ONE resolution.
+
+    An operator can rewrite the brand file while the server runs, so two
+    resolutions can disagree: the gate sees the operator brand, the values see
+    the bundled fallback, and the shell emits the fallback's paper colours at
+    `#agnes-spa` specificity as if an operator had chosen them — painting the
+    React body paper inside chrome rendering blue, navy or dark.
+    """
+    resolved = [_brand(Path("/operator/brand.json")), _brand(DEFAULT_BRAND_PATH)]
+    monkeypatch.setattr(spa, "get_brand", lambda: resolved.pop(0))
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: f"#agnes-spa{{--from:{brand.path}}}")
+
+    assert spa.brand_tokens_css() == "#agnes-spa{--from:/operator/brand.json}"
+    assert resolved == [_brand(DEFAULT_BRAND_PATH)], "the second resolution must never be reached"
 
 
 def test_read_manifest_missing_file_is_no_bundle(tmp_path: Path) -> None:
@@ -129,9 +152,7 @@ def test_asset_tags_from_manifest() -> None:
         pytest.param({"file": "assets/main-abc.js", "css": [None]}, id="css-entry-not-a-string"),
     ],
 )
-def test_asset_tags_malformed_entry_is_visible_alert(
-    entry: object, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_asset_tags_malformed_entry_is_visible_alert(entry: object, caplog: pytest.LogCaptureFixture) -> None:
     """A syntactically valid manifest can still be nonsense. Every SPA page builds
     its tags from it, so a bad entry must take the same fail-soft path as no
     build at all rather than raising on each request."""
@@ -229,8 +250,7 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(spa, "templates", Jinja2Templates(directory=str(tdir)))
     monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user})
     monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
-    monkeypatch.setattr(spa, "get_brand", lambda: object())
-    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(Path("/operator/brand.json")))
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
     monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
@@ -260,7 +280,7 @@ def test_shell_omits_brand_tokens_without_an_operator_brand(
     shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No operator brand => no `#agnes-spa` override, so the instance theme wins."""
-    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
     body = shell_app.get("/admin/widgets").text
     assert body.startswith("ADMIN|Widgets|")
     assert "#agnes-spa{--x:1}" not in body
@@ -330,8 +350,6 @@ def test_an_unusable_dev_server_falls_back_to_the_built_bundle(
 def test_real_route_list_is_valid() -> None:
     routes = spa.load_spa_routes()
     assert any(r.path == "/admin/knowledge-digests" for r in routes)
-
-
 def test_dev_server_is_ignored_outside_local_dev_mode(
     shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -347,22 +365,15 @@ def test_dev_server_is_ignored_outside_local_dev_mode(
 
 
 def test_a_route_cannot_go_react_before_the_image_can_serve_it() -> None:
-    """The built bundle is both gitignored and dockerignored, and the Dockerfile
-    has no Node stage, so nothing puts ``app/web/static/spa/`` into the runtime
-    image. That costs nothing while every route in ``spa-routes.json`` is still
-    Jinja and the bundle only has to exist on a developer's disk. The first
-    ``spa: true`` changes it silently: the shell renders and asks for a script
-    the image does not contain. The plan puts the ``node:22-alpine`` stage in
-    the same task as the flip
-    (``docs/superpowers/plans/2026-09-23-frontend-spa-shell-and-pilot.md``); this
-    is what makes forgetting it a red test rather than a white page in
-    production."""
+    """A `spa: true` route renders the shell, whose only content is the React
+    bundle's script tag. The bundle is gitignored and dockerignored, so unless
+    the image builds it, flipping a route ships a page whose script 404s. The
+    plan puts the ``node:22-alpine`` stage in the same task as the flip
+    (``docs/superpowers/plans/2026-09-23-frontend-spa-shell-and-pilot.md``).
+    """
     repo_root = Path(__file__).resolve().parents[1]
     flipped = [r.path for r in spa.load_spa_routes() if r.spa]
     dockerfile = (repo_root / "Dockerfile").read_text()
-    # A proxy for "the image has the bundle", and deliberately a loose one: any
-    # Node stage that writes the bundle's own path satisfies it. It is here to
-    # catch the flip that ships with no build at all, not to dictate the build.
     builds_the_bundle = "node:" in dockerfile and "static/spa" in dockerfile
     assert not flipped or builds_the_bundle, (
         f"{', '.join(flipped)} render the React bundle, but the Dockerfile does not build it "

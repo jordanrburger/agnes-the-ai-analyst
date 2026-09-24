@@ -345,10 +345,10 @@ def brand_css_overrides() -> dict[str, str]:
 # SPA mount: scoped "R G B" tokens (Plan C consumes these)
 # --------------------------------------------------------------------------
 
-# What the SPA bundle's own design-system tokens are scoped to: the mount point
-# and the Radix portal div, mirroring SCOPE in
-# web/src/build-plugins/scope-design-tokens.ts. Pinned from both sides — the
-# brand rule below can only outrank it by knowing what it is up against.
+# Where the design system's own tokens land: web/src/build-plugins/scope-design-
+# tokens.ts moves them off `:root` onto these two elements at build time. Mirrored
+# here — and pinned from both sides by tests — because the operator's tokens have
+# to outrank them, which needs knowing what they are.
 SPA_DESIGN_TOKEN_SELECTOR: Final = "#agnes-spa, .tailwindcss-preflight"
 
 # The same two elements, each compound doubled: `#agnes-spa#agnes-spa` matches

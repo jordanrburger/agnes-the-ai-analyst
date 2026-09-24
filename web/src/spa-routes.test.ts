@@ -22,6 +22,12 @@ function unrouted(routes: { path: string; spa: boolean }[], bundled: Iterable<st
   return routes.filter((r) => r.spa && !known.has(r.path)).map((r) => r.path)
 }
 
+/** Bundle screens no `spa: true` entry sends the shell for. */
+function unserved(routes: { path: string; spa: boolean }[], bundled: Iterable<string>): string[] {
+  const shelled = new Set(routes.filter((r) => r.spa).map((r) => r.path))
+  return [...bundled].filter((p) => !shelled.has(p))
+}
+
 describe('web/spa-routes.json', () => {
   it('every path starts with / and is unique', () => {
     const paths = manifest.routes.map((r) => r.path)
@@ -40,5 +46,17 @@ describe('web/spa-routes.json', () => {
     expect(unrouted([{ path: '/admin/ghost', spa: true }], bundledPaths())).toEqual([
       '/admin/ghost',
     ])
+  })
+
+  it('every file route in the bundle has a spa: true path', () => {
+    // The other direction of the same disagreement, and the one that hides
+    // longer: a screen the server does not shell renders from React on a
+    // client-side navigation and from Jinja — or not at all — on a direct load
+    // or a reload, so whoever finds it found it by typing the URL.
+    expect(unserved(manifest.routes, bundledPaths())).toEqual([])
+  })
+
+  it('names a bundled screen no spa: true path shells', () => {
+    expect(unserved(manifest.routes, ['/admin/orphan'])).toEqual(['/admin/orphan'])
   })
 })

@@ -49,7 +49,9 @@ anyone else's. For an organization member's PR that approval comes from a
 clean Devin verdict (`.github/workflows/devin-clean-approves.yml`, added in #2339, approves on
 "No Issues Found" and dismisses its approval when a later verdict lists
 issues), so the gate reads **CI green + Devin clean = the author queues**. An
-outside collaborator's PR and the daily release-cut PR need a human approval.
+outside collaborator's PR needs a human approval; the daily release-cut PR is
+approved by `release-cut-approve.yml`, and by a human only while its token is
+missing — a human always queues it.
 Like a human's approval under this ruleset, Devin's persists across later
 pushes (Devin re-reviews only some of them) and falls to a later Devin review
 that lists issues. What follows from that, for an agent or a person:
@@ -89,12 +91,13 @@ that lists issues. What follows from that, for an agent or a person:
   and who opens it — for a member's PR that is Devin's verdict (fix what it
   flagged, resolve the threads, and push or wait for Devin to analyse the
   head — a rebase counts once Devin's status lands on the new head); for an outside
-  collaborator's or the cut PR, a named human approver — in the PR or the
+  collaborator's PR — or the cut PR while `release-cut-approve.yml` has no
+  token — a named human approver — in the PR or the
   issue, and re-ping that person every two hours until it moves. Two long autonomous runs lost 18 h and 33 h each modelling
   "needs an approving review" for a badge that was never the gate (#2295).
 - **Un-draft only when you would merge as-is** (`CLAUDE.md`: "ready for review"
   means "ready to merge"). Where a human approval is the gate — an outside
-  collaborator's PR, the cut PR — name that approver at un-draft time, so the
+  collaborator's PR, or the cut PR while its approver has no token — name that approver at un-draft time, so the
   blocker has an owner from the first minute; for a member's PR the approver is
   Devin's verdict and there is nobody to name.
 - **Bypass is the exception, with a stated reason.** `internal` members can
