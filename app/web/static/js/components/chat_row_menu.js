@@ -206,7 +206,11 @@
     btn.className = "chat-rowmenu-btn";
     btn.setAttribute("aria-haspopup", "menu");
     btn.setAttribute("aria-expanded", "false");
-    btn.title = "More actions";
+    // `data-tip` (js/components/tooltip.js), not `title`: the browser's own
+    // bubble arrives 600ms+ late and is styled like nothing else in the
+    // product, and for an icon-only control the tooltip is the label. The
+    // aria-label below stays the accessible name.
+    btn.setAttribute("data-tip", "More actions");
     btn.innerHTML = KEBAB_SVG;
 
     // Read `opts.session` at OPEN time, never at build time. The two rail
