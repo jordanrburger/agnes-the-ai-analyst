@@ -661,7 +661,8 @@ revoke-token`, or the "Service accounts" section on `/admin/users`):
   PAT-authenticated admin gets a typed 403, preserving the rule that durable
   credentials are only ever minted from an interactive session. The minted
   PAT authenticates on REST/CLI/MCP exactly like a human's, scoped by
-  whatever groups the service account itself belongs to.
+  whatever groups the service account itself belongs to. Like every PAT it
+  expires within 365 days (`--ttl` at most `365d`); rotate it before then.
 - **Deactivate / activate** — the identical `users.active` flip a human
   account gets; `resolve_token_to_user`'s existing `active` check then kills
   every one of its PATs with zero new code. Deactivating an unrelated human
