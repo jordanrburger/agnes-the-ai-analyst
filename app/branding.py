@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 
 from app import instance_config as _cfg
 
@@ -114,7 +115,8 @@ def load_brand(path: Path) -> Brand:
         raise BrandError(f"brand file unreadable: {path}: {exc}") from exc
     try:
         findings = validate_brand_dict(raw)
-    except (OSError, ValueError) as exc:
+    # SchemaError: the file is JSON but not a valid schema; it is not a ValueError.
+    except (OSError, ValueError, SchemaError) as exc:
         raise BrandError(f"brand schema unreadable: {BRAND_SCHEMA_PATH}: {exc}") from exc
     if findings:
         raise BrandError(f"brand file {path} fails schema: " + "; ".join(findings[:5]))

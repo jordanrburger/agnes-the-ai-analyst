@@ -93,3 +93,22 @@ def test_missing_bundled_brand_degrades_to_the_default_look(tmp_path, monkeypatc
         assert branding.brand_nav_style() is None
     finally:
         branding.reset_brand_cache()
+
+
+@pytest.mark.parametrize("schema_text", ["{not json", '{"type": 12}'])
+def test_a_broken_bundled_schema_degrades_to_the_default_look(tmp_path, monkeypatch, schema_text):
+    """Unparseable JSON and a document that is JSON but not a valid schema
+    (``SchemaError``, which is not a ``ValueError``) both fall back."""
+    schema = tmp_path / "brand.schema.json"
+    schema.write_text(schema_text, encoding="utf-8")
+    monkeypatch.delenv(branding.BRAND_FILE_ENV, raising=False)
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
+    monkeypatch.setattr(branding, "BRAND_SCHEMA_PATH", schema)
+    branding._validator.cache_clear()
+    branding.reset_brand_cache()
+    try:
+        assert branding.is_operator_brand(branding.get_brand()) is False
+        assert branding.brand_nav_style() is None
+    finally:
+        branding._validator.cache_clear()
+        branding.reset_brand_cache()
