@@ -50,6 +50,14 @@ instance:
                                      # not reopened by this knob) — a typo or any other
                                      # unrecognised value falls back to "rail". Env
                                      # override: AGNES_NAV_STYLE.
+  # brand_file: "brands/acme.json"    # Optional brand file (JSON, schema:
+                                     # config/schemas/brand.schema.json). Relative
+                                     # paths resolve against CONFIG_DIR. Recolors the
+                                     # chrome and sets the default nav_style from its
+                                     # `shell`; explicit `theme:` keys and `nav_style`
+                                     # above still win. Env override: AGNES_BRAND_FILE.
+                                     # Unset → the bundled look, byte-for-byte as today.
+                                     # See docs/branding.md.
   # workspace_dir: "FoundryAI"       # Filesystem-safe folder name for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from
                                      # `brand` by stripping non-alphanumerics ("Foundry AI" ->

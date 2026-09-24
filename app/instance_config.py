@@ -909,13 +909,33 @@ def get_nav_style() -> str:
     old ``ui_layout`` knob.
 
     Resolution: ``AGNES_NAV_STYLE`` env > ``instance.nav_style`` in
-    instance.yaml > ``"rail"`` — delegated to the ``nav_style`` entry in
+    instance.yaml > the operator brand file's ``shell`` (``sidebar``→rail,
+    ``topnav``→topbar; only when an operator brand is active, see
+    :func:`app.branding.brand_nav_style`) > ``"rail"``. The first two and the
+    default are delegated to the ``nav_style`` entry in
     :data:`app.switches.SWITCHES` (kind ``select``, ``on_invalid="default"``),
     so the knob rides the same registry every operator switch is derived
-    from instead of a hand-rolled ``os.environ.get`` / ``get_value`` pair
-    (the sync-map row for a new user-visible switch). An unrecognised value
-    falls back to ``"rail"`` rather than stripping the navigation.
+    from. An unrecognised value falls back to ``"rail"`` rather than
+    stripping the navigation — and a knob that is SET but empty is one of
+    those: it counts as an explicit override, so it lands on ``"rail"``
+    rather than deferring to the brand.
     """
+    # `is None`, not `or`: `switch_value` stops at the env var the moment it is
+    # SET, empty included, and resolves `""` through `on_invalid="default"` to
+    # rail. Asking with `or` would read past an empty `AGNES_NAV_STYLE` to
+    # instance.yaml — and past both to the brand's shell — and then hand the
+    # answer to a `switch_value` that never looked at either. The check has to
+    # mirror the resolution it is gating.
+    explicit = os.environ.get("AGNES_NAV_STYLE")
+    if explicit is None:
+        explicit = get_value("instance", "nav_style", default=None)
+    if explicit is None:
+        # Local import: app.branding imports this module at module level.
+        from app.branding import brand_nav_style
+
+        from_brand = brand_nav_style()
+        if from_brand is not None:
+            return from_brand
     from app.switches import switch_value
 
     return switch_value("nav_style")
@@ -2147,21 +2167,31 @@ THEME_CSS_VAR_MAP: dict[str, tuple[str, ...]] = {
 
 
 def get_theme_css_overrides() -> dict[str, str]:
-    """CSS custom-property overrides for the operator `theme:` block.
+    """CSS custom-property overrides for ``_theme.html``.
 
-    Returns ``{css_var_name: value}`` for every key the operator actually
-    set (never an empty value) — both the legacy `--*` family and, per
-    :data:`THEME_CSS_VAR_MAP`, the matching `--ds-*` design-system token.
-    Rendered by ``_theme.html`` into one inline `<style>` block whose
-    selector is deliberately at least as specific as every
-    `:root[data-theme="…"]` block in ``design-tokens.css``, so the
-    override reliably wins regardless of which theme palette is active —
-    see that template for the selector rationale.
+    Two layers, in this order:
+
+    1. The operator **brand file** (``app.branding.brand_css_overrides``) —
+       contributes nothing unless ``AGNES_BRAND_FILE``/``instance.brand_file``
+       points at a valid file, because the selector ``_theme.html`` renders
+       under matches every ``data-theme`` palette.
+    2. The operator ``theme:`` block — both the legacy ``--*`` family and, per
+       :data:`THEME_CSS_VAR_MAP`, the matching ``--ds-*`` token. Applied last,
+       so a hand-set ``theme.primary`` still wins over a brand.
+
+    Returns ``{css_var_name: value}`` for every key actually set (never an
+    empty value). Rendered by ``_theme.html`` into one inline `<style>` block
+    whose selector is deliberately at least as specific as every
+    `:root[data-theme="…"]` block in ``design-tokens.css`` — see that template
+    for the selector rationale.
     """
+    # Local import: app.branding imports this module at module level.
+    from app.branding import brand_css_overrides
+
+    overrides: dict[str, str] = dict(brand_css_overrides())
     theme = get_theme()
     if not isinstance(theme, dict):
-        return {}
-    overrides: dict[str, str] = {}
+        return overrides
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
