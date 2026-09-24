@@ -531,7 +531,14 @@ html[data-ui-layout="rail"] body.detail-page footer {
        the title says the same thing in words). */
     color: var(--ds-warn-ink);
 }
-.pnote-body { min-width: 0; }
+.pnote-body { min-width: 0; flex: 1 1 auto; }
+/* The one action a notice may carry: a small secondary button at the right
+   edge, centred on the panel, never shrinking under a long sentence. */
+.pnote-cta { flex-shrink: 0; align-self: center; margin-left: 8px; white-space: nowrap; }
+@media (max-width: 640px) {
+    .pnote--acts { flex-wrap: wrap; }
+    .pnote-cta { margin-left: 25px; }
+}
 .pnote-title {
     display: flex;
     align-items: center;

@@ -468,7 +468,6 @@
 .act-conn-note__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
 .act-conn-note__fix:hover, .act-conn-note__fix:focus-visible { text-decoration: underline; }
 
-/* The expired-connections notice is the shared state panel, unchanged — it
-   only needs the toolbar's top margin to sit under the tabs like the Agents
-   tab's own notice does. */
+/* The expired-connections notice is the shared page notice, unchanged — it
+   only needs the toolbar's top margin to sit under the tabs. */
 #act-conn-card { margin-top: 14px; }

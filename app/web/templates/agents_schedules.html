@@ -2,6 +2,7 @@
 {% import "macros/_agent_tabs.html" as agent_tabs %}
 {% import "macros/_state.html" as state %}
 {% import "macros/_icon.html" as ico %}
+{% from "macros/_page_notice.html" import page_notice %}
 
 {# Schedules — every schedule the caller owns, across every agent, with when it
    next runs and how its last run went.
@@ -127,21 +128,21 @@
      exactly what is in the way and can clear it. #}
   {% if lapsed_connections %}
   {% set _n = lapsed_connections | length %}
-  {#- The SAME panel the Agents tab shows for "Chat is not running" — one
-      component, one height, one button — with the connections named inline
-      in its text rather than listed under it. The button goes to the one
-      connection when there is one, and to My connections as a whole when
-      several have lapsed; each name's own card is one click further there. -#}
+  {#- The SAME notice the Agents tab shows for "Chat is not running"
+      (macros/_page_notice.html) — one component, one height — with the
+      connections named inline in its text and the one action it may carry,
+      Reconnect: to the one connection when there is one, to My connections
+      as a whole when several have lapsed. -#}
   {%- set _parts = [] -%}
   {%- for c in lapsed_connections -%}
     {%- set _ = _parts.append(c.name ~ ' (' ~ c.affected ~ ' schedule' ~ ('' if c.affected == 1 else 's') ~ ')') -%}
   {%- endfor -%}
-  {{ state.panel('blocked',
-                 ('Your connection to ' ~ lapsed_connections[0].name ~ ' has expired') if _n == 1 else (_n ~ ' connections have expired'),
-                 body=(_parts | join(' · ')) ~ '. ' ~ ('Its' if _n == 1 else 'Their') ~ ' schedules will fail, or answer without that data, until you sign in again.',
-                 cta_label='Reconnect',
-                 cta_href=(lapsed_connections[0].href if _n == 1 else '/me/connections'),
-                 icon='failed', id='act-conn-card') }}
+  {{ page_notice(
+       ('Your connection to ' ~ lapsed_connections[0].name ~ ' has expired') if _n == 1 else (_n ~ ' connections have expired'),
+       (_parts | join(' · ')) ~ '. ' ~ ('Its' if _n == 1 else 'Their') ~ ' schedules will fail, or answer without that data, until you sign in again.',
+       cta_label='Reconnect',
+       cta_href=(lapsed_connections[0].href if _n == 1 else '/me/connections'),
+       id='act-conn-card') }}
   {% endif %}
 
   {#- Two of the Show filter's counts, disjoint by construction: a paused
