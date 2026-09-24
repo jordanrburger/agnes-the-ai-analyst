@@ -6,7 +6,7 @@
   burst of parallel calls that opens a turn, and about a fifth of the calls
   failed with a 15 s `ConnectTimeout`. The broker now reuses one keep-alive
   connection pool per process for Anthropic, Vertex and the dispatcher (up to
-  32 idle connections, kept 60 s), and re-dials once, after a short jittered
+  32 idle connections, kept 4 min, longer than the NAT holds a closed connection's port), and re-dials once, after a short jittered
   pause, when a connect fails before any byte was sent. Nothing that failed
   after the connect is replayed. Each failed connect attempt still gets its own
   `llm_calls` row, so a flaky egress stays visible in the ledger.

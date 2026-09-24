@@ -118,7 +118,9 @@ def test_every_forward_on_a_loop_shares_one_client(broker_app, monkeypatch):
     assert len(up.created) == 1, "one keep-alive pool, not a new connection per call"
     assert up.closed == [], "a request path must never close the shared client"
     assert up.limits == [broker_mod._UPSTREAM_LIMITS]
-    assert broker_mod._UPSTREAM_LIMITS.keepalive_expiry >= 30, "must bridge an agent loop's tool-call gaps"
+    # Must outlive the ~2 min a NAT holds a closed connection's port, or the
+    # pool gives connections up while their ports are still reserved.
+    assert broker_mod._UPSTREAM_LIMITS.keepalive_expiry > 120
 
 
 def test_a_429_retry_keeps_the_shared_client(broker_app, monkeypatch):

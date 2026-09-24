@@ -288,16 +288,18 @@ _ANTHROPIC_TIMEOUT = httpx.Timeout(connect=15.0, read=600.0, write=60.0, pool=15
 #   calls; 32 idle connections cover one burst plus a second concurrent turn.
 #   Keeping a connection idle never costs more NAT ports than closing it --
 #   a closed connection holds its port for the NAT's TIME_WAIT anyway.
-# - ``keepalive_expiry=60``: long enough to bridge the gaps between an agent
-#   loop's iterations (a tool call in the sandbox runs seconds to tens of
-#   seconds; httpx's 5 s default dropped the pool between nearly every
-#   iteration), shorter than the ~2 min a NAT keeps a closed port reserved
-#   and inside any upstream's idle-connection timeout. A connection the
-#   upstream closed anyway is detected on checkout and replaced.
+# - ``keepalive_expiry=240``: longer than the ~2 min a NAT keeps a CLOSED
+#   connection's port reserved. With a shorter expiry the pool gives its
+#   connections up while their ports are still held, and the next burst has to
+#   dial fresh ones into an exhausted NAT: measured on a live instance, an
+#   expiry of 60 s left a burst 130 s later as badly off as no pool at all. The
+#   upstream keeps an idle connection open for well over 5 min (measured) and
+#   closes it cleanly; a connection it closed anyway is detected on checkout and
+#   replaced, so staying below its idle close only saves a reconnect.
 # - ``max_connections=None``: no cap on concurrent connections, exactly as
 #   before. A completion streams for minutes, so a cap would queue unrelated
 #   users' calls behind long answers and fail them with PoolTimeout.
-_UPSTREAM_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=32, keepalive_expiry=60.0)
+_UPSTREAM_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=32, keepalive_expiry=240.0)
 
 # One client per event loop: an httpx pool's connections and locks belong to
 # the loop that opened them. Production runs one loop per process, so this is
