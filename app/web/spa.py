@@ -58,9 +58,14 @@ DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}
 CHROMES: Final = frozenset({"admin", "app"})
 
-# A dev-server value that is a plain http(s) origin (+ optional path). Nothing
-# in this character set is special to HTML or to a JS string literal.
-_DEV_SERVER_RE: Final = re.compile(r"^https?://[A-Za-z0-9._~-]+(?::\d+)?(?:/[A-Za-z0-9._~/-]*)?$")
+# A dev-server value that is a plain http(s) origin (+ optional path), host
+# either a name/IPv4 or a bracketed IPv6 literal (Vite on ``::1``). Nothing in
+# this character set is special to HTML or to a JS string literal. Matched with
+# ``fullmatch``: ``$`` alone would let a trailing newline through, and the value
+# is interpolated into a one-line JS import.
+_DEV_SERVER_RE: Final = re.compile(
+    r"https?://(?:[A-Za-z0-9._~-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?(?:/[A-Za-z0-9._~/-]*)?"
+)
 
 _MISSING_BUILD: Final = (
     '<p class="spa-missing" role="alert">The web application bundle is not built. '
@@ -174,8 +179,8 @@ def _dev_server_base(dev_server: str) -> str | None:
     refuse it outright and let the visible notice say the dev server was ignored,
     rather than resting the whole answer on one escape() call downstream.
     """
-    url = dev_server.rstrip("/")
-    if not _DEV_SERVER_RE.match(url):
+    url = dev_server.strip().rstrip("/")
+    if not _DEV_SERVER_RE.fullmatch(url):
         return None
     return str(escape(url)) + SPA_PUBLIC_BASE
 
@@ -268,13 +273,17 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
     # The dev server serves its own assets, so a built manifest is neither read
-    # nor needed there — a stale or missing one must not decide the tags.
+    # nor needed there — a stale or missing one must not decide the tags. Only a
+    # value the shell can actually use replaces the manifest, though: a typo'd
+    # one is ignored downstream, and skipping the read for it would hide a built
+    # bundle behind the missing-build notice.
     dev_server = os.environ.get(DEV_SERVER_ENV) or None
+    serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
         spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
-        spa_asset_tags=asset_tags(None if dev_server else read_manifest(), dev_server),
+        spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
     template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"
