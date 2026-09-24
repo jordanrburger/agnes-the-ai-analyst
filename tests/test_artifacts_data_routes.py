@@ -198,7 +198,9 @@ def _token(artifact: dict, *, user_id: str | None = READER, **over) -> str:
 
     from app.artifacts.reader_auth import mint_data_token
 
-    over.setdefault("binding", {"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id or ""})
+    over.setdefault(
+        "binding", {"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id or "", "rsid": "rs-test"}
+    )
     return mint_data_token(artifact, user_id=user_id, **over)
 
 

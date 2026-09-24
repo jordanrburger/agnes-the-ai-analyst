@@ -1474,6 +1474,18 @@ view-as session) must not have had sessions revoked after the cookie was
 minted (`users.session_revoked_before`, the same floor the main origin
 checks). A failing check reads exactly like no cookie.
 
+Handoff and embed codes are bound to the main-origin credential that minted
+them (the session JWT's issue time and expiry, or the PAT's id), their own
+issue time and the view-as mode (`reader_auth.origin_binding`); redemption
+re-runs the check above against the code's issue time, so a logout, a
+deactivation or a view-as change before a code is spent leaves it worthless.
+The viewer cookie a handoff mints carries that credential forward and never
+outlives it, so revoking the main session later ends the reader session too.
+Every viewer cookie also carries its own reader-session id: `/_signout` records
+that id as ended in the coordination backend, which kills a replayed copy of
+the cookie and every data token minted under it, without touching the main
+session.
+
 **No guests.** There is no guest credential on the reader host (removed in
 migration `0156`): a request is either a signed-in reader (the handoff
 cookie or a PAT) or anonymous. People outside Agnes read through a public

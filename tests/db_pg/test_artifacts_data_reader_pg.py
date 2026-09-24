@@ -223,7 +223,7 @@ def _auth(stack, user_id: str = READER) -> dict:
         user_id=user_id,
         version_number=(head or {}).get("number"),
         queries_hash=(head or {}).get("queries_hash"),
-        binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id},
+        binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id, "rsid": "rs-test"},
     )
     return {"Authorization": f"Bearer {token}"}
 

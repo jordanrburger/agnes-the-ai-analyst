@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.artifacts import access as pub_access
@@ -694,7 +694,7 @@ class EmbedCodesBody(BaseModel):
 
 
 @router.post("/{artifact_id}/embed-codes")
-def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
+def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
     """One-time codes that let the compare modal frame ``/v/{n}/embed``.
 
     The modal lives on this origin and frames the READER host. A browser does
@@ -710,7 +710,10 @@ def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
 
     The reader host re-checks the caller's CURRENT access and that the
     artifact is not trashed when the code is spent, so a code outlives
-    neither a revoked grant nor the bin. Only a live version is codeable;
+    neither a revoked grant nor the bin. Each code is also bound to the
+    credential that minted it, its issue time and the view-as mode
+    (``origin_binding``): a logout, a deactivation or a view-as change before
+    it is spent leaves it opening nothing. Only a live version is codeable;
     anything else answers ``404 version_not_found``, like an unknown number.
     A UI helper only: an agent or a script reads a version through
     ``/versions/{n}`` or the reader host with its own credentials.
@@ -720,7 +723,7 @@ def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
     from fastapi.responses import JSONResponse
 
     from app import instance_config
-    from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS
+    from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS, origin_binding
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.coordination.factory import coordination
     from src.artifacts.secrets import embed_code_key, new_handoff_code
@@ -739,6 +742,9 @@ def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
 
     uid = human_id(user)
+    binding = origin_binding(request, uid)
+    if binding is None:
+        raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
     repo = artifacts_repo()
     numbers = list(dict.fromkeys(int(n) for n in body.versions))
     for number in numbers:
@@ -757,6 +763,7 @@ def mint_embed_codes(body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
             "user_id": uid,
             "host": host,
             "read_only": True,
+            "binding": binding,
         }
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code

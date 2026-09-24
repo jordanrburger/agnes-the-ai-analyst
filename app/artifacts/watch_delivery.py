@@ -79,7 +79,8 @@ def dispatch_agent_run(
     """Queue ONE run of the channel's agent as ``user``; ``{job_id, run_id}``.
 
     ``idempotency_key`` (a digest passes its batch id) makes a re-sent batch
-    reuse the run still queued for it instead of starting a second one.
+    reuse the run already dispatched for it — queued, running or finished —
+    instead of starting a second one.
 
     Raises :class:`src.artifacts.watches.WatchDeliveryError` — ``skip`` when
     agent profiles are off on the instance, a plain failure when the agent is
@@ -103,7 +104,22 @@ def dispatch_agent_run(
         raise w.WatchDeliveryError("you no longer have access to chat, so your agent cannot run")
     if not user.get("email"):
         raise w.WatchDeliveryError("your account has no email to run the agent as")
-    job = jobs_repo().enqueue(
+    jobs = jobs_repo()
+    # The job table's own dedupe covers only a job still queued or running
+    # (a partial unique index). A batch whose run was enqueued but whose
+    # acknowledgement failed is retried later — by which time that run may
+    # have FINISHED, and a second, paid run would start. Any job, in any
+    # state, already recorded under this batch's key is the batch's run.
+    # The caller holds the channel's delivery lock, so no other attempt can
+    # enqueue between this look and the enqueue below.
+    if idempotency_key:
+        prior = [
+            j for j in jobs.list_by_idempotency_prefix(idempotency_key) if j.get("idempotency_key") == idempotency_key
+        ]
+        if prior:
+            first = min(prior, key=lambda j: str(j.get("created_at") or ""))
+            return {"job_id": first["id"], "run_id": None}
+    job = jobs.enqueue(
         AGENT_JOB_KIND,
         {
             "mode": "fresh",

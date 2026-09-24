@@ -129,6 +129,18 @@ VIEW_AS_VIEWER_CLAIM = "view_as_viewer"
 #: in the same second (``app.artifacts.reader_auth.session_is_stale``).
 ISSUED_MS_CLAIM = "iat_ms"
 
+#: This reader session's own server-side id. ``/_signout`` records it as
+#: ended (``app.artifacts.reader_auth.end_reader_session``), which is what
+#: makes a sign-out revoke the cookie — and every data token minted under
+#: it — rather than only asking this browser to forget it.
+READER_SESSION_CLAIM = "rsid"
+
+#: The main-origin credential the handoff that minted this session was
+#: issued under (``app.artifacts.reader_auth.origin_credential``): the
+#: session JWT's ``iat``/``exp``, or the PAT's id. Re-checked on every
+#: request, so revoking THAT credential ends the reader session too.
+ORIGIN_CLAIM = "org"
+
 
 @dataclass(frozen=True)
 class ViewerSession:
@@ -143,6 +155,11 @@ class ViewerSession:
     #: The cookie's own ``exp`` (epoch seconds); ``0`` when absent. A data
     #: token minted under this session never outlives it.
     expires_s: int = 0
+    #: :data:`READER_SESSION_CLAIM`; ``""`` on a cookie minted without one,
+    #: which the reader host refuses.
+    reader_session_id: str = ""
+    #: :data:`ORIGIN_CLAIM`, or ``None``.
+    origin: dict | None = None
 
 
 def mint_viewer_cookie(
@@ -152,6 +169,8 @@ def mint_viewer_cookie(
     *,
     view_as: bool = False,
     viewer_user_id: str | None = None,
+    issued_ms: int | None = None,
+    origin: dict | None = None,
 ) -> str:
     """Prove "this browser is ``user_id``" to the reader host, for ``ttl_s``.
 
@@ -159,8 +178,20 @@ def mint_viewer_cookie(
     instance's artifacts host is not accepted by another's, even with a
     shared signing key. ``view_as`` makes it a read-only session (see
     :data:`VIEW_AS_CLAIM`); ``viewer_user_id`` names the admin behind it.
+
+    ``issued_ms`` backdates :data:`ISSUED_MS_CLAIM` to when the handoff code
+    was minted, so exchanging a code never makes a session look younger
+    than the main-origin state it was checked against; ``origin`` is
+    :data:`ORIGIN_CLAIM`. Every cookie gets a fresh
+    :data:`READER_SESSION_CLAIM`.
     """
-    claims: dict[str, Any] = {HOST_CLAIM: host, ISSUED_MS_CLAIM: int(time.time() * 1000)}
+    claims: dict[str, Any] = {
+        HOST_CLAIM: host,
+        ISSUED_MS_CLAIM: int(issued_ms) if issued_ms else int(time.time() * 1000),
+        READER_SESSION_CLAIM: _secrets.token_urlsafe(16),
+    }
+    if origin:
+        claims[ORIGIN_CLAIM] = dict(origin)
     if view_as:
         claims[VIEW_AS_CLAIM] = True
         if viewer_user_id:
@@ -191,12 +222,15 @@ def read_viewer_claims(value: str, host: str) -> ViewerSession | None:
         expires_s = int(payload.get("exp") or 0)
     except (TypeError, ValueError):
         expires_s = 0
+    origin = payload.get(ORIGIN_CLAIM)
     return ViewerSession(
         user_id=str(subject),
         view_as=bool(payload.get(VIEW_AS_CLAIM)),
         viewer_user_id=str(viewer) if viewer else None,
         issued_ms=issued_ms,
         expires_s=expires_s,
+        reader_session_id=str(payload.get(READER_SESSION_CLAIM) or ""),
+        origin=dict(origin) if isinstance(origin, dict) else None,
     )
 
 

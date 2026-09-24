@@ -94,6 +94,7 @@ def test_mint_returns_one_code_per_version_and_stores_only_a_hash(hosts, reader_
     assert codes["1"] != codes["2"]
     assert response.headers["cache-control"] == "no-store"
     stored = json.loads(coordination().kv_get(embed_code_key(codes["1"])))
+    binding = stored.pop("binding")
     assert stored == {
         "artifact_id": PUB,
         "share_id": SHARE,
@@ -102,6 +103,11 @@ def test_mint_returns_one_code_per_version_and_stores_only_a_hash(hosts, reader_
         "host": HOST,
         "read_only": True,
     }
+    # Bound to the minting credential (the analyst's session JWT here), its
+    # issue time and whose view-as governs it.
+    assert binding["origin"]["k"] == "session"
+    assert binding["admin"] == OWNER
+    assert binding["issued_ms"] > 0
     # Hashed at rest: the code itself is not the key.
     assert coordination().kv_get(codes["1"]) is None
 
@@ -220,3 +226,57 @@ def test_code_does_not_count_as_a_read(hosts, reader_state, monkeypatch):
     code = _code(hosts["main"])
     assert hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML).status_code == 200
     assert calls == []
+
+
+# -- a code is bound to the credential, issue time and view-as it was minted under
+
+
+def test_code_minted_before_a_session_revocation_opens_nothing(hosts, monkeypatch):
+    import time
+    from datetime import UTC, datetime
+
+    from src.repositories import users_repo
+
+    time.sleep(1.05)  # the main session JWT's whole-second iat is now < the floor
+    code = _code(hosts["main"])
+    real = users_repo()
+    floor = datetime.now(UTC)
+
+    class _Revoked:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def get_by_id(self, user_id):
+            row = real.get_by_id(user_id)
+            if row is not None and user_id == OWNER:
+                row = {**row, "session_revoked_before": floor}
+            return row
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Revoked())
+    assert _is_gate(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML))
+
+
+def test_code_minted_before_a_view_as_change_opens_nothing(hosts):
+    import time
+
+    from app.artifacts.reader_auth import note_view_as_change
+
+    code = _code(hosts["main"])
+    time.sleep(0.002)
+    note_view_as_change(OWNER)
+    assert _is_gate(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML))
+
+
+def test_an_unbound_code_opens_nothing(hosts, coordination_reset):
+    """A code without the credential binding (hand-made, or minted before the
+    binding existed) fails closed."""
+    from app.coordination.factory import coordination
+
+    coordination().kv_set(
+        embed_code_key("unbound"),
+        json.dumps(
+            {"artifact_id": PUB, "share_id": SHARE, "number": 1, "user_id": OWNER, "host": HOST, "read_only": True}
+        ),
+        ttl_s=60,
+    )
+    assert _is_gate(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c=unbound", headers=HTML))

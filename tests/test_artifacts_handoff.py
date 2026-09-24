@@ -275,3 +275,107 @@ def test_handoff_is_unavailable_without_a_public_url(hosts, monkeypatch):
     response = hosts["reader"].get(f"/p/{SHARE}", headers=_browser())
     assert response.status_code == 503
     assert response.json()["error"] == "artifacts_handoff_unconfigured"
+
+
+# -- a code is bound to the credential, issue time and view-as it was minted under
+
+
+def _mint_code_path(hosts) -> str:
+    """Start a handoff and stop before redeeming: the reader-host path."""
+    reader, signed_in = hosts["reader"], hosts["signed_in"]
+    reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    minted = signed_in.get(
+        f"/artifacts/handoff?share={SHARE}&n={nonce_hash(reader.cookies[HANDOFF_NONCE_COOKIE])}",
+        follow_redirects=False,
+    )
+    assert minted.status_code == 302, minted.text
+    return _path_of(minted.headers["location"])
+
+
+def _revoke_sessions_now(monkeypatch, floor=None) -> None:
+    """``session_revoked_before`` = now (or ``floor``) for the analyst
+    (logout, password change, admin revoke). The column is PG-only; the rule
+    is exercised through the repo seam, like
+    ``test_artifacts_credential_boundaries``."""
+    from datetime import UTC, datetime
+
+    from src.repositories import users_repo
+
+    real = users_repo()
+    floor = floor or datetime.now(UTC)
+
+    class _Revoked:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def get_by_id(self, user_id):
+            row = real.get_by_id(user_id)
+            if row is not None and user_id == OWNER:
+                row = {**row, "session_revoked_before": floor}
+            return row
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Revoked())
+
+
+def test_a_code_minted_before_a_session_revocation_is_worthless(hosts, monkeypatch):
+    """The redemption must not mint a FRESH session that passes the floor."""
+    import time
+
+    time.sleep(1.05)  # the main session JWT's whole-second iat is now < the floor
+    path = _mint_code_path(hosts)
+    _revoke_sessions_now(monkeypatch)
+    reader = hosts["reader"]
+    response = reader.get(path, follow_redirects=False)
+    assert response.status_code == 400
+    assert response.json()["error"] == "handoff_invalid"
+    assert not reader.cookies.get(VIEWER_COOKIE)
+
+
+def test_a_code_minted_before_a_view_as_change_is_worthless(hosts):
+    import time
+
+    from app.artifacts.reader_auth import note_view_as_change
+
+    path = _mint_code_path(hosts)
+    time.sleep(0.002)
+    note_view_as_change(OWNER)
+    assert hosts["reader"].get(path, follow_redirects=False).status_code == 400
+
+
+def test_a_code_for_an_account_deactivated_since_is_worthless(hosts):
+    from src.repositories import users_repo
+
+    path = _mint_code_path(hosts)
+    users_repo().update(OWNER, active=False)
+    assert hosts["reader"].get(path, follow_redirects=False).status_code == 400
+
+
+def test_the_reader_session_keeps_the_main_sessions_age(hosts, monkeypatch):
+    """Revoking the main session AFTER the handoff ends the reader session it
+    produced, even in the same second: the cookie carries the main session's
+    issue time, not the moment the code was exchanged."""
+    import time
+    from datetime import UTC, datetime
+
+    from app.auth.jwt import verify_token
+
+    time.sleep(1.05)  # the main session JWT's whole-second iat is now < the floor
+    reader = hosts["reader"]
+    assert reader.get(_mint_code_path(hosts), follow_redirects=False).status_code == 302
+    assert reader.get(f"/p/{SHARE}").status_code == 200
+    # Revoked in the very second the reader session carries as its own issue
+    # time — a later revocation can never land earlier than that.
+    issued_ms = verify_token(reader.cookies[VIEWER_COOKIE])["iat_ms"]
+    _revoke_sessions_now(monkeypatch, datetime.fromtimestamp(issued_ms / 1000, tz=UTC))
+    assert reader.get(f"/p/{SHARE}").status_code == 401
+
+
+def test_the_reader_session_never_outlives_the_main_session(hosts):
+    from app.auth.jwt import verify_token
+
+    reader = hosts["reader"]
+    reader.get(_mint_code_path(hosts), follow_redirects=False)
+    cookie = verify_token(reader.cookies[VIEWER_COOKIE])
+    main = verify_token(hosts["token"])
+    assert cookie["exp"] <= main["exp"]
+    assert cookie["org"] == {"k": "session", "iat": main["iat"], "exp": main["exp"]}

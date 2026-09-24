@@ -1201,7 +1201,15 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
        the browser that started the flow;
     3. the stored ``host`` is this host, so a code minted for one instance's
        reader host cannot be spent on another's;
-    4. the share id still resolves.
+    4. the share id still resolves;
+    5. the credential the code was minted under is still live
+       (:func:`app.artifacts.reader_auth.code_binding_user`): the account is
+       usable, that main-origin credential was not revoked or expired, and no
+       view-as change happened since the code was minted.
+
+    The viewer cookie inherits the code's issue time and originating
+    credential, and never outlives that credential: exchanging a code does
+    not make a session younger than what it was checked against.
 
     Nothing about the code or the nonce is logged, on any branch.
     """
@@ -1231,6 +1239,13 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     if not share_id or not user_id:
         return failure
 
+    from app.artifacts.reader_auth import code_binding_user
+
+    binding = ticket.get("binding")
+    if code_binding_user(binding, user_id) is None:
+        return failure
+    origin = binding["origin"]
+
     # A handoff minted during admin view-as yields a READ-ONLY session that
     # expires with the view-as ticket (see `app/web/router.py`).
     import time as _time
@@ -1244,6 +1259,20 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
             return failure
         if ttl_s <= 0:
             return failure
+        # The admin behind the view-as is whose revocation and view-as epoch
+        # govern it — the binding must say the same.
+        if str(binding.get("admin") or "") != str(view_as.get("viewer_user_id") or ""):
+            return failure
+    elif str(binding.get("admin") or "") != user_id:
+        return failure
+    try:
+        origin_exp = int(origin.get("exp") or 0)
+    except (TypeError, ValueError):
+        return failure
+    if origin_exp:
+        ttl_s = min(ttl_s, origin_exp - int(_time.time()))
+        if ttl_s <= 0:
+            return failure
 
     response = RedirectResponse(f"/p/{share_id}", status_code=302)
     response.set_cookie(
@@ -1254,6 +1283,8 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
             ttl_s,
             view_as=bool(view_as),
             viewer_user_id=str(view_as.get("viewer_user_id") or "") if view_as else None,
+            issued_ms=int(binding["issued_ms"]),
+            origin=origin,
         ),
         max_age=ttl_s,
         httponly=True,
@@ -1314,9 +1345,14 @@ def sign_out_confirm(request: Request, next: str = "") -> Response:
 def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form("")) -> Response:
     """End this browser's reader-host session (``pub_session``).
 
-    Only this host's cookie: the main origin's session is not reachable from
-    here, by design. Useful in production (a shared computer, switching
-    accounts) and the way to read a public link as an anonymous visitor on a
+    Only this host's session: the main origin's session is not reachable
+    from here, by design. The session is ended server-side
+    (:func:`app.artifacts.reader_auth.end_reader_session`), not only
+    forgotten by this browser, so the same cookie replayed — and every data
+    token a document holds under it — stops working too.
+
+    Useful in production (a shared computer, switching accounts) and the
+    way to read a public link as an anonymous visitor on a
     local ``LOCAL_DEV_MODE`` stack, where the main origin signs every
     browser in as the dev admin and any earlier handoff left that session
     here. CSRF-gated like the unlock form; ``Origin: null`` refused like
@@ -1330,6 +1366,10 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
     if not csrf_ok(request, csrf_token):
         return reader_error_response(request, 403, "This sign-out form expired. Open it again.")
     session = read_viewer_claims(request.cookies.get(VIEWER_COOKIE) or "", _host())
+    if session is not None:
+        from app.artifacts.reader_auth import end_reader_session
+
+        end_reader_session(session.reader_session_id, session.expires_s)
     response = HTMLResponse(
         pages.sign_out_page(csrf_token="", next_path=_sign_out_next(next), signed_in=False, done=True)
     )
@@ -1688,7 +1728,7 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
     from app.artifacts.reader_auth import _password_satisfied, reader_level
     from app.coordination.factory import coordination
     from src.artifacts.secrets import embed_code_key
-    from src.repositories import artifacts_repo, users_repo
+    from src.repositories import artifacts_repo
 
     raw = coordination().kv_delete(embed_code_key(code))
     if not raw:
@@ -1712,10 +1752,13 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
         or str(artifact.get("id")) != str(ticket.get("artifact_id") or "")
     ):
         return None
-    from app.artifacts.reader_auth import account_usable
+    from app.artifacts.reader_auth import code_binding_user
 
-    user = users_repo().get_by_id(str(ticket["user_id"]))
-    if not account_usable(user):
+    # Account state, the minting credential and the view-as epoch, all as of
+    # NOW against the code's own issue time: a code minted before a logout,
+    # a deactivation or a view-as change opens nothing after it.
+    user = code_binding_user(ticket.get("binding"), str(ticket["user_id"]))
+    if user is None:
         return None
     level = reader_level(user, artifact)
     if level is None:
