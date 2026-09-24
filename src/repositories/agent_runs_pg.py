@@ -195,6 +195,12 @@ class AgentRunsPgRepository:
         result already committed). Returns whether this call was the one that
         closed it.
 
+        An ``external_outcome`` reported while the run was still active
+        (:meth:`merge_outcome`) survives the close: the run's own ``outcome``
+        is written with that key carried over (a non-object outcome is kept
+        under ``"value"``, as ``merge_outcome`` does), so run history and the
+        session-feedback row never disagree about what became of the work.
+
         ``duration_ms`` is computed in SQL from the row's own ``started_at``
         rather than passed in: the caller does not reliably know when the run
         was opened, and deriving it here keeps the two columns consistent.
@@ -209,7 +215,20 @@ class AgentRunsPgRepository:
                       status = :status,
                       summary = COALESCE(:summary, summary),
                       session_id = COALESCE(:session_id, session_id),
-                      outcome_json = COALESCE(CAST(:outcome AS JSON), outcome_json),
+                      outcome_json = CASE
+                        WHEN CAST(:outcome AS JSONB) IS NULL THEN outcome_json
+                        WHEN outcome_json IS NOT NULL
+                             AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
+                             AND (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
+                        THEN CAST(
+                          (CASE
+                             WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN CAST(:outcome AS JSONB)
+                             ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
+                           END)
+                          || jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
+                          AS JSON)
+                        ELSE CAST(:outcome AS JSON)
+                      END,
                       attention_reason = COALESCE(:attention_reason, attention_reason),
                       error_code = :error_code,
                       error_message = :error_message,

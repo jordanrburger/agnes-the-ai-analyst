@@ -51,3 +51,6 @@
   literal, a bare `*`, `*.com` or a single label like `localhost`. Such a
   host is refused with `invalid_egress_host` and dropped from an already
   stored profile, instead of making the engine reject the session.
+- **An external outcome reported while an agent run is still active is no
+  longer erased when the run closes** with its own structured output; run
+  history keeps both, as the session-feedback row already did.

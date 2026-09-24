@@ -354,5 +354,23 @@ class TestMergingAnOutcome:
         repo.merge_outcome("run_1", {"external_outcome": {"kind": "custom"}})
         assert repo.get("run_1")["outcome_json"] == {"value": ["a", "b"], "external_outcome": {"kind": "custom"}}
 
+    def test_an_outcome_reported_before_the_close_survives_it(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        assert repo.close_run("run_1", "succeeded", outcome={"pr": 42}) is True
+        assert repo.get("run_1")["outcome_json"] == {"pr": 42, "external_outcome": {"kind": "pr_merged"}}
+
+    def test_an_early_outcome_survives_a_non_object_close(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.close_run("run_1", "succeeded", outcome=["a"])  # type: ignore[arg-type]
+        assert repo.get("run_1")["outcome_json"] == {"value": ["a"], "external_outcome": {"kind": "pr_merged"}}
+
+    def test_a_close_without_an_outcome_keeps_the_early_one(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.close_run("run_1", "failed", error_code="x")
+        assert repo.get("run_1")["outcome_json"] == {"external_outcome": {"kind": "pr_merged"}}
+
     def test_an_unknown_run_is_a_no_op(self, repo):
         assert repo.merge_outcome("run_nope", {"external_outcome": {}}) is False
