@@ -9,11 +9,12 @@ interface Props {
   open: boolean
   editing: DigestDetail | null
   collections: Collection[]
+  saving: boolean
   onClose: () => void
   onSave: (values: DigestFormValues) => void
 }
 
-export function EditDigestModal({ open, editing, collections, onClose, onSave }: Props) {
+export function EditDigestModal({ open, editing, collections, saving, onClose, onSave }: Props) {
   const [values, setValues] = useState<DigestFormValues>({
     title: '',
     slug: '',
@@ -40,6 +41,9 @@ export function EditDigestModal({ open, editing, collections, onClose, onSave }:
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
+  // Backdrop click dismisses, exactly as the legacy page's global handler does
+  // (`if (e.target === el) el.classList.remove("is-open")`) — a click that lands
+  // on the card itself must not close the modal.
   return (
     <div
       className={'modal-backdrop' + (open ? ' is-open' : '')}
@@ -47,6 +51,7 @@ export function EditDigestModal({ open, editing, collections, onClose, onSave }:
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-modal-title"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div className="modal-card">
         <h3 id="edit-modal-title">{editing ? 'Edit digest' : 'New digest'}</h3>
@@ -122,6 +127,7 @@ export function EditDigestModal({ open, editing, collections, onClose, onSave }:
             type="button"
             className="btn btn-primary"
             id="confirm-save-btn"
+            disabled={saving}
             onClick={() => onSave(values)}
           >
             Save

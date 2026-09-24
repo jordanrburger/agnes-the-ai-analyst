@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -36,38 +36,49 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-const DIGESTS = [
-  {
-    id: 'd1',
-    slug: 'arch',
-    title: 'Architecture',
-    status: 'fresh',
-    status_reason: null,
-    source_corpus_ids: ['c1'],
-    generated_at: '2026-09-20T10:00:00Z',
-    model: 'claude-sonnet-5',
-  },
-  {
-    id: 'd2',
-    slug: 'ops',
-    title: 'Operations',
-    status: 'stale',
-    status_reason: 'source changed',
-    source_corpus_ids: [],
-    generated_at: null,
-    model: null,
-  },
-  {
-    id: 'd3',
-    slug: 'sec',
-    title: 'Security',
-    status: 'pending',
-    status_reason: null,
-    source_corpus_ids: ['c1', 'c2'],
-    generated_at: null,
-    model: null,
-  },
-]
+const ARCHITECTURE = {
+  id: 'd1',
+  slug: 'arch',
+  title: 'Architecture',
+  status: 'fresh',
+  status_reason: null as string | null,
+  source_corpus_ids: ['c1'],
+  generated_at: '2026-09-20T10:00:00Z' as string | null,
+  model: 'claude-sonnet-5' as string | null,
+}
+const OPERATIONS = {
+  ...ARCHITECTURE,
+  id: 'd2',
+  slug: 'ops',
+  title: 'Operations',
+  status: 'stale',
+  status_reason: 'source changed',
+  source_corpus_ids: [],
+  generated_at: null,
+  model: null,
+}
+const SECURITY = {
+  ...ARCHITECTURE,
+  id: 'd3',
+  slug: 'sec',
+  title: 'Security',
+  status: 'pending',
+  source_corpus_ids: ['c1', 'c2'],
+  generated_at: null,
+  model: null,
+}
+const DIGESTS = [ARCHITECTURE, OPERATIONS, SECURITY]
+
+// The detail GET returns the preview row plus `instructions`.
+const detailOf = (d: (typeof DIGESTS)[number]) => ({ ...d, instructions: `how to keep ${d.slug}` })
+
+// One macrotask: enough for a resolved fetch to travel through openapi-fetch,
+// `unwrap` and the component's `.then` before we assert nothing moved.
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
+
+function rowOf(title: string) {
+  return screen.getByText(title).closest('tr') as HTMLElement
+}
 
 function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/admin/knowledge-digests', () => json({ items: DIGESTS }))
@@ -182,6 +193,92 @@ describe('KnowledgeDigestsPage', () => {
     expect(
       calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/knowledge-digests/d2'),
     ).toBe(true)
+  })
+
+  it('opens the digest asked for last when an earlier detail reply arrives late', async () => {
+    let replyForArchitecture: ((r: Response) => void) | undefined
+    mount({
+      'GET /api/admin/knowledge-digests/d1': () =>
+        new Promise<Response>((resolve) => {
+          replyForArchitecture = resolve
+        }),
+      'GET /api/admin/knowledge-digests/d2': () => json(detailOf(OPERATIONS)),
+    })
+    await screen.findByText('Architecture')
+    await userEvent.click(within(rowOf('Architecture')).getByRole('button', { name: 'Edit' }))
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
+    await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Operations'))
+
+    replyForArchitecture?.(json(detailOf(ARCHITECTURE)))
+    await settle()
+
+    expect(screen.getByLabelText('Title')).toHaveValue('Operations')
+    expect(screen.getByLabelText('Slug')).toHaveValue('ops')
+  })
+
+  it('disables Save while the save request is in flight, like the legacy page', async () => {
+    let finishSave: ((r: Response) => void) | undefined
+    mount({
+      'POST /api/admin/knowledge-digests': () =>
+        new Promise<Response>((resolve) => {
+          finishSave = resolve
+        }),
+    })
+    await screen.findByText('Architecture')
+    await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
+    await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
+    await userEvent.type(screen.getByLabelText('Slug'), 'arch')
+    await userEvent.type(screen.getByLabelText('Standing instructions'), 'Keep it current')
+
+    const save = screen.getByRole('button', { name: 'Save' })
+    await userEvent.click(save)
+    await waitFor(() => expect(save).toBeDisabled())
+    await userEvent.click(save)
+
+    finishSave?.(json({ ...ARCHITECTURE, id: 'd4' }, 201))
+    await screen.findByText('Digest created')
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+  })
+
+  it('disables Delete while the delete request is in flight, like the legacy page', async () => {
+    let finishDelete: ((r: Response) => void) | undefined
+    mount({
+      'DELETE /api/admin/knowledge-digests/d2': () =>
+        new Promise<Response>((resolve) => {
+          finishDelete = resolve
+        }),
+    })
+    await screen.findByText('Operations')
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
+    const confirm = document.getElementById('confirm-ok-btn') as HTMLElement
+    await userEvent.click(confirm)
+    await waitFor(() => expect(confirm).toBeDisabled())
+    await userEvent.click(confirm)
+
+    finishDelete?.(new Response(null, { status: 204 }))
+    await screen.findByText('Digest deleted')
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1)
+  })
+
+  it('closes a modal on a backdrop click but not on a click inside the card', async () => {
+    mount()
+    await screen.findByText('Architecture')
+    const edit = document.getElementById('edit-modal') as HTMLElement
+    const confirm = document.getElementById('confirm-modal') as HTMLElement
+
+    await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
+    expect(edit).toHaveClass('is-open')
+    await userEvent.click(edit.querySelector('.modal-card') as HTMLElement)
+    expect(edit).toHaveClass('is-open')
+    await userEvent.click(edit)
+    expect(edit).not.toHaveClass('is-open')
+
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
+    expect(confirm).toHaveClass('is-open')
+    await userEvent.click(confirm.querySelector('.modal-card') as HTMLElement)
+    expect(confirm).toHaveClass('is-open')
+    await userEvent.click(confirm)
+    expect(confirm).not.toHaveClass('is-open')
   })
 
   it('shows the legacy failure text when the list request fails', async () => {

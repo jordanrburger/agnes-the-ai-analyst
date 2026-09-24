@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ToastStack, useToasts } from '../../components/Toaster'
@@ -86,19 +86,32 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
     save.mutate(values)
   }
 
+  // Which form-opening request the modal belongs to. Every opener claims the
+  // next number; a detail GET that resolves after the user has asked for a
+  // different digest — or for the create form — no longer holds the claim and
+  // is dropped. Without it a slow reply opens the wrong digest over whatever
+  // the user is already editing, and a Save then writes to that id.
+  const openRequest = useRef(0)
+
   const openCreate = () => {
+    openRequest.current += 1
     setEditing(null)
     setEditOpen(true)
   }
   // The detail GET is invisible to users and makes the form independent of
   // whether the list preview carries `instructions`.
   const openEdit = (d: DigestPreview) => {
+    const claim = (openRequest.current += 1)
     client.get(d.id).then(
       (detail) => {
+        if (claim !== openRequest.current) return
         setEditing(detail)
         setEditOpen(true)
       },
-      (e: Error) => toast('Failed to load digest: ' + e.message, 'error'),
+      (e: Error) => {
+        if (claim !== openRequest.current) return
+        toast('Failed to load digest: ' + e.message, 'error')
+      },
     )
   }
   const closeEdit = useCallback(() => setEditOpen(false), [])
@@ -164,12 +177,14 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
         open={editOpen}
         editing={editing}
         collections={collections.data ?? []}
+        saving={save.isPending}
         onClose={closeEdit}
         onSave={onSave}
       />
       <ConfirmDeleteModal
         open={deleting !== null}
         title={deleting?.title ?? ''}
+        deleting={remove.isPending}
         onClose={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
