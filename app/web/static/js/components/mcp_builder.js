@@ -324,12 +324,16 @@
       var row = editing.tools.filter(function (t) { return t.name === name; })[0];
       return row && row.enabled ? row.tool_id : '';
     }
-    return savedId && registeredNames[name] ? savedId + '__' + name : '';
+    return savedId && registeredNames[name] ? builderToolId(savedId, name) : '';
   }
 
+  /* The registry id THIS builder gives a tool it registers. Defined once because
+     `registerTool` sends it and a create page's apps section reads through it. */
+  function builderToolId(sourceId, name) { return sourceId + '__' + name; }
+
   function listerTools() {
-    // Turned off in the Tools section means no tool row is registered, so
-    // there is nothing to materialize and nothing to catalogue.
+    // A tool switched off in the Tools section is the admin's choice not to
+    // use it, so it is not offered as the lister either.
     var on = (draft.tools || []).filter(function (t) {
       return draft.enabled[t.name] !== false;
     });
@@ -453,8 +457,10 @@
      retry above unreachable even once the row was correct. */
 
   var savedId = null;
-  /* The tool names Save has registered on this page. On a create page they are
-     the only listers the apps section can read through once the source exists. */
+  /* The tool names that have a registry row because Save POSTed them on this
+     page, recorded one by one as each registration succeeds. On a create page
+     they are the only listers the apps section can read through once the source
+     exists. */
   var registeredNames = {};
   /* True once the row exists. The builder used to leave the page the instant
      it did; it now stays when there are apps to catalogue, because that work
@@ -507,7 +513,7 @@
      not ask for; the source's own page still offers it. */
   function registerTool(sourceId, tool) {
     return postJson(TOOLS_API, {
-      tool_id: sourceId + '__' + tool.name,
+      tool_id: builderToolId(sourceId, tool.name),
       source_id: sourceId,
       original_name: tool.name,
       exposed_name: tool.name,
@@ -662,10 +668,8 @@
         var wanted = enabledTools();
         if (!wanted.length) return null;
         return Promise.all(wanted.map(function (t) {
-          return registerTool(savedId, t);
-        })).then(function () {
-          wanted.forEach(function (t) { registeredNames[t.name] = true; });
-        }).catch(function (e) {
+          return registerTool(savedId, t).then(function () { registeredNames[t.name] = true; });
+        })).catch(function (e) {
           throw new Error('Registered, but adding the tools failed: ' + e.message);
         });
       })

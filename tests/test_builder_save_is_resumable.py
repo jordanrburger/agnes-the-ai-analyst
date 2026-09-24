@@ -1179,13 +1179,14 @@ def test_editing_does_not_offer_a_lister_whose_row_is_disabled():
     assert not res["offered"], "the section was offered over a row the materialize step will skip"
 
 
-def _create_two_listers_script(tail: str) -> str:
+def _create_two_listers_script(tail: str, *, extra_responses: str = "", before_save: str = "") -> str:
     """Register a source whose server lists two apps-listers, only one of which
     arrives switched on (the other declares no read-only hint), then run `tail`.
 
     Save registers what is switched on at that moment. The Tools section stays
     editable afterwards, so what is switched on later says nothing about which
-    tools have a row.
+    tools have a row. `extra_responses` adds scripted answers (a failing step);
+    `before_save` is JS run just before Save is pressed (a toggle).
     """
     return (
         _HARNESS
@@ -1206,6 +1207,9 @@ installFetch({
   'GET /api/data-apps?kind=linked&source=s1': { status: 200, body: { apps: [
     { id: 'app-a', name: 'Churn', slug: 'kbc-a' },
   ] } },
+"""
+        + extra_responses
+        + r"""
 });
 window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: true });
 (async () => {
@@ -1218,6 +1222,9 @@ window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: true });
   for (let i = 0; i < 8; i++) await flush();
   fire('click', { 'data-mcp-pick': 'g1' });
   for (let i = 0; i < 4; i++) await flush();
+"""
+        + before_save
+        + r"""
   fire('click', { id: 'mcp-save' });
   for (let i = 0; i < 14; i++) await flush();
 """
@@ -1273,25 +1280,83 @@ def test_the_chooser_does_not_list_a_lister_that_has_no_row():
 
 def test_saving_again_registers_the_lister_and_only_then_offers_it():
     """The other half: once Save has POSTed the tool it has a row, and the
-    section may read through it."""
+    section may read through it.
+
+    Save exists a second time only after a Save that failed part-way, so that is
+    the path driven here: the grant fails, the page stays with Save on it, a
+    second lister is switched on, and Save is pressed again.
+    """
     res = _node(
         _create_two_listers_script(
             r"""
+  const saveOffered = mount.innerHTML.indexOf('id="mcp-save"') >= 0;
   fire('click', { 'data-mcp-tool': 'list_data_apps' });
   for (let i = 0; i < 4; i++) await flush();
   const before = mount.innerHTML.indexOf('s1__list_data_apps') >= 0;
   fire('click', { id: 'mcp-save' });
   for (let i = 0; i < 14; i++) await flush();
   process.stdout.write(JSON.stringify({
+    saveOffered,
     before,
     after: mount.innerHTML.indexOf('s1__list_data_apps') >= 0,
     bodies: BODIES['POST /api/admin/mcp-tools'] || [],
   }));
-"""
+""",
+            extra_responses="  'POST /api/admin/mcp-sources/s1/grants': [{ status: 500, body: { detail: 'boom' } }],\n",
         )
     )
+    assert res["saveOffered"], "the failed save left no Save to press, so this drove an unreachable path"
     assert res["before"] is False, "offered before it was registered"
     assert any(b.get("tool_id") == "s1__list_data_apps" for b in res["bodies"]), (
         f"the second Save did not register the newly switched-on tool: {res['bodies']}"
     )
     assert res["after"] is True, "a tool Save registered is not offered to read through"
+
+
+def test_a_failed_tools_step_hides_the_section_and_saving_again_offers_it():
+    """Nothing was registered, so there is nothing to read through: the section
+    must not be up over a tool that has no row, and Save-again must recover."""
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  const after_failure = mount.innerHTML.indexOf('Apps this server lists') >= 0;
+  const saveOffered = mount.innerHTML.indexOf('id="mcp-save"') >= 0;
+  fire('click', { id: 'mcp-save' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    after_failure,
+    saveOffered,
+    recovered: mount.innerHTML.indexOf('Reading with <code>get_data_apps</code>') >= 0,
+  }));
+""",
+            extra_responses="  'POST /api/admin/mcp-tools': [{ status: 500, body: { detail: 'boom' } }],\n",
+        )
+    )
+    assert res["saveOffered"], "the failed save left no Save to press"
+    assert res["after_failure"] is False, "the section was up over a tool that was never registered"
+    assert res["recovered"] is True, "Save again did not register the tool and offer it"
+
+
+def test_a_registration_is_recorded_as_it_succeeds():
+    """Two tools are registered together and one fails. The other has a row, so
+    the section may read through it — recording only when every registration
+    succeeded would hide a lister that exists."""
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  fire('click', { 'data-ag-toggle-sec': 'access' });      // a plain repaint, after everything settled
+  for (let i = 0; i < 4; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    html: mount.innerHTML,
+    posts: (BODIES['POST /api/admin/mcp-tools'] || []).map((b) => b.tool_id),
+  }));
+""",
+            before_save="  fire('click', { 'data-mcp-tool': 'list_data_apps' });\n",
+            extra_responses="  'POST /api/admin/mcp-tools': [{ status: 500, body: { detail: 'boom' } }],\n",
+        )
+    )
+    assert res["posts"][:2] == ["s1__get_data_apps", "s1__list_data_apps"], res["posts"]
+    assert "Reading with <code>list_data_apps</code>" in res["html"], (
+        "the registered lister is not offered although its row exists"
+    )
+    assert "s1__get_data_apps" not in res["html"], "the lister whose registration failed is offered"

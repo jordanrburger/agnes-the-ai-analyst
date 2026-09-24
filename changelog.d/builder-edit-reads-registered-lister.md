@@ -5,8 +5,9 @@
   registered that way. A source registered with the `agnes admin mcp` CLI or the
   API keeps the id its registrar chose, and editing it now reads through that
   row. The section is offered only for a lister that has a row a read can go
-  through: one the page is only adding, one switched on after Register, and one
-  whose row is disabled have none until they are saved.
+  through. One the page is only adding, one switched on after Register and one
+  whose row is disabled have none yet, so they are not offered until the edit
+  page has saved them.
 - **The apps section follows the Tools toggles.** Switching off the lister it was
   reading through, or re-checking the connection so that the server no longer
   lists it, now moves "Read the app list" to the next lister instead of
