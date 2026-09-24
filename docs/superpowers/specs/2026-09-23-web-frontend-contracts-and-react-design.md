@@ -200,7 +200,7 @@ Each contract has one owner file, one validator, and one CI guard:
   instead of being repainted paper. The SPA never fetches its own bootstrap.
 - Missing manifest (Node not run, Python-only test lane) renders the shared
   `failed` state panel instead of a 500; Python tests never need Node.
-- Dev: `AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the
+- Dev: `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the
   Vite dev server's module script; Vite proxies `/api`, `/auth` to `:8000`.
 - Docker: a `node:22-alpine AS web` stage runs `pnpm install --frozen-lockfile
   && pnpm build`; the `app` stage `COPY --from=web`s the output. Same in

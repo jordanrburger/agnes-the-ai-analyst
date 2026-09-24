@@ -438,6 +438,28 @@ def test_start_never_deletes_a_data_directory_it_did_not_create(free_port, tmp_p
     assert "AGNES_GATES_DATA_DIR" in result.stdout + result.stderr, result.stderr
 
 
+def test_start_refuses_a_directory_whose_marker_is_not_its_own_stamp(free_port, tmp_path, stub_venv) -> None:
+    """The marker is evidence, and evidence that says nothing protects nothing.
+
+    ``start`` reaches ``rm -rf`` on any directory carrying a file of the marker's name, whatever
+    is inside it — so a stale, truncated or coincidental one buys the same deletion as a real
+    stamp. What this script actually writes there is the port of the run that created the
+    directory; a marker holding anything else is not proof it ever ran here, and the contents
+    have to survive.
+    """
+    theirs = tmp_path / "somebody-elses-state"
+    theirs.mkdir()
+    (theirs / ".agnes-gate-data").write_text("whatever was here before")
+    sentinel = theirs / "real.duckdb"
+    sentinel.write_text("not the gates'")
+
+    result = run_start(free_port, tmp_path, venv=stub_venv, data_dir=False, extra={"AGNES_GATES_DATA_DIR": str(theirs)})
+
+    assert sentinel.exists(), "start deleted a directory whose marker was not its own stamp"
+    assert result.returncode != 0, result.stdout
+    assert "AGNES_GATES_DATA_DIR" in result.stdout + result.stderr, result.stderr
+
+
 def test_a_directory_start_created_is_reset_without_complaint(free_port, tmp_path, stub_venv) -> None:
     """The guard is about provenance, not about being empty: its own directory stays reusable."""
     ours = tmp_path / "gate-state"

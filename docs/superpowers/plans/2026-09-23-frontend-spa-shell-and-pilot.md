@@ -73,7 +73,7 @@ Every change below alters how other team members develop. Post a short update to
 > If you touch `web/`: install Node ≥ 22, `corepack enable`, `pnpm --dir web install`, and run `pnpm --dir web check` (lint + format + typecheck + unit tests + build) before pushing. New blocking CI job `web`. `web/src/api/schema.d.ts` and `web/src/routeTree.gen.ts` are generated **and committed**; CI fails if they drift — regenerate with `pnpm --dir web gen:api` / `pnpm --dir web build`. Prettier + ESLint apply to `web/` only.
 
 **6. After Task 6 (pilot flipped)**
-> `/admin/knowledge-digests` is now React. Same look, same behaviour; parity + a11y gates pass. Legacy page: `/_legacy/admin/knowledge-digests`. Dev loop: `pnpm --dir web dev` in one terminal and `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` in another — the shell then loads from Vite with HMR. Docker builds the bundle in a `node:22-alpine` stage; the runtime image has no Node.
+> `/admin/knowledge-digests` is now React. Same look, same behaviour; parity + a11y gates pass. Legacy page: `/_legacy/admin/knowledge-digests`. Dev loop: `pnpm --dir web dev` in one terminal and `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` in another — the shell then loads from Vite with HMR. Docker builds the bundle in a `node:22-alpine` stage; the runtime image has no Node.
 
 **7. After Task 7 (hook + docs + guidelines)**
 > The post-edit hook now runs `eslint --fix`, `prettier --write` and `tsc --noEmit` when you edit `web/**/*.ts(x)` (skips with a hint if `web/node_modules` is missing). New: `docs/frontend-spa.md` (how to flip a page), three sync-map rows in `CONTRIBUTING.md`, a `### Frontend toolchain (web/)` subsection, and SPA paragraphs in `CLAUDE.md` + the `agnes-conventions` web-page / design-system references.
@@ -1933,7 +1933,7 @@ source .venv/bin/activate
 .venv/bin/pytest tests/test_html_cache_control.py tests/test_design_system_contract.py tests/test_web_asset_reachability.py -q --tb=short
 ```
 
-Expected: `check` green; `app/web/static/spa/.vite/manifest.json` exists and is ignored by git; the reachability guard from Task 1 skips `spa/` (its `SKIP_PARTS`). Smoke the shell: `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` plus `pnpm --dir web dev` — with the pilot still `spa: false` no page uses it yet; Task 6 flips.
+Expected: `check` green; `app/web/static/spa/.vite/manifest.json` exists and is ignored by git; the reachability guard from Task 1 skips `spa/` (its `SKIP_PARTS`). Smoke the shell: `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` plus `pnpm --dir web dev` — with the pilot still `spa: false` no page uses it yet; Task 6 flips.
 
 - [ ] **Step 12: Commit**
 
@@ -2732,7 +2732,7 @@ source .venv/bin/activate
 
 Expected: `check` green (lint, format, typecheck, 9 + 3 vitest files, build writes `app/web/static/spa/`); pytest green — `test_real_route_list_is_valid` accepts the second stylesheet, the reachability guard sees `knowledge_digests.css` linked from the template.
 
-To eyeball the React page before the flip: temporarily set `"spa": true` in `web/spa-routes.json` (do NOT commit), run `pnpm --dir web dev` (or the `agnes-web-dev` launch entry) and `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload`, open `/admin/knowledge-digests`, compare with `/_legacy/admin/knowledge-digests`. Revert the flag before committing — Task 6 flips it under the gates.
+To eyeball the React page before the flip: temporarily set `"spa": true` in `web/spa-routes.json` (do NOT commit), run `pnpm --dir web dev` (or the `agnes-web-dev` launch entry) and `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload`, open `/admin/knowledge-digests`, compare with `/_legacy/admin/knowledge-digests`. Revert the flag before committing — Task 6 flips it under the gates.
 
 - [ ] **Step 10: Commit**
 
@@ -3090,11 +3090,14 @@ able to tell which one they got.
 ```bash
 pnpm --dir web install          # once
 pnpm --dir web dev              # Vite on :5173 (or the agnes-web-dev launch entry)
-AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
+LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
 pnpm --dir web check            # lint + format + typecheck + test + build — what CI runs
 ```
 
 With `AGNES_SPA_DEV_SERVER` set the shell loads the bundle from Vite (HMR) instead of the manifest. Unset, it serves the last `pnpm build`.
+`LOCAL_DEV_MODE=1` is not optional company for it: `dev_server_from_env` returns `None` outside local dev mode
+(`app/web/spa.py`), so the variable alone is read and discarded and the shell quietly serves the built bundle —
+the one failure that looks like HMR simply not working.
 
 ## Gotchas
 

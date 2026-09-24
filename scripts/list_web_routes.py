@@ -76,7 +76,7 @@ def html_page_paths(app: Any) -> list[str]:
 
 
 def _rendering_sources(endpoint: Any) -> list[str]:
-    """The handler's own source plus that of any same-module function it calls, one level deep.
+    """The handler's own source plus that of any function it calls by name or attribute, one level deep.
 
     A page handler is often a thin wrapper: the ``TemplateResponse`` is built by a helper it
     delegates to, and a body-only scan would see no evidence of HTML and call the route a
@@ -84,14 +84,23 @@ def _rendering_sources(endpoint: Any) -> list[str]:
     the wrapper shape a route actually takes, while a scan that followed every call would end up
     reading the framework. Resolution is through the endpoint's own globals, so a helper defined
     beside it is found and an unrelated name that merely looks like a call is not.
+
+    A dotted call resolves the same way — ``pages.render(...)`` is the module-attribute spelling
+    of the same one-level delegation, and a handler that uses it is no less a page than one that
+    imported the helper by name. Each segment is a plain attribute read on what the previous one
+    resolved to, so nothing is imported and nothing is called; anything that is not a function by
+    the end is dropped, exactly as a bare name is.
     """
     try:
         sources = [inspect.getsource(endpoint)]
     except (OSError, TypeError):
         return []
     scope = getattr(endpoint, "__globals__", {})
-    for name in sorted(set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", sources[0]))):
-        helper = scope.get(name)
+    for name in sorted(set(re.findall(r"\b([A-Za-z_]\w*(?:\.\w+)*)\s*\(", sources[0]))):
+        head, *attrs = name.split(".")
+        helper = scope.get(head)
+        for attr in attrs:
+            helper = getattr(helper, attr, None)
         if not inspect.isfunction(helper) or helper is endpoint:
             continue
         try:

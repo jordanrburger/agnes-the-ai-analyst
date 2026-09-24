@@ -37,6 +37,15 @@ def _render_page(name: str):
     return templates.TemplateResponse(name, {})  # noqa: F821
 
 
+class _PagesModule:
+    """Stands in for a module a handler reaches a renderer through (``pages.render(...)``)."""
+
+    render = staticmethod(_render_page)
+
+
+_pages = _PagesModule()
+
+
 @pytest.fixture(scope="module")
 def routes_mod():
     spec = importlib.util.spec_from_file_location("list_web_routes", SCRIPT)
@@ -209,6 +218,28 @@ def test_undeclared_html_routes_sees_a_page_that_renders_through_a_helper(routes
 
     def dashboard():
         return _render_page("dashboard.html")
+
+    dashboard.__module__ = "app.web.router"
+    app.get("/dashboard")(dashboard)
+
+    assert routes_mod.undeclared_html_routes(app) == ["/dashboard"]
+
+
+def test_undeclared_html_routes_sees_a_page_that_renders_through_a_module_attribute(
+    routes_mod,
+) -> None:
+    """The same delegation, spelled through a module rather than an imported name.
+
+    ``pages.render(...)`` and ``render(...)`` are the same one-level hand-off to a shared
+    renderer; a scan that followed only the bare name would call the first route a non-page and
+    leave it with no gate — the very gap the helper case above exists to close.
+    """
+    from fastapi import FastAPI
+
+    app = FastAPI()
+
+    def dashboard():
+        return _pages.render("dashboard.html")
 
     dashboard.__module__ = "app.web.router"
     app.get("/dashboard")(dashboard)

@@ -146,20 +146,25 @@ acquire_start_lock() {
 
 # Empty the data directory so both sides of a comparison start from the same state — but
 # only ever this script's own. The default path is ours by construction; any other one has
-# to carry the marker, which is to say this script created it on an earlier run.
+# to carry the port-stamped marker, which is to say this script created it on an earlier run.
 reset_data() {
-  if [ "$DATA" != "$OUT/data-$PORT" ] && [ -e "$DATA" ] && [ ! -e "$DATA/$DATA_MARKER" ]; then
+  owner=""
+  [ -e "$DATA/$DATA_MARKER" ] && owner="$(cat "$DATA/$DATA_MARKER" 2>/dev/null || true)"
+  # The marker proves provenance only when it holds what this script writes into it: the port
+  # of the run that created the directory. A file of that name holding anything else — a stale
+  # marker from before the stamp existed, a coincidence, a truncated write — is not evidence
+  # this script ever made the directory, and evidence is the only thing standing between
+  # `rm -rf` and whatever the variable was pointed at by mistake. So an unreadable marker is
+  # treated as no marker at all rather than adopted.
+  case "$owner" in *[!0-9]*) owner="" ;; esac
+  if [ "$DATA" != "$OUT/data-$PORT" ] && [ -e "$DATA" ] && [ -z "$owner" ]; then
     echo "AGNES_GATES_DATA_DIR points at $DATA, which this script did not create" >&2
-    echo "(no $DATA_MARKER in it). \`start\` wipes its data directory on every run, so it" >&2
-    echo "refuses to delete that one. Point it at a directory of its own:" >&2
+    echo "(no $DATA_MARKER in it holding the port of the run that made it). \`start\` wipes its" >&2
+    echo "data directory on every run, so it refuses to delete that one. Point it at a" >&2
+    echo "directory of its own:" >&2
     echo "  AGNES_GATES_DATA_DIR=\$(mktemp -d)/gates AGNES_GATES_PORT=$PORT web/gates/serve.sh start" >&2
     exit 1
   fi
-  owner=""
-  [ -e "$DATA/$DATA_MARKER" ] && owner="$(cat "$DATA/$DATA_MARKER" 2>/dev/null || true)"
-  # Anything but a port number is a marker from before this script wrote one: no owner to
-  # protect, and the stamp below adopts the directory for this port.
-  case "$owner" in ''|*[!0-9]*) owner="" ;; esac
   if [ -n "$owner" ] && [ "$owner" != "$PORT" ] && other_port_running "$owner"; then
     echo "AGNES_GATES_DATA_DIR points at $DATA, which the server still running on port" >&2
     echo "$owner is using. \`start\` wipes its data directory, so this run would delete a" >&2
