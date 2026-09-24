@@ -144,8 +144,8 @@ class TestPreviewDoesNotPromiseWhatItCannotDo:
         """The server answers `chat_disabled` with an operator-facing hint that
         names a config key and a file. True, and addressed to someone who is
         not reading this pane — and /agents already says the same thing in the
-        reader's own words at the top of the page. Preview is the action a
-        draft card offers, so this is the likeliest way to meet it."""
+        reader's own words at the top of the page. Preview is the tab a
+        half-built agent is tried in, so this is the likeliest way to meet it."""
         assert "chat_disabled" in preview_js
         assert "an admin turns it on" in preview_js
         assert "instance.yaml" not in preview_js, (

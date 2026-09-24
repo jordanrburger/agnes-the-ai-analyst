@@ -502,7 +502,7 @@
       }
     },
     "agents.drafts_lede": {
-      "text": "Still being built \u2014 click one to keep going, or Preview to try it.",
+      "text": "Still being built \u2014 click one to keep going.",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -548,6 +548,15 @@
     },
     "agents.chat": {
       "text": "Chat",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/agents.html",
+        "selector": null,
+        "js": true
+      }
+    },
+    "agents.edit": {
+      "text": "Edit",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",

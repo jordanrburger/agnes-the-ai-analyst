@@ -80,6 +80,8 @@
      draft — and nothing when nothing is. */
   .ag-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; margin-top: 3px; font-size: 12px; color: var(--ds-text-muted); line-height: 1.3; }
   .ag-card-metaitem { white-space: nowrap; }
+  /* The Draft pill (builder.css `.ag-status`) at the meta line's scale. */
+  .ag-card-meta .ag-status { font-size: 11px; padding: 1px 8px; line-height: 1.5; }
   /* The row menu's slot: pulled into the card's padding so the trigger's hit
      area is 26px without pushing the name down, and sized here because the
      shared component leaves its trigger for each host to size. Same metrics
@@ -459,7 +461,11 @@
     var planned = plannedSurfaces(a);
     function slot(n, key, one, many) {
       var label = n + ' ' + (n === 1 ? one : many);
-      return '<span class="ag-fact' + (n ? '' : ' is-zero') + '" title="' + esc(label) + '" aria-label="' + esc(label) + '">' +
+      // `data-tip`, the shared fast tooltip (js/components/tooltip.js), never
+      // `title`: the browser's own bubble arrives 600ms+ late and looks like
+      // nothing else in the product, and for an icon-only slot the tooltip IS
+      // the label.
+      return '<span class="ag-fact' + (n ? '' : ' is-zero') + '" data-tip="' + esc(label) + '" aria-label="' + esc(label) + '">' +
         FACT_ICONS[key] + '<span class="ag-fact-n">' + n + '</span></span>';
     }
     var out = slot(c.knowledge, 'knowledge', 'knowledge source', 'knowledge sources') +
@@ -535,7 +541,10 @@
     if (card.ownership.kind === 'default') {
       items.push('<span class="ag-card-metaitem" title="Every chat is attributed to this agent">Default agent</span>');
     }
-    if (card.status !== 'ready') items.push('<span class="ag-card-metaitem">Draft</span>');
+    // The one state that changes what a card can do wears the pill the
+    // builder's own header wears — a muted word in the meta line read as an
+    // aside, and Ready and Draft cards were telling the same story at a glance.
+    if (card.status !== 'ready') items.unshift(statusPill(a));
     if (!items.length) return '';
     return '<div class="ag-card-meta">' + items.join('<span class="ag-card-metadot" aria-hidden="true">·</span>') + '</div>';
   }
@@ -597,7 +606,7 @@
       // footer action too, reads as though the draft card's second
       // control were an afterthought — and Preview is where a draft is
       // meant to be tried.
-      group('Drafts', 'Still being built — click one to keep going, or Preview to try it.', drafts,
+      group('Drafts', 'Still being built — click one to keep going.', drafts,
             readyHtml ? '' : newCard());
     wireCardMenus();
   }
@@ -645,19 +654,20 @@
        `status` is different — it IS enforced, in the two places that matter.
        The composer's agent picker withholds drafts (`_refreshAgents` in
        chat.js) and the scheduler refuses to dispatch them
-       (`_dispatch_if_due`). Preview is where a draft is meant to be tried, so
-       that is where the card points — the same door, named honestly.
+       (`_dispatch_if_due`). A draft's action is EDIT — the builder, where
+       the unfinished work is. It offered Preview for a while: a door into the
+       same builder named after its least likely next step, since someone with
+       a half-built agent is far more often going back to build than to try.
+       Preview stays one tab inside.
 
-       A draft someone else owns gets neither: not offered in chat, and not
-       theirs to preview. Without a slug there is no session to open at all, so
-       the card carries no action rather than a dead one. The arrow is a
-       separate, presentational span so the label stays the one word the
-       vocabulary catalog knows. */
+       A draft someone else owns gets no action: not theirs to finish. Without
+       a slug there is no session to open at all, so a ready card carries no
+       action rather than a dead one. The arrow is a separate, presentational
+       span so the label stays the one word the vocabulary catalog knows. */
     var alt = '';
-    if (a.slug && a.status === 'draft') {
+    if (a.status === 'draft') {
       alt = a.mine === false ? ''
-        : '<button type="button" class="ag-chat" data-ag-preview="' + esc(a.id) + '" ' +
-          'title="Try this agent while it’s still a draft">Preview<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
+        : '<button type="button" class="ag-chat" data-ag-open="' + esc(a.id) + '">Edit<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
     } else if (a.slug) {
       alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
     }
@@ -2712,7 +2722,7 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-preview],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve]');
+    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve]');
     if (!t) return;
     var a = current();
     /* The engine's cards. The shell drew them; the answers go back on the
@@ -2815,8 +2825,6 @@
     } else if (t.hasAttribute('data-ag-del')) {
       e.stopPropagation();
       deleteAgent(t.getAttribute('data-ag-del'), { confirm: true });
-    } else if (t.hasAttribute('data-ag-preview')) {
-      openBuilder(t.getAttribute('data-ag-preview'), { tab: 'preview' });
     } else if (t.hasAttribute('data-ag-open')) {
       openBuilder(t.getAttribute('data-ag-open'));
     } else if (t.hasAttribute('data-ag-back')) {
