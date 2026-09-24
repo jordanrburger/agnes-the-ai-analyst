@@ -51,8 +51,3 @@ def test_match_catalog_entry_returns_none_for_unrelated_url():
 def test_match_catalog_entry_returns_none_for_blank_or_stdio():
     assert mcp_catalog.match_catalog_entry(None) is None
     assert mcp_catalog.match_catalog_entry("") is None
-
-
-def test_find_by_slug():
-    assert mcp_catalog.find_by_slug("github")["name"] == "GitHub"
-    assert mcp_catalog.find_by_slug("does-not-exist") is None

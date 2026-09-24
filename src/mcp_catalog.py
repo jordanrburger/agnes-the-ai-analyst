@@ -41,9 +41,12 @@ _VALID_AUTH_TYPES = ("none", "bearer", "oauth")
 _VALID_TRANSPORTS = ("http", "sse")
 
 #: Icons ship locally under this static path (Simple Icons / official brand
-#: marks, vendored at build time — never hotlinked at runtime). A slug with
-#: no file here falls back to a generated monogram; see mcp_catalog_card.js.
-ICON_STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "icons" / "mcp"
+#: marks, vendored at build time — never hotlinked at runtime), served
+#: directly by the static file route. The frontend tries
+#: ``/static/icons/mcp/<slug>.svg`` and falls back to a generated monogram
+#: on a 404 (``hydrateIconSlots()`` in admin_mcp_sources.html) rather than
+#: this module telling it up front which slugs have one — one fewer thing
+#: the catalog payload and the icon directory have to stay in sync on.
 
 
 def normalize_endpoint(url: str | None) -> str:
@@ -101,20 +104,6 @@ def load_catalog() -> list[dict[str, Any]]:
             raise ValueError(f"duplicate mcp catalog slug: {entry['slug']!r}")
         slugs_seen.add(entry["slug"])
     return entries
-
-
-def icon_path_for(slug: str) -> Path | None:
-    """Local SVG path for ``slug``, or ``None`` when no icon is vendored (the
-    frontend falls back to a generated monogram in that case)."""
-    candidate = ICON_STATIC_DIR / f"{slug}.svg"
-    return candidate if candidate.is_file() else None
-
-
-def find_by_slug(slug: str) -> dict[str, Any] | None:
-    for entry in load_catalog():
-        if entry["slug"] == slug:
-            return entry
-    return None
 
 
 def match_catalog_entry(url: str | None) -> dict[str, Any] | None:

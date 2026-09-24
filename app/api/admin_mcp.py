@@ -913,7 +913,6 @@ async def list_mcp_catalog(
         entries.append(
             {
                 **entry,
-                "has_icon": mcp_catalog.icon_path_for(entry["slug"]) is not None,
                 "connected": matched is not None,
                 "connected_source_id": matched["id"] if matched else None,
                 "connected_enabled": bool(matched.get("enabled")) if matched else None,
