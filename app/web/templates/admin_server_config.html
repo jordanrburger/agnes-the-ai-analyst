@@ -216,6 +216,15 @@
     font-size: 12px; color: var(--text-secondary, #6b7280); margin-top: 4px;
   }
   .cfg-section .section-body { padding: 18px; }
+  .cfg-section .cfg-help { margin-top: 8px; }
+  .cfg-section .cfg-help summary { cursor: pointer; color: var(--ds-primary); }
+  .cfg-section .cfg-help ol { margin: 6px 0 0; padding-left: 18px; }
+  .cfg-section .cfg-help pre {
+    margin: 6px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto;
+    background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-md); font-family: var(--ds-font-mono);
+    font-size: 11px; line-height: 1.5; white-space: pre;
+  }
   .cfg-section .section-actions {
     padding: 12px 18px;
     background: var(--border-light, #fafafa);
@@ -440,14 +449,22 @@
           here. Storing a token requires <code>AGNES_VAULT_KEY</code> on the
           server.
           <br>
-          Create the Slack app from the shipped manifest —
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/slack-manifest-http.md"
-             target="_blank" rel="noopener">docs/slack-manifest-http.md</a>
-          (or the
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/slack-manifest-socket.md"
-             target="_blank" rel="noopener">Socket&nbsp;Mode variant</a>)
-          — never by hand-picking scopes. The manifest is the minimal
-          bot-token scope set; the bot needs no user scopes at all.
+          Create the Slack app from the manifest below (api.slack.com/apps →
+          <em>Create New App</em> → <em>From a manifest</em>) — never by
+          hand-picking scopes. It is the minimal bot-token scope set; the bot
+          needs no user scopes at all. This instance's host is already filled in.
+          <details class="cfg-help">
+            <summary>Manifest — HTTP transport (default)</summary>
+            <pre id="slack-manifest-http">{{ slack_manifest_http }}</pre>
+          </details>
+          <details class="cfg-help">
+            <summary>Manifest — Socket&nbsp;Mode variant</summary>
+            For an instance with no publicly reachable webhook URL. Also needs
+            <code>SLACK_APP_TOKEN</code> (<code>xapp-…</code>, with
+            <code>connections:write</code>), <code>chat.slack.transport: socket</code>
+            and a single server worker.
+            <pre id="slack-manifest-socket">{{ slack_manifest_socket }}</pre>
+          </details>
         </div>
       </div>
     </header>
@@ -490,9 +507,29 @@
           <strong>required</strong> and deliberately not inherited from
           <code>auth.allowed_domain</code>: list only domains the external
           tenant is entitled to assert identities for. Requires the Postgres
-          app-state backend. Setup checklist:
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/auth-sso-entra.md"
-             target="_blank" rel="noopener">docs/auth-sso-entra.md</a>.
+          app-state backend.
+          <details class="cfg-help">
+            <summary>Setup checklist</summary>
+            <ol>
+              <li>Ask the customer's Entra admin to register a <em>Web</em> app with
+                redirect URI <code>{{ public_base_url }}/auth/sso/callback</code> and
+                delegated scopes <code>openid email profile</code>; to set
+                <em>Assignment required?</em> to <strong>Yes</strong> on its
+                Enterprise Application and assign the intended users or groups
+                (otherwise any account in the tenant can authenticate); and to grant
+                admin consent once for the organization.</li>
+              <li>Get back the directory (tenant) ID, the application (client) ID,
+                the client secret value and its expiry date — calendar the rotation,
+                an expired secret only shows up as a failed sign-in.</li>
+              <li>Save the config here with <em>Enabled</em> off, store the secret,
+                then run <em>Test config</em> and <em>Test sign-in</em>. The test
+                sign-in shows the email Agnes resolves for a real user; derive the
+                allowed domains from it (a tenant without a vanity domain asserts
+                <code>…@&lt;tenant&gt;.onmicrosoft.com</code>).</li>
+              <li>Enable. If <code>auth.providers</code> pins a list, add
+                <code>sso</code> to it too — otherwise no button appears.</li>
+            </ol>
+          </details>
         </div>
       </div>
     </header>

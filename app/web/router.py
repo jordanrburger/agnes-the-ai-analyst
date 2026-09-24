@@ -8581,7 +8581,19 @@ async def admin_server_config_page(
     ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
     banner — hot-reload is out of scope for #91.
     """
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import public_base_url
+    from services.slack_bot.manifest import render_manifest
+
     ctx = _build_context(request, user=user)
+    # The Slack and SSO setup help is rendered here, with this instance's
+    # host filled in: the operator docs it comes from do not ship.
+    base_url = public_base_url(request=request)
+    host = urlsplit(base_url).netloc
+    ctx["public_base_url"] = base_url
+    ctx["slack_manifest_http"] = render_manifest(host, transport="http")
+    ctx["slack_manifest_socket"] = render_manifest(host, transport="socket")
     return templates.TemplateResponse(request, "admin_server_config.html", ctx)
 
 
