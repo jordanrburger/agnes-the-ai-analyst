@@ -66,15 +66,12 @@ from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import (
-    _maybe_resync_google_groups,
     access_denied_detail,
-    can_access,
-    can_access_session,
+    has_resource_access,
     is_user_admin,
     require_admin,
     require_resource_access,
 )
-from app.resource_types import ResourceType
 from app.auth.data_app_viewer import can_view_data_app, derive_viewer_secret
 from app.auth.dependencies import (
     _get_db,
@@ -85,6 +82,7 @@ from app.auth.dependencies import (
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID_CLAIM
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
+from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
@@ -498,31 +496,10 @@ require_data_app_authoring = require_resource_access(ResourceType.DATA_APP_AUTHO
 
 
 def _has_data_app_authoring(user: dict) -> bool:
-    """Whether *user* holds the authoring capability.
-
-    Sync on purpose, and every async caller reaches it through
-    ``run_in_threadpool``: the resync below is a network fetch to Google, and
-    the API process is a single uvicorn worker, so running it on the event
-    loop would stall every other in-flight request for its duration. The
-    dependency form is a plain ``def`` for the same reason — FastAPI offloads
-    it.
-
-    Mirrors ``require_resource_access`` rather than calling ``can_access``
-    directly: a restricted principal resolves through the live intersection,
-    and a miss retries once behind a Google-group resync. Without that retry a
-    just-granted analyst is refused here while the routes that use the
-    dependency let them through — the same grant, two answers.
-    """
-    from app.auth.session_principal import PRINCIPAL_TYPES
-
-    rtype = ResourceType.DATA_APP_AUTHORING.value
-    if isinstance(user, PRINCIPAL_TYPES):
-        return can_access_session(user, rtype, _AUTHORING_RESOURCE_ID)
-    if can_access(user["id"], rtype, _AUTHORING_RESOURCE_ID):
-        return True
-    if _maybe_resync_google_groups(user["id"], user.get("email", "")):
-        return can_access(user["id"], rtype, _AUTHORING_RESOURCE_ID)
-    return False
+    """Whether *user* holds the authoring capability. One definition, in
+    ``app.auth.access``; see ``has_resource_access`` for why the async callers
+    reach it through ``run_in_threadpool``."""
+    return has_resource_access(user, ResourceType.DATA_APP_AUTHORING, _AUTHORING_RESOURCE_ID)
 
 
 def _require_data_app_authoring(user: dict) -> None:

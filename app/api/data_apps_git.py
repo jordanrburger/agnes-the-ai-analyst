@@ -35,7 +35,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
-from app.auth.access import _maybe_resync_google_groups, can_access, is_user_admin
+from app.auth.access import can_access, has_resource_access, is_user_admin
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_GIT_SCOPE_PREFIX, resolve_token_to_user
 from app.instance_config import feature_enabled
@@ -103,19 +103,10 @@ def _is_push_request(request: Request, path: str) -> bool:
 
 
 def _can_author(user: dict) -> bool:
-    """The authoring capability, retried once behind a Google-group resync.
-
-    `require_resource_access` does that retry, so a user just added to an
-    authoring group reaches the REST routes without signing in again. A push
-    is often that user's FIRST request, and a bare `can_access` here would
-    refuse it against a stale membership snapshot.
-    """
-    rtype = ResourceType.DATA_APP_AUTHORING.value
-    if can_access(user["id"], rtype, "data_app_authoring"):
-        return True
-    if _maybe_resync_google_groups(user["id"], user.get("email", "")):
-        return can_access(user["id"], rtype, "data_app_authoring")
-    return False
+    """The authoring capability. One definition, in ``app.auth.access`` — this
+    router used to carry its own copy, and a second copy of an authorization
+    rule diverges eventually."""
+    return has_resource_access(user, ResourceType.DATA_APP_AUTHORING, "data_app_authoring")
 
 
 async def _data_apps_git(slug: str, path: str, request: Request):
