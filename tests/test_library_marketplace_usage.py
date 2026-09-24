@@ -102,3 +102,28 @@ def test_failed_usage_read_prints_nothing_rather_than_zeros(seeded_app, monkeypa
     page = seeded_app["client"].get("/marketplace?tab=community", headers=_auth(seeded_app["admin_token"])).text
     assert "Usage Skill Broken" in page
     assert "data-usage=" not in page
+
+
+def test_installed_only_template_carries_usage(monkeypatch):
+    """An agent template reached only through the caller's install (not the
+    entity sweep) still gets its usage (Devin Review on #2844)."""
+    import src.repositories as repos
+    from app.library_model import _attach_marketplace_usage
+
+    class _Reports:
+        def invocation_stats(self, source):
+            return {"tpl-by-x": {"invocations_30d": 5, "distinct_users_30d": 2}}
+
+    monkeypatch.setattr(repos, "reports_repo", lambda: _Reports())
+    rows = [{"id": "a", "_usage_key": ("flea", "tpl-by-x", 3)}]
+    _attach_marketplace_usage(rows)
+    assert rows[0]["usage_text"] == "2 active · 5 calls · 3 installed"
+    assert "_usage_key" not in rows[0]
+
+
+def test_installed_fallback_rows_are_keyed_for_usage():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "app" / "library_model.py").read_text()
+    fallback = src.split('origin_label="From the marketplace"', 1)[1].split("except Exception", 1)[0]
+    assert '_usage_key"] = (' in fallback and 'inst.get("synthetic_name")' in fallback

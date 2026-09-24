@@ -4848,7 +4848,9 @@
       openedFor[type] = false;
       persist();
       toast('Draft discarded.');
-      window.location.replace('/library');
+      // HOME: Marketplace under named destinations, where the Build menu
+      // and the drafts live; the Library otherwise.
+      window.location.replace(HOME.href);
     }
   });
 
@@ -5144,7 +5146,7 @@
        Kept CLIENT-side deliberately. The drafts are in localStorage, so a
        server-side redirect on a missing `?type=` could not see the one-draft
        resume above and would strand it. */
-    else window.location.replace('/library');
+    else window.location.replace(HOME.href);  // Marketplace under named destinations
   }
 
   /* Load a saved item into the builder. Order matters: `chooseType` resets

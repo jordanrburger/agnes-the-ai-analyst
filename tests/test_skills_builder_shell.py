@@ -73,7 +73,7 @@ class TestItRendersTheSharedShell:
         Client-side on purpose — the drafts are in localStorage, so a
         server-side redirect could not see the one-draft resume beside it.
         """
-        assert "window.location.replace('/library')" in markup
+        assert "window.location.replace(HOME.href)" in markup
         assert "function typeSectionHtml" not in markup
         assert "function typeCardsHtml" not in markup
 

@@ -32,15 +32,19 @@ def _listener(markup: str, event: str) -> str:
 def test_leaving_the_page_discards_an_unsaved_placeholder(markup):
     body = _listener(markup, "pagehide")
     assert "isNewAgent" in body, "only a never-saved placeholder may be discarded on leave"
+    assert "|| saving) return;" in body, "a DELETE must never race a save in flight"
     assert "method: 'DELETE'" in body
     assert "keepalive: true" in body, "without keepalive the DELETE dies with the page"
-    assert "'/api/v1/agents/' + encodeURIComponent(currentId)" in body
+    assert "'/api/v1/agents/' + encodeURIComponent(id)" in body
 
 
 def test_bfcache_restore_does_not_show_a_deleted_placeholder(markup):
     body = _listener(markup, "pageshow")
     assert "e.persisted" in body
     assert "closeBuilder(" in body
+    # Only a delete the server confirmed removes the agent from the page.
+    assert "if (!confirmed) return;" in body
+    assert body.index("if (!confirmed) return;") < body.index("closeBuilder(")
 
 
 def test_create_failure_names_the_server_reason_and_stays_on_screen(markup):

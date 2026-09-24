@@ -2427,6 +2427,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             items[-1]["stack_removable"] = True
             items[-1]["stack_endpoint"] = f"/api/store/entities/{inst['id']}/install"
             items[-1]["stack_title"] = _AGENT_HAS_TOOLTIP
+            # Same usage as a swept template: an installed one is still used.
+            items[-1]["_usage_key"] = (
+                "flea",
+                inst.get("synthetic_name") or "",
+                int(inst.get("install_count") or 0),
+            )
     except Exception as e:
         _lost("agent templates", e)
 

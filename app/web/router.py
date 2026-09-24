@@ -3089,6 +3089,16 @@ async def _render_library(
                 if any(c.get("id") == _new_id for c in _rows):
                     _trust_tab = _tab_key
                     break
+        # Same for a band hand-off (`?section=skill`, e.g. the old Library
+        # band's redirect): that band showed BOTH halves, so land on a tab
+        # that actually has rows of it — Verified first, Community when only
+        # Community does — rather than on an empty Verified band.
+        _sec = request.query_params.get("section") or ""
+        if _sec and not _new_id and not request.query_params.get("tab"):
+            for _tab_key, _rows in _by_trust_tab.items():
+                if any(c.get("type_key") == _sec for c in _rows):
+                    _trust_tab = _tab_key
+                    break
         destination_tabs = [
             {
                 "key": key,

@@ -733,3 +733,30 @@ class TestCollapsedStripNamesEveryRow:
         rail = _rail(_get(seeded_app, "/me/activity").text)
         assert 'aria-current="page"' in _row(rail, "nav-activity")
         assert rail.count('aria-current="page"') == 1
+
+
+@pytest.mark.usefixtures("_named_on")
+class TestSectionHandOffOpensTheTabThatHoldsIt:
+    """`/library?section=skill` showed Verified and Community skills together;
+    its redirect to `/marketplace?section=skill` must not land on an empty
+    Verified band when the only skill is Community (Devin Review on #2844)."""
+
+    def _active_tab(self, page: str) -> str:
+        strip = page.split('id="lib-tabs"', 1)[1].split("</div>", 1)[0]
+        for a in re.findall(r"<a\b[^>]*>", strip):
+            if "is-active" in a:
+                return re.search(r'data-own="(\w+)"', a).group(1)
+        raise AssertionError("no active tab")
+
+    def test_community_only_band_opens_community(self, seeded_app):
+        _skill_entity(owner="admin1", owner_name="admin", name="Lonely Community Skill", verified=False)
+        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill").text) == "community"
+
+    def test_band_with_verified_rows_opens_verified(self, seeded_app):
+        _skill_entity(owner="admin1", owner_name="admin", name="Band Verified Skill", verified=True)
+        _skill_entity(owner="admin1", owner_name="admin", name="Band Community Skill", verified=False)
+        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill").text) == "verified"
+
+    def test_explicit_tab_wins(self, seeded_app):
+        _skill_entity(owner="admin1", owner_name="admin", name="Explicit Tab Skill", verified=False)
+        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill&tab=verified").text) == "verified"
