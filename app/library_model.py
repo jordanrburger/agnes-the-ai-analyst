@@ -2139,6 +2139,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.instance_config import get_stack_auto_membership
 
     _auto_membership = get_stack_auto_membership()
+    # Under `named_browse_destinations` memory rows render on /memory, not in
+    # the Library — so a `?source=library` drill-down would send the reader
+    # "Back to library", a page that no longer lists memory. Tag them with
+    # the destination they are drawn on instead.
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    _memory_source = "memory" if get_named_browse_destinations_enabled() else "library"
     for rt, type_key, type_label, glyph in (
         (ResourceType.DATA_PACKAGE, "data_package", "Data package", "data"),
         (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),
@@ -2154,7 +2161,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     # ?source=library so the drill-down's back link returns
                     # HERE instead of to the memory listing the caller never
                     # visited (also feeds the memory_domain.view event).
-                    href = f"/memory/d/{slug}?source=library" if slug else f"/corporate-memory#{e.id}"
+                    href = f"/memory/d/{slug}?source={_memory_source}" if slug else f"/corporate-memory#{e.id}"
                     if dom_counts is None:
                         # Counts unknown — render the row WITHOUT them rather
                         # than treating the failure as emptiness and hiding

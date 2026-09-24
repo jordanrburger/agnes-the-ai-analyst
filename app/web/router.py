@@ -729,7 +729,7 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
 }
 
 
-def _detail_back(kind: str, href: str, label: str) -> dict[str, str]:
+def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None = None) -> dict[str, str]:
     """Resolve a detail page's back link.
 
     Always the /library section for the kind (see `_RAIL_DETAIL_BACK`),
@@ -761,6 +761,15 @@ def _detail_back(kind: str, href: str, label: str) -> dict[str, str]:
             return {"href": "/data-packages", "label": "Data packages"}
         dest = section_owner(kind)
         if dest is not None:
+            # A Marketplace item knows which trust tab lists it; a bare
+            # /marketplace opens Verified, so a Community item's back link
+            # must name its tab or it strands the reader on the other half.
+            if marketplace_tab and marketplace_tab in dest.tabs:
+                tab_label = dest.tab_labels.get(marketplace_tab, marketplace_tab).lower()
+                return {
+                    "href": f"{dest.href}?tab={marketplace_tab}",
+                    "label": rail[1].replace("All ", f"All {tab_label} ", 1),
+                }
             return {"href": dest.href, "label": rail[1]}
     return {"href": rail[0], "label": rail[1]}
 
@@ -2663,9 +2672,10 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
     if section == "memory_domain":
         return RedirectResponse(url="/memory", status_code=302)
     if section in ("skill", "plugin", "agent"):
-        # Marketplace groups these by section on its own; the Library-era
-        # parameter would only ride along unread.
-        return RedirectResponse(url="/marketplace", status_code=302)
+        # Marketplace renders through the same `_render_library`, which reads
+        # `?section=` to open and scroll to that band — so carry it across
+        # rather than landing the reader on the whole shelf.
+        return RedirectResponse(url=f"/marketplace?section={section}", status_code=302)
     if (qp.get("scope") or "") == "available":
         return RedirectResponse(url="/marketplace", status_code=302)
     # The skill/plugin builders hand off to `/library?new=<id>` to reveal the
@@ -7606,8 +7616,19 @@ async def marketplace_flea_detail(
 
     entity_owner_label = _resolve_owner_display(entity["owner_user_id"]) or entity.get("owner_username") or "Someone"
 
+    # Which Marketplace trust tab lists this entity — the same split
+    # `_render_library` draws (organization publisher or verified → Verified,
+    # everything else → Community), so the back link returns to that tab.
+    marketplace_tab = (
+        "verified"
+        if (entity.get("publisher_kind") or "user") == "organization"
+        or (entity.get("verification_state") or "none") == "verified"
+        else "community"
+    )
+
     common = dict(
         source="flea",
+        marketplace_tab=marketplace_tab,
         entity=entity,
         entity_id=entity_id,
         is_owner=is_owner,
