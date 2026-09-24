@@ -569,6 +569,17 @@ EXEMPT: frozenset[str] = frozenset(
         # that SQL or returns a row. ─────────────────────────────────────
         "app/api/metrics.py::list_metrics",
         "app/api/metrics.py::get_metric",
+        # TEAG-218's gate-6 health check: `EXPLAIN`s a metric's stored SQL
+        # against the analytics DuckDB to catch a definition that doesn't
+        # actually run (never a full execute -- no row is ever fetched, only
+        # a query PLAN or a binder/syntax error). `GET /api/admin/
+        # semantic-layer/health` (this function's only caller) is
+        # `require_admin`-gated already, and Admin is the god-mode
+        # short-circuit on every authorization check (CLAUDE.md's Access
+        # control section) -- so table policies, which exist to filter a
+        # NON-admin caller's rows/columns, have nothing to enforce on this
+        # surface even before considering that EXPLAIN returns no row value.
+        "src/semantic/coverage.py::_metrics_fail_to_execute",
         # The flat metric/glossary projection, now the model list's "All
         # metrics" / "All glossary" tabs (#1707 N5 folded /catalog/semantics
         # into /semantic-layer; that route is a 308 and reads nothing).
