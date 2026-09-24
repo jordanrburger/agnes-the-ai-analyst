@@ -74,7 +74,9 @@ def normalize_endpoint(url: str | None) -> str:
 
 def _validate_entry(entry: dict[str, Any]) -> None:
     missing = [
-        k for k in ("name", "slug", "description", "category", "endpoint", "transport", "auth_type") if not entry.get(k)
+        k
+        for k in ("name", "slug", "description", "category", "endpoint", "transport", "auth_type", "docs_url")
+        if not entry.get(k)
     ]
     if missing:
         raise ValueError(f"mcp catalog entry {entry.get('slug') or entry.get('name')!r} missing {missing}")
