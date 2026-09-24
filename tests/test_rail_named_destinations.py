@@ -710,3 +710,29 @@ class TestQaWalkBackLinks:
     def test_section_redirect_opens_the_band(self, seeded_app):
         page = _get(seeded_app, "/marketplace?section=skill").text
         assert 'const OPEN_SEC = "skill";' in page
+
+
+class TestCollapsedStripNamesEveryRow:
+    """The user-collapsed 56px strip hides every `.rail-i-label` with
+    `visibility: hidden`, which also removes it from the accessible name — so
+    every row needs its own `aria-label`, and the lit row says so to assistive
+    tech with `aria-current="page"` (browse QA walk, 2026-09-24)."""
+
+    @pytest.mark.parametrize("named", [True, False])
+    def test_every_rail_link_has_an_accessible_name(self, seeded_app, monkeypatch, named):
+        if named:
+            monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+        else:
+            monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        _enable_chat(seeded_app, monkeypatch)
+        rail = _rail(_get(seeded_app, "/library").text)
+        rows = re.findall(r'<a class="rail-i[ "][^>]*>', rail)
+        assert rows
+        for tag in rows:
+            assert "aria-label=" in tag, f"rail row with no accessible name in the collapsed strip:\n{tag}"
+
+    def test_active_row_carries_aria_current(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+        rail = _rail(_get(seeded_app, "/me/activity").text)
+        assert 'aria-current="page"' in _row(rail, "nav-activity")
+        assert rail.count('aria-current="page"') == 1
