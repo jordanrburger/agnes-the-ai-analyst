@@ -9047,7 +9047,20 @@ async def admin_server_config_page(
     ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
     banner — hot-reload is out of scope for #91.
     """
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import public_base_url
+    from services.slack_bot.manifest import render_manifest
+
     ctx = _build_context(request, user=user)
+    # The Slack and SSO setup help is rendered here, with this instance's
+    # host filled in: the operator docs it comes from do not ship.
+    host = urlsplit(public_base_url(request=request)).netloc
+    # Built exactly as sso_login builds the redirect_uri it sends to Entra
+    # (the request's own host), so a domain alias shows its own callback.
+    ctx["sso_callback_url"] = str(request.url_for("sso_callback"))
+    ctx["slack_manifest_http"] = render_manifest(host, transport="http")
+    ctx["slack_manifest_socket"] = render_manifest(host, transport="socket")
     return templates.TemplateResponse(request, "admin_server_config.html", ctx)
 
 
