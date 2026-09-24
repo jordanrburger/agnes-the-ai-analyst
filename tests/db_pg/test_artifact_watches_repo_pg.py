@@ -133,21 +133,34 @@ def test_delivery_bookkeeping(repos):
     assert repo.record_failure("awc_missing", "x") == 0
 
 
-def test_pending_window_append_take_restore(repos):
+def test_pending_window_claim_is_stable_until_acknowledged(repos):
+    """A claimed batch stays on the row until it is acknowledged: claiming
+    again (a retry, or a worker that died mid-delivery) returns the SAME
+    batch id and changes, and a change that arrives meanwhile waits for the
+    next batch instead of joining this one."""
     _, repo = repos
     ch = _url_channel(repo)
     repo.append_pending(ch["id"], {"artifact_id": "a", "kinds": ["version"]})
     repo.append_pending(ch["id"], {"artifact_id": "b", "kinds": ["comment"]})
     assert repo.get_channel(ch["id"])["pending_count"] == 2
 
-    taken = repo.take_pending(ch["id"])
-    assert [c["artifact_id"] for c in taken] == ["a", "b"]
-    assert repo.take_pending(ch["id"]) == []
+    first = repo.claim_batch(ch["id"])
+    assert [c["artifact_id"] for c in first["changes"]] == ["a", "b"]
+    assert first["resumed"] is False and first["batch_id"]
 
     repo.append_pending(ch["id"], {"artifact_id": "c", "kinds": ["version"]})
-    repo.restore_pending(ch["id"], taken)
-    assert [c["artifact_id"] for c in repo.take_pending(ch["id"])] == ["a", "b", "c"]
-    assert repo.take_pending("awc_missing") == []
+    again = repo.claim_batch(ch["id"])
+    assert again["batch_id"] == first["batch_id"] and again["changes"] == first["changes"]
+    assert again["resumed"] is True
+
+    repo.ack_batch(ch["id"], first["batch_id"])
+    repo.ack_batch(ch["id"], first["batch_id"])  # idempotent
+    nxt = repo.claim_batch(ch["id"])
+    assert [c["artifact_id"] for c in nxt["changes"]] == ["c"] and nxt["batch_id"] != first["batch_id"]
+    repo.ack_batch(ch["id"], nxt["batch_id"])
+    assert repo.claim_batch(ch["id"]) is None
+    assert repo.get_channel(ch["id"])["pending_count"] == 0
+    assert repo.claim_batch("awc_missing") is None
 
 
 def test_pending_window_is_bounded(repos, monkeypatch):
@@ -158,7 +171,36 @@ def test_pending_window_is_bounded(repos, monkeypatch):
     ch = _url_channel(repo)
     for i in range(5):
         repo.append_pending(ch["id"], {"n": i})
-    assert [c["n"] for c in repo.take_pending(ch["id"])] == [2, 3, 4]
+    assert [c["n"] for c in repo.claim_batch(ch["id"])["changes"]] == [2, 3, 4]
+
+
+def test_the_bound_never_trims_a_batch_in_flight(repos, monkeypatch):
+    """A retry must resend the whole batch it promised; the cap only ever
+    drops the oldest NOT-yet-claimed changes."""
+    import src.repositories.artifact_watches_pg as mod
+
+    _, repo = repos
+    monkeypatch.setattr(mod, "MAX_PENDING_CHANGES", 2)
+    ch = _url_channel(repo)
+    for i in range(2):
+        repo.append_pending(ch["id"], {"n": i})
+    batch = repo.claim_batch(ch["id"])
+    for i in range(2, 6):
+        repo.append_pending(ch["id"], {"n": i})
+    assert [c["n"] for c in repo.claim_batch(ch["id"])["changes"]] == [0, 1]
+    repo.ack_batch(ch["id"], batch["batch_id"])
+    assert [c["n"] for c in repo.claim_batch(ch["id"])["changes"]] == [4, 5]
+
+
+def test_watch_ids_on_channel(repos):
+    pubs, repo = repos
+    a, b = _mk(pubs), _mk(pubs, title="B")
+    ch = _url_channel(repo)
+    wa = repo.create_watch(a["id"], "u2", channel_id=ch["id"], events=["version"])
+    wb = repo.create_watch(b["id"], "u2", channel_id=ch["id"], events=["version"])
+    assert repo.watch_ids_on_channel(ch["id"]) == {wa["id"], wb["id"]}
+    repo.delete_watch(wb["id"], user_id="u2")
+    assert repo.watch_ids_on_channel(ch["id"]) == {wa["id"]}
 
 
 # -- watches ------------------------------------------------------------------

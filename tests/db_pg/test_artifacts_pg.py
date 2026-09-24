@@ -233,23 +233,28 @@ def test_delete_version_returns_the_row_for_its_keys(repo):
     assert repo.get_version(row["id"], n) is None
 
 
-def test_expired_reserved_only_sees_stale_reservations(repo):
+def test_claim_expired_reserved_only_takes_stale_reservations(repo):
     row = _mk(repo)
     stale = _reserve(repo, row["id"])
     fresh = _reserve(repo, row["id"])
     live = _reserve(repo, row["id"], state="live")
     with repo.engine.begin() as conn:
+        # The live version is aged too: only its state keeps it from the claim.
         conn.execute(
             sa.text(
                 "UPDATE artifact_versions SET reserved_at = now() - interval '2 hours' "
-                "WHERE artifact_id = :p AND number = :n"
+                "WHERE artifact_id = :p AND number IN (:n, :live)"
             ),
-            {"p": row["id"], "n": stale},
+            {"p": row["id"], "n": stale, "live": live},
         )
     cutoff = datetime.now(UTC) - timedelta(hours=1)
-    numbers = {r["number"] for r in repo.expired_reserved(cutoff)}
+    numbers = {r["number"] for r in repo.claim_expired_reserved(cutoff)}
     assert numbers == {stale}
-    assert fresh not in numbers and live not in numbers
+    assert repo.get_version(row["id"], stale) is None
+    assert repo.get_version(row["id"], fresh)["state"] == "reserved"
+    assert repo.get_version(row["id"], live)["state"] == "live"
+    assert [d["object_key"] for d in repo.pending_blob_deletions()] == [f"artifacts/{row['id']}/v{stale}/index.html"]
+    assert repo.claim_expired_reserved(cutoff) == []
 
 
 def test_all_referenced_keys_spans_every_artifact(repo):

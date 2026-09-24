@@ -74,9 +74,9 @@ def make_svc(pg_engine, store):
 
     def _build(*, limits: dict | None = None, config: dict | None = None):
         from src.artifacts.service import ArtifactsService
-        from src.repositories.design_systems_pg import DesignSystemsPgRepository
         from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
         from src.repositories.artifacts_pg import ArtifactsPgRepository
+        from src.repositories.design_systems_pg import DesignSystemsPgRepository
 
         return ArtifactsService(
             repo=ArtifactsPgRepository(pg_engine),
@@ -141,6 +141,84 @@ def test_upload_failure_leaves_no_live_version(svc, store):
     assert all(
         v["state"] != "live" for p in svc.repo.list_all() for v in svc.repo.list_versions(p["id"], states=("live",))
     )
+
+
+def test_an_upload_outliving_its_reservation_fails_cleanly(svc, store):
+    """A slow upload whose reservation the expiry job claimed meanwhile must
+    not report success: the row is gone, so the publish is refused (a
+    retryable ``storage_failed``) and no live version appears."""
+    from src.artifacts.gc import expire_reserved
+
+    pub = _create(svc)
+    real_put = store.put_bytes
+    claimed: list[int] = []
+
+    def _slow_put(key, data, md5):
+        real_put(key, data, md5)
+        if not claimed:
+            with svc.repo.engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_versions SET reserved_at = now() - interval '1 hour' "
+                        "WHERE artifact_id = :pid AND state = 'reserved'"
+                    ),
+                    {"pid": pub["id"]},
+                )
+            claimed.append(expire_reserved(repo=svc.repo, store=store, grace_seconds=900)["expired"])
+
+    store.put_bytes = _slow_put
+    with pytest.raises(ArtifactError) as exc:
+        svc.submit_version(
+            actor={"id": "u1", "level": "owner"},
+            artifact_id=pub["id"],
+            content={"html": "<p>b</p>"},
+            base_version=1,
+            note=None,
+            title=None,
+            design_system_ref=None,
+        )
+
+    assert claimed == [1]
+    assert exc.value.code == "storage_failed"
+    assert svc.repo.get_version(pub["id"], 2) is None
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        # The review's reproduction: a tiny valid quote with ~257 KiB of prefix.
+        {"exact": "grew 12%", "prefix": "x" * (257 * 1024)},
+        {"exact": "grew 12%", "suffix": "x" * 513},
+        {"exact": "grew 12%", "prefix": "x" * 513},
+        {"exact": "grew 12% " * 300},
+        {"exact": "grew 12%", "prefix": {"nested": "x"}},
+        {"exact": "grew 12%", "junk": "x" * (64 * 1024)},
+    ],
+    ids=["huge-prefix", "long-suffix", "long-prefix", "long-exact", "non-string", "oversized-payload"],
+)
+def test_a_passage_selector_is_bounded(svc, selector):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12% in Q3</p>"})
+    with pytest.raises(ArtifactError) as exc:
+        svc.create_comment(
+            actor={"user_id": "u1"}, artifact_id=pub["id"], version_number=1, selector=selector, body="?"
+        )
+    assert exc.value.code == "invalid_content"
+    assert svc.comments.list_threads(pub["id"]) == []
+
+
+def test_a_passage_selector_at_its_limits_is_accepted(svc):
+    """What the review page sends (32 characters of context) and what an
+    assistant may send (a sentence or two) both fit."""
+    pub = _create(svc, content={"html": "<p>Revenue grew 12% in Q3</p>"})
+    thread = svc.create_comment(
+        actor={"user_id": "u1"},
+        artifact_id=pub["id"],
+        version_number=1,
+        selector={"exact": "grew 12%", "prefix": "p" * 512, "suffix": "s" * 512},
+        body="source?",
+    )
+    assert thread["selector"]["prefix"] == "p" * 512
 
 
 def test_a_passage_comment_requires_its_anchor_in_the_version_text(svc):

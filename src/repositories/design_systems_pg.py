@@ -201,6 +201,13 @@ class DesignSystemsPgRepository:
         )
         return dict(row)
 
+    def all_bundle_keys(self) -> set[str]:
+        """Every bundle key any design-system version references — the GC
+        reconcile pass's keep set. Uncapped on purpose: a key missing here is
+        deleted from the bucket as an orphan."""
+        with self._engine.connect() as conn:
+            return {k for k in conn.execute(sa.text("SELECT bundle_key FROM design_system_versions")).scalars() if k}
+
     def list_versions(self, ds_id: str) -> builtins.list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

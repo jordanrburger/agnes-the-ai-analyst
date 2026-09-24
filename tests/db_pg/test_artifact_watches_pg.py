@@ -168,7 +168,7 @@ def test_telegram_is_offered_only_when_linked(env, monkeypatch, pg_engine):
 
 def test_instruction_bounds_duplicate_names_and_the_channel_cap(env, monkeypatch):
     import src.artifacts.watches as w
-    from src.artifacts.errors import InvalidContent, ArtifactError, QuotaExceeded
+    from src.artifacts.errors import ArtifactError, InvalidContent, QuotaExceeded
 
     w.create_channel(READER, name="a", target_kind="url", url="https://example.com/a")
     with pytest.raises(ArtifactError) as info:
@@ -241,7 +241,7 @@ def test_a_user_who_cannot_read_may_not_watch(env):
 
 def test_the_channel_must_be_the_callers_own_and_used_once_per_artifact(env):
     import src.artifacts.watches as w
-    from src.artifacts.errors import NotFound, ArtifactError
+    from src.artifacts.errors import ArtifactError, NotFound
 
     pub = _artifact(env)
     theirs = w.create_channel(OTHER, name="theirs", target_kind="url", url="https://example.com/x")
@@ -448,6 +448,138 @@ def test_a_failing_url_retries_with_its_changes_and_disables_after_five(env, mon
     assert repo.get_channel(ch["id"])["active"] is False
 
 
+def test_a_digest_survives_a_failure_after_it_was_taken(env, monkeypatch):
+    """The review's reproduction: a transient error AFTER the window was
+    taken (here, the user lookup) used to lose the digest for good -- the
+    retry found nothing pending. The batch stays in flight until it is
+    delivered, so the job's retry sends it."""
+    import src.artifacts.watches as w
+    import src.repositories as repos_mod
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    posts = _capture_posts(monkeypatch)
+    pub = _artifact(env)
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+
+    real_users_repo = repos_mod.users_repo
+
+    class _Down:
+        def get_by_id(self, _uid):
+            raise RuntimeError("transient database failure")
+
+    monkeypatch.setattr(repos_mod, "users_repo", lambda: _Down())
+    with pytest.raises(RuntimeError, match="transient"):
+        deliver_digest({"channel_id": ch["id"]})
+    assert artifact_watches_repo().get_channel(ch["id"])["pending_count"] == 1
+
+    monkeypatch.setattr(repos_mod, "users_repo", real_users_repo)
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert [c["artifact_id"] for c in posts[0]["changes"]] == [pub["id"]]
+    assert artifact_watches_repo().get_channel(ch["id"])["pending_count"] == 0
+    deliver_digest({"channel_id": ch["id"]})
+    assert len(posts) == 1  # acknowledged: delivered exactly once
+
+
+def test_a_retried_digest_resends_the_same_event_id(env, monkeypatch):
+    """The receiver can deduplicate: a retry is the SAME batch under the same
+    ``event_id``, and a change that arrived meanwhile waits for the next one."""
+    import app.chat.webhook_delivery as wd
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+
+    answers = iter([False, True, True])
+    posts: list[dict] = []
+    monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
+    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body: posts.append(body) or next(answers))
+    a, b = _artifact(env), _artifact(env, title="Expenses")
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    for pub in (a, b):
+        env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
+    _new_version(env, a["id"], "# a\n\nv2\n", 1)
+    with pytest.raises(RuntimeError):
+        deliver_digest({"channel_id": ch["id"]})
+    _new_version(env, b["id"], "# b\n\nv2\n", 1)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert posts[0]["event_id"] == posts[1]["event_id"]
+    assert [c["artifact_id"] for c in posts[1]["changes"]] == [a["id"]]
+    # The change that arrived during the failed attempt went out after the
+    # retried batch, as its own event.
+    assert [c["artifact_id"] for c in posts[2]["changes"]] == [b["id"]]
+    assert posts[2]["event_id"] != posts[1]["event_id"]
+
+
+def test_a_concurrent_delivery_never_resends_a_batch_in_flight(env, monkeypatch):
+    """Two digest jobs of one channel at once: the second must not pick up
+    the first one's in-flight batch as abandoned and send it again. It waits
+    for the channel's delivery lock and gives up (its job retries) instead."""
+    import app.chat.webhook_delivery as wd
+    import src.artifacts.watches as w
+    import src.repositories.artifact_watches_pg as mod
+    from app.artifacts.watch_delivery import deliver_digest
+
+    monkeypatch.setattr(mod, "DELIVERY_LOCK_TIMEOUT_MS", 200)
+    posts: list[dict] = []
+    nested: list[BaseException] = []
+
+    def _post(url, key, ip, body):
+        posts.append(body)
+        if len(posts) == 1:
+            try:
+                deliver_digest({"channel_id": body["channel_id"]})
+            except Exception as exc:  # noqa: BLE001 - the assertion is on its type below
+                nested.append(exc)
+        return True
+
+    monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
+    monkeypatch.setattr(wd, "_post_to_pinned_ip", _post)
+    pub = _artifact(env)
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert len(posts) == 1
+    assert len(nested) == 1 and "lock" in str(nested[0]).lower()
+
+
+def test_an_unsubscribed_watch_is_not_delivered(env, monkeypatch, pg_engine):
+    """Unsubscribing after a change was queued but before its digest ran:
+    the queued change must not notify (or run an agent) for a watch the
+    user already removed."""
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+
+    posts = _capture_posts(monkeypatch)
+    kept, dropped = _artifact(env), _artifact(env, title="Dropped")
+    ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
+    env.create_watch(actor={"id": READER}, artifact_id=kept["id"], channel="hook")
+    gone = env.create_watch(actor={"id": READER}, artifact_id=dropped["id"], channel="hook")
+    _new_version(env, kept["id"], "# k\n\nv2\n", 1)
+    _new_version(env, dropped["id"], "# d\n\nv2\n", 1)
+    env.delete_watch(actor={"id": READER}, artifact_id=dropped["id"], watch_id=gone["id"])
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert [c["artifact_id"] for c in posts[0]["changes"]] == [kept["id"]]
+
+    # Only the unsubscribed change queued: nothing is sent at all.
+    solo = w.create_channel(READER, name="solo", target_kind="url", url="https://example.com/solo")
+    watch = env.create_watch(actor={"id": READER}, artifact_id=dropped["id"], channel="solo")
+    _new_version(env, dropped["id"], "# d\n\nv3\n", 2)
+    env.delete_watch(actor={"id": READER}, artifact_id=dropped["id"], watch_id=watch["id"])
+    deliver_digest({"channel_id": solo["id"]})
+    assert len(posts) == 1
+    assert artifact_watches_repo().get_channel(solo["id"])["pending_count"] == 0
+
+
 def test_agent_digest_runs_once_as_the_watching_user(env, monkeypatch, pg_engine):
     import src.artifacts.watches as w
     from app.artifacts.watch_delivery import deliver_digest
@@ -532,7 +664,7 @@ def test_agent_digest_with_chat_off_is_skipped_with_a_reason(env, monkeypatch, p
 
 
 def test_an_agent_channel_lists_its_last_run(env, monkeypatch, pg_engine):
-    """"dispatched" only says a run was queued; the channel list carries the
+    """ "dispatched" only says a run was queued; the channel list carries the
     run itself so the page can say how it went and link the answer."""
     import src.artifacts.watches as w
     from app.artifacts.watch_delivery import deliver_digest

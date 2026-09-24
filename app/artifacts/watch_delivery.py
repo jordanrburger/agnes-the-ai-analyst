@@ -35,7 +35,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from src.artifacts import watches as w
-from src.artifacts.ids import prefixed
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +73,13 @@ def _fail(channel_id: str, error: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def dispatch_agent_run(channel: dict, user: dict, prompt: str, *, metadata: dict) -> dict:
+def dispatch_agent_run(
+    channel: dict, user: dict, prompt: str, *, metadata: dict, idempotency_key: str | None = None
+) -> dict:
     """Queue ONE run of the channel's agent as ``user``; ``{job_id, run_id}``.
+
+    ``idempotency_key`` (a digest passes its batch id) makes a re-sent batch
+    reuse the run still queued for it instead of starting a second one.
 
     Raises :class:`src.artifacts.watches.WatchDeliveryError` — ``skip`` when
     agent profiles are off on the instance, a plain failure when the agent is
@@ -111,7 +115,10 @@ def dispatch_agent_run(channel: dict, user: dict, prompt: str, *, metadata: dict
             "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
             "response_format": None,
         },
+        idempotency_key=idempotency_key,
     )
+    if job.get("deduped"):
+        return {"job_id": job["id"], "run_id": None}  # its run row was opened with it
     run_id = _open_run(agent, user, channel, prompt, job["id"])
     return {"job_id": job["id"], "run_id": run_id}
 
@@ -234,9 +241,16 @@ def collect(changes: list[dict], user: dict) -> list[dict]:
 
 
 def deliver_digest(payload: dict) -> None:
-    """``artifact-watch-deliver`` — see the module docstring."""
-    from src.repositories import users_repo
+    """``artifact-watch-deliver`` — see the module docstring.
 
+    Delivery is an acknowledged batch (``claim_batch`` / ``ack_batch``): the
+    changes stay on the channel row until this attempt is done with them, so
+    ANY failure before that — a transient database error, the worker dying
+    — leaves them for the job's retry, which re-sends the same batch under
+    the same ``event_id`` (the receiver's deduplication key). A batch left
+    in flight by an earlier, exhausted job is delivered first, then the
+    window that queued behind it.
+    """
     channel_id = payload.get("channel_id")
     if not channel_id:
         raise RuntimeError("artifact-watch-deliver: payload missing channel_id")
@@ -244,37 +258,72 @@ def deliver_digest(payload: dict) -> None:
     channel = repo.get_channel(channel_id)
     if channel is None:
         return
-    changes = repo.take_pending(channel_id)
+    # One delivery per channel at a time: under the lock, a batch still in
+    # flight was left by an attempt that is gone, never one still running.
+    with repo.delivery_lock(channel_id):
+        batch = repo.claim_batch(channel_id)
+        if batch is not None and batch["resumed"]:
+            _deliver_batch(repo, channel, batch)
+            batch = repo.claim_batch(channel_id)
+        if batch is not None:
+            _deliver_batch(repo, channel, batch)
+
+
+def _deliver_batch(repo: Any, channel: dict, batch: dict) -> None:
+    """Deliver one claimed batch and acknowledge it — or leave it in flight
+    (by raising) when the failure is one a retry can fix."""
+    from src.repositories import users_repo
+
+    channel_id = channel["id"]
+    batch_id = batch["batch_id"]
     if not channel.get("active"):
+        repo.ack_batch(channel_id, batch_id)
         return  # a disabled channel delivers nothing; its window is dropped
+    # A change queued before its watch was removed is not delivered after:
+    # unsubscribing must stop the notification (or the agent run) it would
+    # have caused. A change without a watch id predates the field; kept.
+    live_watches = repo.watch_ids_on_channel(channel_id)
+    changes = [c for c in batch["changes"] if not c.get("watch_id") or c["watch_id"] in live_watches]
     if not changes:
+        repo.ack_batch(channel_id, batch_id)
         return
     user = users_repo().get_by_id(channel["user_id"])
     if user is None or user.get("active") is False:
         repo.record_skip(channel_id, "the account is deactivated")
+        repo.ack_batch(channel_id, batch_id)
         return
     entries = collect(changes, user)
     if not entries:
         repo.record_skip(channel_id, "nothing you can still read changed")
+        repo.ack_batch(channel_id, batch_id)
         return
-    event_id = prefixed("evt")
     try:
         if channel["target_kind"] == "url":
-            _post_digest(channel, entries, event_id)
+            _post_digest(channel, entries, batch_id)
             status = "delivered"
         else:
-            prompt = w.compose_agent_prompt(channel["instruction"], entries, event_id=event_id)
-            w.dispatch_agent_run(channel, user, prompt, metadata={"artifact_ids": [e["artifact_id"] for e in entries]})
+            prompt = w.compose_agent_prompt(channel["instruction"], entries, event_id=batch_id)
+            w.dispatch_agent_run(
+                channel,
+                user,
+                prompt,
+                metadata={"artifact_ids": [e["artifact_id"] for e in entries]},
+                idempotency_key=f"artifact-watch-run:{channel_id}:{batch_id}",
+            )
             status = "dispatched"
     except w.WatchDeliveryError as exc:
         if exc.skip:
             repo.record_skip(channel_id, str(exc))
+            repo.ack_batch(channel_id, batch_id)
             return
         _fail(channel_id, str(exc))
         if exc.retry:
-            repo.restore_pending(channel_id, changes)
             raise RuntimeError(f"artifact-watch-deliver: channel {channel_id} failed: {exc}") from exc
+        repo.ack_batch(channel_id, batch_id)
         return
+    # Acknowledged the moment it is out, before the bookkeeping: a failure
+    # below must not re-send a digest that already arrived.
+    repo.ack_batch(channel_id, batch_id)
     for entry in entries:
         if entry.get("watch_id"):
             repo.record_watch_status(entry["watch_id"], "delivered")

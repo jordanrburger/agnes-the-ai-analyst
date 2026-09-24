@@ -60,6 +60,7 @@ from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
     AnchorNotFound,
+    ArtifactError,
     BuildFailed,
     DesignSystemInvalid,
     ExternalAccessDenied,
@@ -69,7 +70,6 @@ from src.artifacts.errors import (
     InvalidState,
     NotFound,
     PasswordRequiresPublicLink,
-    ArtifactError,
     QuotaExceeded,
     RetentionFull,
     StorageFailed,
@@ -82,18 +82,19 @@ from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
-    Selector,
     anchor_present,
+    parse_selector,
     text_of_html,
     validate_body,
 )
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.models.artifacts import (
-    COMMENT_STATUSES,
-    HEAD_MODES,
     ARTIFACT_AUDIENCES,
     ARTIFACT_VISIBILITIES,
+    COMMENT_STATUSES,
+    HEAD_MODES,
 )
+from src.repositories.artifacts_pg import ReservationLost
 
 log = logging.getLogger(__name__)
 
@@ -365,15 +366,24 @@ class ArtifactsService:
             ) from exc
 
         with self.repo.engine.begin() as conn:  # transaction B
-            self.repo.finalize_version(
-                conn,
-                artifact_id,
-                number,
-                state=state,
-                html_bytes=len(html_bytes),
-                source_bytes=len(source_bytes or b""),
-                html_sha256=hashlib.sha256(html_bytes).hexdigest(),
-            )
+            try:
+                self.repo.finalize_version(
+                    conn,
+                    artifact_id,
+                    number,
+                    state=state,
+                    html_bytes=len(html_bytes),
+                    source_bytes=len(source_bytes or b""),
+                    html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                )
+            except ReservationLost as exc:
+                # The upload outlived the grace window and the expiry job
+                # claimed the reservation; its blobs are already on the
+                # deletion outbox, so there is nothing to undo here.
+                raise StorageFailed(
+                    "the upload took longer than the reservation allows; nothing was published",
+                    hint="retry the publish; raise artifacts.upload_grace_seconds if large uploads keep hitting this",
+                ) from exc
             if queries is not None:
                 self.repo.set_version_queries(
                     conn,
@@ -1045,9 +1055,10 @@ class ArtifactsService:
                 raise InvalidContent("a passage comment needs the version it quotes")
             self._check_body(body, "comment")
             version = self._require_version(artifact_id, int(version_number), servable=True)
-            anchor = Selector.from_dict(selector)
-            if not anchor.exact.strip():
-                raise InvalidContent("selector.exact must not be empty")
+            try:
+                anchor = parse_selector(selector)
+            except ValueError as exc:
+                raise InvalidContent(str(exc)) from exc
             if not anchor_present(anchor, text_of_html(self.read_html_text(artifact_id, version["number"]))):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
@@ -2051,7 +2062,7 @@ def service() -> ArtifactsService:
     """
     from app.instance_config import artifacts_config, artifacts_limits
     from src.artifacts.store import artifacts_object_store
-    from src.repositories import design_systems_repo, artifact_comments_repo, artifacts_repo
+    from src.repositories import artifact_comments_repo, artifacts_repo, design_systems_repo
 
     return ArtifactsService(
         repo=artifacts_repo(),

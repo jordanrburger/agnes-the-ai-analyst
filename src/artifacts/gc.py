@@ -110,6 +110,9 @@ _RECONCILE_LEASE_TTL_S = 300
 #: outbox inside reconcile (as opposed to :func:`drain_blob_deletions`'s
 #: default page of 100) — reconcile only needs the *key set*, never touches
 #: the rows, so one big read beats paginating.
+#: Unlike the referenced set, a cap here can never delete anything that
+#: should stay: a pending key past the page is already committed to
+#: deletion, so at worst it is deleted here rather than by the drain.
 _RECONCILE_OUTBOX_PAGE = 100_000
 
 
@@ -147,32 +150,31 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
     A version is reserved (its row written, its object keys claimed) BEFORE
     the blob upload starts (spec §6's two-phase dance) — so a row still
     ``'reserved'`` past ``grace_seconds`` means the client that started the
-    publish never came back to finish it. The blob(s) it may have partially
-    (or fully) written are deleted first, then the row — reversed from the
-    publish order, which is what makes this idempotent: a second run over
-    the same already-deleted row is a clean no-op (deleting an absent
-    object never raises; :meth:`~.ArtifactsPgRepository.delete_version`
-    raising ``KeyError`` for an already-gone row is swallowed here).
+    publish never came back to finish it.
+
+    The rows are CLAIMED, not selected-then-deleted
+    (:meth:`~.ArtifactsPgRepository.claim_expired_reserved`): one guarded
+    ``DELETE ... RETURNING`` that also queues their object keys on the
+    deletion outbox. A slow upload that finalizes before the claim keeps
+    its now-live version; one that finalizes after it is refused
+    (``ReservationLost``) and its publish fails cleanly. Only claimed rows'
+    blobs are ever deleted: here, straight away, and again (a no-op) by
+    :func:`drain_blob_deletions`, which covers a crash in between and an
+    upload that lands its object after this pass deleted it.
 
     Returns ``{"expired": n}``.
     """
     cutoff = datetime.now(UTC) - timedelta(seconds=grace_seconds)
-    expired = 0
-    for row in repo.expired_reserved(cutoff):
-        # queries.json is uploaded in the same reservation as the document,
-        # so an abandoned upload can leave it behind just the same.
+    claimed = repo.claim_expired_reserved(cutoff)
+    for row in claimed:
         for key in (row.get("html_key"), row.get("source_key"), row.get("queries_key")):
-            if key:
-                store.delete_object(key)
-        with repo.engine.begin() as conn:
+            if not key:
+                continue
             try:
-                repo.delete_version(conn, row["artifact_id"], row["number"])
-            except KeyError:
-                # Already cleaned up by a concurrent/previous run — the
-                # blob-delete above already covered the object side.
-                pass
-        expired += 1
-    return {"expired": expired}
+                store.delete_object(key)
+            except Exception as exc:  # noqa: BLE001 - the outbox row retries it
+                logger.warning("artifacts-reserved-expire: could not delete %s now; the outbox will: %s", key, exc)
+    return {"expired": len(claimed)}
 
 
 def _design_system_referenced_keys(ds_repo: Any) -> set[str]:
@@ -182,14 +184,12 @@ def _design_system_referenced_keys(ds_repo: Any) -> set[str]:
     the worker job obtains it through the ``design_systems_repo()`` factory
     (the only sanctioned way to reach a repo, ``tests/test_backend_split_guard``),
     a test binds one to its isolated ``pg_engine``.
+
+    One query over every version row (``all_bundle_keys``), never a walk of
+    the UI listing: ``list()`` is capped at 1,000 systems, and anything a
+    capped page leaves out would be deleted below as an orphan.
     """
-    keys: set[str] = set()
-    for ds in ds_repo.list(limit=1000):
-        for version in ds_repo.list_versions(ds["id"]):
-            key = version.get("bundle_key")
-            if key:
-                keys.add(key)
-    return keys
+    return set(ds_repo.all_bundle_keys())
 
 
 def _object_age_seconds(store: ObjectStore, key: str) -> float | None:

@@ -199,6 +199,138 @@ def test_expire_reserved_leaves_recent_rows_alone(repos, store):
     assert repos.get_version(pid, n) is not None
 
 
+def _age_reservation(repos, pid, n):
+    with repos.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET reserved_at = now() - interval '1 hour' "
+                "WHERE artifact_id = :pid AND number = :n"
+            ),
+            {"pid": pid, "n": n},
+        )
+
+
+def test_expire_reserved_queues_claimed_objects_on_the_outbox(repos, store):
+    """The claim and the outbox rows commit together, so a crash right after
+    the claim still gets the abandoned blob deleted by the drain."""
+    pub = _mk(repos)
+    pid = pub["id"]
+    n, html_key = _reserve(repos, pid)
+    _age_reservation(repos, pid, n)
+
+    claimed = repos.claim_expired_reserved(_cutoff(900))
+
+    assert [(r["artifact_id"], r["number"]) for r in claimed] == [(pid, n)]
+    assert repos.get_version(pid, n) is None
+    assert html_key in {row["object_key"] for row in repos.pending_blob_deletions()}
+
+
+def _cutoff(grace_seconds):
+    from datetime import UTC, datetime, timedelta
+
+    return datetime.now(UTC) - timedelta(seconds=grace_seconds)
+
+
+def test_expiry_never_deletes_a_version_that_finalized_after_selection(repos, store):
+    """The race from the review: a slow upload finalizes after the expiry
+    pass looked for expired reservations. The claim re-checks
+    ``state = 'reserved'`` in the very statement that deletes, so the
+    now-live version, its head and its blob all survive."""
+    pub = _mk(repos)
+    pid = pub["id"]
+    n, html_key = _reserve(repos, pid)
+    store.objects[html_key] = b"<html>"
+    _age_reservation(repos, pid, n)
+
+    class _FinalizesMidPass:
+        """The real repository, except the upload finalizes the moment the
+        expiry pass starts its claim."""
+
+        def __getattr__(self, name):
+            return getattr(repos, name)
+
+        def claim_expired_reserved(self, cutoff):
+            with repos.engine.begin() as conn:
+                repos.finalize_version(conn, pid, n, state="live", html_bytes=6, source_bytes=0, html_sha256="x")
+                repos.recompute_head(conn, pid)
+            return repos.claim_expired_reserved(cutoff)
+
+    out = expire_reserved(repo=_FinalizesMidPass(), store=store, grace_seconds=900)
+
+    assert out == {"expired": 0}
+    assert repos.get_version(pid, n)["state"] == "live"
+    assert repos.get(pid)["head_version"] == n
+    assert repos.pending_blob_deletions() == []
+    assert html_key in store.objects
+
+
+def test_finalize_refuses_a_reservation_expiry_already_claimed(repos, store):
+    """The other order: expiry claimed first, the upload finalizes after. The
+    finalize must fail loudly rather than flip nothing and report success."""
+    from src.repositories.artifacts_pg import ReservationLost
+
+    pub = _mk(repos)
+    pid = pub["id"]
+    n, _html_key = _reserve(repos, pid)
+    _age_reservation(repos, pid, n)
+    assert expire_reserved(repo=repos, store=store, grace_seconds=900) == {"expired": 1}
+
+    with pytest.raises(ReservationLost), repos.engine.begin() as conn:
+        repos.finalize_version(conn, pid, n, state="live", html_bytes=6, source_bytes=0, html_sha256="x")
+    assert repos.get_version(pid, n) is None
+
+
+def test_reconcile_keeps_every_design_system_bundle_past_a_listing_page(repos, store):
+    """The keep set must be EVERY referenced bundle, not what one capped
+    listing (1,000 systems) returns: a system past that page was treated as
+    unreferenced and its live bundle deleted."""
+    count = 1_001
+    with repos.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO design_systems (id, slug, name, owner_user_id, next_version, head_version, updated_at) "
+                "SELECT 'ds_bulk_' || g, 'bulk-' || g, 'Bulk ' || g, 'u1', 2, 1, "
+                "       now() - make_interval(secs => g) "
+                "FROM generate_series(1, :n) AS g"
+            ),
+            {"n": count},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO design_system_versions "
+                "  (design_system_id, number, bundle_key, bundle_sha256, bundle_bytes, author_user_id) "
+                "SELECT 'ds_bulk_' || g, 1, 'design-systems/ds_bulk_' || g || '/v1/bundle.json', 'x', 2, 'u1' "
+                "FROM generate_series(1, :n) AS g"
+            ),
+            {"n": count},
+        )
+    keys = [f"design-systems/ds_bulk_{g}/v1/bundle.json" for g in range(1, count + 1)]
+    for key in keys:
+        store.objects[key] = b"{}"
+
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out["unknown_deleted"] == 0
+    assert all(key in store.objects for key in keys)
+
+
+def test_all_bundle_keys_returns_every_referenced_bundle(repos):
+    ds_repo = _ds(repos)
+    made = set()
+    for slug in ("a-ds", "b-ds"):
+        ds = ds_repo.create(slug=slug, name=slug, description=None, owner_user_id="u1")
+        for _ in range(2):
+            with ds_repo.engine.begin() as conn:
+                n = ds_repo.allocate_version_number(conn, ds["id"])
+                key = f"design-systems/{ds['id']}/v{n}/bundle.json"
+                ds_repo.add_version(
+                    conn, ds["id"], n, bundle_key=key, bundle_sha256="x", bundle_bytes=1, author_user_id="u1"
+                )
+            made.add(key)
+
+    assert ds_repo.all_bundle_keys() == made
+
+
 # -- reconcile ----------------------------------------------------------------
 
 

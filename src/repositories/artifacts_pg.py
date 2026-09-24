@@ -111,6 +111,17 @@ _OPENS_VISIBLE = f"(p.readership_enabled AND {_EDITS})"
 _I_WATCH = "EXISTS (SELECT 1 FROM artifact_watches aw WHERE aw.artifact_id = p.id AND aw.user_id = :uid)"
 
 
+class ReservationLost(LookupError):
+    """``finalize_version`` found no ``reserved`` row to flip.
+
+    The only writer that removes a reservation behind a publish's back is
+    the expiry pass (:meth:`ArtifactsPgRepository.claim_expired_reserved`):
+    an upload that outlived the grace window lost its claim, and its blobs
+    are already on the deletion outbox. Finalizing anyway would publish a
+    version whose row no longer exists, so the publish must fail instead.
+    """
+
+
 def _escape_like(value: str) -> str:
     """Make ``value`` a literal inside an ``ILIKE ... ESCAPE '\\'`` pattern."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -704,14 +715,21 @@ class ArtifactsPgRepository:
         source_bytes: int,
         html_sha256: str | None,
     ) -> None:
-        """Flip a ``reserved`` row to ``live`` once the blob is up."""
-        conn.execute(
+        """Flip a ``reserved`` row to ``live`` once the blob is up.
+
+        Guarded on ``state = 'reserved'`` and fenced against the expiry pass
+        by the row itself: whichever of this UPDATE and the expiry's DELETE
+        takes the row lock first wins, and the other sees the outcome. Raises
+        :class:`ReservationLost` when the reservation is gone — the caller's
+        transaction then rolls back instead of publishing a row-less version.
+        """
+        result = conn.execute(
             sa.text(
                 """
                 UPDATE artifact_versions
                    SET state = :state, html_bytes = :hb, source_bytes = :sb, html_sha256 = :sha,
                        finalized_at = current_timestamp
-                 WHERE artifact_id = :pid AND number = :n
+                 WHERE artifact_id = :pid AND number = :n AND state = 'reserved'
                 """
             ),
             {
@@ -723,6 +741,8 @@ class ArtifactsPgRepository:
                 "n": number,
             },
         )
+        if not result.rowcount:
+            raise ReservationLost(f"{artifact_id}@v{number} is no longer reserved")
 
     def set_version_summary(self, artifact_id: str, number: int, **fields: Any) -> dict[str, Any] | None:
         """Edit a version's ``summary`` and/or ``keywords`` after publishing.
@@ -873,21 +893,38 @@ class ArtifactsPgRepository:
         )
         return int(latest) if latest is not None else None
 
-    def expired_reserved(self, older_than: datetime) -> list[dict[str, Any]]:
-        """``reserved`` rows whose upload never landed — the worker's input."""
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
+    def claim_expired_reserved(self, older_than: datetime) -> list[dict[str, Any]]:
+        """Take every ``reserved`` row whose upload never landed; the rows.
+
+        One transaction: the guarded ``DELETE … RETURNING`` removes exactly
+        the rows still ``reserved`` when it takes their locks, and their
+        object keys go on the deletion outbox in the same commit. A publish
+        that finalized first keeps its (now live) row — the DELETE re-checks
+        ``state`` after waiting on the lock — and one that finalizes later
+        finds nothing to flip (:class:`ReservationLost`). Selecting first and
+        deleting later is exactly the race this replaces: a version that went
+        live in between was deleted with its head still pointing at it.
+
+        ``queries_key`` is only written in the finalize transaction, so an
+        abandoned upload's ``queries.json`` is not on the row; the reconcile
+        pass collects it as an unreferenced object.
+        """
+        with self._engine.begin() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
                     sa.text(
-                        "SELECT * FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff "
-                        "ORDER BY reserved_at"
+                        "DELETE FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff RETURNING *"
                     ),
                     {"cutoff": older_than},
                 )
                 .mappings()
                 .all()
-            )
-        return [dict(r) for r in rows]
+            ]
+            for row in rows:
+                keys = [row.get("html_key"), row.get("source_key"), row.get("queries_key")]
+                self.enqueue_blob_deletions(conn, row["artifact_id"], [k for k in keys if k])
+        return sorted(rows, key=lambda r: r["reserved_at"])
 
     def prune_stale_snapshots(self) -> int:
         """Delete live-data snapshot rows the head version no longer serves.

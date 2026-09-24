@@ -19,24 +19,36 @@ when a reader's client-side highlight needs a server-trusted fallback.
 from __future__ import annotations
 
 import html as html_lib
+import json
 import re
 from dataclasses import dataclass
 
 __all__ = [
     "MAX_BODY_CHARS",
+    "MAX_CONTEXT_CHARS",
     "MAX_QUOTE_CHARS",
     "MAX_REPLIES_PER_THREAD",
+    "MAX_SELECTOR_BYTES",
     "MAX_THREAD_BYTES",
     "Selector",
     "anchor_present",
+    "parse_selector",
     "text_of_html",
     "validate_body",
 ]
 
 #: Longest accepted comment/reply body, in characters.
 MAX_BODY_CHARS = 10_000
-#: Longest accepted quoted selection, in characters.
+#: Longest accepted quoted selection, in characters. The review page clips a
+#: selection to the same length (``MAX_EXACT`` in ``review-helper.js``).
 MAX_QUOTE_CHARS = 2_000
+#: Longest accepted ``prefix``/``suffix``. They only disambiguate a repeated
+#: quote: the review page sends 32 characters (``CTX``); this leaves room for
+#: an assistant quoting a sentence of context through the CLI or MCP tool.
+MAX_CONTEXT_CHARS = 512
+#: Ceiling on the whole selector object as sent (UTF-8 JSON), unknown keys
+#: included -- the three fields at their limits, in 4-byte characters, fit.
+MAX_SELECTOR_BYTES = 16 * 1024
 #: Aggregate budgets for one persisted thread -- both checked on the way in
 #: (so no such record is ever written) and on the way out (so one that
 #: somehow exists cannot be expensive to read).
@@ -68,6 +80,33 @@ class Selector:
             prefix=str(data.get("prefix") or ""),
             suffix=str(data.get("suffix") or ""),
         )
+
+
+def parse_selector(data: object) -> Selector:
+    """Build a passage selector from untrusted input, or raise ``ValueError``.
+
+    Every field is bounded before anything is stored: the comment body has a
+    cap, and a selector without one let a two-byte comment persist (and
+    every later comment listing return) a quarter-megabyte prefix. Fields
+    must be text -- ``str()`` of a nested object would otherwise be stored
+    as the quote's context.
+    """
+    if not isinstance(data, dict):
+        raise ValueError("selector must be an object with exact, prefix and suffix")  # noqa: TRY004 - one error type for the caller's 400
+    size = len(json.dumps(data, ensure_ascii=False, default=str).encode("utf-8"))
+    if size > MAX_SELECTOR_BYTES:
+        raise ValueError(f"selector is too large ({size} bytes, maximum is {MAX_SELECTOR_BYTES})")
+    limits = {"exact": MAX_QUOTE_CHARS, "prefix": MAX_CONTEXT_CHARS, "suffix": MAX_CONTEXT_CHARS}
+    for name, limit in limits.items():
+        value = data.get(name)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"selector.{name} must be text")
+        if value is not None and len(value) > limit:
+            raise ValueError(f"selector.{name} is too long ({len(value)} characters, maximum is {limit})")
+    selector = Selector.from_dict(data)
+    if not selector.exact.strip():
+        raise ValueError("selector.exact must not be empty")
+    return selector
 
 
 def validate_body(body: str, what: str) -> None:

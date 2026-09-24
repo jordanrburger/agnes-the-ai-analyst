@@ -31,7 +31,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from src.artifacts.errors import InvalidContent, NotFound, ArtifactError, QuotaExceeded
+from src.artifacts.errors import ArtifactError, InvalidContent, NotFound, QuotaExceeded
 from src.artifacts.ids import prefixed
 from src.artifacts.secrets import new_signing_key
 
@@ -224,10 +224,12 @@ def post_signed(url: str, key: str, body: dict) -> int:
     return int(post_signed_once(url, key, body))
 
 
-def dispatch_agent_run(channel: dict, user: dict, prompt: str, *, metadata: dict) -> dict:
+def dispatch_agent_run(
+    channel: dict, user: dict, prompt: str, *, metadata: dict, idempotency_key: str | None = None
+) -> dict:
     from app.artifacts.watch_delivery import dispatch_agent_run as _dispatch
 
-    return _dispatch(channel, user, prompt, metadata=metadata)
+    return _dispatch(channel, user, prompt, metadata=metadata, idempotency_key=idempotency_key)
 
 
 def _repo() -> Any:

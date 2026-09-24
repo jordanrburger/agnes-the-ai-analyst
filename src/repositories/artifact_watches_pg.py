@@ -15,9 +15,12 @@ service strips it, exactly like ``artifact_webhooks``.
 
 The digest window lives on the channel row (``pending_changes``):
 :meth:`append_pending` adds one change under the row lock,
-:meth:`take_pending` empties the window and returns what it held in one
-transaction, so a change is delivered by exactly one digest job.
-:meth:`restore_pending` puts a failed delivery's changes back for the retry.
+:meth:`claim_batch` tags what the window holds as one in-flight batch with a
+stable id (or hands back the batch already in flight), and
+:meth:`ack_batch` removes it once the delivery is done with. Nothing leaves
+the row before that acknowledgement, so a failure — or a worker dying —
+between claiming and delivering never loses a digest; the retry re-sends the
+same batch under the same id.
 
 Delivery bookkeeping: ``record_success`` resets ``failure_count``,
 ``record_failure`` bumps it (the worker disables the channel past the
@@ -29,6 +32,8 @@ receiver failing.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import sqlalchemy as sa
@@ -41,6 +46,17 @@ from src.artifacts.ids import prefixed
 #: agent acts on, and the row must not grow without bound while a channel's
 #: jobs cannot run.
 MAX_PENDING_CHANGES = 200
+
+#: The key a change in ``pending_changes`` carries once a delivery attempt
+#: has claimed it (:meth:`ArtifactWatchesPgRepository.claim_batch`). It
+#: lives on the change itself rather than in a column: the window and its
+#: in-flight part then move under ONE row lock, with no schema change.
+_BATCH_KEY = "_batch"
+
+#: How long a digest delivery waits for another delivery of the same channel
+#: to finish (one signed POST or one job enqueue) before giving up and
+#: letting its job retry.
+DELIVERY_LOCK_TIMEOUT_MS = 60_000
 
 _CHANNEL_UPDATABLE = frozenset({"name", "instruction", "deliver_to", "digest_minutes", "active"})
 
@@ -292,7 +308,11 @@ class ArtifactWatchesPgRepository:
 
     def append_pending(self, channel_id: str, change: dict[str, Any]) -> None:
         """Add one change to the channel's open digest window (oldest dropped
-        past :data:`MAX_PENDING_CHANGES`)."""
+        past :data:`MAX_PENDING_CHANGES`).
+
+        The cap counts only changes no delivery has claimed yet: a batch in
+        flight is never trimmed, so its retry re-sends everything it
+        promised. The row therefore holds at most twice the cap."""
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -301,47 +321,100 @@ class ArtifactWatchesPgRepository:
                     SET pending_changes = (
                         SELECT COALESCE(jsonb_agg(e ORDER BY n), '[]'::jsonb)
                         FROM (
-                            SELECT e, n FROM jsonb_array_elements(pending_changes || CAST(:change AS JSONB))
-                                WITH ORDINALITY AS t(e, n)
-                            ORDER BY n DESC LIMIT :cap
+                            SELECT e, n, claimed,
+                                   row_number() OVER (PARTITION BY claimed ORDER BY n DESC) AS r
+                            FROM (
+                                SELECT e, n, (e ->> CAST(:bkey AS TEXT)) IS NOT NULL AS claimed
+                                FROM jsonb_array_elements(pending_changes || CAST(:change AS JSONB))
+                                    WITH ORDINALITY AS t(e, n)
+                            ) tagged
                         ) kept
+                        WHERE claimed OR r <= :cap
                     )
                     WHERE id = :id
                     """
                 ),
-                {"id": channel_id, "change": json.dumps([change]), "cap": MAX_PENDING_CHANGES},
+                {"id": channel_id, "change": json.dumps([change]), "cap": MAX_PENDING_CHANGES, "bkey": _BATCH_KEY},
             )
 
-    def take_pending(self, channel_id: str) -> list[dict[str, Any]]:
-        """Empty the open window and return what it held — one transaction,
-        under the row lock, so two digest jobs never deliver the same change."""
+    @contextmanager
+    def delivery_lock(self, channel_id: str) -> Iterator[None]:
+        """Serialize digest deliveries of ONE channel.
+
+        What makes an in-flight batch safe to resume: whoever holds this lock
+        is the only attempt delivering the channel, so a batch still in
+        flight when it claims was left by an attempt that is gone. A
+        transaction-scoped advisory lock, so a worker that dies mid-delivery
+        releases it with its connection. Waits at most
+        :data:`DELIVERY_LOCK_TIMEOUT_MS`, then raises — the job's retry
+        comes back later rather than blocking a worker slot indefinitely.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(DELIVERY_LOCK_TIMEOUT_MS)}"))
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"artifact-watch-deliver:{channel_id}"},
+            )
+            yield
+
+    def claim_batch(self, channel_id: str) -> dict[str, Any] | None:
+        """The channel's delivery batch: ``{batch_id, changes, resumed}``, or
+        ``None`` when nothing is waiting (or the channel is gone).
+
+        A batch that is already in flight — claimed by an attempt that has
+        not acknowledged it, because delivery failed or the worker died — is
+        returned again, same id and same changes (``resumed=True``). Only
+        when none is in flight does every waiting change get tagged with a
+        fresh id. Changes stay on the row until :meth:`ack_batch`: nothing is
+        lost between claiming and delivering, and a retry re-sends exactly
+        what the first attempt promised under the same id, so the receiver
+        can deduplicate. One transaction under the row lock, so two digest
+        jobs never claim the same change into two batches.
+        """
         with self._engine.begin() as conn:
             held = conn.execute(
                 sa.text("SELECT pending_changes FROM artifact_watch_channels WHERE id = :id FOR UPDATE"),
                 {"id": channel_id},
             ).scalar()
-            if held is None:
-                return []
-            conn.execute(
-                sa.text("UPDATE artifact_watch_channels SET pending_changes = '[]'::jsonb WHERE id = :id"),
-                {"id": channel_id},
-            )
-        if isinstance(held, str):
-            held = json.loads(held)
-        return list(held or [])
+            if isinstance(held, str):
+                held = json.loads(held)
+            held = list(held or [])
+            in_flight = [c for c in held if c.get(_BATCH_KEY)]
+            if in_flight:
+                batch_id = in_flight[0][_BATCH_KEY]
+                batch = [c for c in in_flight if c[_BATCH_KEY] == batch_id]
+                resumed = True
+            elif held:
+                batch_id = prefixed("evt")
+                held = [{**c, _BATCH_KEY: batch_id} for c in held]
+                batch = held
+                resumed = False
+                conn.execute(
+                    sa.text("UPDATE artifact_watch_channels SET pending_changes = CAST(:held AS JSONB) WHERE id = :id"),
+                    {"id": channel_id, "held": json.dumps(held)},
+                )
+            else:
+                return None
+        changes = [{k: v for k, v in c.items() if k != _BATCH_KEY} for c in batch]
+        return {"batch_id": batch_id, "changes": changes, "resumed": resumed}
 
-    def restore_pending(self, channel_id: str, changes: list[dict[str, Any]]) -> None:
-        """Put a failed delivery's changes back IN FRONT of anything that
-        arrived meanwhile, for the job's retry."""
-        if not changes:
-            return
+    def ack_batch(self, channel_id: str, batch_id: str) -> None:
+        """Drop a batch that is done with — delivered, or deliberately not
+        (skipped, refused for good). Idempotent: an unknown id drops nothing."""
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE artifact_watch_channels SET pending_changes = CAST(:changes AS JSONB) || pending_changes "
-                    "WHERE id = :id"
+                    """
+                    UPDATE artifact_watch_channels
+                    SET pending_changes = (
+                        SELECT COALESCE(jsonb_agg(e ORDER BY n), '[]'::jsonb)
+                        FROM jsonb_array_elements(pending_changes) WITH ORDINALITY AS t(e, n)
+                        WHERE (e ->> CAST(:bkey AS TEXT)) IS DISTINCT FROM CAST(:batch AS TEXT)
+                    )
+                    WHERE id = :id
+                    """
                 ),
-                {"id": channel_id, "changes": json.dumps(changes[-MAX_PENDING_CHANGES:])},
+                {"id": channel_id, "batch": batch_id, "bkey": _BATCH_KEY},
             )
 
     # ------------------------------------------------------------------
@@ -412,6 +485,17 @@ class ArtifactWatchesPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {"pid": artifact_id}).mappings().all()
         return [r for r in (_watch(m) for m in rows) if r is not None]
+
+    def watch_ids_on_channel(self, channel_id: str) -> set[str]:
+        """The ids of the watches that still route into this channel — what
+        a digest checks its queued changes against, so a change queued
+        before an unsubscribe is never delivered after it."""
+        with self._engine.connect() as conn:
+            return set(
+                conn.execute(
+                    sa.text("SELECT id FROM artifact_watches WHERE channel_id = :cid"), {"cid": channel_id}
+                ).scalars()
+            )
 
     def delete_watch(self, watch_id: str, *, user_id: str) -> bool:
         """Scoped to the watching user: nobody removes another user's watch
