@@ -27,10 +27,12 @@ agnes-two auth whoami   # confirms which instance and account you are on
 ## Do not switch with `AGNES_SERVER` alone
 
 `AGNES_SERVER` changes where requests go, but not which credential is sent.
-The saved sign-in is bound to the server it was saved for. When `AGNES_SERVER`
-names a different server, the CLI does not use the saved token: it prints a
-warning and uses `AGNES_TOKEN` if set, otherwise it acts signed out. (Older
-CLI versions sent the saved token to the other server anyway.) Setting
+A saved sign-in records the server it was issued for (`token.json`'s
+`server`). When the CLI is pointed at a different server, through
+`AGNES_SERVER` or `agnes config set-server`, it does not use the saved token:
+it prints a warning and uses `AGNES_TOKEN` if set, otherwise it acts signed
+out. (Older CLI versions sent the saved token to the other server anyway.)
+Signing in again moves the saved server along with the token. Setting
 `AGNES_SERVER` and `AGNES_TOKEN` together is the headless form; see
 [`HEADLESS_USAGE.md`](HEADLESS_USAGE.md).
 

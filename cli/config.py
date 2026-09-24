@@ -105,9 +105,9 @@ def get_token() -> Optional[str]:
             return env_token
     token_file = _config_dir() / "token.json"
     if token_file.exists():
-        if _saved_token_belongs_elsewhere():
-            return os.environ.get("AGNES_TOKEN") or None
         data = json.loads(token_file.read_text(encoding="utf-8"))
+        if _saved_token_belongs_elsewhere(data):
+            return os.environ.get("AGNES_TOKEN") or None
         return data.get("access_token")
     return os.environ.get("AGNES_TOKEN")
 
@@ -131,40 +131,85 @@ def _normalize_server(url: str) -> tuple[str, str, Optional[int], str]:
     return scheme, (parts.hostname or "").lower(), port, parts.path.rstrip("/")
 
 
-def _saved_token_belongs_elsewhere() -> bool:
-    """True when ``AGNES_SERVER`` names a server other than the one ``token.json`` was saved for.
+def _same_server(a: str, b: str) -> bool:
+    return _normalize_server(a) == _normalize_server(b)
+
+
+def _token_server(data: dict) -> Optional[str]:
+    """The server a saved token was issued for.
+
+    Recorded in ``token.json`` itself since sign-ins started stamping it; a
+    file written before that falls back to ``config.yaml``'s ``server``, which
+    `save_config` pins into the file before it lets that key change.
+    """
+    server = data.get("server") or (load_config() or {}).get("server")
+    return str(server) if server else None
+
+
+def _saved_token_belongs_elsewhere(data: dict) -> bool:
+    """True when the CLI is pointed at a server other than the one ``data``'s token was issued for.
 
     ``token.json`` wins over ``AGNES_TOKEN`` on a laptop, while the server comes
     from ``AGNES_SERVER`` first — so pointing ``AGNES_SERVER`` at a second
     instance used to send the first instance's credential to the second
-    instance's host. ``config.yaml``'s ``server`` is the saved token's
-    provenance (every sign-in writes both); with none recorded there is nothing
-    to compare against and the legacy behavior stands. The chat sandbox is out
+    instance's host. The same happened after re-pointing ``config.yaml``
+    (`agnes config set-server`). With no recorded server on either side there is
+    nothing to compare and the legacy behavior stands. The chat sandbox is out
     of scope: its runner rewrites ``AGNES_SERVER`` to the local relay, which
     never matches a saved server, yet still reaches the same instance.
     """
     global _warned_server_mismatch
-    env_server = os.environ.get("AGNES_SERVER")
-    if not env_server or os.environ.get("AGNES_SESSION_ID"):
+    if os.environ.get("AGNES_SESSION_ID"):
         return False
-    saved_server = (load_config() or {}).get("server")
-    if not saved_server or _normalize_server(env_server) == _normalize_server(str(saved_server)):
+    target = os.environ.get("AGNES_SERVER") or (load_config() or {}).get("server")
+    token_server = _token_server(data)
+    if not target or not token_server or _same_server(str(target), token_server):
         return False
     if not os.environ.get("AGNES_TOKEN") and not _warned_server_mismatch:
         _warned_server_mismatch = True
         import sys
 
         print(
-            f"agnes: not using the saved sign-in — it belongs to {str(saved_server).rstrip('/')}, "
-            f"but AGNES_SERVER points at {env_server.rstrip('/')}. Set AGNES_TOKEN for that server, "
+            f"agnes: not using the saved sign-in — it belongs to {token_server.rstrip('/')}, "
+            f"but the CLI is pointed at {str(target).rstrip('/')} (AGNES_SERVER or config.yaml). "
+            "Sign in to that server, set AGNES_TOKEN for it, "
             "or give each instance its own AGNES_CONFIG_DIR.",
             file=sys.stderr,
         )
     return True
 
 
-def save_token(token: str, email: str, role: Optional[str] = None):
-    """Persist token + email to ~/.config/agnes/token.json.
+def saved_token_for(server_url: str) -> Optional[str]:
+    """The saved token, only when it was issued for ``server_url`` (or its server is unknown).
+
+    For callers that read the saved credential to use against an explicit
+    server rather than through `get_token()` (`agnes init --server-url`).
+    """
+    data = _read_token_file()
+    if not data:
+        return None
+    token_server = _token_server(data)
+    if token_server and not _same_server(token_server, server_url):
+        return None
+    return data.get("access_token") or None
+
+
+def _read_token_file() -> Optional[dict]:
+    try:
+        data = json.loads((_config_dir() / "token.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_token(token: str, email: str, role: Optional[str] = None, server: Optional[str] = None):
+    """Persist token + email + the server it was issued for to ~/.config/agnes/token.json.
+
+    ``server`` defaults to the server this process is pointed at
+    (`resolve_server_url`) — every sign-in path exports or saves it before the
+    token lands. It is what `get_token()` checks before sending the token
+    anywhere, and ``config.yaml``'s ``server`` is moved to it so the next
+    command targets the instance just signed in to.
 
     The ``role`` parameter is accepted for back-compat with older callers
     but is no longer written — authorization derives from group memberships
@@ -180,13 +225,19 @@ def save_token(token: str, email: str, role: Optional[str] = None):
     still lands and native ACLs apply (mirrors
     ``cli/lib/initial_workspace.py``).
     """
-    body = json.dumps(
-        {
-            "access_token": token,
-            "email": email,
-        },
-        indent=2,
-    )
+    server = (server or resolve_server_url() or "").rstrip("/") or None
+    record = {"access_token": token, "email": email}
+    if server:
+        record["server"] = server
+    _write_token_file(record)
+    if server:
+        saved = (load_config() or {}).get("server")
+        if not saved or not _same_server(str(saved), server):
+            save_config({"server": server})
+
+
+def _write_token_file(record: dict) -> None:
+    body = json.dumps(record, indent=2)
     config_dir = _config_dir()
     token_file = config_dir / "token.json"
     fd, tmp_str = tempfile.mkstemp(prefix=".token.", dir=str(config_dir))
@@ -314,6 +365,20 @@ def save_sync_state(state: dict, workspace: Optional[Path] = None):
     state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
+def _pin_legacy_token_server(new_server: str) -> None:
+    """Record the current server in a pre-stamp ``token.json`` before ``config.yaml`` moves.
+
+    Such a file's provenance is ``config.yaml``'s ``server``; re-pointing that
+    key would otherwise make the old token look issued for the new server.
+    """
+    data = _read_token_file()
+    if not data or data.get("server"):
+        return
+    current = (load_config() or {}).get("server")
+    if current and not (new_server and _same_server(str(current), new_server)):
+        _write_token_file({**data, "server": str(current).rstrip("/")})
+
+
 def save_config(data: dict):
     """Persist server URL and other config to config.yaml.
 
@@ -326,6 +391,8 @@ def save_config(data: dict):
     """
     import yaml
 
+    if "server" in data:
+        _pin_legacy_token_server(str(data["server"] or ""))
     config_file = _config_dir() / "config.yaml"
     existing: dict = {}
     if config_file.exists():
