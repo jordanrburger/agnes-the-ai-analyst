@@ -33,6 +33,9 @@ Key responsibilities:
   a lock nobody ever claims is taken over by one contender, not by every one.
 - Taking over an abandoned lock leaves nothing a later start has to get past, so
   a takeover killed halfway through does not block the port for good.
+- Burying an abandoned lock is exclusive to one contender: a start that finds
+  another already burying that corpse stands down rather than carrying away the
+  live lock its winner put in the corpse's place.
 - Two ports pointed at ONE ``AGNES_GATES_DATA_DIR`` are serialized on that
   directory, so a start that has stamped it but not yet launched its server —
   invisible to every check that looks for a running process — still keeps it.
@@ -794,3 +797,38 @@ def test_stop_says_so_when_even_sigkill_did_not_free_the_port(free_port, tmp_pat
         _reap(pid)
         parent.kill()
         parent.wait()
+
+
+def test_a_start_will_not_bury_a_corpse_another_start_is_already_burying(
+    free_port, tmp_path, stub_venv, dead_pid, planted_lock, live_pid
+) -> None:
+    """Replacing a stale lock has to be exclusive, or two starts wipe each other's data.
+
+    The takeover used to be a plain rename of the lock, which is a test-and-set on the PATH and
+    not on the corpse: the winner recreates the lock at that same path immediately, so a second
+    contender still between its read of the dead pid and its own rename carries away the winner's
+    LIVE lock and acquires the path too. Both then hold what each believes is an exclusive lock,
+    and both call ``reset_data`` on the directory the other is filling — the very race the lock
+    exists to prevent, reached by way of the recovery path.
+
+    What is exclusive is the right to bury one particular corpse, claimed by creating
+    ``<lock>.dead.<the pid the lock holds>``. Here that claim is already held, by a process that
+    is alive: this start must leave the lock alone and fail, not bury it a second time.
+    """
+    lock = planted_lock(free_port, dead_pid)
+    claim = Path(f"{lock}.dead.{dead_pid}")
+    claim.mkdir()
+    (claim / "pid").write_text(f"{live_pid}\n")
+    try:
+        result = run_start(free_port, tmp_path, venv=stub_venv)
+
+        assert result.returncode != 0, "a start that never took the lock reported success"
+        assert "could not take the lock" in result.stderr, (
+            f"the refusal has to say the lock is what stopped it; got {result.stderr!r}"
+        )
+        assert (lock / "pid").read_text().strip() == str(dead_pid), (
+            "the lock was buried by a second contender while the first was burying it"
+        )
+        assert not (tmp_path / "data").exists(), "the data directory was wiped without the lock"
+    finally:
+        subprocess.run(["rm", "-rf", str(claim)], check=False)

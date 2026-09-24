@@ -149,26 +149,33 @@ lock_holder() {
   printf '%s\n' "$holder"
 }
 
+# The pid holding $1 once its creator has had the grace period to write it. `mkdir` and the
+# write that follows are two steps, so a lock caught between them looks ownerless; only one
+# still without a readable pid after the wait is a corpse.
+settled_holder() {
+  local waited=0 holder=""
+  while :; do
+    holder="$(lock_holder "$1" || true)"
+    [ -n "$holder" ] && break
+    [ "$waited" -ge "$LOCK_PID_GRACE" ] && break
+    sleep 1
+    waited=$((waited + 1))
+  done
+  printf '%s\n' "$holder"
+}
+
 # Reserve $1 for the length of this `start`, or explain and exit. `mkdir` either creates a
 # directory or fails, and that is the whole test-and-set; $2 names what is already in flight
 # and $3 says what to do instead.
 take_lock() {
-  local dir="$1" busy="$2" advice="$3" holder="" waited=0 attempt=0
+  local dir="$1" busy="$2" advice="$3" holder="" claim="" burier="" attempt=0
   mkdir -p "$(dirname "$dir")"
   while :; do
     if mkdir "$dir" 2>/dev/null; then
       printf '%s\n' "$$" >"$dir/pid"
       return 0
     fi
-    holder=""
-    waited=0
-    while :; do
-      holder="$(lock_holder "$dir" || true)"
-      [ -n "$holder" ] && break
-      [ "$waited" -ge "$LOCK_PID_GRACE" ] && break
-      sleep 1
-      waited=$((waited + 1))
-    done
+    holder="$(settled_holder "$dir")"
     if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
       echo "$busy (pid $holder)." >&2
       echo "$advice" >&2
@@ -177,20 +184,43 @@ take_lock() {
     # A start killed mid-sequence leaves its lock behind, and a lock whose holder is gone would
     # otherwise have to be deleted by hand before this port could be started again. Only one
     # contender may take it over, though: two processes replacing the same stale lock would both
-    # believe they hold it, which is the original race by another route. Renaming IS that second
-    # test-and-set -- `rename` is atomic and the source can only be moved once, so exactly one
-    # contender carries the corpse away and the losers simply find the lock free, or newly held,
-    # on the next pass. Nothing an interrupted takeover leaves behind blocks a later start: the
-    # name it moves the corpse to is its own, so a takeover that dies mid-flight leaves an inert
-    # directory rather than a second lock every future start would have to get past.
+    # believe they hold it, which is the original race by another route.
+    #
+    # Renaming the lock is NOT that second test-and-set, which is what an earlier version of this
+    # got wrong: the winner immediately recreates the lock at the same path, so a contender still
+    # between its read and its rename carries away the WINNER'S live lock and acquires the path
+    # too -- both then wipe the data directory the other is filling. What is exclusive is the
+    # right to bury one particular corpse. `mkdir "$dir.dead.$holder"` claims exactly that, for
+    # the lock whose pid we just read and proved dead, and a lock whose pid is $holder can only
+    # stop being that lock through a burial, which only this claim's holder may perform. So the
+    # revalidation below cannot go stale under us: either the lock still holds $holder and is
+    # ours to carry away, or it never was and we leave it alone.
     attempt=$((attempt + 1))
     if [ "$attempt" -gt 3 ]; then
       echo "could not take the lock at $dir" >&2
+      echo "If no \`serve.sh start\` is running, remove it by hand: rm -rf $dir $dir.dead.*" >&2
       exit 1
     fi
-    rm -rf "$dir.dead.$$"
-    if mv "$dir" "$dir.dead.$$" 2>/dev/null; then
-      rm -rf "$dir.dead.$$"
+    claim="$dir.dead.${holder:-unknown}"
+    if mkdir "$claim" 2>/dev/null; then
+      printf '%s\n' "$$" >"$claim/pid"
+      if [ "$(lock_holder "$dir" || true)" = "$holder" ]; then
+        mv "$dir" "$claim/corpse" 2>/dev/null || true
+      fi
+      rm -rf "$claim"
+      continue
+    fi
+    # The claim is taken: either a live contender is burying this very corpse -- let it finish --
+    # or the one that made it died inside the handful of syscalls the claim is meant to live for.
+    # Clearing an abandoned claim is safe and is not the race above by another name: clearing is
+    # idempotent, and whoever clears it still has to win the `mkdir` on the next pass, so the
+    # burial itself stays exclusive. Nothing an interrupted takeover leaves behind blocks a later
+    # start.
+    burier="$(settled_holder "$claim")"
+    if [ -n "$burier" ] && kill -0 "$burier" 2>/dev/null; then
+      sleep 1
+    else
+      rm -rf "$claim"
     fi
   done
 }
