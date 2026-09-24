@@ -1047,7 +1047,70 @@ async def acknowledge_agent_run(
     return _serialize_run(_load_own_run(principal.agent, run_id))
 
 
-@router.get("/agent-schedules")
+class ScheduleRunOut(BaseModel):
+    """A schedule's newest run, narrowed to what a listing shows — the same
+    whitelist `app.services.agent_activity._RUN_FIELDS` applies."""
+
+    id: str
+    status: str
+    summary: str | None = None
+    session_id: str | None = None
+    job_id: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    attention_reason: str | None = None
+    cost_usd: float | None = None
+    duration_ms: int | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    acknowledged_at: str | None = None
+    needs_attention: bool
+
+
+class ConnectionIssueOut(BaseModel):
+    """A per-user connection a schedule's agent reaches that would not pass
+    `enforce_per_user_credential` right now, and the card that fixes it."""
+
+    id: str
+    name: str
+    auth_kind: str | None = None
+    kind: str  # expired | not_connected
+    href: str
+
+
+class ScheduleRowOut(BaseModel):
+    """One row of the owner-wide schedule listing — the assembly
+    `app.services.agent_activity.owner_schedules` produces, typed for clients."""
+
+    id: str
+    name: str
+    schedule: str
+    prompt: str | None = None
+    enabled: bool
+    agent_id: str
+    agent_name: str | None = None
+    agent_slug: str | None = None
+    agent_kind: str
+    agent_initials: str
+    agent_is_draft: bool
+    next_run_at: str | None = None
+    last_dispatch_status: str | None = None
+    last_run_at: str | None = None
+    last_job_id: str | None = None
+    last_run: ScheduleRunOut | None = None
+    attention_count: int
+    attention_run_ids: list[str]
+    connection_issues: list[ConnectionIssueOut]
+
+
+class OwnerSchedulesOut(BaseModel):
+    data: list[ScheduleRowOut]
+    runs_available: bool
+    attention_total: int
+    lapsed_connections: list[ConnectionIssueOut]
+
+
+@router.get("/agent-schedules", response_model=OwnerSchedulesOut)
 async def list_owner_schedules(
     user: dict = Depends(get_current_user),
 ) -> dict:

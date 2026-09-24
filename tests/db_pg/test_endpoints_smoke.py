@@ -4809,8 +4809,13 @@ class TestAgentRunsSmoke:
             pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         agent_id = self._seed_agent(env)
 
-        from src.repositories import agent_runs_repo
+        from src.repositories import agent_runs_repo, agent_schedules_repo
 
+        # The run belongs to a schedule that EXISTS: the owner-level attention
+        # set counts only runs the Schedules page can show a row for, and a
+        # deleted schedule's failures stop asking (there is nothing left to
+        # pause, edit or open).
+        agent_schedules_repo().create(id="sch_1", agent_id=agent_id, name="smoke", schedule="daily 06:00", prompt="p")
         agent_runs_repo().open_run(
             id="run_smoke_1",
             agent_id=agent_id,
