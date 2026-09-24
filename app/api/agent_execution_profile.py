@@ -84,6 +84,43 @@ class ExecutionProfileBody(BaseModel):
     )
 
 
+class StoredExecutionProfile(BaseModel):
+    """What the owner saved (``agent_execution_profiles``)."""
+
+    sandbox_template: str | None = None
+    egress_allow: list[str] = Field(default_factory=list)
+    max_turns: int | None = None
+    tool_timeout_s: int | None = None
+    run_budget_usd: float | None = None
+    updated_by: str | None = None
+    updated_at: str | None = None
+
+
+class EffectiveExecutionProfile(BaseModel):
+    """The stored profile clamped to the CURRENT policy."""
+
+    sandbox_template: str | None = None
+    egress_allow: list[str] = Field(default_factory=list)
+    max_turns: int | None = None
+    tool_timeout_s: int | None = None
+    run_budget_usd: float | None = None
+
+
+class ExecutionPolicyOut(BaseModel):
+    allowed_templates: list[str]
+    allowed_egress_hosts: list[str]
+    max_turns_ceiling: int
+    tool_timeout_s_ceiling: int
+    run_budget_usd_ceiling: float
+
+
+class ExecutionProfileResponse(BaseModel):
+    agent_id: str
+    profile: StoredExecutionProfile | None
+    effective: EffectiveExecutionProfile | None
+    policy: ExecutionPolicyOut
+
+
 def _stored(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -104,7 +141,7 @@ def _response(agent_id: str, row: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-@router.get("/{agent_id}/execution-profile")
+@router.get("/{agent_id}/execution-profile", response_model=ExecutionProfileResponse)
 def get_execution_profile(
     agent_id: str,
     request: Request,
@@ -119,7 +156,7 @@ def get_execution_profile(
     return _response(agent_id, row)
 
 
-@router.put("/{agent_id}/execution-profile")
+@router.put("/{agent_id}/execution-profile", response_model=ExecutionProfileResponse)
 def put_execution_profile(
     agent_id: str,
     request: Request,

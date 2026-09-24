@@ -363,5 +363,21 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
             git_broker,
             methods=[method],
             operation_id=f"broker_git_{method.lower()}",
+            # Git smart-HTTP, not JSON: without this FastAPI's default
+            # response class advertises `application/json` on the success
+            # response, which the body never is (a pack stream or a refs
+            # advertisement) — same fix as `kai_workspace`'s tarball route.
+            response_class=StreamingResponse,
+            responses={
+                200: {
+                    "description": "git smart-HTTP response, streamed from the upstream host",
+                    "content": {
+                        "application/x-git-upload-pack-advertisement": {},
+                        "application/x-git-receive-pack-advertisement": {},
+                        "application/x-git-upload-pack-result": {},
+                        "application/x-git-receive-pack-result": {},
+                    },
+                },
+            },
         )
     return router

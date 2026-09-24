@@ -75,6 +75,23 @@ class SetCredentialBody(BaseModel):
     config: dict[str, Any] | None = None
 
 
+class CredentialBindingOut(BaseModel):
+    """One credential binding's metadata — never its value."""
+
+    kind: str
+    ref: str
+    label: str
+    config: dict[str, Any]
+    created_at: str | None
+    created_by: str
+    updated_at: str | None
+    updated_by: str
+
+
+class CredentialListResponse(BaseModel):
+    data: list[CredentialBindingOut]
+
+
 def _deny_non_human(user: Any, request: Request) -> None:
     """Refuse every credential that is not a human at a keyboard — see the
     module docstring and ``app.auth.human_witnessed``."""
@@ -140,7 +157,7 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
-@router.get("/{agent_id}/credentials")
+@router.get("/{agent_id}/credentials", response_model=CredentialListResponse)
 async def list_agent_credentials(
     agent_id: str,
     request: Request,

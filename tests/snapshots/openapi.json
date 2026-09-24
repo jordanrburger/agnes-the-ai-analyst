@@ -4551,6 +4551,86 @@
         "title": "CreateWebhookRequest",
         "type": "object"
       },
+      "CredentialBindingOut": {
+        "description": "One credential binding's metadata \u2014 never its value.",
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "title": "Updated By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "label",
+          "config",
+          "created_at",
+          "created_by",
+          "updated_at",
+          "updated_by"
+        ],
+        "title": "CredentialBindingOut",
+        "type": "object"
+      },
+      "CredentialListResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialBindingOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CredentialListResponse",
+        "type": "object"
+      },
       "CuratedPlugin": {
         "properties": {
           "description": {
@@ -5016,6 +5096,64 @@
         "title": "EffectiveAccessResponse",
         "type": "object"
       },
+      "EffectiveExecutionProfile": {
+        "description": "The stored profile clamped to the CURRENT policy.",
+        "properties": {
+          "egress_allow": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Egress Allow",
+            "type": "array"
+          },
+          "max_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turns"
+          },
+          "run_budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Budget Usd"
+          },
+          "sandbox_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Template"
+          },
+          "tool_timeout_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Timeout S"
+          }
+        },
+        "title": "EffectiveExecutionProfile",
+        "type": "object"
+      },
       "ElevationRequest": {
         "properties": {
           "paused": {
@@ -5259,6 +5397,45 @@
         "title": "EntityTurnRequest",
         "type": "object"
       },
+      "ExecutionPolicyOut": {
+        "properties": {
+          "allowed_egress_hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Egress Hosts",
+            "type": "array"
+          },
+          "allowed_templates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Templates",
+            "type": "array"
+          },
+          "max_turns_ceiling": {
+            "title": "Max Turns Ceiling",
+            "type": "integer"
+          },
+          "run_budget_usd_ceiling": {
+            "title": "Run Budget Usd Ceiling",
+            "type": "number"
+          },
+          "tool_timeout_s_ceiling": {
+            "title": "Tool Timeout S Ceiling",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "allowed_templates",
+          "allowed_egress_hosts",
+          "max_turns_ceiling",
+          "tool_timeout_s_ceiling",
+          "run_budget_usd_ceiling"
+        ],
+        "title": "ExecutionPolicyOut",
+        "type": "object"
+      },
       "ExecutionProfileBody": {
         "additionalProperties": false,
         "description": "PUT body. Every field optional; an omitted field is unset (PUT replaces).",
@@ -5321,6 +5498,45 @@
           }
         },
         "title": "ExecutionProfileBody",
+        "type": "object"
+      },
+      "ExecutionProfileResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "effective": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EffectiveExecutionProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policy": {
+            "$ref": "#/components/schemas/ExecutionPolicyOut"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoredExecutionProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agent_id",
+          "profile",
+          "effective",
+          "policy"
+        ],
+        "title": "ExecutionProfileResponse",
         "type": "object"
       },
       "ExtractionRunOptions": {
@@ -11072,6 +11288,209 @@
         "title": "RunOutcomeRequest",
         "type": "object"
       },
+      "RunOutcomeResponse": {
+        "description": "Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.",
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "attention_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reason"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "feedback_id": {
+            "title": "Feedback Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "needs_attention": {
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          },
+          "trigger_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Ref"
+          },
+          "triggered_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triggered By User Id"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/RunUsageOut"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "trigger_kind",
+          "status",
+          "needs_attention",
+          "usage",
+          "feedback_id",
+          "turn_id"
+        ],
+        "title": "RunOutcomeResponse",
+        "type": "object"
+      },
       "RunScriptRequest": {
         "properties": {
           "name": {
@@ -11098,6 +11517,56 @@
           }
         },
         "title": "RunScriptRequest",
+        "type": "object"
+      },
+      "RunUsageOut": {
+        "properties": {
+          "cache_creation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Creation"
+          },
+          "cache_read": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Read"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          }
+        },
+        "title": "RunUsageOut",
         "type": "object"
       },
       "RunnerEventPayload": {
@@ -12829,6 +13298,86 @@
         "title": "StoreInstallEntry",
         "type": "object"
       },
+      "StoredExecutionProfile": {
+        "description": "What the owner saved (``agent_execution_profiles``).",
+        "properties": {
+          "egress_allow": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Egress Allow",
+            "type": "array"
+          },
+          "max_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turns"
+          },
+          "run_budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Budget Usd"
+          },
+          "sandbox_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Template"
+          },
+          "tool_timeout_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Timeout S"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "title": "StoredExecutionProfile",
+        "type": "object"
+      },
       "SubscribeRequest": {
         "properties": {
           "resource_id": {
@@ -13421,6 +13970,39 @@
         "title": "TokenResponse",
         "type": "object"
       },
+      "ToolApprovalAvailable": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "mutating": {
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "source",
+          "mutating",
+          "kind"
+        ],
+        "title": "ToolApprovalAvailable",
+        "type": "object"
+      },
       "ToolApprovalsRequest": {
         "properties": {
           "approvals": {
@@ -13433,6 +14015,356 @@
           }
         },
         "title": "ToolApprovalsRequest",
+        "type": "object"
+      },
+      "ToolApprovalsResponse": {
+        "properties": {
+          "approvals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approvals",
+            "type": "array"
+          },
+          "available": {
+            "items": {
+              "$ref": "#/components/schemas/ToolApprovalAvailable"
+            },
+            "title": "Available",
+            "type": "array"
+          }
+        },
+        "required": [
+          "approvals",
+          "available"
+        ],
+        "title": "ToolApprovalsResponse",
+        "type": "object"
+      },
+      "TriggerDeliveryListResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TriggerDeliveryOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "TriggerDeliveryListResponse",
+        "type": "object"
+      },
+      "TriggerDeliveryOut": {
+        "properties": {
+          "delivery_id": {
+            "title": "Delivery Id",
+            "type": "string"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delivery_id",
+          "status"
+        ],
+        "title": "TriggerDeliveryOut",
+        "type": "object"
+      },
+      "TriggerFireResponse": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "status": {
+            "enum": [
+              "ignored",
+              "duplicate",
+              "accepted"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TriggerFireResponse",
+        "type": "object"
+      },
+      "TriggerListResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TriggerOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "TriggerListResponse",
+        "type": "object"
+      },
+      "TriggerOut": {
+        "description": "One trigger's public shape \u2014 never ``secret_enc``.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "event_filter": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Event Filter",
+            "type": "array"
+          },
+          "fire_url": {
+            "title": "Fire Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_fired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Fired At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt_template": {
+            "title": "Prompt Template",
+            "type": "string"
+          },
+          "rate_limit_per_hour": {
+            "title": "Rate Limit Per Hour",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "verifier": {
+            "title": "Verifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "name",
+          "verifier",
+          "event_filter",
+          "prompt_template",
+          "enabled",
+          "rate_limit_per_hour",
+          "created_at",
+          "updated_at",
+          "created_by",
+          "fire_url"
+        ],
+        "title": "TriggerOut",
+        "type": "object"
+      },
+      "TriggerWithSecretOut": {
+        "description": "``TriggerOut`` plus the plaintext secret \u2014 shown exactly once, right\nafter ``create`` or ``rotate-secret``. Never returned by a subsequent\nread (``GET``/``PATCH`` use the bare :class:`TriggerOut`).",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "event_filter": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Event Filter",
+            "type": "array"
+          },
+          "fire_url": {
+            "title": "Fire Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_fired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Fired At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt_template": {
+            "title": "Prompt Template",
+            "type": "string"
+          },
+          "rate_limit_per_hour": {
+            "title": "Rate Limit Per Hour",
+            "type": "integer"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "verifier": {
+            "title": "Verifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "name",
+          "verifier",
+          "event_filter",
+          "prompt_template",
+          "enabled",
+          "rate_limit_per_hour",
+          "created_at",
+          "updated_at",
+          "created_by",
+          "fire_url",
+          "secret"
+        ],
+        "title": "TriggerWithSecretOut",
         "type": "object"
       },
       "UpdateAgentRequest": {
@@ -46312,11 +47244,12 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
-              }
+              "application/x-git-receive-pack-advertisement": {},
+              "application/x-git-receive-pack-result": {},
+              "application/x-git-upload-pack-advertisement": {},
+              "application/x-git-upload-pack-result": {}
             },
-            "description": "Successful Response"
+            "description": "git smart-HTTP response, streamed from the upstream host"
           },
           "401": {
             "description": "Not authenticated"
@@ -46384,11 +47317,12 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
-              }
+              "application/x-git-receive-pack-advertisement": {},
+              "application/x-git-receive-pack-result": {},
+              "application/x-git-upload-pack-advertisement": {},
+              "application/x-git-upload-pack-result": {}
             },
-            "description": "Successful Response"
+            "description": "git smart-HTTP response, streamed from the upstream host"
           },
           "401": {
             "description": "Not authenticated"
@@ -67941,7 +68875,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -68164,9 +69100,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Execution Profile Api V1 Agents  Agent Id  Execution Profile Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ExecutionProfileResponse"
                 }
               }
             },
@@ -68238,9 +69172,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Put Execution Profile Api V1 Agents  Agent Id  Execution Profile Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ExecutionProfileResponse"
                 }
               }
             },
@@ -68670,7 +69602,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ToolApprovalsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -68740,7 +69674,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ToolApprovalsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -69254,9 +70190,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Record Agent Run Outcome Api V1 Agents  Slug  Runs  Run Id  Outcome Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RunOutcomeResponse"
                 }
               }
             },
@@ -69672,7 +70606,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -69742,7 +70678,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerWithSecretOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -69887,7 +70825,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -69970,7 +70910,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerDeliveryListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -70058,7 +71000,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerWithSecretOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -71149,7 +72093,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerFireResponse"
+                }
               }
             },
             "description": "Successful Response"
