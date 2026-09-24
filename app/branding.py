@@ -9,8 +9,8 @@ Tested: tests/test_branding.py
 Key responsibilities:
 - Resolve WHICH brand file applies: ``AGNES_BRAND_FILE`` env > ``instance.brand_file``
   (relative to ``CONFIG_DIR``, like instance.yaml) > the bundled default
-  ``config/brands/agnes-paper.json``.
-- Validate it against ``config/schemas/brand.schema.json`` (Draft 2020-12) and
+  ``app/brand_assets/agnes-paper.json``.
+- Validate it against ``app/brand_assets/brand.schema.json`` (Draft 2020-12) and
   cache the parsed brand keyed by (path, mtime, ctime).
 - Derive: the ``--ds-*``/legacy overrides for the Jinja chrome (ONLY when an
   operator brand is active), the scoped "R G B" tokens for the SPA mount, the
@@ -25,7 +25,13 @@ Design constraints:
   two knobs above). Nothing here fetches a brand from the network.
 - A broken brand file must never take the instance down: ``get_brand()`` logs
   once and serves the bundled default, and that fallback does NOT count as an
-  operator brand (so it emits nothing either).
+  operator brand (so it emits nothing either). The same holds one level down:
+  if the bundled default itself cannot be read, a built-in brand with no
+  colours stands in — the chrome renders its stock look instead of a 500.
+- The bundled files live in the ``app`` package, NOT under ``config/``: every
+  compose file bind-mounts the host's ``./config`` over ``/app/config``, which
+  on a deployed VM is an empty directory, so anything the image baked there is
+  invisible in production (``tests/test_bundled_assets_outside_config_mount.py``).
 - Values from the file reach a ``<style>`` block. The schema's ``cssValue``
   pattern is what keeps ``;`` ``{`` ``}`` ``<`` ``>`` out of them; do not relax
   it without moving the rendering to a stricter escaper.
@@ -49,9 +55,9 @@ from app import instance_config as _cfg
 
 logger = logging.getLogger(__name__)
 
-_REPO_ROOT: Final = Path(__file__).resolve().parents[1]
-BRAND_SCHEMA_PATH: Final = _REPO_ROOT / "config" / "schemas" / "brand.schema.json"
-DEFAULT_BRAND_PATH: Final = _REPO_ROOT / "config" / "brands" / "agnes-paper.json"
+_ASSETS_DIR: Final = Path(__file__).resolve().parent / "brand_assets"
+BRAND_SCHEMA_PATH: Final = _ASSETS_DIR / "brand.schema.json"
+DEFAULT_BRAND_PATH: Final = _ASSETS_DIR / "agnes-paper.json"
 BRAND_FILE_ENV: Final = "AGNES_BRAND_FILE"
 
 
@@ -106,7 +112,10 @@ def load_brand(path: Path) -> Brand:
         raise BrandError(f"brand file not found: {path}") from exc
     except (OSError, ValueError) as exc:
         raise BrandError(f"brand file unreadable: {path}: {exc}") from exc
-    findings = validate_brand_dict(raw)
+    try:
+        findings = validate_brand_dict(raw)
+    except (OSError, ValueError) as exc:
+        raise BrandError(f"brand schema unreadable: {BRAND_SCHEMA_PATH}: {exc}") from exc
     if findings:
         raise BrandError(f"brand file {path} fails schema: " + "; ".join(findings[:5]))
     return Brand.from_dict(raw, path)
@@ -212,18 +221,44 @@ def _load_cached(path: Path) -> Brand:
     return cached
 
 
+def _default_brand() -> Brand:
+    """The bundled default, or — when even that cannot be loaded — a built-in
+    brand with no colours, which every consumer renders as the stock look.
+
+    The bundled file is part of the image, so failing to read it is a packaging
+    bug, and it once shipped: every HTML page answered 500. Logged at ERROR so it
+    is found, but the pages keep rendering.
+    """
+    try:
+        return _load_cached(DEFAULT_BRAND_PATH)
+    except BrandError as exc:
+        if f"brand-default:{exc}" not in _warned_keys:
+            _warned_keys.add(f"brand-default:{exc}")
+            logger.error("%s; rendering the stock look without a brand file", exc)
+        return Brand(
+            id="agnes-paper",
+            name="Agnes",
+            colors={},
+            shell="sidebar",
+            logo={},
+            tokens={},
+            raw={},
+            path=DEFAULT_BRAND_PATH,
+        )
+
+
 def get_brand() -> Brand:
     """The effective brand: the operator's file when configured and valid, else
     the bundled default. A broken operator file is logged once and falls back —
     a typo in a brand must never take the instance down."""
     configured = configured_brand_path()
     if configured is None:
-        return _load_cached(DEFAULT_BRAND_PATH)
+        return _default_brand()
     try:
         brand = _load_cached(configured)
     except BrandError as exc:
         _warn_once(f"brand:{configured}", f"{exc}; using the bundled default brand")
-        return _load_cached(DEFAULT_BRAND_PATH)
+        return _default_brand()
     for finding in check_brand_contrast(brand):
         _warn_once(f"brand-contrast:{configured}:{finding}", f"brand {brand.id}: {finding}")
     return brand

@@ -1,7 +1,7 @@
 ### Internal
 - **`app/branding.py` resolves, validates and caches an operator brand file.**
   Precedence is `AGNES_BRAND_FILE` > `instance.brand_file` > the bundled
-  `config/brands/agnes-paper.json`. A relative path resolves against `CONFIG_DIR`
+  `app/brand_assets/agnes-paper.json`. A relative path resolves against `CONFIG_DIR`
   the way `instance.yaml` does — from either knob, the environment variable
   included. A brand that fails the schema is logged once and falls back to the
   bundled default — a typo in a brand file can never take an instance down — and
