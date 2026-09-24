@@ -47,6 +47,12 @@ async function auditPage(page: Page, entry: PageEntry, path: string) {
   return violationKeys(results)
 }
 
+// Serial under RECORD, and not only for ordering: the recording pass rewrites the WHOLE
+// allowlist from one `afterAll`, which runs once per worker. Split across workers, each
+// worker would save its own share and the last writer would win, so pages audited elsewhere
+// would lose their freshly measured findings. Serial mode at file scope keeps the pass in a
+// single worker -- and the write below re-reads the file so a future `parallel` here would
+// merge rather than truncate.
 test.describe.configure({ mode: RECORD ? 'serial' : 'parallel' })
 
 test.describe('a11y: WCAG 2.1 AA per page', () => {
@@ -175,9 +181,14 @@ test.afterAll(() => {
   // orphan test above, which is the thing that reports them, is skipped during recording.
   // A page still in the manifest whose test did not run (a `--grep`-filtered pass, an
   // interrupted one) keeps what it had: that baseline was measured, just not re-measured now.
+  // Read what is on disk NOW rather than the snapshot this worker loaded at import: a page this
+  // pass did not re-measure keeps whatever the file holds, including a baseline another writer
+  // recorded since. Orphan-dropping is unaffected — it is keyed on manifest membership, not on
+  // what was measured.
+  const onDisk = loadAllowlist()
   const pages: Record<string, AllowEntry[]> = {}
   for (const entry of manifest.pages) {
-    const entries = recorded[entry.path] ?? allowlist.pages[entry.path]
+    const entries = recorded[entry.path] ?? onDisk.pages[entry.path]
     if (entries) pages[entry.path] = entries
   }
   saveAllowlist({ pages })

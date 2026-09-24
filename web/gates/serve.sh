@@ -73,6 +73,9 @@ HELD_LOCK=""
 HELD_DATA_LOCK=""
 READY_TIMEOUT="${AGNES_GATES_READY_TIMEOUT:-90}"
 STOP_TIMEOUT="${AGNES_GATES_STOP_TIMEOUT:-15}"
+# How long to wait for a process to disappear after SIGKILL. Short, because a process that has
+# not gone by now is stuck in the kernel and waiting longer will not free the port either.
+KILL_TIMEOUT="${AGNES_GATES_KILL_TIMEOUT:-5}"
 
 if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/uvicorn" ]; then
   UVICORN="$VIRTUAL_ENV/bin/uvicorn"
@@ -150,50 +153,46 @@ lock_holder() {
 # directory or fails, and that is the whole test-and-set; $2 names what is already in flight
 # and $3 says what to do instead.
 take_lock() {
-  local dir="$1" busy="$2" advice="$3" holder="" waited=0
+  local dir="$1" busy="$2" advice="$3" holder="" waited=0 attempt=0
   mkdir -p "$(dirname "$dir")"
-  if mkdir "$dir" 2>/dev/null; then
-    printf '%s\n' "$$" >"$dir/pid"
-    return 0
-  fi
   while :; do
-    holder="$(lock_holder "$dir" || true)"
-    [ -n "$holder" ] && break
-    [ "$waited" -ge "$LOCK_PID_GRACE" ] && break
-    sleep 1
-    waited=$((waited + 1))
+    if mkdir "$dir" 2>/dev/null; then
+      printf '%s\n' "$$" >"$dir/pid"
+      return 0
+    fi
+    holder=""
+    waited=0
+    while :; do
+      holder="$(lock_holder "$dir" || true)"
+      [ -n "$holder" ] && break
+      [ "$waited" -ge "$LOCK_PID_GRACE" ] && break
+      sleep 1
+      waited=$((waited + 1))
+    done
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+      echo "$busy (pid $holder)." >&2
+      echo "$advice" >&2
+      exit 1
+    fi
+    # A start killed mid-sequence leaves its lock behind, and a lock whose holder is gone would
+    # otherwise have to be deleted by hand before this port could be started again. Only one
+    # contender may take it over, though: two processes replacing the same stale lock would both
+    # believe they hold it, which is the original race by another route. Renaming IS that second
+    # test-and-set -- `rename` is atomic and the source can only be moved once, so exactly one
+    # contender carries the corpse away and the losers simply find the lock free, or newly held,
+    # on the next pass. Nothing an interrupted takeover leaves behind blocks a later start: the
+    # name it moves the corpse to is its own, so a takeover that dies mid-flight leaves an inert
+    # directory rather than a second lock every future start would have to get past.
+    attempt=$((attempt + 1))
+    if [ "$attempt" -gt 3 ]; then
+      echo "could not take the lock at $dir" >&2
+      exit 1
+    fi
+    rm -rf "$dir.dead.$$"
+    if mv "$dir" "$dir.dead.$$" 2>/dev/null; then
+      rm -rf "$dir.dead.$$"
+    fi
   done
-  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-    echo "$busy (pid $holder)." >&2
-    echo "$advice" >&2
-    exit 1
-  fi
-  # A start killed mid-sequence leaves its lock behind, and a lock whose holder is gone would
-  # otherwise have to be deleted by hand before this port could be started again. Only one
-  # contender may do that taking-over, though: two processes replacing the same stale lock
-  # would both believe they hold it, which is the original race by another route. The second
-  # `mkdir` is that second test-and-set, and the holder is read again under it, because the
-  # wait above may have raced an acquire that was merely slow rather than dead.
-  if ! mkdir "$dir.steal" 2>/dev/null; then
-    echo "$busy, and another start is already taking over its abandoned lock." >&2
-    echo "$advice" >&2
-    exit 1
-  fi
-  holder="$(lock_holder "$dir" || true)"
-  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-    rmdir "$dir.steal"
-    echo "$busy (pid $holder)." >&2
-    echo "$advice" >&2
-    exit 1
-  fi
-  rm -rf "$dir"
-  if ! mkdir "$dir" 2>/dev/null; then
-    rmdir "$dir.steal"
-    echo "could not take the lock at $dir" >&2
-    exit 1
-  fi
-  printf '%s\n' "$$" >"$dir/pid"
-  rmdir "$dir.steal"
 }
 
 # Reserve this port — and the directory it is about to empty — for the length of a `start`.
@@ -350,6 +349,22 @@ case "${1:-}" in
           # `stop` is that the port is free afterwards.
           echo "pid $STOP_PID ignored SIGTERM for ${STOP_TIMEOUT}s; killing it." >&2
           kill -9 "$STOP_PID" 2>/dev/null || true
+          # SIGKILL cannot be ignored, but it is not instantaneous either, and this path owes the
+          # same promise as the one above: when `stop` says stopped, the port is free. Reporting
+          # success the moment the signal was delivered put the chained `start` back in the window
+          # this wait exists to close -- it would probe the port, find the dying server still
+          # holding its socket, and refuse. A process that outlives SIGKILL is stuck in the kernel
+          # and nothing here can free the port, so say that instead of claiming it is free.
+          stop_waited=0
+          while kill -0 "$STOP_PID" 2>/dev/null && [ "$stop_waited" -lt "$KILL_TIMEOUT" ]; do
+            sleep 1
+            stop_waited=$((stop_waited + 1))
+          done
+          if kill -0 "$STOP_PID" 2>/dev/null; then
+            echo "pid $STOP_PID survived SIGKILL for ${KILL_TIMEOUT}s; port $PORT may still be held." >&2
+            rm -f "$PIDFILE"
+            exit 1
+          fi
         fi
         echo "stopped"
       else

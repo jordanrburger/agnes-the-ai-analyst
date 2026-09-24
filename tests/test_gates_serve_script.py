@@ -23,13 +23,16 @@ Key responsibilities:
   outlives the process it names, and pid numbers are reused.
 - ``stop`` returns only once that process is gone, so the ``start`` that follows
   does not meet the server it just stopped still holding the port — and a server
-  that ignores SIGTERM is killed rather than waited on forever.
+  that ignores SIGTERM is killed rather than waited on forever, with a failure
+  reported rather than "stopped" when not even SIGKILL freed the port.
 - Two concurrent ``start`` calls on one port do not both reach the wipe: the
   checks are reservations, not observations, so the second is refused with the
   first session's data directory still whole.
 - A lock is taken in two steps, and one seen between them — a directory with no
   pid in it yet — is a start in mid-acquire, not a corpse: it is waited on, and
   a lock nobody ever claims is taken over by one contender, not by every one.
+- Taking over an abandoned lock leaves nothing a later start has to get past, so
+  a takeover killed halfway through does not block the port for good.
 - Two ports pointed at ONE ``AGNES_GATES_DATA_DIR`` are serialized on that
   directory, so a start that has stamped it but not yet launched its server —
   invisible to every check that looks for a running process — still keeps it.
@@ -711,3 +714,83 @@ def _reap(pid: int) -> None:
         os.kill(pid, 9)
     except ProcessLookupError:
         pass
+
+
+def test_a_takeover_killed_halfway_does_not_block_every_later_start(
+    free_port, tmp_path, stub_venv, dead_pid, planted_lock
+) -> None:
+    """Taking over an abandoned lock must not be able to leave a second lock behind.
+
+    The takeover used to be a `mkdir "$lock.steal"` — a marker with no pid in it and no owner
+    to outlive. A start killed between creating it and removing the lock therefore left a
+    directory nothing could ever clear, and from then on every start on that port refused,
+    including the ones that would have found the port free. The takeover is an atomic rename
+    now, so what an interrupted one leaves is inert rubbish under a name no later start reads.
+    """
+    lock = planted_lock(free_port, dead_pid)
+    corpses = [Path(f"{lock}.steal"), Path(f"{lock}.dead.{dead_pid}")]
+    for corpse in corpses:
+        corpse.mkdir()
+    try:
+        result = run_start(free_port, tmp_path, venv=stub_venv)
+
+        combined = result.stdout + result.stderr
+        assert "already starting" not in combined, f"an abandoned takeover still blocks a start:\n{combined}"
+        assert "Address already in use" in combined, f"the start never got as far as its own uvicorn:\n{combined}"
+        assert not lock.exists(), "the taken-over lock outlived the start that took it"
+    finally:
+        for corpse in corpses:
+            if corpse.exists():
+                corpse.rmdir()
+        for leftover in lock.parent.glob(f"{lock.name}.dead.*"):
+            subprocess.run(["rm", "-rf", str(leftover)], check=False)
+
+
+def _unreapable_lookalike(port: int) -> tuple[subprocess.Popen, int]:
+    """A lookalike that stays visible to `kill -0` even after SIGKILL, plus the parent holding it.
+
+    SIGKILL cannot be caught, but it does not make a process disappear either: until its parent
+    reaps it, the pid still answers `kill -0`. Spawning the lookalike from a shell that never
+    waits gives `stop` exactly what it must not mistake for success — a pid it signalled that is
+    still there afterwards. Killing the parent hands the zombie to init, which reaps it.
+    """
+    code = "import signal,time;signal.signal(signal.SIGTERM, signal.SIG_IGN);time.sleep(120)"
+    argv = " ".join(
+        shlex.quote(part) for part in (sys.executable, "-c", code, "app.main:app", "--port", str(port))
+    )
+    parent = subprocess.Popen(
+        ["/bin/sh", "-c", f"{argv} >/dev/null 2>&1 </dev/null & echo $!; exec sleep 120"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert parent.stdout is not None
+    return parent, int(parent.stdout.readline().strip())
+
+
+def test_stop_says_so_when_even_sigkill_did_not_free_the_port(free_port, tmp_path, planted_pidfile) -> None:
+    """"stopped" is a claim about the port, and SIGKILL is not evidence for it.
+
+    The forced path sent SIGKILL and printed "stopped" in the same breath. SIGKILL cannot be
+    ignored, but it is not instantaneous and a process wedged in the kernel can outlast it
+    entirely — and the caller, believing the port free, starts again and is told someone else
+    is serving it. `stop` now waits for the pid to go and reports a failure when it does not,
+    which is the one answer that lets the caller tell "try again" from "look at pid N".
+    """
+    parent, pid = _unreapable_lookalike(free_port)
+    planted_pidfile(free_port, pid)
+    try:
+        result = run_serve(
+            "stop",
+            free_port,
+            tmp_path,
+            extra={"AGNES_GATES_STOP_TIMEOUT": "2", "AGNES_GATES_KILL_TIMEOUT": "2"},
+        )
+
+        assert result.returncode != 0, f"a port that is still held was reported free:\n{result.stdout}"
+        assert "stopped" not in result.stdout, result.stdout + result.stderr
+        assert "survived SIGKILL" in result.stderr, result.stdout + result.stderr
+        assert str(pid) in result.stderr, "the failure has to name the pid to look at"
+    finally:
+        _reap(pid)
+        parent.kill()
+        parent.wait()

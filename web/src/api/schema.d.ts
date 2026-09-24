@@ -19661,7 +19661,7 @@ export interface paths {
         };
         /**
          * List Agent Run Attention
-         * @description Unacknowledged questions and failures across every agent you own.
+         * @description Unacknowledged questions, failures and needs_attention runs across every agent you own.
          *
          *     The one query behind the rail's attention badge. Scoped to
          *     `owner_user_id` — an agent shared TO you surfaces its runs on the
@@ -24829,7 +24829,7 @@ export interface components {
         /**
          * ConnectorPromptResponse
          * @description One connector's full setup prompt — the post-frontmatter SKILL.md
-         *     body, brand-substituted. Consumed by ``agnes connectors show <slug>``
+         *     body, brand-substituted. Consumed by ``agnes tools show <slug>``
          *     so the install prompt can reference connector setup by name instead
          *     of inlining every body (issue: 76 % of the rendered install prompt
          *     was connector bodies the user may never run).
