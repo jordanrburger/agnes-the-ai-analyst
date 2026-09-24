@@ -215,6 +215,38 @@ def _agent_uses_git_broker(agent_id: object) -> bool:
     return agent_has_git_credential(agent_id)
 
 
+#: Sentinel for ``LiveSession.native_exec_fingerprint`` before the first
+#: turn boundary has established a baseline — distinct from every real
+#: fingerprint (``None`` included, which means "no profile / no override").
+_NATIVE_FP_UNSET = "\x00native-exec-fingerprint-unset\x00"
+
+
+async def _native_agent_exec_fingerprint(agent_id: str) -> str | None:
+    """Canonical fingerprint of the runner-env overrides the agent's CURRENT
+    execution profile would hand a freshly spawned native runner for
+    ``agent_id`` — ``None`` for no profile / no override.
+
+    Mirrors ``kai_engine_provider.py``'s ``_profile_fingerprint`` freshness
+    check for the native runner (Devin review on #2787, "native session
+    limits remain stale"): a native runner reads ``AGNES_MAX_TURNS`` /
+    ``AGNES_PER_TOOL_CALL_SECONDS`` — and passes ``max_turns`` into
+    ``ClaudeAgentOptions`` — exactly once, at spawn, and never again, so this
+    is compared at every turn boundary rather than trusted to stay current
+    for the sandbox's whole life.
+
+    Raises whatever ``load_effective_profile(strict=True)`` raises on a
+    genuine repository read failure — never on the frozen-DuckDB-backend "no
+    such table" case, which that loader already turns into a clean ``None``
+    regardless of ``strict`` — so the caller can tell "confirmed unchanged"
+    apart from "couldn't tell".
+    """
+    from app import agent_execution_policy as _exec_policy
+
+    profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id, strict=True)
+    overrides = _exec_policy.runner_env_overrides(profile)
+    return json.dumps(overrides, sort_keys=True) if overrides else None
+
+
 async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     """Claim the right to PERSIST one submit. ``True`` = go ahead (#1973).
 
@@ -683,6 +715,20 @@ class LiveSession:
     #: request clears the depth guard (``handle_delegation``); reset when
     #: the NEXT user turn starts (``_deliver_local_user_message``).
     delegated_this_turn: bool = False
+    #: Fingerprint of the agent execution profile's runner-env overrides as
+    #: of the last turn boundary (see ``_native_agent_exec_fingerprint`` /
+    #: ``_refresh_native_exec_profile``) — ``_NATIVE_FP_UNSET`` until the
+    #: first turn boundary after a spawn or respawn establishes it as a
+    #: baseline. Meaningless (never read) for a kai-engine-backed session or
+    #: an agent-less one. Devin review on #2787, "native session limits
+    #: remain stale".
+    native_exec_fingerprint: str | None = _NATIVE_FP_UNSET
+    #: Serializes the profile-freshness check + respawn above across
+    #: concurrent turn deliveries (co-drivers landing at once) — deliberately
+    #: its OWN lock, never ``_stdin_lock``: the respawn awaits
+    #: ``_push_ticket_frame``, which takes ``_stdin_lock`` itself, and
+    #: ``asyncio.Lock`` is not reentrant.
+    native_profile_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Linger task: fires _linger_then_pause after the last sink detaches.
     linger_task: asyncio.Task | None = None
     # Session workdir; set at spawn/resume so helpers can access it.
@@ -5097,6 +5143,123 @@ class ChatManager:
         """
         emit_chat_message_event(chat_id=chat_id, surface=surface, sender=sender)
 
+    async def _refresh_native_exec_profile(self, live: LiveSession) -> None:
+        """Turn-boundary freshness check for a native runner's execution
+        profile (Devin review on #2787, "native session limits remain
+        stale"). Mirrors the kai-engine provider's own per-turn
+        ``_profile_fingerprint`` re-check in ``_bearer``
+        (``app/chat/kai_engine_provider.py``): that path re-mints its
+        session JWT the moment the claim it carries goes stale; this is the
+        native-runner equivalent for a sandbox process, which cannot be
+        handed a new claim mid-life — the only way to make it see a
+        tightened profile is to respawn it.
+
+        No-op for an agent-less session, and for a kai-engine-backed one —
+        that provider already freshens itself over its own JWT claim, so
+        checking here too would just duplicate the read.
+
+        Tolerant of a lookup failure exactly like the kai engine's own
+        check: keeps the running sandbox as-is and logs a warning, never
+        refuses the turn. An unchanged profile never respawns; the very
+        first turn boundary after a spawn or respawn only ADOPTS the
+        current fingerprint as a baseline (nothing to compare it against
+        yet) rather than respawning a sandbox that has not run a turn.
+        """
+        if not live.agent_id:
+            return
+        if getattr(self._provider, "provides_own_credentials", False) is True:
+            return
+        async with live.native_profile_lock:
+            try:
+                current = await _native_agent_exec_fingerprint(live.agent_id)
+            except Exception:
+                logger.warning(
+                    "native exec profile: refresh failed for agent %s on %s; keeping current limits",
+                    live.agent_id,
+                    live.chat_id,
+                    exc_info=True,
+                )
+                return
+            if live.native_exec_fingerprint is _NATIVE_FP_UNSET:
+                live.native_exec_fingerprint = current
+                return
+            if current == live.native_exec_fingerprint:
+                return
+            logger.info(
+                "native execution profile changed for agent %s on %s; respawning before this turn",
+                live.agent_id,
+                live.chat_id,
+            )
+            await self._respawn_native_runner_for_profile_change(live)
+            live.native_exec_fingerprint = current
+
+    async def _respawn_native_runner_for_profile_change(self, live: LiveSession) -> None:
+        """Kill and replace this session's native sandbox because its
+        agent's execution profile changed since it was spawned, so the turn
+        about to be delivered runs under the CURRENT
+        ``AGNES_MAX_TURNS``/``AGNES_PER_TOOL_CALL_SECONDS`` instead of the
+        ones the sandbox booted with — a native runner reads both once, at
+        ``ClaudeAgentOptions`` construction, and never again
+        (``app/chat/runner.py``).
+
+        Mirrors ``_respawn_co_runner``'s kill-then-spawn-then-swap-tasks
+        shape and reasons — cancel the crash-respawn watcher BEFORE the kill
+        so it never mistakes this intentional exit for a crash and
+        double-respawns; conversation continuity travels via the
+        restored-context transcript ``_spawn_runner`` uploads, never a stdin
+        replay — but keeps the SAME ``session_dir``/workspace: a profile
+        change narrows turn/tool limits, never the grant intersection, so
+        there is nothing to recompute there.
+
+        Deliberately does NOT call ``_redeliver_pending_question``: unlike a
+        crash respawn, the caller (``_refresh_native_exec_profile``, called
+        from ``_deliver_local_user_message`` before its own stdin write) is
+        about to deliver the very message this respawn was triggered for —
+        there is no orphaned prior turn to resend.
+        """
+        session = self._repo.get_session(live.chat_id)
+        if session is None:
+            return
+        session_dir = live.session_dir
+        if session_dir is None:
+            return
+        old_wait = live.current_wait
+        if old_wait is not None and not old_wait.done():
+            old_wait.cancel()
+            try:
+                await old_wait
+            except (asyncio.CancelledError, Exception):
+                pass
+        if old_wait is not None and old_wait in live.tasks:
+            live.tasks.remove(old_wait)
+        live.current_wait = None
+        if live.handle is not None:
+            try:
+                await live.handle.kill()
+            except Exception:
+                logger.exception("_respawn_native_runner_for_profile_change: kill old handle failed")
+        new_handle = await self._spawn_runner(session, session_dir)
+        await self._install_runner(live, new_handle)
+        live.state = SessionState.ACTIVE
+        self._repo.set_sandbox_ref(live.chat_id, sandbox_id=new_handle.sandbox_id, runner_pid=new_handle.pid)
+        await self._push_ticket_frame(live)
+        await self._broadcast(live, {"type": "ready"})
+        old_pump = live.current_pump
+        if old_pump is not None and not old_pump.done():
+            old_pump.cancel()
+            try:
+                await old_pump
+            except (asyncio.CancelledError, Exception):
+                pass
+        if old_pump is not None and old_pump in live.tasks:
+            live.tasks.remove(old_pump)
+        new_pump = asyncio.create_task(self._pump_subprocess_to_ws(live))
+        live.current_pump = new_pump
+        live.tasks.append(new_pump)
+        new_wait = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
+        live.current_wait = new_wait
+        live.tasks.append(new_wait)
+
     async def _enforce_sender_limits(self, sender: str, chat_id: str, live: LiveSession | None) -> None:
         """Sender-keyed daily-budget / per-session-token / rate-limit gate
         shared by both send_user_message's direct-owner path and the
@@ -5183,7 +5346,17 @@ class ChatManager:
         opened (so it is never left dangling and unexported) and re-raises;
         it does not resurrect the previous turn, whose span this call
         already closed as part of establishing the new one.
+
+        BEFORE any of that: a native-runner session with an agent gets its
+        execution profile re-checked here, at the turn boundary, and
+        respawned first if it has drifted (``_refresh_native_exec_profile``)
+        — deliberately OUTSIDE ``_stdin_lock`` below, since the respawn
+        machinery takes that same lock itself (``_push_ticket_frame``) and
+        it is not reentrant. By the time the lock below is taken,
+        ``live.handle`` already points at whatever runner should receive
+        this message.
         """
+        await self._refresh_native_exec_profile(live)
         payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
         try:
             async with live._stdin_lock:

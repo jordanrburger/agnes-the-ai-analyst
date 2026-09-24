@@ -4,6 +4,13 @@
   session JWT's own next refresh (up to 12 h later). The cached token is
   re-minted whenever the effective `sandbox_profile` claim it would carry has
   changed, even with plenty of runway left.
+- **Native (docker/E2B) sessions now pick up a tightened execution profile on
+  the very next turn too**, instead of keeping the turn cap and per-tool
+  timeout the sandbox booted with until it crashed or was restarted: the
+  runner is transparently respawned before the turn is delivered whenever
+  the effective profile has changed since spawn, with conversation history
+  preserved. A profile lookup failure at that check leaves the running
+  sandbox untouched and never blocks the turn.
 - **A webhook trigger delivery can no longer be told `"duplicate"` for a run
   that never existed.** A delivery now holds an internal `dispatching` claim
   between winning its rate-limit slot and its job actually landing in the
