@@ -311,12 +311,14 @@ def _collect_secrets() -> dict:
     # the environment alone would call a vault-held Slack or support secret
     # absent on an instance that is using it, and asking the vault about an
     # env-only name (SMTP_PASSWORD) would call a row nobody reads present.
+    # Presence is a row that DECRYPTS (`get`, not `has`): after an
+    # AGNES_VAULT_KEY change the row still exists but its reader gets None.
     # An unreadable vault answers "absent".
     try:
         vault_keys = _vault_backed_secret_keys()
         from src.repositories import system_secrets_repo
 
-        vault_has = system_secrets_repo().has
+        vault_get = system_secrets_repo().get
     except Exception:  # noqa: BLE001 - an unreadable vault reports env presence only
         vault_keys = {}
 
@@ -327,7 +329,7 @@ def _collect_secrets() -> dict:
         if key is None:
             return False
         try:
-            return bool(vault_has(key))
+            return bool((vault_get(key) or "").strip())
         except Exception:  # noqa: BLE001 - presence is best-effort, never a crash
             return False
 

@@ -377,6 +377,27 @@ class TestSupportMirrorSection:
         assert report["secrets"]["SLACK_BOT_TOKEN"] is True
         assert "xoxb-" + "t" * 30 not in str(report)
 
+    def test_an_undecryptable_vault_row_is_not_present(self, seeded_app, monkeypatch):
+        """After an AGNES_VAULT_KEY change the row still exists, but its
+        reader gets None, so the bundle must not call it present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
+            monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+            _reset_ephemeral_key_for_tests()
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("SLACK_BOT_TOKEN")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SLACK_BOT_TOKEN"] is False
+
     def test_a_vault_row_for_an_env_only_name_is_not_present(self, seeded_app, monkeypatch):
         """SMTP_PASSWORD is read from the environment only, so a vault row of
         that name is nothing its reader would use and must not read present."""
