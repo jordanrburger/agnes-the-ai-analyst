@@ -133,6 +133,32 @@ class TestValidateProfile:
             validate_profile({"egress_allow": ["*.com"]}, _POLICY)
         assert exc.value.code == "egress_host_not_allowed"
 
+    @pytest.mark.parametrize(
+        "operator, owner, allowed",
+        [
+            (("api.example.com",), "*.example.com", False),
+            (("?.example.com",), "*.example.com", False),
+            (("api-*.example.com",), "*.example.com", False),
+            (("[a-z].example.com",), "*.example.com", False),
+            (("*.example.com",), "*.example.com", True),
+            (("*.example.com",), "*.api.example.com", True),
+            (("*example.com",), "*.example.com", True),
+            (("*",), "*.example.com", True),
+            (("?.example.com",), "a.example.com", True),
+        ],
+    )
+    def test_a_wildcard_owner_host_never_exceeds_the_operator_pattern(self, operator, owner, allowed):
+        policy = ExecutionPolicy(allowed_egress_hosts=operator)
+        if allowed:
+            assert validate_profile({"egress_allow": [owner]}, policy)["egress_allow"] == [owner]
+        else:
+            with pytest.raises(ProfileValidationError) as exc:
+                validate_profile({"egress_allow": [owner]}, policy)
+            assert exc.value.code == "egress_host_not_allowed"
+        assert (effective_profile({"egress_allow": [owner]}, policy) or {}).get("egress_allow", []) == (
+            [owner] if allowed else []
+        )
+
     def test_too_many_hosts_is_refused(self):
         policy = ExecutionPolicy(allowed_egress_hosts=("*",))
         with pytest.raises(ProfileValidationError) as exc:

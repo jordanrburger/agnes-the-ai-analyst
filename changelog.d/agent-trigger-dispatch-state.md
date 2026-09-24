@@ -37,3 +37,12 @@
   answers `duplicate` with the run it created. A resumed background run
   whose errored turn persisted only an empty assistant message now reports
   the error instead of an empty success.
+- **A webhook retry after a crash between enqueue and acknowledgement no
+  longer runs the agent twice.** The retry now finds the job the first
+  attempt enqueued (even one that already finished), binds the delivery's
+  run to it and answers `accepted`; recovering it is not refused by a full
+  rate-limit window either.
+- **An execution profile's wildcard egress host can no longer exceed the
+  operator's allowance.** `*.example.com` is accepted only under an operator
+  pattern that admits every such host (`*`, `*.example.com`, `*example.com`,
+  or a wider `*.`-suffix), never under `?.example.com` or `api-*.example.com`.

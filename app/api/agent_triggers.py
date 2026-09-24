@@ -531,23 +531,62 @@ def _open_run(agent: dict[str, Any], trigger_id: str, run_id: str, prompt: str, 
     return True
 
 
+def _persisted_job(trigger_id: str, delivery_id: str) -> dict[str, Any] | None:
+    """The job an earlier attempt of this delivery already enqueued, in ANY
+    status (a finished one included — the jobs table's own idempotency only
+    dedupes queued/running jobs), or ``None``. Raises when the lookup fails:
+    "unknown" must never be read as "none", or the work runs twice."""
+    key = _job_key(trigger_id, delivery_id)
+    jobs = [j for j in jobs_repo().list_by_idempotency_prefix(key) if j.get("idempotency_key") == key]
+    return jobs[0] if jobs else None
+
+
+def _bind_run_to_job(agent: dict[str, Any], trigger_id: str, run_id: str, job: dict[str, Any], now: datetime) -> bool:
+    """Open the run row for an already-enqueued ``job`` unless it exists.
+    Returns whether it exists afterwards (a concurrent writer that won the
+    insert counts)."""
+    if _existing_run(run_id) is not None:
+        return True
+    prompt = str((job.get("payload_json") or {}).get("prompt") or "")
+    return _open_run(agent, trigger_id, run_id, prompt, job["id"], now) or _existing_run(run_id) is not None
+
+
 def _repair_missing_run(agent: dict[str, Any], trigger_id: str, delivery_id: str, run_id: str, now: datetime) -> bool:
     """A retried delivery whose job was queued but whose run row never landed
     (the insert failed after enqueue): open the row now, bound to that job.
     Returns whether the run row exists afterwards."""
     if _existing_run(run_id) is not None:
         return True
-    key = _job_key(trigger_id, delivery_id)
     try:
-        jobs = [j for j in jobs_repo().list_by_idempotency_prefix(key) if j.get("idempotency_key") == key]
+        job = _persisted_job(trigger_id, delivery_id)
     except Exception:
         logger.warning("agent_trigger %s: could not look up the job for run %s", trigger_id, run_id, exc_info=True)
         return False
-    if not jobs:
+    if job is None:
         return False
-    job = jobs[0]
-    prompt = str((job.get("payload_json") or {}).get("prompt") or "")
-    return _open_run(agent, trigger_id, run_id, prompt, job["id"], now)
+    return _bind_run_to_job(agent, trigger_id, run_id, job, now)
+
+
+def _accept_persisted_job(
+    agent: dict[str, Any], trigger_id: str, delivery_id: str, job: dict[str, Any], now: datetime
+) -> JSONResponse:
+    """A delivery whose job an earlier (crashed) attempt already enqueued:
+    acknowledge THAT job — bind its run, flip the delivery to ``accepted`` —
+    never enqueue the work a second time."""
+    run_id = _run_id_for_delivery(trigger_id, delivery_id)
+    recorded = _bind_run_to_job(agent, trigger_id, run_id, job, now)
+    agent_triggers_repo().set_delivery_status(trigger_id, delivery_id, "accepted")
+    if not recorded:
+        raise _err(503, "run_not_recorded", "the run was queued but could not be recorded; retry the delivery")
+    return JSONResponse({"status": "accepted", "run_id": run_id}, status_code=202)
+
+
+def _lookup_persisted_job_or_503(trigger_id: str, delivery_id: str) -> dict[str, Any] | None:
+    try:
+        return _persisted_job(trigger_id, delivery_id)
+    except Exception:
+        logger.warning("agent_trigger %s: could not look up delivery %s's job", trigger_id, delivery_id, exc_info=True)
+        raise _err(503, "delivery_in_progress", "the delivery's earlier attempt could not be checked; retry it")
 
 
 @public_router.post("/{trigger_id}/fire", status_code=202)
@@ -606,9 +645,15 @@ async def fire_trigger(trigger_id: str, request: Request):
             # promises a run exists, and this one's enqueue might still fail.
             raise _dispatch_in_progress()
         # The lease expired: whoever held this claim crashed before ever
-        # flipping it. Do NOT decide here — cheap and non-authoritative;
-        # `claim_accepted_within_limit` below re-checks under the per-trigger
-        # advisory lock and is what actually takes the claim over.
+        # flipping it. If it got as far as enqueueing, that job IS this
+        # delivery's work: acknowledge it here, before the rate-limit
+        # refusal below (recovering it consumes no new slot). Otherwise do
+        # NOT decide here — `claim_accepted_within_limit` below re-checks
+        # under the per-trigger advisory lock and is what takes the claim
+        # over.
+        orphan_job = _lookup_persisted_job_or_503(trigger_id, delivery.delivery_id)
+        if orphan_job is not None:
+            return _accept_persisted_job(agent, trigger_id, delivery.delivery_id, orphan_job, now)
     if existing is not None and existing["status"] == "accepted":
         dup_run = existing.get("run_id")
         if dup_run and not _repair_missing_run(agent, trigger_id, delivery.delivery_id, dup_run, now):
@@ -685,6 +730,12 @@ async def fire_trigger(trigger_id: str, request: Request):
         # already queued (or done). Re-accept it, never enqueue it twice.
         repo.set_delivery_status(trigger_id, delivery.delivery_id, "accepted")
         return JSONResponse({"status": "accepted", "run_id": run_id}, status_code=202)
+    # A job an earlier attempt enqueued before crashing (no run row opened)
+    # may have FINISHED already — `enqueue`'s idempotency only covers
+    # queued/running jobs, so enqueueing again would run the work twice.
+    persisted = _lookup_persisted_job_or_503(trigger_id, delivery.delivery_id)
+    if persisted is not None:
+        return _accept_persisted_job(agent, trigger_id, delivery.delivery_id, persisted, now)
 
     try:
         job = jobs_repo().enqueue(

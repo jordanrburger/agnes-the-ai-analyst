@@ -160,9 +160,35 @@ def get_execution_policy() -> ExecutionPolicy:
 # ---------------------------------------------------------------------------
 
 
+_GLOB_CHARS = frozenset("*?[]")
+
+
+def _wildcard_covered(suffix: str, pattern: str) -> bool:
+    """Whether operator ``pattern`` admits EVERY host of the owner's
+    ``*.<suffix>``. Only a pattern that is ``*`` followed by a literal can:
+    ``*``, ``*.example.com``, ``*example.com``. Anything else (``?.x``,
+    ``api-*.x``, ``[a-z].x``) admits a strict subset, so matching the owner's
+    ``*`` as a character against it would widen the operator's allowance."""
+    if pattern == f"*.{suffix}":
+        return True
+    if not pattern.startswith("*"):
+        return False
+    rest = pattern[1:]
+    if _GLOB_CHARS & set(rest):
+        return False
+    return f".{suffix}".endswith(rest)
+
+
 def _host_allowed(host: str, policy: ExecutionPolicy) -> bool:
     # fnmatchcase on folded strings: case-insensitive and platform-independent
-    # (plain `fnmatch` follows the OS's case rule).
+    # (plain `fnmatch` follows the OS's case rule). A wildcard owner entry is
+    # never fnmatch'ed as a literal: its `*` would match an operator `?` or
+    # `[...]` and let the owner claim more than the operator allowed.
+    if host.startswith("*."):
+        suffix = host[2:]
+        return any(_wildcard_covered(suffix, pattern) for pattern in policy.allowed_egress_hosts)
+    if _GLOB_CHARS & set(host):
+        return False
     return any(fnmatch.fnmatchcase(host, pattern) for pattern in policy.allowed_egress_hosts)
 
 
