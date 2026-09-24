@@ -115,6 +115,8 @@ services:
     logging: *gcp-logging
   egress-proxy:
     logging: *gcp-logging
+  dataapps-egress-proxy:
+    logging: *gcp-logging
   kai-agent-stub:
     logging: *gcp-logging
   telegram-bot:

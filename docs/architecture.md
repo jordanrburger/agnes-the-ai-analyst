@@ -942,9 +942,43 @@ an unscannable app from the operator's own policy. No findings are
 persisted and there is no admin UI for them in v1 — each one lives for
 exactly the one deploy request's response and audit row.
 
-**Network egress** (GCP metadata): a data-app container sits on the `agnes-apps`
-bridge with normal egress (its runtime image installs dependencies from PyPI/npm
-at boot). On a cloud VM that reach includes the instance **metadata server**
+**Network egress**: a data-app container sits on the `agnes-dataapps-internal`
+bridge, which is `internal` — no default route. Its only way out is the
+`dataapps-egress-proxy` sidecar. Its host allowlist is any host — the runtime
+image installs dependencies from PyPI/npm at boot, so a narrow one breaks
+apps — and static: how it should be configured is an open decision, not
+something this change settled. The proxy denies the cloud metadata endpoints
+and the private ranges whatever the allowlist says, which is what keeps the
+rest of the deployment out of reach.
+
+**Egress is HTTP and HTTPS — a platform constraint, not an
+oversight.** The proxy speaks `CONNECT` and absolute-form HTTP; a raw TCP
+client does not use `HTTP_PROXY` and the bridge offers no other route, so a
+database driver or an SMTP send is outside what a hosted app can do. What a
+hosted app is for is the data Agnes already holds, reached over
+`AGNES_INTERNAL_URL`, and the warehouses worth reaching directly (BigQuery,
+Snowflake, Databricks) all speak REST. Carrying arbitrary TCP would mean a
+second proxy protocol and a compatibility promise across drivers that honour
+no proxy setting at all; if a use case ever needs it, that is the decision to
+revisit. `apps-runner`, which holds the Docker
+socket, is on neither bridge; `app` is, because ingress addresses the container
+by name. What this does NOT separate is one hosted app from another: they share
+the bridge and can address each other directly, as they did before. Isolating
+them needs a network per app, which means attaching `app` to each at runtime --
+multi-homing the API container is what previously broke its BigQuery metadata
+auth, and the `gw_priority` pin in `docker-compose.yml` exists to prevent
+exactly that. Which bridge an existing app lands on depends on
+whether its container is RECREATED: a deploy recreates it, and so does a wake
+that goes through `redeploy_current`, but a `sleep_mode: pause` app is merely
+unpaused and keeps the container it had. A VM replacement takes every
+container with it, so nothing survives it to keep the old bridge; an in-place
+upgrade restarts compose services only, so an app still running (or paused)
+there stays on `agnes-apps` until something recreates it (AGN-001 /
+TEAG-138).
+
+The host firewall below predates that and still applies to `agnes-apps`, where
+those older containers live. On a cloud VM their reach includes the instance
+**metadata server**
 (`169.254.169.254`), from which a compromised app could read the VM's
 service-account token and pivot to the whole cloud project. The
 `customer-instance` Terraform module blocks this at the host firewall — an
