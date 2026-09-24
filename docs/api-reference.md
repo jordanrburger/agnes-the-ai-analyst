@@ -1145,6 +1145,17 @@ prerequisites; 409 if a migration is already in flight. Never flips
 section for the full operator flow. CLI: `agnes admin analytics migrate
 --to <target>`. MCP: `admin_analytics_migrate`.
 
+### `/api/admin/mcp-catalog` — one-click MCP catalog (#2828)
+
+- /api/admin/mcp-catalog
+
+Read-only, admin-gated. The catalog of popular MCP servers (GitHub, Slack,
+Linear, Keboola's own regional endpoints, …) that the MCP sources admin page
+offers as one-click "Connect" cards, merged with which entries are already
+connected (matched against registered `mcp_sources` rows by endpoint URL —
+see `src/mcp_catalog.py`). Connecting itself still goes through the existing
+`/api/admin/mcp-sources` create/secret/oauth endpoints below, just pre-filled.
+
 ### `/api/admin/mcp-sources` — MCP source management
 
 - /api/admin/mcp-sources

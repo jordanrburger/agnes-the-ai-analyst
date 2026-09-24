@@ -15494,7 +15494,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.2.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -25357,6 +25357,60 @@
         "summary": "Knowledge Packaging Status",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/mcp-catalog": {
+      "get": {
+        "description": "The one-click catalog (#2828) merged with live connection state.\n\nRead-only, admin-gated like every other route in this module. Each\ncatalog entry comes back with ``connected`` / ``connected_source_id`` /\n``connected_enabled`` \u2014 computed by matching the entry's endpoint\nagainst every registered source's ``url`` (see\n``src.mcp_catalog.normalize_endpoint`` for why this is a URL match\nrather than a stored foreign key). A catalog entry already connected\nmust never be offered \"Connect\" again \u2014 that is what makes this\nendpoint also the thing that stops a future duplicate, not just a\ndisplay nicety.",
+        "operationId": "list_mcp_catalog_api_admin_mcp_catalog_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mcp Catalog",
+        "tags": [
+          "admin-mcp"
         ]
       }
     },

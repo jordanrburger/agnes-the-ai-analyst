@@ -7,6 +7,7 @@ Sister of ``test_mcp_sources_contract.py`` — closes the second half of
 the Devin Review follow-up on PR #474 (cross-engine contract tests for
 the MCP repository pairs).
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,19 +21,28 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # repo construction helpers — one per backend
 # ---------------------------------------------------------------------------
 
+
 def _seed_source_duckdb(conn) -> None:
     from src.repositories.mcp_sources import MCPSourceRepository
+
     src_repo = MCPSourceRepository(conn)
     src_repo.upsert(
-        id="src1", name="filesystem", transport="stdio", command="fs-mcp",
+        id="src1",
+        name="filesystem",
+        transport="stdio",
+        command="fs-mcp",
     )
 
 
 def _seed_source_pg(engine) -> None:
     from src.repositories.mcp_sources_pg import MCPSourcePgRepository
+
     src_repo = MCPSourcePgRepository(engine)
     src_repo.upsert(
-        id="src1", name="filesystem", transport="stdio", command="fs-mcp",
+        id="src1",
+        name="filesystem",
+        transport="stdio",
+        command="fs-mcp",
     )
 
 
@@ -60,13 +70,15 @@ def _make_pg_repo(pg_engine, monkeypatch):
     command.upgrade(cfg, "head")
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
+
     db_pg.dispose()
     db_pg.get_engine()
 
     _seed_source_pg(db_pg.get_engine())
 
     from src.repositories.tool_registry_pg import ToolRegistryPgRepository
+
     return ToolRegistryPgRepository(db_pg.get_engine()), None
 
 
@@ -88,12 +100,15 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
 # contract tests — same calls, same answers from both engines
 # ---------------------------------------------------------------------------
 
+
 def test_upsert_then_get_returns_same_shape(repo):
     from src.repositories.tool_registry import PASSTHROUGH
 
     repo.upsert(
-        tool_id="t1", source_id="src1",
-        original_name="read_file", exposed_name="filesystem__read_file",
+        tool_id="t1",
+        source_id="src1",
+        original_name="read_file",
+        exposed_name="filesystem__read_file",
         mode=PASSTHROUGH,
         input_schema={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
         description="Read a file from the configured root.",
@@ -115,13 +130,17 @@ def test_upsert_replaces_existing_row(repo):
     from src.repositories.tool_registry import PASSTHROUGH
 
     repo.upsert(
-        tool_id="t1", source_id="src1",
-        original_name="read_file", exposed_name="orig_name",
+        tool_id="t1",
+        source_id="src1",
+        original_name="read_file",
+        exposed_name="orig_name",
         mode=PASSTHROUGH,
     )
     repo.upsert(
-        tool_id="t1", source_id="src1",
-        original_name="read_file", exposed_name="new_name",
+        tool_id="t1",
+        source_id="src1",
+        original_name="read_file",
+        exposed_name="new_name",
         mode=PASSTHROUGH,
         description="updated",
     )
@@ -146,13 +165,20 @@ def test_list_for_source_filters_and_excludes_other_sources(repo):
     if hasattr(repo, "conn"):
         # DuckDB path
         MCPSourceRepository(repo.conn).upsert(
-            id="src2", name="other", transport="stdio", command="other-mcp",
+            id="src2",
+            name="other",
+            transport="stdio",
+            command="other-mcp",
         )
     else:
         # PG path — pull the engine off the private attr
         from src.repositories.mcp_sources_pg import MCPSourcePgRepository
+
         MCPSourcePgRepository(repo._engine).upsert(
-            id="src2", name="other", transport="stdio", command="other-mcp",
+            id="src2",
+            name="other",
+            transport="stdio",
+            command="other-mcp",
         )
 
     repo.upsert(tool_id="t1", source_id="src1", original_name="a", exposed_name="a", mode=PASSTHROUGH)
@@ -163,6 +189,38 @@ def test_list_for_source_filters_and_excludes_other_sources(repo):
     src2_ids = {r["tool_id"] for r in repo.list_for_source("src2")}
     assert src1_ids == {"t1", "t2"}
     assert src2_ids == {"t3"}
+
+
+def test_count_by_source_ids_counts_enabled_tools_per_source(repo):
+    from src.repositories.mcp_sources import MCPSourceRepository
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    if hasattr(repo, "conn"):
+        MCPSourceRepository(repo.conn).upsert(id="src2", name="other", transport="stdio", command="other-mcp")
+    else:
+        from src.repositories.mcp_sources_pg import MCPSourcePgRepository
+
+        MCPSourcePgRepository(repo._engine).upsert(id="src2", name="other", transport="stdio", command="other-mcp")
+
+    repo.upsert(tool_id="t1", source_id="src1", original_name="a", exposed_name="a", mode=PASSTHROUGH, enabled=True)
+    repo.upsert(tool_id="t2", source_id="src1", original_name="b", exposed_name="b", mode=PASSTHROUGH, enabled=True)
+    # A disabled tool must not inflate the count — the list page's TOOLS
+    # column is meant to reflect what's actually exposed to agents.
+    repo.upsert(tool_id="t3", source_id="src1", original_name="c", exposed_name="c", mode=PASSTHROUGH, enabled=False)
+    repo.upsert(tool_id="t4", source_id="src2", original_name="d", exposed_name="d", mode=PASSTHROUGH, enabled=True)
+
+    counts = repo.count_by_source_ids(["src1", "src2"])
+    assert counts == {"src1": 2, "src2": 1}
+
+
+def test_count_by_source_ids_omits_sources_with_no_enabled_tools(repo):
+    """A source with zero enabled tools is absent from the dict, not a 0 key —
+    callers ``.get(id, 0)`` rather than relying on every id being present."""
+    assert repo.count_by_source_ids(["src1"]) == {}
+
+
+def test_count_by_source_ids_empty_input_is_empty_output(repo):
+    assert repo.count_by_source_ids([]) == {}
 
 
 def test_delete_removes_row(repo):
@@ -182,17 +240,24 @@ def test_delete_missing_id_is_idempotent(repo):
 def test_mode_validation_is_consistent(repo):
     with pytest.raises(ValueError):
         repo.upsert(
-            tool_id="t1", source_id="src1",
-            original_name="x", exposed_name="x", mode="unknown_mode",
+            tool_id="t1",
+            source_id="src1",
+            original_name="x",
+            exposed_name="x",
+            mode="unknown_mode",
         )
 
 
 def test_materialize_without_schedule_rejected(repo):
     from src.repositories.tool_registry import MATERIALIZE
+
     with pytest.raises(ValueError):
         repo.upsert(
-            tool_id="t1", source_id="src1",
-            original_name="x", exposed_name="x", mode=MATERIALIZE,
+            tool_id="t1",
+            source_id="src1",
+            original_name="x",
+            exposed_name="x",
+            mode=MATERIALIZE,
             # missing schedule
         )
 
@@ -209,9 +274,12 @@ def test_projection_map_roundtrips_as_a_dict(repo):
     from src.repositories.tool_registry import MATERIALIZE
 
     repo.upsert(
-        tool_id="t-map", source_id="src1",
-        original_name="get_data_apps", exposed_name="kbc_data_apps",
-        mode=MATERIALIZE, schedule="daily 04:00",
+        tool_id="t-map",
+        source_id="src1",
+        original_name="get_data_apps",
+        exposed_name="kbc_data_apps",
+        mode=MATERIALIZE,
+        schedule="daily 04:00",
         projection_map={"id": "data_app_id", "url": "deployment_url", "name": "config_name"},
     )
     row = repo.get("t-map")
@@ -226,9 +294,12 @@ def test_projection_map_defaults_to_none(repo):
     from src.repositories.tool_registry import MATERIALIZE
 
     repo.upsert(
-        tool_id="t-none", source_id="src1",
-        original_name="get_data_apps", exposed_name="kbc_data_apps",
-        mode=MATERIALIZE, schedule="daily 04:00",
+        tool_id="t-none",
+        source_id="src1",
+        original_name="get_data_apps",
+        exposed_name="kbc_data_apps",
+        mode=MATERIALIZE,
+        schedule="daily 04:00",
     )
     assert repo.get("t-none")["projection_map"] is None
 
@@ -237,9 +308,12 @@ def test_set_projection_map_sets_and_clears(repo):
     from src.repositories.tool_registry import MATERIALIZE
 
     repo.upsert(
-        tool_id="t-set", source_id="src1",
-        original_name="get_data_apps", exposed_name="kbc_data_apps",
-        mode=MATERIALIZE, schedule="daily 04:00",
+        tool_id="t-set",
+        source_id="src1",
+        original_name="get_data_apps",
+        exposed_name="kbc_data_apps",
+        mode=MATERIALIZE,
+        schedule="daily 04:00",
     )
     repo.set_projection_map("t-set", {"id": "app_id", "url": "url"})
     assert repo.get("t-set")["projection_map"] == {"id": "app_id", "url": "url"}
@@ -259,15 +333,21 @@ def test_reupsert_without_the_mapping_preserves_it(repo):
     from src.repositories.tool_registry import MATERIALIZE
 
     repo.upsert(
-        tool_id="t-keep", source_id="src1",
-        original_name="get_data_apps", exposed_name="kbc_data_apps",
-        mode=MATERIALIZE, schedule="daily 04:00",
+        tool_id="t-keep",
+        source_id="src1",
+        original_name="get_data_apps",
+        exposed_name="kbc_data_apps",
+        mode=MATERIALIZE,
+        schedule="daily 04:00",
         projection_map={"id": "data_app_id", "url": "deployment_url"},
     )
     repo.upsert(
-        tool_id="t-keep", source_id="src1",
-        original_name="get_data_apps", exposed_name="kbc_data_apps",
-        mode=MATERIALIZE, schedule="daily 06:00",
+        tool_id="t-keep",
+        source_id="src1",
+        original_name="get_data_apps",
+        exposed_name="kbc_data_apps",
+        mode=MATERIALIZE,
+        schedule="daily 06:00",
     )
     row = repo.get("t-keep")
     assert row["schedule"] == "daily 06:00"
@@ -278,13 +358,17 @@ def test_reupsert_without_the_mapping_preserves_it(repo):
 # tool_grants.allow_mutating (v121) — grant flags round-trip identically
 # ---------------------------------------------------------------------------
 
+
 def _register_tool(repo, tool_id: str) -> None:
     from src.repositories.tool_registry import PASSTHROUGH
 
     repo.upsert(
-        tool_id=tool_id, source_id="src1",
-        original_name=f"orig_{tool_id}", exposed_name=f"exposed_{tool_id}",
-        mode=PASSTHROUGH, mutating=True,
+        tool_id=tool_id,
+        source_id="src1",
+        original_name=f"orig_{tool_id}",
+        exposed_name=f"exposed_{tool_id}",
+        mode=PASSTHROUGH,
+        mutating=True,
     )
 
 
@@ -333,7 +417,7 @@ def test_flagless_regrant_preserves_an_existing_optin(repo):
 
 def test_mutating_check_any_of_several_groups(repo):
     _register_tool(repo, "t-g4")
-    repo.add_grant("t-g4", "grp-a")                       # read-only grant
+    repo.add_grant("t-g4", "grp-a")  # read-only grant
     repo.add_grant("t-g4", "grp-b", allow_mutating=True)  # opt-in grant
     assert repo.is_mutating_granted_to_groups("t-g4", ["grp-a"]) is False
     assert repo.is_mutating_granted_to_groups("t-g4", ["grp-a", "grp-b"]) is True
@@ -354,9 +438,12 @@ def test_signin_regrant_pass_preserves_an_admins_optin(repo, monkeypatch):
     # tool under a source row named for the derived id via upsert only
     # (list_for_source keys on source_id, no FK).
     repo.upsert(
-        tool_id="t-signin", source_id=source_id,
-        original_name="write_thing", exposed_name="write_thing",
-        mode=PASSTHROUGH, mutating=True,
+        tool_id="t-signin",
+        source_id=source_id,
+        original_name="write_thing",
+        exposed_name="write_thing",
+        mode=PASSTHROUGH,
+        mutating=True,
     )
     repo.add_grant("t-signin", "grp-a", allow_mutating=True)
 

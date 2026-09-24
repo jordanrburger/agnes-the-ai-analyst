@@ -1,0 +1,93 @@
+"""``GET /api/admin/mcp-catalog`` and the duplicate-detection fields on
+``GET /api/admin/mcp-sources`` (#2828).
+"""
+
+from __future__ import annotations
+
+from src.db import get_system_db
+from src.repositories.mcp_sources import MCPSourceRepository
+
+
+def _hdr(seeded_app):
+    return {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+
+def _register(source_id: str, name: str, url: str) -> None:
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(id=source_id, name=name, transport="http", url=url)
+    conn.close()
+
+
+def test_catalog_entries_start_unconnected(seeded_app):
+    client = seeded_app["client"]
+    r = client.get("/api/admin/mcp-catalog", headers=_hdr(seeded_app))
+    assert r.status_code == 200, r.text
+    entries = r.json()["entries"]
+    assert entries, "catalog is empty"
+    github = next(e for e in entries if e["slug"] == "github")
+    assert github["connected"] is False
+    assert github["connected_source_id"] is None
+    assert "endpoint" in github and "auth_type" in github and "category" in github
+
+
+def test_registering_a_catalog_endpoint_marks_it_connected(seeded_app):
+    _register("cat_gh", "My GitHub connection", "https://api.githubcopilot.com/mcp/")
+    client = seeded_app["client"]
+
+    r = client.get("/api/admin/mcp-catalog", headers=_hdr(seeded_app))
+    github = next(e for e in r.json()["entries"] if e["slug"] == "github")
+    assert github["connected"] is True
+    assert github["connected_source_id"] == "cat_gh"
+    assert github["connected_enabled"] is True
+
+
+def test_url_variant_still_matches_the_catalog_entry(seeded_app):
+    """A trailing-slash / case difference from how an admin originally typed
+    the endpoint must not stop it from being recognized as connected."""
+    _register("cat_gh2", "gh", "HTTPS://API.githubcopilot.com/mcp")
+    client = seeded_app["client"]
+
+    r = client.get("/api/admin/mcp-catalog", headers=_hdr(seeded_app))
+    github = next(e for e in r.json()["entries"] if e["slug"] == "github")
+    assert github["connected"] is True
+    assert github["connected_source_id"] == "cat_gh2"
+
+
+def test_list_sources_flags_same_endpoint_rows_as_possible_duplicates(seeded_app):
+    _register("dup_a", "Github", "https://api.githubcopilot.com/mcp/")
+    _register("dup_b", "github", "https://api.githubcopilot.com/mcp")
+    _register("dup_c", "Slack", "https://mcp.slack.com/mcp")
+    client = seeded_app["client"]
+
+    r = client.get("/api/admin/mcp-sources", headers=_hdr(seeded_app))
+    assert r.status_code == 200, r.text
+    by_id = {row["id"]: row for row in r.json()}
+
+    assert by_id["dup_a"]["possible_duplicate"] is True
+    assert by_id["dup_b"]["possible_duplicate"] is True
+    assert by_id["dup_c"]["possible_duplicate"] is False
+
+
+def test_list_sources_carries_the_catalog_match_for_icon_display(seeded_app):
+    _register("icon_src", "our github", "https://api.githubcopilot.com/mcp/")
+    client = seeded_app["client"]
+
+    r = client.get("/api/admin/mcp-sources", headers=_hdr(seeded_app))
+    row = next(x for x in r.json() if x["id"] == "icon_src")
+    assert row["catalog_slug"] == "github"
+
+
+def test_list_sources_no_catalog_match_for_unrelated_url(seeded_app):
+    _register("plain_src", "internal tool", "https://internal.example.com/mcp")
+    client = seeded_app["client"]
+
+    r = client.get("/api/admin/mcp-sources", headers=_hdr(seeded_app))
+    row = next(x for x in r.json() if x["id"] == "plain_src")
+    assert row["catalog_slug"] is None
+    assert row["possible_duplicate"] is False
+
+
+def test_catalog_endpoint_requires_admin(seeded_app):
+    client = seeded_app["client"]
+    r = client.get("/api/admin/mcp-catalog", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"})
+    assert r.status_code == 403

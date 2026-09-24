@@ -1,0 +1,85 @@
+{
+  "_comment": "One-click MCP catalog (issue #2828). Each entry's endpoint was verified against the vendor's own docs — see the PR description for the source link per entry. Add an entry by appending an object here; no code change needed.",
+  "entries": [
+    {
+      "slug": "github",
+      "name": "GitHub",
+      "description": "Repositories, issues, pull requests and Actions on GitHub.",
+      "category": "Dev tools",
+      "endpoint": "https://api.githubcopilot.com/mcp/",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp/use-the-github-mcp-server"
+    },
+    {
+      "slug": "slack",
+      "name": "Slack",
+      "description": "Search channels, read threads and send messages in Slack.",
+      "category": "Communication",
+      "endpoint": "https://mcp.slack.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.slack.dev/ai/mcp/"
+    },
+    {
+      "slug": "linear",
+      "name": "Linear",
+      "description": "Issues, projects and cycles in Linear.",
+      "category": "Project management",
+      "endpoint": "https://mcp.linear.app/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://linear.app/docs/mcp"
+    },
+    {
+      "slug": "keboola-eu",
+      "name": "Keboola (EU / AWS)",
+      "description": "Keboola's own MCP server — storage, jobs, components and flows on the EU AWS stack.",
+      "category": "Data",
+      "endpoint": "https://mcp.eu-central-1.keboola.com/mcp",
+      "transport": "http",
+      "auth_type": "bearer",
+      "docs_url": "https://developers.keboola.com/mcp/"
+    },
+    {
+      "slug": "keboola-us",
+      "name": "Keboola (US / AWS)",
+      "description": "Keboola's own MCP server — storage, jobs, components and flows on the US AWS stack.",
+      "category": "Data",
+      "endpoint": "https://mcp.keboola.com/mcp",
+      "transport": "http",
+      "auth_type": "bearer",
+      "docs_url": "https://developers.keboola.com/mcp/"
+    },
+    {
+      "slug": "keboola-azure-ne",
+      "name": "Keboola (Azure North Europe)",
+      "description": "Keboola's own MCP server on the Azure North Europe stack.",
+      "category": "Data",
+      "endpoint": "https://mcp.north-europe.azure.keboola.com/mcp",
+      "transport": "http",
+      "auth_type": "bearer",
+      "docs_url": "https://developers.keboola.com/mcp/"
+    },
+    {
+      "slug": "keboola-gcp-eu",
+      "name": "Keboola (GCP Europe West 3)",
+      "description": "Keboola's own MCP server on the GCP Europe West 3 stack.",
+      "category": "Data",
+      "endpoint": "https://mcp.europe-west3.gcp.keboola.com/mcp",
+      "transport": "http",
+      "auth_type": "bearer",
+      "docs_url": "https://developers.keboola.com/mcp/"
+    },
+    {
+      "slug": "keboola-gcp-us",
+      "name": "Keboola (GCP US East 4)",
+      "description": "Keboola's own MCP server on the GCP US East 4 stack.",
+      "category": "Data",
+      "endpoint": "https://mcp.us-east4.gcp.keboola.com/mcp",
+      "transport": "http",
+      "auth_type": "bearer",
+      "docs_url": "https://developers.keboola.com/mcp/"
+    }
+  ]
+}

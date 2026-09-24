@@ -1613,9 +1613,7 @@ class TestAdminSessionsSmoke:
     def test_sessions_saved_views_list(self, seeded_app_both):
         """PG answers with the caller's views; the frozen DuckDB backend
         refuses with a typed 501 rather than a crash."""
-        r = seeded_app_both["client"].get(
-            "/api/admin/sessions/views", headers=_admin_headers(seeded_app_both)
-        )
+        r = seeded_app_both["client"].get("/api/admin/sessions/views", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 501), r.text
         if r.status_code == 501:
             assert r.json()["error"] == "requires_postgres_backend"
@@ -3830,6 +3828,9 @@ KNOWN_UNTESTED = {
     "DELETE /api/admin/mcp-sources/{source_id}/grants/{group_id}",
     "GET /api/admin/mcp-sources",
     "GET /api/admin/mcp-sources/{source_id}",
+    # One-click MCP catalog (#2828) — behavioral coverage in
+    # test_admin_mcp_catalog_endpoint.py and test_mcp_catalog.py.
+    "GET /api/admin/mcp-catalog",
     "GET /api/admin/mcp-tools",
     "GET /api/admin/mcp-tools/{tool_id}",
     "POST /api/admin/mcp-sources",
@@ -5431,7 +5432,6 @@ class TestSessionAnalysisSmoke:
         r = env["client"].get("/admin/session-analysis", headers=self._headers(env))
         assert r.status_code == 200, r.text
         assert "Session analysis" in r.text
-
 
     def test_status_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both

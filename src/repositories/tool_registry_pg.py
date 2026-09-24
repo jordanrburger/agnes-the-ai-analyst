@@ -6,8 +6,8 @@ Mirrors ``src/repositories/tool_registry.py``.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -22,7 +22,7 @@ class ToolRegistryPgRepository:
         self._engine = engine
 
     @staticmethod
-    def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    def _decode_row(row: dict[str, Any]) -> dict[str, Any]:
         d = dict(row)
         for k in ("input_schema", "pii_fields", "projection_map"):
             if d.get(k) is not None and isinstance(d[k], str):
@@ -40,21 +40,21 @@ class ToolRegistryPgRepository:
         original_name: str,
         exposed_name: str,
         mode: str,
-        table_id: Optional[str] = None,
-        input_schema: Optional[Dict[str, Any]] = None,
-        description: Optional[str] = None,
+        table_id: str | None = None,
+        input_schema: dict[str, Any] | None = None,
+        description: str | None = None,
         mutating: bool = False,
-        pii_fields: Optional[List[str]] = None,
-        rate_limit_pm: Optional[int] = None,
-        schedule: Optional[str] = None,
+        pii_fields: list[str] | None = None,
+        rate_limit_pm: int | None = None,
+        schedule: str | None = None,
         enabled: bool = True,
-        projection_map: Optional[Dict[str, str]] = None,
+        projection_map: dict[str, str] | None = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
         if mode == MATERIALIZE and not schedule:
             raise ValueError("materialize mode requires a schedule")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -105,7 +105,7 @@ class ToolRegistryPgRepository:
                 },
             )
 
-    def set_projection_map(self, tool_id: str, projection_map: Optional[Dict[str, str]]) -> None:
+    def set_projection_map(self, tool_id: str, projection_map: dict[str, str] | None) -> None:
         """Set (or clear, with ``None``) which columns the projection reads.
 
         Separate from ``upsert`` because the admin chooses this AFTER a fetch,
@@ -120,12 +120,12 @@ class ToolRegistryPgRepository:
                 ),
                 {
                     "pm": json.dumps(projection_map) if projection_map is not None else None,
-                    "now": datetime.now(timezone.utc),
+                    "now": datetime.now(UTC),
                     "tool_id": tool_id,
                 },
             )
 
-    def get(self, tool_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, tool_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -137,14 +137,14 @@ class ToolRegistryPgRepository:
             )
         return self._decode_row(dict(row)) if row else None
 
-    def list_all(self) -> List[Dict[str, Any]]:
+    def list_all(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(sa.text("SELECT * FROM tool_registry ORDER BY source_id, exposed_name")).mappings().all()
             )
         return [self._decode_row(dict(r)) for r in rows]
 
-    def list_for_source(self, source_id: str) -> List[Dict[str, Any]]:
+    def list_for_source(self, source_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -156,9 +156,30 @@ class ToolRegistryPgRepository:
             )
         return [self._decode_row(dict(r)) for r in rows]
 
-    def list_by_mode(self, mode: str, *, enabled_only: bool = True) -> List[Dict[str, Any]]:
+    def count_by_source_ids(self, source_ids: list[str]) -> dict[str, int]:
+        """Enabled tool count per source, for ``source_ids`` — ``{source_id: count}``.
+
+        Mirrors ``ToolRegistryRepository.count_by_source_ids`` — see there for
+        why the sources list needs a bulk primitive instead of an N+1
+        ``list_for_source`` call per row (#2828).
+        """
+        if not source_ids:
+            return {}
+        placeholders = ", ".join(f":s{i}" for i in range(len(source_ids)))
+        params: dict[str, Any] = {f"s{i}": sid for i, sid in enumerate(source_ids)}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT source_id, COUNT(*) AS n FROM tool_registry "
+                    f"WHERE source_id IN ({placeholders}) AND enabled = true GROUP BY source_id"
+                ),
+                params,
+            ).all()
+        return {r[0]: int(r[1]) for r in rows}
+
+    def list_by_mode(self, mode: str, *, enabled_only: bool = True) -> list[dict[str, Any]]:
         sql = "SELECT * FROM tool_registry WHERE mode = :mode"
-        params: Dict[str, Any] = {"mode": mode}
+        params: dict[str, Any] = {"mode": mode}
         if enabled_only:
             sql += " AND enabled = true"
         sql += " ORDER BY source_id, exposed_name"
@@ -166,7 +187,7 @@ class ToolRegistryPgRepository:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [self._decode_row(dict(r)) for r in rows]
 
-    def list_passthrough_for_groups(self, group_ids: List[str]) -> List[Dict[str, Any]]:
+    def list_passthrough_for_groups(self, group_ids: list[str]) -> list[dict[str, Any]]:
         if not group_ids:
             return []
         placeholders = ", ".join(f":g{i}" for i in range(len(group_ids)))
@@ -191,7 +212,7 @@ class ToolRegistryPgRepository:
             )
         return [self._decode_row(dict(r)) for r in rows]
 
-    def is_granted_to_groups(self, tool_id: str, group_ids: List[str]) -> bool:
+    def is_granted_to_groups(self, tool_id: str, group_ids: list[str]) -> bool:
         if not group_ids:
             return False
         placeholders = ", ".join(f":g{i}" for i in range(len(group_ids)))
@@ -229,7 +250,7 @@ class ToolRegistryPgRepository:
                 {"sid": source_id},
             )
 
-    def add_grant(self, tool_id: str, group_id: str, allow_mutating: Optional[bool] = None) -> None:
+    def add_grant(self, tool_id: str, group_id: str, allow_mutating: bool | None = None) -> None:
         """Insert-or-update a grant, tri-state on ``allow_mutating``:
 
         - ``None`` (default) — leave an existing grant's flag UNCHANGED
@@ -268,7 +289,7 @@ class ToolRegistryPgRepository:
                 {"tool_id": tool_id, "group_id": group_id},
             )
 
-    def grants_for_tool(self, tool_id: str) -> List[str]:
+    def grants_for_tool(self, tool_id: str) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text("SELECT group_id FROM tool_grants WHERE tool_id = :tool_id"),
@@ -276,7 +297,7 @@ class ToolRegistryPgRepository:
             ).all()
         return [r[0] for r in rows]
 
-    def grant_rows_for_tool(self, tool_id: str) -> List[Dict[str, Any]]:
+    def grant_rows_for_tool(self, tool_id: str) -> list[dict[str, Any]]:
         """Grants with their flags — ``[{"group_id", "allow_mutating"}, ...]``.
 
         ``grants_for_tool`` (bare group ids) stays for existing callers;
@@ -293,7 +314,7 @@ class ToolRegistryPgRepository:
             ).all()
         return [{"group_id": r[0], "allow_mutating": bool(r[1])} for r in rows]
 
-    def is_mutating_granted_to_groups(self, tool_id: str, group_ids: List[str]) -> bool:
+    def is_mutating_granted_to_groups(self, tool_id: str, group_ids: list[str]) -> bool:
         """True iff any of ``group_ids`` holds a grant on this tool with
         ``allow_mutating=TRUE`` (the v121 opt-in consumed by
         ``app.api.mcp_policy.check_mutating``)."""

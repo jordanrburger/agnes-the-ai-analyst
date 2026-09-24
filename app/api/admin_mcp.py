@@ -439,7 +439,7 @@ def _audit(
             params=params,
             params_before=params_before,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — best-effort audit write; must not fail the caller's actual request
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
@@ -489,6 +489,9 @@ def _serialize_source(
     *,
     has_vault_secret: bool = False,
     vault_secret_updated_at: str | None = None,
+    tool_count: int = 0,
+    possible_duplicate: bool = False,
+    catalog_match: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project a ``mcp_sources`` row to the API shape (timestamps as ISO).
 
@@ -498,6 +501,13 @@ def _serialize_source(
     last-rotated timestamp (ISO-8601, or ``None`` when unset/not computed by
     the caller) — distinct from ``updated_at`` below, which is the SOURCE
     row's own last-edit time, not the secret's.
+
+    ``tool_count`` — enabled tools registered for this source. Defaults to 0
+    because most callers of this serializer are computing exactly one row
+    (create/update) where no tools exist yet; ``list_mcp_sources`` and
+    ``get_mcp_source`` are the two callers that actually populate it (#2828 —
+    the list page's TOOLS column showed 0 for every row because nothing ever
+    passed this through).
     """
     return {
         "id": row.get("id"),
@@ -514,6 +524,16 @@ def _serialize_source(
         "connect_hint": row.get("connect_hint"),
         "has_vault_secret": has_vault_secret,
         "vault_secret_updated_at": vault_secret_updated_at,
+        "tool_count": tool_count,
+        # A same-endpoint sibling exists among the OTHER registered sources —
+        # e.g. the pre-existing "Github" / "github" rows. Surfaced so an admin
+        # can review and clean up; never merged or deleted automatically (#2828).
+        "possible_duplicate": possible_duplicate,
+        # Which catalog entry this row's endpoint matches, if any — lets the
+        # connected-sources table show the right brand icon even for a row
+        # that predates the catalog (registered by hand through the builder).
+        "catalog_slug": catalog_match["slug"] if catalog_match else None,
+        "catalog_icon_name": catalog_match["name"] if catalog_match else None,
         "url_policy_verdict": _url_policy_report(row),
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
@@ -687,14 +707,14 @@ def _probe_caller_user_id(src: dict[str, Any], user: dict) -> str | None:
     try:
         if per_user_secrets_repo().get(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # vault/db unavailable — keep the legacy path
+    except Exception:  # noqa: BLE001, S110 — vault/db unavailable; keep the legacy caller-less path
         pass
     try:
         from src.repositories import mcp_user_oauth_tokens_repo
 
         if mcp_user_oauth_tokens_repo().has(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # vault/db unavailable — keep the legacy path
+    except Exception:  # noqa: BLE001, S110 — vault/db unavailable; keep the legacy caller-less path
         pass
     return None
 
@@ -861,16 +881,78 @@ async def create_mcp_source(
     return {"id": source_id}
 
 
+@router.get("/mcp-catalog")
+async def list_mcp_catalog(
+    user: dict = Depends(require_admin),
+):
+    """The one-click catalog (#2828) merged with live connection state.
+
+    Read-only, admin-gated like every other route in this module. Each
+    catalog entry comes back with ``connected`` / ``connected_source_id`` /
+    ``connected_enabled`` — computed by matching the entry's endpoint
+    against every registered source's ``url`` (see
+    ``src.mcp_catalog.normalize_endpoint`` for why this is a URL match
+    rather than a stored foreign key). A catalog entry already connected
+    must never be offered "Connect" again — that is what makes this
+    endpoint also the thing that stops a future duplicate, not just a
+    display nicety.
+    """
+    from src import mcp_catalog
+
+    sources = mcp_sources_repo().list_all()
+    by_normalized_url: dict[str, dict[str, Any]] = {}
+    for s in sources:
+        norm = mcp_catalog.normalize_endpoint(s.get("url"))
+        if norm and norm not in by_normalized_url:
+            by_normalized_url[norm] = s
+
+    entries = []
+    for entry in mcp_catalog.load_catalog():
+        norm = mcp_catalog.normalize_endpoint(entry["endpoint"])
+        matched = by_normalized_url.get(norm)
+        entries.append(
+            {
+                **entry,
+                "has_icon": mcp_catalog.icon_path_for(entry["slug"]) is not None,
+                "connected": matched is not None,
+                "connected_source_id": matched["id"] if matched else None,
+                "connected_enabled": bool(matched.get("enabled")) if matched else None,
+            }
+        )
+    return {"entries": entries}
+
+
 @router.get("/mcp-sources")
 async def list_mcp_sources(
     enabled_only: bool = False,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    from collections import Counter
+
+    from src import mcp_catalog
+
     repo = mcp_sources_repo()
     rows = repo.list_all(enabled_only=enabled_only)
     secrets = shared_secrets_repo()
-    return [_serialize_source(r, has_vault_secret=secrets.has(r["id"])) for r in rows]
+    tool_counts = tool_registry_repo().count_by_source_ids([r["id"] for r in rows])
+    # Duplicate detection: two (or more) registered sources whose url
+    # normalizes to the same endpoint — same mechanism `/mcp-catalog` uses to
+    # decide "already connected", just applied to the rows against EACH
+    # OTHER instead of against the catalog. A row with no url (stdio) never
+    # normalizes to a non-empty string, so stdio sources are never flagged.
+    normalized_urls = [mcp_catalog.normalize_endpoint(r.get("url")) for r in rows]
+    dup_counts = Counter(u for u in normalized_urls if u)
+    return [
+        _serialize_source(
+            r,
+            has_vault_secret=secrets.has(r["id"]),
+            tool_count=tool_counts.get(r["id"], 0),
+            possible_duplicate=dup_counts.get(normalized_urls[i], 0) > 1,
+            catalog_match=mcp_catalog.match_catalog_entry(r.get("url")),
+        )
+        for i, r in enumerate(rows)
+    ]
 
 
 @router.get("/mcp-sources/{source_id}")
@@ -895,6 +977,7 @@ async def get_mcp_source(
         src,
         has_vault_secret=secrets.has(source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
+        tool_count=sum(1 for t in tools if t.get("enabled", True)),
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
@@ -1793,7 +1876,7 @@ async def preview_introspect_mcp_source(
     )
     try:
         tools = await mcp_extractor.introspect_source_async(row, caller_user_id=user["id"])
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — an upstream MCP server can raise almost anything; reported via 502, not swallowed
         logger.warning("preview introspect failed: %s", _exc_summary(exc))
         raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
     return {"tools": tools}
@@ -1916,7 +1999,7 @@ async def test_mcp_source(
         try:
             tools = await mcp_extractor.introspect_source_async(src, caller_user_id=_probe_caller_user_id(src, user))
             result = {"ok": True, "tool_count": len(tools), "error": None}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — an upstream MCP server can raise almost anything; reported in the test result, not swallowed
             summary = _exc_summary(exc)
             logger.warning("test connection failed for source %s: %s", source_id, summary)
             result = {"ok": False, "tool_count": 0, "error": summary}
@@ -2170,9 +2253,12 @@ async def update_mcp_tool(
         raise HTTPException(status_code=404, detail="mcp_tool_not_found")
 
     # If source_id is being changed, validate the new source exists.
-    if payload.source_id and payload.source_id != existing.get("source_id"):
-        if not mcp_sources_repo().get(payload.source_id):
-            raise HTTPException(status_code=404, detail="mcp_source_not_found")
+    if (
+        payload.source_id
+        and payload.source_id != existing.get("source_id")
+        and not mcp_sources_repo().get(payload.source_id)
+    ):
+        raise HTTPException(status_code=404, detail="mcp_source_not_found")
 
     merged = _merge_tool_patch(existing, payload)
     before = {k: existing.get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}

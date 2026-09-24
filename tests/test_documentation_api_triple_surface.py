@@ -411,9 +411,7 @@ def test_cli_subcommands_registered():
             last = i == len(tokens) - 1
             if tok in commands:
                 # A command consumes the rest of the path only if it IS the rest.
-                if last:
-                    return True
-                return False
+                return last
             if tok in groups:
                 group_info = groups[tok]
                 # A path may END on a group only when that group is itself
@@ -1404,6 +1402,15 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
+    "/api/admin/mcp-catalog": (
+        "the MCP sources admin page's own catalog-of-cards data (#2828) — a "
+        "static list of popular MCP servers merged with which are already "
+        "connected. An analyst has no use for a curated 'servers we could "
+        "connect' list (they cannot register sources at all — that's admin-"
+        "only), and an agent reaching it would learn nothing it can act on. "
+        "Connecting itself still goes through the existing, already-"
+        "classified /api/admin/mcp-sources create/secret/oauth endpoints."
+    ),
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/me/elevation": (
