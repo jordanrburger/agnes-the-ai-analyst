@@ -255,6 +255,7 @@ PATCH /api/memory/admin/{item_id}
 PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
 PATCH /api/v1/agents/{slug}/schedules/{schedule_id}
 POST /api/admin/agents/{agent_id}/revoke-tokens
+POST /api/admin/analytics/migrate
 POST /api/admin/authoring-suggestions/{sid}/approve
 POST /api/admin/authoring-suggestions/{sid}/reject
 POST /api/admin/bigquery/test-connection
@@ -267,6 +268,7 @@ POST /api/admin/data-packages/{pkg_id}/restore
 POST /api/admin/data-packages/{pkg_id}/tables
 POST /api/admin/data-packages/{pkg_id}/tools
 POST /api/admin/db/cancel/{job_id}
+POST /api/admin/db/migrate
 POST /api/admin/discover-and-register
 POST /api/admin/doctor/new-instance
 POST /api/admin/facts/stats/rebuild
@@ -326,6 +328,7 @@ POST /api/admin/run-jira-consistency-check
 POST /api/admin/run-jira-sla-poll
 POST /api/admin/run-knowledge-digests
 POST /api/admin/run-knowledge-migration
+POST /api/admin/run-knowledge-packaging
 POST /api/admin/run-reap-stuck-reviews
 POST /api/admin/run-retention-prune
 POST /api/admin/run-semantic-sources-refresh
@@ -344,8 +347,13 @@ POST /api/admin/server-config
 POST /api/admin/session-analysis/backfill/estimate
 POST /api/admin/session-analysis/run
 POST /api/admin/sharepoint/anonymization/preview
+POST /api/admin/sharepoint/connections/{connection_id}/acl-sync
 POST /api/admin/sharepoint/connections/{connection_id}/clone
 POST /api/admin/sharepoint/connections/{connection_id}/collections/consolidate
+POST /api/admin/sharepoint/connections/{connection_id}/extract
+POST /api/admin/sharepoint/connections/{connection_id}/extraction/retry-empty
+POST /api/admin/sharepoint/connections/{connection_id}/extraction/stop
+POST /api/admin/sharepoint/connections/{connection_id}/facts-extract
 POST /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims
 POST /api/admin/sharepoint/connections/{connection_id}/manual-sites
 POST /api/admin/sharepoint/connections/{connection_id}/scopes
@@ -353,6 +361,7 @@ POST /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 POST /api/admin/sharepoint/connections/{connection_id}/splits
 POST /api/admin/sharepoint/connections/{connection_id}/splits/merge
 POST /api/admin/sharepoint/connections/{connection_id}/subscriptions/ensure
+POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 POST /api/admin/sharepoint/connections/{connection_id}/webhook
 POST /api/admin/sharepoint/extraction/run-due
 POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel
@@ -385,6 +394,7 @@ POST /api/catalog/profile/{table_name}/refresh
 POST /api/chat/sessions
 POST /api/chat/sessions/{chat_id}/feedback
 POST /api/chat/sessions/{chat_id}/next-actions/accept
+POST /api/chat/sessions/{chat_id}/prepare
 POST /api/chat/sessions/{chat_id}/ticket
 POST /api/chat/status/ticket
 POST /api/chat/{session_id}/fork
@@ -394,6 +404,7 @@ POST /api/chat/{session_id}/leave
 POST /api/collections
 POST /api/collections/{collection_id}/files
 POST /api/collections/{collection_id}/files/{file_id}/move
+POST /api/collections/{collection_id}/files/{file_id}/reingest
 POST /api/data-apps
 POST /api/data-apps/compact-tables
 POST /api/data-apps/reap-idle
@@ -410,6 +421,7 @@ POST /api/facts/search
 POST /api/initial-workspace/applied
 POST /api/issues
 POST /api/issues/{issue_id}/comments
+POST /api/jobs
 POST /api/kai/mcp
 POST /api/marketplaces/sync-all
 POST /api/marketplaces/{marketplace_id}/sync
@@ -476,6 +488,7 @@ POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge
 POST /api/v1/agents/{slug}/schedules
 POST /api/v1/agents/{slug}/sessions
 POST /api/v1/agents/{slug}/webhooks
+POST /api/v1/sessions/{session_id}/cancel
 POST /api/v1/sessions/{session_id}/memories
 POST /api/v1/sessions/{session_id}/messages
 POST /api/v2/metadata-cache/refresh

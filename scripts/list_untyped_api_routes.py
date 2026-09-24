@@ -9,16 +9,22 @@ Tested: tests/test_api_response_typing_ratchet.py
 Key responsibilities:
 - Read the committed OpenAPI snapshot (tests/snapshots/openapi.json — never the
   live app, so the result is reproducible without building it) and print one
-  ``METHOD /path`` line per /api/ operation whose first success response
-  (200 or 201) has an ``application/json`` schema that says nothing:
-  ``{}``, a bare ``{"type": "object"}`` with no ``properties`` and no typed
+  ``METHOD /path`` line per /api/ operation with a success response whose
+  ``application/json`` schema says nothing: ``{}``, a bare
+  ``{"type": "object"}`` with no ``properties`` and no typed
   ``additionalProperties``, or an array of such.
 - ``--write`` stores the list in tests/snapshots/untyped_api_routes.txt; the
   ratchet test compares against it in both directions.
 
 Design constraints:
+- Every 2xx counts, not just 200/201. A ``202`` carries a body like any other
+  success, and a client that receives it needs to type it; censusing only the
+  first of a fixed pair left the accepted responses already in the snapshot
+  untracked and let a new 202-only route through the guard.
 - A response with no JSON content at all (HTML, redirect, 204) is NOT a
-  typing gap — it is not an API payload.
+  typing gap — it is not an API payload. That is also why the widening needs
+  no bodyless-status exclusion list: such a response declares no
+  ``application/json`` content, so it contributes nothing to the census.
 - ``$ref``, ``properties``, ``anyOf``/``oneOf``/``allOf``, ``enum`` and any
   scalar ``type`` count as typed; the ratchet is about "says nothing", not
   about how good the type is.
@@ -28,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -36,7 +43,9 @@ OPENAPI_PATH = REPO_ROOT / "tests" / "snapshots" / "openapi.json"
 SNAPSHOT_PATH = REPO_ROOT / "tests" / "snapshots" / "untyped_api_routes.txt"
 
 _METHODS = ("get", "post", "put", "patch", "delete")
-_SUCCESS = ("200", "201")
+#: Any success status. ``2XX`` is the OpenAPI range form; FastAPI does not
+#: emit it, but the snapshot is read as an OpenAPI document, not as our own.
+_SUCCESS = re.compile(r"^2(?:[0-9]{2}|XX)$", re.IGNORECASE)
 _TYPED_KEYS = ("$ref", "properties", "anyOf", "oneOf", "allOf", "enum")
 
 
@@ -57,14 +66,20 @@ def is_untyped_schema(schema: dict | None) -> bool:
     return False  # a scalar type is a type
 
 
-def _success_json_schema(operation: dict) -> dict | None:
-    responses = operation.get("responses", {})
-    for status in _SUCCESS:
-        if status in responses:
-            content = responses[status].get("content", {})
-            media = content.get("application/json")
-            return None if media is None else media.get("schema", {})
-    return None
+def _success_json_schemas(operation: dict) -> list[dict]:
+    """Every success JSON body the operation declares — all of them, not the first.
+
+    An operation that answers 200 with a model and 202 with ``{}`` has a payload
+    a client cannot type; stopping at the first success status hid exactly that.
+    """
+    out: list[dict] = []
+    for status, response in sorted(operation.get("responses", {}).items()):
+        if not _SUCCESS.match(status):
+            continue
+        media = (response.get("content") or {}).get("application/json")
+        if media is not None:
+            out.append(media.get("schema", {}))
+    return out
 
 
 def untyped_routes(spec: dict) -> list[str]:
@@ -76,7 +91,7 @@ def untyped_routes(spec: dict) -> list[str]:
             operation = item.get(method)
             if operation is None:
                 continue
-            if is_untyped_schema(_success_json_schema(operation)):
+            if any(is_untyped_schema(schema) for schema in _success_json_schemas(operation)):
                 out.add(f"{method.upper()} {path}")
     return sorted(out)
 

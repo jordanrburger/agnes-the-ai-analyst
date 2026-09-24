@@ -87,3 +87,57 @@ def test_snapshot_matches_openapi_snapshot(mod):
         + "\nRun: python scripts/list_untyped_api_routes.py --write"
     )
     assert current == committed, "snapshot must be sorted and de-duplicated; run --write"
+
+
+def test_an_accepted_only_route_is_censused(mod):
+    """202 is a success that carries a body. A route that only ever answers 202
+    used to fall out of the census entirely, so the untyped ones already in the
+    snapshot went untracked and a new one passed the guard."""
+    spec = {
+        "paths": {
+            "/api/jobs": {"post": {"responses": {"202": {"content": {"application/json": {"schema": {}}}}}}},
+            "/api/typed": {
+                "post": {"responses": {"202": {"content": {"application/json": {"schema": {"$ref": "#/x"}}}}}}
+            },
+        }
+    }
+    assert mod.untyped_routes(spec) == ["POST /api/jobs"]
+
+
+def test_an_untyped_success_counts_even_when_another_one_is_typed(mod):
+    """The census is per-operation, but the gap is per-response: a client that
+    gets the 202 cannot type it however good the 200 is. Stopping at the first
+    success status hid exactly that."""
+    spec = {
+        "paths": {
+            "/api/mixed": {
+                "post": {
+                    "responses": {
+                        "200": {"content": {"application/json": {"schema": {"$ref": "#/x"}}}},
+                        "202": {"content": {"application/json": {"schema": {"type": "object"}}}},
+                    }
+                }
+            }
+        }
+    }
+    assert mod.untyped_routes(spec) == ["POST /api/mixed"]
+
+
+def test_bodyless_and_error_responses_are_not_typing_gaps(mod):
+    """204 declares no body and 4xx/5xx are not the success payload. Neither may
+    drag a route into the census — the widening is to every 2xx that carries
+    JSON, not to every status."""
+    spec = {
+        "paths": {
+            "/api/deleted": {
+                "delete": {
+                    "responses": {
+                        "200": {"content": {"application/json": {"schema": {"$ref": "#/x"}}}},
+                        "204": {"description": "gone"},
+                        "422": {"content": {"application/json": {"schema": {}}}},
+                    }
+                }
+            }
+        }
+    }
+    assert mod.untyped_routes(spec) == []
