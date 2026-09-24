@@ -948,7 +948,9 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "tables_file_invalid_json"
 
-    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(self, client_as_user, fake_runner, api_env):
+    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(
+        self, client_as_user, fake_runner, api_env
+    ):
         """A well-formed file that CAN be parsed still can't be applied here
         — `data_app_tables` is Postgres-only (A3 PG-first ratchet) — but that
         must surface as a distinct, named error rather than an unhandled 500
@@ -966,7 +968,9 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "requires_postgres_backend"
 
-    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(self, client_as_user, fake_runner, api_env):
+    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(
+        self, client_as_user, fake_runner, api_env
+    ):
         """Mirrors `redeploy_current`'s own clone-slug resolution: a draft
         shares its parent's repo and reads `agnes-config/tables.json` off
         its OWN pinned branch, not `agnes-live`. Landing on
