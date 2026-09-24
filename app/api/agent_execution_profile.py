@@ -32,7 +32,7 @@ import logging
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent_execution_policy import (
@@ -46,6 +46,7 @@ from app.agent_execution_policy import (
 from app.api.agents_admin import _load_agent
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.auth.human_witnessed import deny_non_human
 from src.audit_helpers import log_safe
 from src.repositories import agent_execution_profiles_repo
 
@@ -106,11 +107,13 @@ def _response(agent_id: str, row: dict[str, Any] | None) -> dict[str, Any]:
 @router.get("/{agent_id}/execution-profile")
 def get_execution_profile(
     agent_id: str,
+    request: Request,
     # A stack-surface PAT qualifies: this is the caller's own agent
     # configuration (same class as schedule cadence), not a data read.
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict[str, Any]:
+    deny_non_human(user, request, what="The execution profile")
     _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
     row = agent_execution_profiles_repo().get(agent_id)
     return _response(agent_id, row)
@@ -119,10 +122,12 @@ def get_execution_profile(
 @router.put("/{agent_id}/execution-profile")
 def put_execution_profile(
     agent_id: str,
+    request: Request,
     payload: ExecutionProfileBody,
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict[str, Any]:
+    deny_non_human(user, request, what="The execution profile")
     _load_agent(agent_id, user, conn, require_owner=True)
     # Resolved BEFORE validation: on the DuckDB backend the feature does not
     # exist, and a 422 about a ceiling there would describe a bound nobody

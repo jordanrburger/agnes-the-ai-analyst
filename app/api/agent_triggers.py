@@ -50,6 +50,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.client_ip import trusted_client_ip
 from app.auth.dependencies import require_session_or_user_pat, require_session_token
+from app.auth.human_witnessed import deny_non_human
 from app.auth.public_url import public_base_url
 from src import agent_triggers as core
 from src.audit_helpers import log_safe
@@ -242,6 +243,7 @@ async def list_triggers(
     request: Request,
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
 ):
+    deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     rows = agent_triggers_repo().list_for_agent(agent["id"])
     return {"data": [_serialize(r, request) for r in rows], "has_more": False, "next_cursor": None}
@@ -254,6 +256,7 @@ async def create_trigger(
     request: Request,
     user: dict = Depends(require_session_token),
 ):
+    deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     repo = agent_triggers_repo()
 
@@ -310,6 +313,7 @@ async def update_trigger(
     request: Request,
     user: dict = Depends(require_session_token),
 ):
+    deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     repo = agent_triggers_repo()
     _load_trigger(agent, trigger_id)
@@ -352,9 +356,11 @@ async def update_trigger(
 @router.delete("/{slug}/triggers/{trigger_id}", status_code=204)
 async def delete_trigger(
     slug: str,
+    request: Request,
     trigger_id: str,
     user: dict = Depends(require_session_token),
 ):
+    deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     _load_trigger(agent, trigger_id)
     agent_triggers_repo().delete(trigger_id)
@@ -375,6 +381,7 @@ async def rotate_trigger_secret(
     payload: RotateSecretRequest | None = None,
     user: dict = Depends(require_session_token),
 ):
+    deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     row = _load_trigger(agent, trigger_id)
     secret_value = _resolve_secret(row["verifier"], payload.secret if payload else None)
@@ -396,10 +403,12 @@ async def rotate_trigger_secret(
 @router.get("/{slug}/triggers/{trigger_id}/deliveries")
 async def list_trigger_deliveries(
     slug: str,
+    request: Request,
     trigger_id: str,
     limit: int = Query(50, ge=1, le=_MAX_DELIVERIES_PAGE),
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
 ):
+    deny_non_human(user, request, what="Inbound triggers are")
     agent = _load_agent_by_slug(slug, user)
     _load_trigger(agent, trigger_id)
     rows = agent_triggers_repo().list_deliveries(trigger_id, limit=limit)

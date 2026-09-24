@@ -40,7 +40,7 @@ from pydantic import BaseModel
 from app.api.agents_admin import _err, _load_agent
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
-from app.chat.session_principal_guard import deny_principal
+from app.auth.human_witnessed import deny_non_human
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.agent_credentials import (
     BINDING_KINDS,
@@ -77,14 +77,8 @@ class SetCredentialBody(BaseModel):
 
 def _deny_non_human(user: Any, request: Request) -> None:
     """Refuse every credential that is not a human at a keyboard — see the
-    module docstring."""
-    deny_principal(user)
-    if getattr(request.state, "chat_session_id", None):
-        raise _err(
-            403,
-            "not_available_to_agent_session",
-            "Agent credentials are managed by the agent's owner, not from inside a session",
-        )
+    module docstring and ``app.auth.human_witnessed``."""
+    deny_non_human(user, request, what="Agent credentials are")
 
 
 def _validate_mcp_source(agent: dict[str, Any], ref: str, config: dict[str, Any] | None) -> dict[str, Any]:

@@ -35,12 +35,13 @@ import logging
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from app.api.agents_admin import _err, _load_agent
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.auth.human_witnessed import deny_non_human
 from app.chat import tool_approvals as ta
 from src.audit_helpers import log_safe
 from src.repositories import agent_tool_approvals_repo, mcp_sources_repo, tool_registry_repo
@@ -155,11 +156,13 @@ def _payload(agent: dict[str, Any], keys: list[str]) -> dict[str, Any]:
 @router.get("/{agent_id}/tool-approvals")
 async def get_tool_approvals(
     agent_id: str,
+    request: Request,
     user: dict = Depends(_SESSION_OR_USER_PAT),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     # Resolve the PG-only repo first: on the DuckDB backend this is the typed
     # 501 whatever the agent id, rather than a 404-or-501 depending on it.
+    deny_non_human(user, request, what="Unattended tool approvals are")
     repo = agent_tool_approvals_repo()
     agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
     keys = repo.list_keys(agent_id)
@@ -169,10 +172,12 @@ async def get_tool_approvals(
 @router.put("/{agent_id}/tool-approvals")
 async def put_tool_approvals(
     agent_id: str,
+    request: Request,
     payload: ToolApprovalsRequest,
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    deny_non_human(user, request, what="Unattended tool approvals are")
     repo = agent_tool_approvals_repo()
     agent = _load_agent(agent_id, user, conn, require_owner=True)
     current = set(repo.list_keys(agent_id))
