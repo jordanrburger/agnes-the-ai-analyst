@@ -1,55 +1,59 @@
-import type { Page } from '@playwright/test';
-import { expect } from '@playwright/test';
-import { GATE_CLOCK } from '../../playwright.config';
-import type { Manifest, PageEntry } from './manifest';
+import type { Page } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { GATE_CLOCK } from '../../playwright.config'
+import type { Manifest, PageEntry } from './manifest'
 
-const DEFAULT_SETTLE_MS = 300;
+const DEFAULT_SETTLE_MS = 300
 
 /** Pages already carrying the fixed clock. Playwright installs a clock into a page ONCE — a second
  *  `page.clock.install` on the same page throws — and both `selftest` and `legacy` render twice on
  *  one page, so `installClock` must be a no-op the second time. */
-const clocked = new WeakSet<Page>();
+const clocked = new WeakSet<Page>()
 /** Pages already carrying the mask stylesheet hook — tracked apart from the clock so the a11y gate
  *  can take the clock without the masks. */
-const masked = new WeakSet<Page>();
+const masked = new WeakSet<Page>()
 /** Pages whose seed has already run. Unlike the clock, a seed is not idempotent in general — a
  *  POST that inserts a row inserts it again — and both legacy comparisons audit two paths on ONE
  *  page. Seeding a second time would leave the twins looking at different data, and the comparison
  *  would then be about the seed rather than about the rewrite. */
-const seeded = new WeakSet<Page>();
+const seeded = new WeakSet<Page>()
 
 /** Install the fixed clock before the FIRST navigation on a page; a no-op on every later call. */
-export async function installClock(page: Page, _entry: PageEntry, _manifest: Manifest): Promise<void> {
-  if (clocked.has(page)) return;
-  clocked.add(page);
-  await page.clock.install({ time: GATE_CLOCK });
+export async function installClock(
+  page: Page,
+  _entry: PageEntry,
+  _manifest: Manifest,
+): Promise<void> {
+  if (clocked.has(page)) return
+  clocked.add(page)
+  await page.clock.install({ time: GATE_CLOCK })
 }
 
 /** Hide the masked regions (global + per-page selectors) on every navigation of this page.
  *  PARITY ONLY: `visibility:hidden` removes a region from the accessibility tree, so masking before
  *  axe would silently drop it from the audit — the a11y gate calls `installClock`, never this. */
 export async function applyMasks(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
-  if (masked.has(page)) return;
-  masked.add(page);
-  const masks = [...manifest.globalMasks, ...entry.masks];
+  if (masked.has(page)) return
+  masked.add(page)
+  const masks = [...manifest.globalMasks, ...entry.masks]
   if (masks.length > 0) {
     // visibility (not display) keeps the layout the masked element occupies.
     await page.addInitScript((selectors: string) => {
       document.addEventListener('DOMContentLoaded', () => {
-        const style = document.createElement('style');
-        style.setAttribute('data-gate-mask', '');
-        style.textContent = `${selectors}{visibility:hidden !important}`;
-        document.head.appendChild(style);
-      });
-    }, masks.join(','));
+        const style = document.createElement('style')
+        style.setAttribute('data-gate-mask', '')
+        style.textContent = `${selectors}{visibility:hidden !important}`
+        document.head.appendChild(style)
+      })
+    }, masks.join(','))
   }
 }
 
 /** The parity gate's preparation: clock + masks, both idempotent per page (both renders of a
  *  comparison share one page, and they share one `entry`, so the masks are the same too). */
 export async function preparePage(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
-  await installClock(page, entry, manifest);
-  await applyMasks(page, entry, manifest);
+  await installClock(page, entry, manifest)
+  await applyMasks(page, entry, manifest)
 }
 
 /** Fail loudly when the page under test is not the page that was requested. Playwright follows
@@ -57,29 +61,38 @@ export async function preparePage(page: Page, entry: PageEntry, manifest: Manife
  *  every page "match" the login form, and a `/` redirect (a feature switch off, a Postgres-only page
  *  on the DuckDB dev server) would audit the HOME page under the gated route's name. A page that
  *  legitimately cannot render here carries a `skip` with a reason; nothing is audited by proxy. */
-export type LandingPhase = 'on load' | 'after settling';
+export type LandingPhase = 'on load' | 'after settling'
 
-export async function assertLanded(page: Page, requested: string, phase: LandingPhase = 'on load'): Promise<void> {
-  const url = new URL(page.url());
-  expect(url.pathname, `${requested} redirected to the login page ${phase} — is LOCAL_DEV_MODE=1 set on the server?`)
-    .not.toBe('/login');
-  const remedy = phase === 'on load'
-    ? 'enable its feature switch in web/gates/serve.sh or give it a "skip" with a reason in pages.json'
-    : 'a script on the page redirected after the page had already landed, so the capture and the axe audit '
-      + 'would both be of that page under this route\'s name — fix the route, or give it a "skip" with a reason in pages.json';
-  expect(url.pathname, `${requested} redirected to ${url.pathname} ${phase} — ${remedy}`).toBe(requested);
+export async function assertLanded(
+  page: Page,
+  requested: string,
+  phase: LandingPhase = 'on load',
+): Promise<void> {
+  const url = new URL(page.url())
+  expect(
+    url.pathname,
+    `${requested} redirected to the login page ${phase} — is LOCAL_DEV_MODE=1 set on the server?`,
+  ).not.toBe('/login')
+  const remedy =
+    phase === 'on load'
+      ? 'enable its feature switch in web/gates/serve.sh or give it a "skip" with a reason in pages.json'
+      : 'a script on the page redirected after the page had already landed, so the capture and the axe audit ' +
+        'would both be of that page under this route\'s name — fix the route, or give it a "skip" with a reason in pages.json'
+  expect(url.pathname, `${requested} redirected to ${url.pathname} ${phase} — ${remedy}`).toBe(
+    requested,
+  )
 }
 
 /** Wait for fonts, an optional page-specific selector, then a short settle for fetch-populated tables. */
 export async function settle(page: Page, entry: PageEntry): Promise<void> {
-  await page.waitForLoadState('load');
-  await page.evaluate(() => (document as Document & { fonts: FontFaceSet }).fonts.ready);
-  if (entry.waitFor) await page.locator(entry.waitFor).first().waitFor({ state: 'visible' });
-  await page.waitForTimeout(entry.settleMs ?? DEFAULT_SETTLE_MS);
+  await page.waitForLoadState('load')
+  await page.evaluate(() => (document as Document & { fonts: FontFaceSet }).fonts.ready)
+  if (entry.waitFor) await page.locator(entry.waitFor).first().waitFor({ state: 'visible' })
+  await page.waitForTimeout(entry.settleMs ?? DEFAULT_SETTLE_MS)
 }
 
 export async function capture(page: Page): Promise<Buffer> {
-  return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', scale: 'css' });
+  return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', scale: 'css' })
 }
 
 /** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture.
@@ -89,11 +102,11 @@ export async function capture(page: Page): Promise<Buffer> {
  *  clock. Seed through `page.request` (API calls share the browser context's cookies) or `page.goto`
  *  (UI-driven seeding) — either way the later renderOnce sees the data. */
 export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
-  if (!entry.seed || seeded.has(page)) return;
-  seeded.add(page);
-  await installClock(page, entry, manifest);
-  const mod = (await import(`../seed/${entry.seed}.ts`)) as { seed: (page: Page) => Promise<void> };
-  await mod.seed(page);
+  if (!entry.seed || seeded.has(page)) return
+  seeded.add(page)
+  await installClock(page, entry, manifest)
+  const mod = (await import(`../seed/${entry.seed}.ts`)) as { seed: (page: Page) => Promise<void> }
+  await mod.seed(page)
 }
 
 /** Navigate to `path` and prove the page under test is the real one: a response arrived, it is the
@@ -103,10 +116,13 @@ export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest):
  *  and axe-audited as if it were the page — a green gate over a broken route. Both gates go through
  *  here so neither can drift into checking less than the other. */
 export async function gotoPage(page: Page, path: string): Promise<void> {
-  const response = await page.goto(path, { waitUntil: 'load' });
-  expect(response, `${path}: no response`).not.toBeNull();
-  await assertLanded(page, path);
-  expect(response!.status(), `${path}: server answered ${response!.status()} — the gate would otherwise check the error page under this route's name`).toBeLessThan(400);
+  const response = await page.goto(path, { waitUntil: 'load' })
+  expect(response, `${path}: no response`).not.toBeNull()
+  await assertLanded(page, path)
+  expect(
+    response!.status(),
+    `${path}: server answered ${response!.status()} — the gate would otherwise check the error page under this route's name`,
+  ).toBeLessThan(400)
 }
 
 /** Navigate, settle, and prove the landing a SECOND time — the entry point both gates use.
@@ -121,13 +137,18 @@ export async function gotoPage(page: Page, path: string): Promise<void> {
  *  measurement actually happens. Both gates come through here for the same reason they share
  *  `gotoPage`: neither can drift into measuring a page the other would have refused. */
 export async function gotoSettled(page: Page, path: string, entry: PageEntry): Promise<void> {
-  await gotoPage(page, path);
-  await settle(page, entry);
-  await assertLanded(page, path, 'after settling');
+  await gotoPage(page, path)
+  await settle(page, entry)
+  await assertLanded(page, path, 'after settling')
 }
 
-export async function renderOnce(page: Page, path: string, entry: PageEntry, manifest: Manifest): Promise<Buffer> {
-  await preparePage(page, entry, manifest);
-  await gotoSettled(page, path, entry);
-  return capture(page);
+export async function renderOnce(
+  page: Page,
+  path: string,
+  entry: PageEntry,
+  manifest: Manifest,
+): Promise<Buffer> {
+  await preparePage(page, entry, manifest)
+  await gotoSettled(page, path, entry)
+  return capture(page)
 }
