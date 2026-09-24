@@ -295,6 +295,60 @@ def test_a_data_token_never_outlives_its_session(live_reader):
     assert claims["exp"] <= int(time.time()) + 61
 
 
+def _sign_out(client: TestClient) -> None:
+    client.get("/_signout", headers=HTML)
+    done = client.post("/_signout", data={"csrf_token": client.cookies[CSRF_COOKIE]}, headers={**HTML, **SAME_ORIGIN})
+    assert done.status_code == 200, done.text
+
+
+def test_sign_out_revokes_the_cookie_server_side(reader, reader_state):
+    """A replayed copy of the cookie is dead after sign-out, not just forgotten."""
+    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
+    client = _session(reader, ANALYST)
+    captured = client.cookies[VIEWER_COOKIE]
+    assert client.get(f"/p/{SHARE}", headers=JSON).status_code == 200
+    _sign_out(client)
+    replay = TestClient(reader.app, base_url=BASE_URL)
+    replay.cookies.set(VIEWER_COOKIE, captured, domain=HOST)
+    assert replay.get(f"/p/{SHARE}", headers=JSON).status_code == 401
+
+
+def test_sign_out_ends_only_that_reader_session(reader, reader_state):
+    """Another reader session of the same user (another browser) is untouched."""
+    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
+    other = _session(TestClient(reader.app, base_url=BASE_URL), ANALYST)
+    _sign_out(_session(reader, ANALYST))
+    assert other.get(f"/p/{SHARE}", headers=JSON).status_code == 200
+
+
+def test_a_data_token_dies_with_a_reader_sign_out(live_reader):
+    client = _session(live_reader, ANALYST)
+    token = _data_token_from_page(client)
+    fresh = TestClient(live_reader.app, base_url=BASE_URL)
+    assert fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    _sign_out(client)
+    response = fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+
+
+def test_a_cookie_without_a_reader_session_id_attests_nobody(reader, reader_state):
+    """Only a session sign-out can revoke is accepted."""
+    from app.auth.jwt import create_access_token
+    from src.artifacts.secrets import HOST_CLAIM, ISSUED_MS_CLAIM, VIEWER_TOKEN_TYPE
+
+    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
+    legacy = create_access_token(
+        ANALYST,
+        "",
+        timedelta(hours=1),
+        typ=VIEWER_TOKEN_TYPE,
+        extra_claims={HOST_CLAIM: HOST, ISSUED_MS_CLAIM: int(time.time() * 1000)},
+    )
+    reader.cookies.set(VIEWER_COOKIE, legacy, domain=HOST)
+    assert reader.get(f"/p/{SHARE}", headers=JSON).status_code == 401
+
+
 def test_an_unbound_data_token_is_refused(live_reader):
     token = mint_data_token({"id": "pub_1", "share_generation": 0}, user_id=ANALYST, queries_hash="")
     response = live_reader.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"})

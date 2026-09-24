@@ -356,6 +356,189 @@ def _view_as_epoch_ms(viewer_user_id: str) -> int:
         return 0
 
 
+#: Coordination key prefix for "this reader session was signed out". See
+#: :func:`end_reader_session`.
+_READER_SESSION_END_PREFIX = "artifacts:reader-session-ended:"
+
+
+def end_reader_session(reader_session_id: str, expires_s: int) -> bool:
+    """Record that the reader session ``reader_session_id`` was signed out.
+
+    ``/_signout`` used to delete the browser's cookie and nothing else: the
+    same cookie replayed, and every data token a document held under it,
+    kept reading until they expired. This record, in the coordination
+    backend the handoff already depends on, is what the cookie check
+    (:func:`_viewer_user`) and the data-token binding (:func:`_binding_holds`)
+    consult. Only THIS reader session: the main-origin session and any other
+    browser's reader session are untouched. Kept until the cookie itself
+    would have expired, after which nothing that carries the id verifies.
+    ``False`` when the record could not be written.
+    """
+    import time as _time
+
+    from src.artifacts.secrets import DEFAULT_COOKIE_TTL_SECONDS
+
+    if not reader_session_id:
+        return False
+    try:
+        from app.coordination.factory import coordination
+
+        remaining = int(expires_s or 0) - int(_time.time())
+        ttl_s = max(1, remaining) if expires_s else DEFAULT_COOKIE_TTL_SECONDS
+        coordination().kv_set(_READER_SESSION_END_PREFIX + reader_session_id, "1", ttl_s=ttl_s)
+        return True
+    except Exception:  # the caller still clears the cookie; logged below
+        import logging
+
+        logging.getLogger(__name__).warning("could not record a reader-host sign-out", exc_info=True)
+        return False
+
+
+def reader_session_ended(reader_session_id: str) -> bool:
+    """Whether a reader session was signed out — or cannot be told apart
+    from one that was.
+
+    Fails CLOSED: a session with no id (minted before ids existed) and an
+    unreadable coordination backend both read as ended. The browser is then
+    sent through the handoff again, which needs that same backend, so an
+    outage costs nothing a signed-in reader could otherwise have done.
+    """
+    if not reader_session_id:
+        return True
+    try:
+        from app.coordination.factory import coordination
+
+        return coordination().kv_get(_READER_SESSION_END_PREFIX + reader_session_id) is not None
+    except Exception:  # noqa: BLE001 — unknown reads as ended, see above
+        return True
+
+
+def origin_credential(request: Request) -> dict | None:
+    """The main-origin credential ``request`` authenticated with, as the
+    binding a handoff or embed code (and the reader session it produces)
+    carries: ``{"k": "session", "iat", "exp"}`` for a session JWT,
+    ``{"k": "pat", "jti"}`` for a PAT, ``{"k": "dev"}`` on a
+    ``LOCAL_DEV_MODE`` stack, where no credential exists at all.
+
+    Same precedence as ``app.auth.dependencies.get_current_user``: the
+    ``Authorization`` header first, then the ``access_token`` cookie.
+    ``None`` for anything else (a restricted principal's token, a service
+    token, a Storage API header) — such a caller is not handed a reader
+    session.
+    """
+    from app.auth.dependencies import is_local_dev_mode
+
+    if is_local_dev_mode():
+        return {"k": "dev"}
+    header = request.headers.get("authorization") or ""
+    token = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else ""
+    if not token:
+        token = request.cookies.get("access_token") or ""
+    if not token:
+        return None
+    from app.auth.jwt import verify_token
+
+    payload = verify_token(token) or {}
+    typ = payload.get("typ")
+    if typ == "pat" and payload.get("jti"):
+        return {"k": "pat", "jti": str(payload["jti"])}
+    if typ in (None, "session") and payload.get("iat"):
+        try:
+            return {"k": "session", "iat": int(payload["iat"]), "exp": int(payload.get("exp") or 0)}
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def origin_binding(request: Request, user_id: str) -> dict | None:
+    """What a handoff or embed code minted for ``user_id`` on the main origin
+    is bound to: ``{"origin", "issued_ms", "admin"}``, or ``None`` when the
+    request carries no credential a reader session may ride on.
+
+    ``admin`` is whose view-as governs it — the viewer when this request is
+    an admin's view-as of ``user_id``, else ``user_id`` — and ``issued_ms``
+    is the moment of minting: both are what :func:`live_session_user`
+    checks at redemption, so a revocation, a deactivation or a view-as change
+    between minting and redeeming spends the code for nothing.
+    """
+    import time as _time
+
+    origin = origin_credential(request)
+    if origin is None:
+        return None
+    from app.auth import view_as as _view_as
+
+    admin = str(user_id)
+    ticket = _view_as.active_ticket()
+    if ticket is not None and ticket.target_user_id == str(user_id):
+        admin = str(ticket.viewer_user_id)
+    return {"origin": origin, "issued_ms": int(_time.time() * 1000), "admin": admin}
+
+
+def code_binding_user(binding: Any, user_id: str) -> dict | None:
+    """The user a handoff or embed code bound by :func:`origin_binding` may
+    still be redeemed as, or ``None`` — :func:`live_session_user` against
+    the binding's own issue time and originating credential."""
+    if not isinstance(binding, dict) or not isinstance(binding.get("origin"), dict):
+        return None
+    try:
+        issued_ms = int(binding.get("issued_ms") or 0)
+    except (TypeError, ValueError):
+        return None
+    if not issued_ms or not user_id:
+        return None
+    admin = str(binding.get("admin") or "") or None
+    return live_session_user(str(user_id), admin, issued_ms, origin=binding["origin"])
+
+
+def _pat_live(jti: str, subject: str) -> bool:
+    """The PAT ``jti`` still exists for ``subject``, unrevoked and unexpired."""
+    from app.auth.pat_resolver import pat_is_expired
+    from src.repositories import access_token_repo
+
+    record = access_token_repo().get_by_id(jti) if jti else None
+    return (
+        record is not None
+        and str(record.get("user_id") or "") == str(subject)
+        and record.get("revoked_at") is None
+        and not pat_is_expired(record)
+    )
+
+
+def origin_credential_live(origin: dict, owner: Any) -> bool:
+    """Whether the main-origin credential ``origin`` (:func:`origin_credential`)
+    is still live for ``owner`` — the account it authenticated.
+
+    A session JWT: not past its ``exp`` and not older than the owner's
+    ``session_revoked_before`` floor, compared against the JWT's OWN issue
+    time — a reader session minted from it inherits that age, it does not
+    start a new one. A PAT: the row, exactly as for a PAT bearer. ``dev``:
+    only while the stack is still in ``LOCAL_DEV_MODE``. Anything else fails
+    closed.
+    """
+    import time as _time
+
+    from app.auth.pat_resolver import session_revoked
+
+    kind = origin.get("k") if isinstance(origin, dict) else None
+    if kind == "session":
+        try:
+            iat = int(origin.get("iat") or 0)
+            exp = int(origin.get("exp") or 0)
+        except (TypeError, ValueError):
+            return False
+        if not iat or (exp and _time.time() >= exp):
+            return False
+        return not session_revoked(owner, iat)
+    if kind == "pat":
+        return _pat_live(str(origin.get("jti") or ""), str(owner.get("id") or ""))
+    if kind == "dev":
+        from app.auth.dependencies import is_local_dev_mode
+
+        return is_local_dev_mode()
+    return False
+
+
 def session_is_stale(session: Any) -> bool:
     """Whether a view-as change happened after this viewer session was minted.
 
@@ -383,7 +566,7 @@ def account_usable(user: Any) -> bool:
     return user is not None and bool(user.get("active", True)) and not user.get("deactivated_at")
 
 
-def live_session_user(user_id: str, admin_id: str | None, issued_ms: int) -> dict | None:
+def live_session_user(user_id: str, admin_id: str | None, issued_ms: int, *, origin: dict | None = None) -> dict | None:
     """The user a reader session issued at ``issued_ms`` still attests, or ``None``.
 
     One rule for every reader identity that rides on a session — the
@@ -398,7 +581,10 @@ def live_session_user(user_id: str, admin_id: str | None, issued_ms: int) -> dic
       sessions revoked after ``issued_ms`` (``session_revoked_before``, the
       floor logout / password change / admin revoke move on the main
       origin). A view-as session is the admin's session: it ends when the
-      admin signs out or is deactivated, not when the viewed-as person does.
+      admin signs out or is deactivated, not when the viewed-as person does;
+    * ``origin`` — the main-origin credential the session was handed off
+      from (:func:`origin_credential`), when known — must still be live for
+      that owner (:func:`origin_credential_live`).
     """
     from app.auth.pat_resolver import session_revoked
     from src.repositories import users_repo
@@ -417,6 +603,8 @@ def live_session_user(user_id: str, admin_id: str | None, issued_ms: int) -> dic
             return None
     if session_revoked(owner, issued_s):
         return None
+    if origin is not None and not origin_credential_live(origin, owner):
+        return None
     return user
 
 
@@ -434,9 +622,9 @@ def _viewer_user(request: Request, host: str) -> Any:
     (:func:`live_session_user`), attests nobody.
     """
     session = _current_session(request, host)
-    if session is None:
+    if session is None or reader_session_ended(session.reader_session_id):
         return None
-    return live_session_user(session.user_id, _session_admin(session), session.issued_ms)
+    return live_session_user(session.user_id, _session_admin(session), session.issued_ms, origin=session.origin)
 
 
 def _pat_user(request: Request) -> tuple[Any, str | None]:
@@ -478,7 +666,10 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
                 "sms": int(session.issued_ms or 0),
                 "sadm": _session_admin(session) or "",
                 "sexp": int(session.expires_s or 0),
+                "rsid": session.reader_session_id,
             }
+            if session.origin is not None:
+                binding["org"] = dict(session.origin)
     else:
         user, jti = _pat_user(request)
         if user is not None:
@@ -877,8 +1068,9 @@ def _binding_holds(claims: dict, subject: str) -> bool:
     """Whether the credential a data token was minted under is still live.
 
     ``cookie``: the reader session's own rule (:func:`live_session_user`) —
-    account usable, sessions not revoked since, no view-as change since —
-    plus the session's expiry. ``pat``: the PAT row still exists for this
+    account usable, sessions not revoked since, no view-as change since, the
+    originating main-origin credential still live — plus the session's
+    expiry and its not having been signed out (:func:`reader_session_ended`). ``pat``: the PAT row still exists for this
     subject, unrevoked and unexpired. Anything else, including no binding at
     all, fails closed.
     """
@@ -896,20 +1088,16 @@ def _binding_holds(claims: dict, subject: str) -> bool:
             return False
         if not issued_ms or (session_exp and _time.time() >= session_exp):
             return False
+        # Signed out of the reader host since: the token dies with the cookie.
+        if reader_session_ended(str(binding.get("rsid") or "")):
+            return False
+        origin = binding.get("org")
+        if origin is not None and not isinstance(origin, dict):
+            return False
         admin = str(binding.get("sadm") or "") or None
-        return live_session_user(subject, admin, issued_ms) is not None
+        return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     if kind == "pat":
-        from app.auth.pat_resolver import pat_is_expired
-        from src.repositories import access_token_repo
-
-        jti = str(binding.get("pjti") or "")
-        record = access_token_repo().get_by_id(jti) if jti else None
-        return (
-            record is not None
-            and str(record.get("user_id") or "") == subject
-            and record.get("revoked_at") is None
-            and not pat_is_expired(record)
-        )
+        return _pat_live(str(binding.get("pjti") or ""), subject)
     return False
 
 
@@ -1016,13 +1204,17 @@ __all__ = [
     "ReaderContext",
     "account_usable",
     "charge_password_attempt",
+    "code_binding_user",
     "csrf_ok",
+    "end_reader_session",
     "live_session_user",
     "mint_csrf",
     "mint_data_token",
     "note_view_as_change",
     "origin_allowed",
+    "origin_binding",
     "reader_level",
+    "reader_session_ended",
     "require_own_origin",
     "resolve_reader_context",
     "session_is_stale",

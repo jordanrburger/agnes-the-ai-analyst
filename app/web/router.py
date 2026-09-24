@@ -14211,6 +14211,18 @@ def artifacts_handoff(
             raise HTTPException(status_code=403, detail={"error": "view_as_expired"})
         ticket_payload["view_as"] = {"viewer_user_id": ticket.viewer_user_id, "expires_at": int(expires_at)}
 
+    # Bind the code to the credential that minted it, its issue time and the
+    # view-as mode it answers for: redemption re-checks all three, so a
+    # logout, a deactivation or a view-as change before the reader host
+    # spends the code leaves it worthless, and the reader session it mints
+    # keeps this credential's age instead of starting a fresh one.
+    from app.artifacts.reader_auth import origin_binding
+
+    binding = origin_binding(request, str(user["id"]))
+    if binding is None:
+        raise HTTPException(status_code=403, detail={"error": "handoff_needs_session"})
+    ticket_payload["binding"] = binding
+
     code = new_handoff_code()
     coordination().kv_set(
         handoff_key(code),

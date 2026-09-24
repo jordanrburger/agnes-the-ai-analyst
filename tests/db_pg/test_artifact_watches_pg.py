@@ -618,6 +618,43 @@ def test_agent_digest_runs_once_as_the_watching_user(env, monkeypatch, pg_engine
     assert artifact_watches_repo().get_channel(ch["id"])["last_status"] == "dispatched"
 
 
+def test_a_retried_agent_batch_never_runs_twice(env, monkeypatch, pg_engine):
+    """The run was enqueued, the acknowledgement failed, and the run FINISHED
+    before the retry: the job table's queued/running-only dedupe no longer
+    sees it, so the retry must find the batch's run itself."""
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from src.repositories import artifact_watches_repo
+    from src.repositories.artifact_watches_pg import ArtifactWatchesPgRepository
+
+    _agent(pg_engine)
+    pub = _artifact(env)
+    ch = w.create_channel(
+        READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Tell me what changed."
+    )
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="policy")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+
+    real_ack = ArtifactWatchesPgRepository.ack_batch
+    failures = iter([True])
+
+    def _flaky_ack(self, channel_id, batch_id):
+        if next(failures, False):
+            raise RuntimeError("transient database failure")
+        return real_ack(self, channel_id, batch_id)
+
+    monkeypatch.setattr(ArtifactWatchesPgRepository, "ack_batch", _flaky_ack)
+    with pytest.raises(RuntimeError, match="transient"):
+        deliver_digest({"channel_id": ch["id"]})
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE jobs SET status = 'done' WHERE kind = 'agent_response'"))
+
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert len(_jobs(pg_engine, "agent_response")) == 1
+    assert artifact_watches_repo().get_channel(ch["id"])["pending_count"] == 0
+
+
 def test_agent_digest_with_agent_profiles_off_is_skipped(env, monkeypatch, pg_engine):
     import src.artifacts.watches as w
     from app.artifacts.watch_delivery import deliver_digest
