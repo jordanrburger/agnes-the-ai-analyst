@@ -112,9 +112,14 @@ ledger row's `agent_id` changes to that agent's.
   identically (system-prompt composition, which tools and skills are mounted,
   what history and attached data go into the context). Compare the two turns'
   first-row `input_tokens` and `calls` again, and — with
-  `observability.content_export` on — the exported spans. Only once those match
-  is the gap in the client itself (rendering of tool results, truncation,
-  streaming). Capture both transcripts and file it with the two `turn_id`s.
+  `observability.content_export` on — the exported spans. The two turns are two
+  workloads (§2), and `workloads` is an **allowlist**: a list naming only `chat`
+  or only `agent_api` exports the other side's spans with sizes and token counts
+  but no text, which reads exactly like a client that sent nothing. For this
+  comparison leave `workloads` empty (every workload) or name both. Only once
+  those match is the gap in the client itself (rendering of tool results,
+  truncation, streaming). Capture both transcripts and file it with the two
+  `turn_id`s.
 
 Record the outcome in the tracker issue for the desktop/web gap and link the
 two `turn_id`s — they are the evidence.
