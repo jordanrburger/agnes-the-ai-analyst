@@ -17,6 +17,13 @@ export interface PageEntry {
   settleMs?: number
   waitFor?: string
   seed?: string
+  /** Excluded from the parity captures only — the axe audit still runs. For a page that renders
+   *  correctly but cannot be PHOTOGRAPHED deterministically, which `skip` cannot express without
+   *  also giving up its accessibility coverage. The one case today is a page so tall that
+   *  Chromium drops a raster tile from `fullPage` at random, leaving a blank rectangle in one of
+   *  the two renders — a capture artifact, not a live element, so no `masks` entry can stabilise
+   *  it and `maxDiffRatio` is never the answer (the selftest tolerates zero by design). */
+  skipParity?: string
   /** Written by scripts/list_web_routes.py, never by hand: the handler behind this path only
    *  redirects. Every such entry also carries a `skip` saying so, and the generator fails when
    *  the two stop agreeing — a path that starts rendering a page keeps its URL, so without this

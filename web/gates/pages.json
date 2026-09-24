@@ -273,6 +273,24 @@
       "masks": []
     },
     {
+      "path": "/artifacts",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind a feature switch the gate server cannot turn on. validate_artifacts() (app/startup_guards.py) refuses startup unless `artifacts.host` and `artifacts.object_store.bucket` are configured AND the app-state backend is Postgres (artifacts is a PG-only feature under the A3 ratchet), so AGNES_ARTIFACTS_ENABLED=1 in web/gates/serve.sh would fail the DuckDB-backed gate server's own startup rather than render this page. With the switch off the route 302s to `/`, the redirect dispatcher, which lands on /how-it-works. Unblocked by a gate server on Postgres with a reader host and an object-store bucket configured."
+    },
+    {
+      "path": "/artifacts/design-systems",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Redirects with the switch off, and is unblocked together with /artifacts."
+    },
+    {
+      "path": "/artifacts/handoff",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Not a page: step 2 of the reader-host session handoff, whose only HTML is a `<meta refresh>` continuation stub for an admin arriving cross-site (the rest of its branches redirect or raise). It answers 404 whenever artifacts is disabled \u2014 which the gate server cannot change, see /artifacts \u2014 and even enabled it needs `share` and `n` query parameters that this manifest's bare router paths cannot express, the same limit that keeps /skills out."
+    },
+    {
       "path": "/auth/logout",
       "maxDiffRatio": 0.001,
       "masks": []
@@ -323,7 +341,8 @@
     {
       "path": "/documentation/api",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skipParity": "Renders correctly, but cannot be photographed deterministically: the rendered API reference is ~120,000 px tall, and at that size Chromium drops a raster tile from `fullPage` at random \u2014 one of the two renders comes back with a blank rectangle, in a different place each run (observed at y=29-280 and again at y=0-510 and y=116,525-117,882). That is a capture artifact, not a live element, so no `masks` entry can stabilise it; `maxDiffRatio` is not the answer either, because the selftest tolerates zero by design. Only the pixel comparison is waived \u2014 the axe audit below still runs on this page. Unblocked by a capture that does not rasterise the whole document at once."
     },
     {
       "path": "/first-time-setup",
@@ -407,6 +426,11 @@
       "masks": [],
       "skip": "Consolidated into /how-it-works#connect and redirects there unconditionally (app/web/router.py::me_ai_connector_page); no page of its own. /how-it-works is gated directly.",
       "redirectOnly": true
+    },
+    {
+      "path": "/me/artifact-watches",
+      "maxDiffRatio": 0.001,
+      "masks": []
     },
     {
       "path": "/me/connections",

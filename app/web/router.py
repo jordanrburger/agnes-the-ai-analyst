@@ -14597,7 +14597,7 @@ async def ask_landing(user: dict = Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/artifacts/handoff")
+@router.get("/artifacts/handoff", response_class=HTMLResponse)
 def artifacts_handoff(
     request: Request,
     share: str = "",

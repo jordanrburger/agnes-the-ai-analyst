@@ -84,6 +84,34 @@ def test_manifest_entries_have_gate_shape(routes_mod) -> None:
             assert entry.get("reason") or entry.get("skip"), (
                 f"{path}: a raised maxDiffRatio, a mask, or a skip needs a 'reason' (or a 'skip' text)"
             )
+        if "skipParity" in entry:
+            # `skipParity` IS its prose: it waives only the pixel comparison, so the page stays
+            # in the axe audit and the manifest must say why the CAPTURE cannot be trusted. A
+            # page that cannot render at all carries `skip` instead; carrying both says nothing
+            # about which one the reader should believe.
+            assert isinstance(entry["skipParity"], str) and entry["skipParity"].strip(), path
+            assert "skip" not in entry, (
+                f"{path}: 'skip' and 'skipParity' together — a page that never renders needs only "
+                f"the 'skip'"
+            )
+
+
+def test_merge_keeps_a_parity_only_waiver(routes_mod) -> None:
+    """``skipParity`` survives a regeneration, like every other hand-written field.
+
+    It is preserved today because ``merged_manifest`` copies the whole entry, so this reads as a
+    tautology — which is the point: the one field the writer OWNS (``redirectOnly``) is popped by
+    name, and the next field to need that treatment would be added the same way. A waiver silently
+    dropped by ``--write`` would put the page back in the parity gate as a red check nobody asked
+    for, and the obvious repair is to re-add the waiver rather than to notice the writer ate it.
+    """
+    current = {
+        "viewport": {"width": 1280, "height": 800},
+        "globalMasks": [],
+        "pages": [{"path": "/tall", "maxDiffRatio": 0.001, "masks": [], "skipParity": "too tall"}],
+    }
+    merged = routes_mod.merged_manifest(current, ["/tall"])
+    assert merged["pages"][0]["skipParity"] == "too tall"
 
 
 def test_excluded_prefixes_never_listed(routes_mod, shared_app) -> None:

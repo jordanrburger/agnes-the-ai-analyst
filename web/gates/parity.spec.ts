@@ -70,7 +70,7 @@ const SELFTEST_MAX_DIFF_RATIO = 0
 test.describe('parity: selftest (each page against itself)', () => {
   for (const entry of manifest.pages) {
     test(`${entry.path} renders deterministically`, async ({ page }) => {
-      test.skip(Boolean(entry.skip), entry.skip)
+      test.skip(Boolean(entry.skip ?? entry.skipParity), entry.skip ?? entry.skipParity)
       // Two full renders of one page, and on the tallest of them — the rendered
       // API reference — a single `fullPage` screenshot is most of the budget. On
       // CI's two-worker runner that overran the 60s global timeout, failing as a
@@ -110,7 +110,7 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
         entry,
         `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`,
       ).toBeDefined()
-      test.skip(Boolean(entry!.skip), entry!.skip)
+      test.skip(Boolean(entry!.skip ?? entry!.skipParity), entry!.skip ?? entry!.skipParity)
       test.slow() // renders twice, same budget as the selftest above
       await runSeed(page, entry!, manifest)
       const react = await renderOnce(page, route.path, entry!, manifest)

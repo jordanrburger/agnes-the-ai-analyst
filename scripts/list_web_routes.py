@@ -19,7 +19,7 @@ Key responsibilities:
   skipped in the manifest for that reason. ``--write`` records the fact as ``redirectOnly``
   so the skip's premise stops being unfalsifiable prose.
 - ``--write``: merge those paths into ``web/gates/pages.json``, keeping each
-  surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``reason``,
+  surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``skipParity``, ``reason``,
   ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
 - Default mode: report drift and exit 1 so a stale manifest is a visible
   failure, never a silently un-gated page.

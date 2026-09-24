@@ -2383,6 +2383,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/gc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Artifacts Gc
+         * @description Enqueue the three artifacts GC job kinds.
+         *
+         *     Self-gates on ``artifacts.enabled``: when the feature switch is off
+         *     this is a no-op 200 rather than queuing jobs nothing will ever look at
+         *     (or, on an instance with no artifacts bucket configured at all, jobs
+         *     that would just fail every retry — see ``src.artifacts.store
+         *     .artifacts_object_store``'s ``ArtifactsStoreUnavailable``). The
+         *     daily scheduler tuple hits this same route, so the self-gate also keeps
+         *     a disabled instance's scheduler quiet without a separate check there.
+         *
+         *     Returns ``{"status": "queued", "jobs": {<kind>: <job_id>, ...}}`` on a
+         *     fresh enqueue (idempotency-keyed per kind+day, so a burst of manual
+         *     triggers on the same day coalesces rather than piling up duplicate
+         *     sweeps), or ``{"status": "skipped", "reason": "artifacts_disabled"}``
+         *     when the switch is off.
+         */
+        post: operations["trigger_artifacts_gc_api_admin_artifacts_gc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Summaries Settings
+         * @description The automatic-summary switch and the model it would use — provider,
+         *     model name and (for an OpenAI-compatible server) its host; never a key.
+         */
+        get: operations["get_summaries_settings_api_admin_artifacts_summaries_get"];
+        /**
+         * Put Summaries Settings
+         * @description Turn automatic summaries on or off (`artifacts.summaries.llm_enabled`
+         *     in the writable overlay). Live: the publish path and the job read the
+         *     switch per call. ``409 field_locked_by_deployment`` when an env var pins it.
+         */
+        put: operations["put_summaries_settings_api_admin_artifacts_summaries_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts Usage
+         * @description Stored bytes and version counts per owner and for the instance (spec
+         *     §16) — the visibility that replaced byte quotas. ``bucket`` is best-effort:
+         *     an unconfigured object store reports ``bucket: null`` rather than failing
+         *     the whole read (the numbers still come from Postgres, independent of the
+         *     bucket connecting).
+         */
+        get: operations["artifacts_usage_api_admin_artifacts_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/{artifact_id}/code-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Code Review
+         * @description An admin's decision on ONE version's viewer data (the head by
+         *     default): ``approve`` releases it despite the security review ("approve
+         *     anyway" — also the only way to release a version when no model is
+         *     configured or the check is off), ``revoke`` holds it again. Bound to the
+         *     version's content; a reason is required and stored on the version. The
+         *     version's publisher must still be an approved live-data author for data
+         *     to flow — that rule is not overridden here.
+         */
+        post: operations["decide_code_review_api_admin_artifacts__artifact_id__code_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/{artifact_id}/transfer-ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Transfer Ownership */
+        post: operations["transfer_ownership_api_admin_artifacts__artifact_id__transfer_ownership_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/authoring-suggestions": {
         parameters: {
             query?: never;
@@ -3031,6 +3159,35 @@ export interface paths {
         get: operations["get_db_state_api_admin_db_state_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/design-systems/import-examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Example Design Systems
+         * @description Create the starter design systems an instance ships with (spec §12).
+         *
+         *     Idempotent by slug: a slug that already exists is reported under
+         *     ``skipped`` and is never touched — re-running this after adding an
+         *     eleventh example imports only the new one, and it can never overwrite a
+         *     design system somebody has since edited or pushed versions onto.
+         *
+         *     Each created row also gets its bundle as version 1, which is what makes
+         *     it usable from the "New artifact" dialog immediately (a design system
+         *     with no version has nothing to render against).
+         */
+        post: operations["import_example_design_systems_api_admin_design_systems_import_examples_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6820,6 +6977,29 @@ export interface paths {
          *     code; re-activation clears `deactivated_at`/`deactivated_by`.
          */
         patch: operations["update_service_account_api_admin_service_accounts__service_account_id__patch"];
+        trace?: never;
+    };
+    "/api/admin/service-accounts/{service_account_id}/artifact-audience": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Service Account Artifact Audience */
+        get: operations["get_service_account_artifact_audience_api_admin_service_accounts__service_account_id__artifact_audience_get"];
+        /**
+         * Set Service Account Artifact Audience
+         * @description Name the groups this service account may serve artifact live data to
+         *     (Task 4, spec §2.1/§2.3) — what an artifact's ``shared`` data-mode
+         *     setting and the sharing API's audience rule both check against.
+         */
+        put: operations["set_service_account_artifact_audience_api_admin_service_accounts__service_account_id__artifact_audience_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/service-accounts/{service_account_id}/tokens": {
@@ -11344,6 +11524,716 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Artifacts
+         * @description One page of the caller's artifacts list.
+         *
+         *     ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
+         *     Commenter/Editor role or instance-wide visibility, not owned), ``all``
+         *     (both — the default), ``instance`` (every artifact; admins only, ``403``
+         *     otherwise). ``q`` searches title, owner name/email, the caller's own
+         *     tags and the head version's summary and keywords; ``tag`` filters to one
+         *     of the caller's tags, ``keyword`` to one keyword of the head version.
+         *     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
+         *     ``open_comments``, ``opens_total``/``opens_unique``
+         *     (``null`` unless readership is on and the caller may see it),
+         *     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.
+         */
+        get: operations["list_artifacts_api_artifacts_get"];
+        put?: never;
+        /** Create Artifact */
+        post: operations["create_artifact_api_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/by-share/{share_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve Share Id
+         * @description ``{id, share_id, title, status, head_version, url}`` for the artifact
+         *     a reader link points at — only when the caller may read it.
+         */
+        get: operations["resolve_share_id_api_artifacts_by_share__share_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Tags
+         * @description The caller's own artifact tags with how many artifacts carry each.
+         *
+         *     Tags are private: this only ever returns the caller's labels. The
+         *     ``_service`` dependency runs first so a DuckDB-backed instance answers
+         *     the same typed ``501`` as every other artifacts route.
+         */
+        get: operations["list_my_tags_api_artifacts_tags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact */
+        get: operations["get_artifact_api_artifacts__artifact_id__get"];
+        put?: never;
+        post?: never;
+        /** Trash Artifact */
+        delete: operations["trash_artifact_api_artifacts__artifact_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Artifact Settings */
+        patch: operations["update_artifact_settings_api_artifacts__artifact_id__patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/code-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Code Review
+         * @description The security review ``viewer``-mode data waits for, for one version
+         *     (the head by default): state, findings, reviewer, the admin's note, and
+         *     whether the version's publisher is an approved live-data author. Editors
+         *     and admins — the reader page only says whether data is held.
+         */
+        get: operations["get_code_review_api_artifacts__artifact_id__code_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/code-review/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rerun Code Review
+         * @description Ask for a fresh review. An Editor may re-run only a FAILED check
+         *     (``error``), one that never ran, or one stuck ``pending``; an admin may
+         *     re-run any state (``403 code_review_rerun_forbidden`` otherwise,
+         *     ``409 code_review_in_progress`` while one is running).
+         */
+        post: operations["rerun_code_review_api_artifacts__artifact_id__code_review_rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Comments
+         * @description The threads the caller may see (all of them, or only their own while
+         *     comments are not visible to everyone — ``scope``), per-status
+         *     ``counts``, and ``may_comment``.
+         */
+        get: operations["list_comments_api_artifacts__artifact_id__comments_get"];
+        put?: never;
+        /** Create Comment */
+        post: operations["create_comment_api_artifacts__artifact_id__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Comment */
+        get: operations["get_comment_api_artifacts__artifact_id__comments__thread_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Thread */
+        delete: operations["delete_thread_api_artifacts__artifact_id__comments__thread_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Set Comment Status
+         * @description Editors: ``addressed`` (with ``addressed_in_version``), ``dismissed``
+         *     (optional ``note``) or back to ``open``. The author: only ``dismissed``
+         *     on their own OPEN comment — a withdrawal.
+         */
+        patch: operations["set_comment_status_api_artifacts__artifact_id__comments__thread_id__patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reply To Thread */
+        post: operations["reply_to_thread_api_artifacts__artifact_id__comments__thread_id__replies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data
+         * @description Manifest + current snapshots for scripts (CLI/MCP), main-origin —
+         *     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
+         *     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
+         *     to one reader's own refresh, which this route — caller-agnostic by
+         *     ``require_artifact_level`` — has no single viewer identity for.
+         *
+         *     A ``shared`` artifact answers only while its backing account's audience
+         *     covers the artifact's current audience — the same rule the reader host's
+         *     data token enforces (``409 audience_exceeded`` otherwise).
+         */
+        get: operations["get_data_api_artifacts__artifact_id__data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Data Settings */
+        get: operations["get_data_settings_api_artifacts__artifact_id__data_settings_get"];
+        /** Set Data Settings */
+        put: operations["set_data_settings_api_artifacts__artifact_id__data_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Data
+         * @description Enqueue a ``shared`` refresh under the backing account.
+         *
+         *     Same gate as the reader host's refresh: the audience rule (``409
+         *     audience_exceeded``), a ``shared`` data mode (``409 data_disabled`` /
+         *     ``data_mode_mismatch``) and the author-set cadence — inside it the answer
+         *     is ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has
+         *     no last-result panel to render instead.
+         */
+        post: operations["refresh_data_api_artifacts__artifact_id__data_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/diff/{spec}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Diff Versions */
+        get: operations["diff_versions_api_artifacts__artifact_id__diff__spec__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/embed-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint Embed Codes
+         * @description One-time codes that let the compare modal frame ``/v/{n}/embed``.
+         *
+         *     The modal lives on this origin and frames the READER host. A browser does
+         *     not send the reader host's ``pub_session`` cookie into a frame whose
+         *     top-level page is another site, so without this an instance-only artifact
+         *     could only ever show the embed gate there. Each code is:
+         *
+         *     * single-use (the reader host redeems it with a get-and-delete),
+         *     * alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),
+         *     * bound to this artifact, ONE version, the caller and the reader host,
+         *       and read-only (the embed has no menu, no data token, no write route);
+         *     * stored hashed (``embed_code_key``) and never logged.
+         *
+         *     The reader host re-checks the caller's CURRENT access and that the
+         *     artifact is not trashed when the code is spent, so a code outlives
+         *     neither a revoked grant nor the bin. Each code is also bound to the
+         *     credential that minted it, its issue time and the view-as mode
+         *     (``origin_binding``): a logout, a deactivation or a view-as change before
+         *     it is spent leaves it opening nothing. Only a live version is codeable;
+         *     anything else answers ``404 version_not_found``, like an unknown number.
+         *     A UI helper only: an agent or a script reads a version through
+         *     ``/versions/{n}`` or the reader host with its own credentials.
+         */
+        post: operations["mint_embed_codes_api_artifacts__artifact_id__embed_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Head */
+        put: operations["set_head_api_artifacts__artifact_id__head_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Password */
+        put: operations["set_password_api_artifacts__artifact_id__password_put"];
+        post?: never;
+        /** Clear Password */
+        delete: operations["clear_password_api_artifacts__artifact_id__password_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Purge Artifact */
+        delete: operations["purge_artifact_api_artifacts__artifact_id__purge_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reads
+         * @description Manage-only: recent reads plus the summary counts (spec §3).
+         *
+         *     Not audited beyond the route's own read posture — this exposes nothing
+         *     an owner/manager couldn't already infer from the artifact itself.
+         */
+        get: operations["get_reads_api_artifacts__artifact_id__reads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Artifact */
+        post: operations["restore_artifact_api_artifacts__artifact_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/rotate-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Link */
+        post: operations["rotate_link_api_artifacts__artifact_id__rotate_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set My Tags
+         * @description Set the caller's private tags on one artifact they can read.
+         *
+         *     ``_require_read`` is the access check: an artifact the caller cannot
+         *     read is the usual ``404 artifact_not_found``, so a tag can never be
+         *     used to probe for one. Tag values are the caller's own content and never
+         *     enter the audit row — the route's declared action is all that is logged.
+         */
+        put: operations["set_my_tags_api_artifacts__artifact_id__tags_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Versions */
+        get: operations["list_versions_api_artifacts__artifact_id__versions_get"];
+        put?: never;
+        /**
+         * Submit Version
+         * @description Publish a new live version — Editors only; the service refuses
+         *     anyone else with a hint to send a document comment instead.
+         */
+        post: operations["submit_version_api_artifacts__artifact_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Version */
+        get: operations["get_version_api_artifacts__artifact_id__versions__number__get"];
+        put?: never;
+        post?: never;
+        /** Delete Version */
+        delete: operations["delete_version_api_artifacts__artifact_id__versions__number__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{number}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Version Summary
+         * @description Edit one version's summary and/or keywords — its author or a manager.
+         *
+         *     Only the fields present in the body change. The text is the author's
+         *     content and never enters the audit row: the route's declared action
+         *     (``artifact.version.summary.update``) is all that is logged.
+         */
+        patch: operations["set_version_summary_api_artifacts__artifact_id__versions__number__summary_patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{number}/summary/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Version Summary
+         * @description Ask the server-side model for a summary + keywords — returned, NOT saved.
+         *
+         *     Same permission as editing the summary (the version's author or a
+         *     manager), and independent of ``artifacts.summaries.llm_enabled`` (that
+         *     switch governs what Agnes does unasked). The answer carries a
+         *     ``suggestion_token``; saving the text unchanged through ``PATCH
+         *     .../summary`` with that token stores it as ``summary_source='llm'``.
+         *
+         *     ``409 llm_not_configured`` when the instance has no server-side model,
+         *     ``502 llm_failed`` when the provider errors or runs past the budget
+         *     (``artifacts.summaries.suggest_timeout_seconds``), ``429 rate_limited``
+         *     past ``artifacts.summaries.suggest_per_minute``. A plain ``def``: the
+         *     model call blocks, so FastAPI runs it in the thread pool.
+         */
+        post: operations["suggest_version_summary_api_artifacts__artifact_id__versions__number__summary_suggest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Visibility */
+        put: operations["set_visibility_api_artifacts__artifact_id__visibility_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Watches
+         * @description Your watches on this artifact. ``?all=true``: every user's — admin only,
+         *     for support; an owner or manager never sees who watches their artifact.
+         */
+        get: operations["list_watches_api_artifacts__artifact_id__watches_get"];
+        put?: never;
+        /**
+         * Create Watch
+         * @description Watch this artifact through one of your channels (your default one
+         *     when ``channel`` is omitted).
+         */
+        post: operations["create_watch_api_artifacts__artifact_id__watches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/watches/{watch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Watch */
+        delete: operations["delete_watch_api_artifacts__artifact_id__watches__watch_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Webhooks */
+        get: operations["list_webhooks_api_artifacts__artifact_id__webhooks_get"];
+        put?: never;
+        /** Create Webhook */
+        post: operations["create_webhook_api_artifacts__artifact_id__webhooks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/webhooks/test-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Webhook Test Url
+         * @description Send one signed ``kinds: ["test"]`` delivery to a URL before saving it
+         *     as a webhook (manage). ``200`` with ``{status_code, ok, error,
+         *     duration_ms}`` whatever the receiver answered; ``400`` for a URL the SSRF
+         *     rules refuse; ``429`` past ``max_webhook_tests_per_hour``.
+         */
+        post: operations["send_webhook_test_url_api_artifacts__artifact_id__webhooks_test_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Webhook */
+        delete: operations["delete_webhook_api_artifacts__artifact_id__webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Webhook Test
+         * @description Send one ``kinds: ["test"]`` delivery now; answer how the receiver took it.
+         *
+         *     ``200`` whether or not the receiver accepted it — ``{status_code, ok,
+         *     error, duration_ms}`` is the result being asked for, and a refused or
+         *     unreachable receiver is part of that answer rather than an API error.
+         *     Runs in the threadpool: the delivery is a blocking HTTP call bounded by
+         *     the delivery timeout.
+         */
+        post: operations["send_webhook_test_api_artifacts__artifact_id__webhooks__webhook_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/attachments/{source}/{attachment_id}/download": {
         parameters: {
             query?: never;
@@ -12151,6 +13041,32 @@ export interface paths {
         get: operations["preview_session_file_api_chat_sessions__chat_id__files_preview_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/files/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Session File
+         * @description Publish a session-workspace ``.html``/``.md`` file as an Artifact —
+         *     the chat Files panel's "Publish" action (spec §13, §19).
+         *
+         *     Reuses the SAME byte-reading branches as
+         *     :func:`save_session_file_as_artefact` above: this is the second consumer
+         *     of a session file's raw bytes, not a new path into the engine or the
+         *     local filesystem.
+         */
+        post: operations["publish_session_file_api_chat_sessions__chat_id__files_publish_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13135,6 +14051,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/collections/{collection_id}/files/{file_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Collection File
+         * @description Publish a Library file as an Artifact -- the file detail page's
+         *     "Publish" action (spec section 13, 19) for ``.html``/``.md`` files.
+         *
+         *     Reuses the SAME read gate and blob resolution as ``preview_file`` /
+         *     ``raw_file`` above: this is a third consumer of a collection file's
+         *     bytes, not a new access path.
+         *
+         *     A plain ``def``: it awaits nothing, and the artifact publish does
+         *     blocking database and object-store I/O, so FastAPI must run it in the
+         *     thread pool, never on the event loop (review #9 / round 2, R6).
+         */
+        post: operations["publish_collection_file_api_collections__collection_id__files__file_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/collections/{collection_id}/files/{file_id}/raw": {
         parameters: {
             query?: never;
@@ -13977,6 +14922,94 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/design-systems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Design Systems */
+        get: operations["list_design_systems_api_design_systems_get"];
+        put?: never;
+        /** Create Design System */
+        post: operations["create_design_system_api_design_systems_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/design-systems/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Design System */
+        get: operations["get_design_system_api_design_systems__ref__get"];
+        /** Update Design System */
+        put: operations["update_design_system_api_design_systems__ref__put"];
+        post?: never;
+        /** Delete Design System */
+        delete: operations["delete_design_system_api_design_systems__ref__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/design-systems/{ref}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fork Design System */
+        post: operations["fork_design_system_api_design_systems__ref__fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/design-systems/{ref}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Bundle Version */
+        post: operations["submit_bundle_version_api_design_systems__ref__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/design-systems/{ref}/versions/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Bundle Version */
+        delete: operations["delete_bundle_version_api_design_systems__ref__versions__number__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -16169,6 +17202,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/artifact-watch-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Watch Channels
+         * @description Your channels, your default (``default_channel_id``), the surfaces an
+         *     agent channel can deliver to right now (``surfaces``) and why one is not
+         *     (``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),
+         *     and the per-user channel cap.
+         */
+        get: operations["list_watch_channels_api_me_artifact_watch_channels_get"];
+        put?: never;
+        /**
+         * Create Watch Channel
+         * @description Create a channel. A URL channel's ``secret`` is shown ONCE.
+         */
+        post: operations["create_watch_channel_api_me_artifact_watch_channels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-watch-channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Watch Channel
+         * @description Delete a channel and every watch that used it.
+         */
+        delete: operations["delete_watch_channel_api_me_artifact_watch_channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Watch Channel
+         * @description Rename, retune, switch a channel on/off or make it your default
+         *     (``channel_id`` may be its name).
+         */
+        patch: operations["update_watch_channel_api_me_artifact_watch_channels__channel_id__patch"];
+        trace?: never;
+    };
+    "/api/me/artifact-watch-channels/{channel_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Watch Channel
+         * @description Send one test through the channel. URL: a signed POST now, answered
+         *     with ``{ok, status_code, error, duration_ms}``. Agent: one real run of the
+         *     agent (``{ok, job_id, run_id}``) whose answer is relayed like a real one.
+         */
+        post: operations["test_watch_channel_api_me_artifact_watch_channels__channel_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Watches
+         * @description Every artifact you watch, with its channel and last delivery status.
+         */
+        get: operations["list_my_watches_api_me_artifact_watches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/display-name": {
         parameters: {
             query?: never;
@@ -17477,6 +18604,9 @@ export interface paths {
          *     runs each invocation on its own thread, so heavy queries no longer
          *     starve unrelated endpoints. See PR #188's CHANGELOG entry for the
          *     Tier 1 event-loop unblocking rollout.
+         *
+         *     The body lives in :func:`run_catalog_query`, which the artifacts
+         *     live-data runner calls too.
          */
         post: operations["execute_query_api_query_post"];
         delete?: never;
@@ -20846,6 +21976,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts List Page
+         * @description `/artifacts` — the caller's artifacts list: views (Mine / Shared with
+         *     me / All I can see, plus All on instance for admins), server-side search,
+         *     status / live-data / personal-tag filters, sorting and paging, with open
+         *     counts, age and the caller's private tags on every row.
+         *
+         *     Every filter is a query-string parameter read here by hand (not as typed
+         *     FastAPI parameters): a stale bookmark with an unknown value must fall back
+         *     to the default and still render, never answer a 422 page. The page asks
+         *     the repository for ONE decorated page of rows (`list_view`), so there is
+         *     no per-row query for comments, opens or tags.
+         */
+        get: operations["artifacts_list_page_artifacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/design-systems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts Design Systems Page
+         * @description `/artifacts/design-systems` — the versioned token/component
+         *     catalogue (spec §12), readable by every signed-in user.
+         */
+        get: operations["artifacts_design_systems_page_artifacts_design_systems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts Handoff
+         * @description Step 2 of the reader-host handoff: mint a one-time code for ``share``.
+         *
+         *     The artifacts host cannot see the main origin's session — deliberately,
+         *     because it also runs author-controlled HTML (see
+         *     ``app/artifacts/reader_auth.py``). So an ``instance``-visibility
+         *     artifact bounces the reader here, where the session DOES exist:
+         *
+         *     1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;
+         *     2. this route requires an ordinary session, re-checks that this user may
+         *        actually read that artifact, and parks
+         *        ``{user_id, share_id, nonce_hash, host}`` in the coordination backend
+         *        under a key DERIVED from a fresh code, for 60 seconds;
+         *     3. it redirects to ``https://<artifacts host>/_handoff?c=<code>``,
+         *        which redeems the code (delete-on-read), checks the nonce and the host,
+         *        and mints the viewer cookie.
+         *
+         *     What each piece buys: the 60-second TTL and delete-on-read make a leaked
+         *     code worthless almost immediately and unusable twice; the nonce binds
+         *     redemption to the browser that started the flow, so a code lifted from a
+         *     log or a ``Referer`` cannot be spent elsewhere; the access re-check here
+         *     means the host never has to be told what a user may read.
+         *
+         *     A caller who may NOT read the artifact gets ``404``, not ``403`` — the
+         *     same existence non-leak as the rest of the artifacts API. Neither the
+         *     code nor the nonce is ever logged, on any branch.
+         */
+        get: operations["artifacts_handoff_artifacts_handoff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifact Detail Page
+         * @description `/artifacts/{id}` — link block, versions, people & access,
+         *     comments, trash/restore/purge, rendered by `level` (spec §7, §19).
+         */
+        get: operations["artifact_detail_page_artifacts__artifact_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/admin/tokens": {
         parameters: {
             query?: never;
@@ -22980,6 +24225,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/artifact-watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Me Artifact Watches Page
+         * @description A reader's artifact watches: their channels (Test, Pause, Remove),
+         *     every artifact they watch, and a form for a new channel. A static shell —
+         *     js/artifact_watch.js fetches everything from
+         *     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.
+         */
+        get: operations["me_artifact_watches_page_me_artifact_watches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/connections": {
         parameters: {
             query?: never;
@@ -24067,6 +25335,1014 @@ export interface components {
             archived: boolean;
         };
         /**
+         * ArtifactAudienceRequest
+         * @description ``None`` clears the account's authority to back a ``shared`` artifact
+         *     entirely; ``[]`` is a real, narrower value — "may serve no group" — see
+         *     ``src.repositories.users_pg.UsersPgRepository.set_artifact_audience``.
+         */
+        ArtifactAudienceRequest: {
+            /** Group Ids */
+            group_ids?: string[] | null;
+        };
+        /** ArtifactAudienceResponse */
+        ArtifactAudienceResponse: {
+            /** Group Ids */
+            group_ids?: string[] | null;
+            /** Service Account Id */
+            service_account_id: string;
+        };
+        /** ArtifactByShareResponse */
+        ArtifactByShareResponse: {
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Share Id */
+            share_id: string;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** ArtifactCodeReview */
+        ArtifactCodeReview: {
+            /** Applies */
+            applies: boolean;
+            /** Artifact Id */
+            artifact_id: string;
+            author: components["schemas"]["CodeReviewAuthor"];
+            /** Author Message */
+            author_message?: string | null;
+            /** Automatic */
+            automatic: boolean;
+            /** Current Policy */
+            current_policy: string;
+            /** Data Mode */
+            data_mode: string;
+            /** Data Released */
+            data_released: boolean;
+            /** Findings */
+            findings: {
+                [key: string]: unknown;
+            }[];
+            /** Message */
+            message?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Policy */
+            policy?: string | null;
+            /**
+             * Previous State
+             * @description On a re-run or an admin decision only.
+             */
+            previous_state?: string | null;
+            /** Requested At */
+            requested_at?: string | null;
+            /** Reviewed At */
+            reviewed_at?: string | null;
+            /** Reviewer */
+            reviewer?: string | null;
+            /** Reviewer Display */
+            reviewer_display?: string | null;
+            /** State */
+            state?: string | null;
+            /** Version */
+            version?: number | null;
+        };
+        /** ArtifactCommentCounts */
+        ArtifactCommentCounts: {
+            /** Addressed */
+            addressed: number;
+            /** Dismissed */
+            dismissed: number;
+            /** Open */
+            open: number;
+        };
+        /** ArtifactCommentReply */
+        ArtifactCommentReply: {
+            /** Author Name */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Body */
+            body: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Thread Id */
+            thread_id?: string | null;
+        };
+        /** ArtifactCommentThread */
+        ArtifactCommentThread: {
+            /** Addressed In Version */
+            addressed_in_version?: number | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Name */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Body */
+            body?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind?: string | null;
+            /** Mine */
+            mine?: boolean | null;
+            /** Replies */
+            replies?: components["schemas"]["ArtifactCommentReply"][] | null;
+            /** Selector */
+            selector?: {
+                [key: string]: unknown;
+            } | null;
+            /** Status */
+            status?: string | null;
+            /** Status At */
+            status_at?: string | null;
+            /** Status By */
+            status_by?: string | null;
+            /** Status Note */
+            status_note?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactCommentsResponse */
+        ArtifactCommentsResponse: {
+            counts: components["schemas"]["ArtifactCommentCounts"];
+            /** Data */
+            data: components["schemas"]["ArtifactCommentThread"][];
+            /** May Comment */
+            may_comment: boolean;
+            /** May Moderate */
+            may_moderate: boolean;
+            /** Scope */
+            scope: string;
+        };
+        /** ArtifactCreate */
+        ArtifactCreate: {
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Design System */
+            design_system?: string | null;
+            /** Html */
+            html?: string | null;
+            /** Instance Audience */
+            instance_audience?: ("everyone" | "shared") | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Markdown */
+            markdown?: string | null;
+            /** Markdown Source */
+            markdown_source?: string | null;
+            /** Password */
+            password?: string | null;
+            /** Queries */
+            queries?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Summary */
+            summary?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Visibility */
+            visibility?: ("instance" | "public") | null;
+        };
+        /** ArtifactDataQuery */
+        ArtifactDataQuery: {
+            /** Description */
+            description?: string | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Max Rows */
+            max_rows?: number | null;
+            /** Name */
+            name: string;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+            /**
+             * Sql
+             * @description Editors only.
+             */
+            sql?: string | null;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+            /** Truncated */
+            truncated?: boolean | null;
+        };
+        /** ArtifactDataResponse */
+        ArtifactDataResponse: {
+            /** Can Refresh */
+            can_refresh: boolean;
+            /** Generation */
+            generation: number;
+            /** Mode */
+            mode: string;
+            /** Next Allowed At */
+            next_allowed_at?: string | null;
+            /** Queries */
+            queries: components["schemas"]["ArtifactDataQuery"][];
+            /** Refresh Min Interval S */
+            refresh_min_interval_s: number;
+            /** Snapshots */
+            snapshots: {
+                [key: string]: components["schemas"]["ArtifactDataSnapshot"] | null;
+            };
+        };
+        /** ArtifactDataSettings */
+        ArtifactDataSettings: {
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode: string;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed: boolean;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s: number;
+            /** Remote Allowed */
+            remote_allowed: boolean;
+            /** Share Generation */
+            share_generation: number;
+        };
+        /** ArtifactDataSnapshot */
+        ArtifactDataSnapshot: {
+            /** Columns */
+            columns?: unknown[] | null;
+            /** Generation */
+            generation?: number | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+            /** Rows */
+            rows?: unknown[] | null;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+            /** Truncated */
+            truncated?: boolean | null;
+        };
+        /**
+         * ArtifactDetail
+         * @description ``GET /api/artifacts/{id}`` — the artifact plus its head version's summary.
+         */
+        ArtifactDetail: {
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id?: string | null;
+            /** Created By Context */
+            created_by_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Generation */
+            data_generation?: number | null;
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Has Password */
+            has_password?: boolean | null;
+            /** Head Keywords */
+            head_keywords?: string[] | null;
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Summary */
+            head_summary?: string | null;
+            /** Head Summary Source */
+            head_summary_source?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Password Active */
+            password_active?: boolean | null;
+            /** Password Epoch */
+            password_epoch?: number | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Share Generation */
+            share_generation?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Source Type
+             * @description Set by some publish paths; absent otherwise.
+             */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /**
+         * ArtifactDiffJson
+         * @description ``?fmt=json``; ``unified`` and ``html`` answer ``text/plain`` / ``text/html``.
+         */
+        ArtifactDiffJson: {
+            /** From */
+            from: number;
+            /** Kind */
+            kind: string;
+            queries_diff: components["schemas"]["ArtifactQueriesDiff"];
+            stats: components["schemas"]["ArtifactDiffStats"];
+            /** To */
+            to: number;
+            /** Unified */
+            unified: string;
+        };
+        /** ArtifactDiffStats */
+        ArtifactDiffStats: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+        };
+        /** ArtifactEmbedCodesResponse */
+        ArtifactEmbedCodesResponse: {
+            /**
+             * Codes
+             * @description version number -> one-time code
+             */
+            codes: {
+                [key: string]: string;
+            };
+            /** Expires In */
+            expires_in: number;
+        };
+        /**
+         * ArtifactListItem
+         * @description One row of ``GET /api/artifacts`` — the artifact plus the caller's
+         *     per-row projections (``null``/empty where the caller may not see them).
+         */
+        ArtifactListItem: {
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id?: string | null;
+            /** Created By Context */
+            created_by_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Generation */
+            data_generation?: number | null;
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Has Password */
+            has_password?: boolean | null;
+            /** Head Keywords */
+            head_keywords?: string[] | null;
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Summary */
+            head_summary?: string | null;
+            /** Head Summary Source */
+            head_summary_source?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** I Watch */
+            i_watch?: boolean | null;
+            /** Id */
+            id: string;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** My Tags */
+            my_tags?: string[] | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Open Comments */
+            open_comments?: number | null;
+            /** Opens Total */
+            opens_total?: number | null;
+            /** Opens Unique */
+            opens_unique?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Password Active */
+            password_active?: boolean | null;
+            /** Password Epoch */
+            password_epoch?: number | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Share Generation */
+            share_generation?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Source Type
+             * @description Set by some publish paths; absent otherwise.
+             */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+            /** Via Group Ids */
+            via_group_ids?: string[] | null;
+            /** Visibility */
+            visibility?: string | null;
+            /** Webhook Count */
+            webhook_count?: number | null;
+        };
+        /** ArtifactListResponse */
+        ArtifactListResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactListItem"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+            /** View */
+            view: string;
+        };
+        /**
+         * ArtifactOut
+         * @description One artifact as the service hands it out (``_decorated``): the stored
+         *     row without its password hash, plus ``password_active`` /
+         *     ``has_password`` and the reader URLs.
+         */
+        ArtifactOut: {
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id?: string | null;
+            /** Created By Context */
+            created_by_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Generation */
+            data_generation?: number | null;
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Has Password */
+            has_password?: boolean | null;
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Password Active */
+            password_active?: boolean | null;
+            /** Password Epoch */
+            password_epoch?: number | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Share Generation */
+            share_generation?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Source Type
+             * @description Set by some publish paths; absent otherwise.
+             */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /** ArtifactOwnerUsage */
+        ArtifactOwnerUsage: {
+            /** Artifacts */
+            artifacts: number;
+            /** Bytes */
+            bytes: number;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Versions */
+            versions: number;
+        };
+        /** ArtifactQueriesChange */
+        ArtifactQueriesChange: {
+            /** Added */
+            added: string[];
+            /** Changed */
+            changed: string[];
+            /** Removed */
+            removed: string[];
+        };
+        /** ArtifactQueriesDiff */
+        ArtifactQueriesDiff: {
+            /** Changed */
+            changed: boolean;
+            queries: components["schemas"]["ArtifactQueriesChange"];
+            /**
+             * Unified
+             * @description The SQL diff — Editors only.
+             */
+            unified?: string | null;
+        };
+        /**
+         * ArtifactRead
+         * @description One ``artifact_reads`` row.
+         */
+        ArtifactRead: {
+            /** Anonymous */
+            anonymous?: boolean | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Read At */
+            read_at?: string | null;
+            /** Source */
+            source?: string | null;
+            /** User Id */
+            user_id?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+            /** Window Bucket */
+            window_bucket?: string | null;
+        };
+        /** ArtifactReader */
+        ArtifactReader: {
+            /** Anonymous */
+            anonymous: boolean;
+            /** Email */
+            email?: string | null;
+            /** Kind */
+            kind: string;
+            /** Last Read At */
+            last_read_at?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Opens */
+            opens: number;
+            /** User Id */
+            user_id?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactReadsResponse */
+        ArtifactReadsResponse: {
+            /** Readers */
+            readers: components["schemas"]["ArtifactReader"][];
+            /** Recent */
+            recent: components["schemas"]["ArtifactRead"][];
+            summary: components["schemas"]["ArtifactReadsSummary"];
+        };
+        /** ArtifactReadsSummary */
+        ArtifactReadsSummary: {
+            /** Anonymous */
+            anonymous: number;
+            /** By Version */
+            by_version: {
+                [key: string]: number;
+            };
+            /** Last Read At */
+            last_read_at?: string | null;
+            /** Readers */
+            readers: number;
+            /** Total */
+            total: number;
+            /** Unique Readers */
+            unique_readers: number;
+        };
+        /** ArtifactRefreshQueued */
+        ArtifactRefreshQueued: {
+            /** Job Id */
+            job_id: string;
+        };
+        /** ArtifactSummarySuggestion */
+        ArtifactSummarySuggestion: {
+            /** Keywords */
+            keywords: string[];
+            /** Suggestion Token */
+            suggestion_token: string;
+            /** Summary */
+            summary?: string | null;
+        };
+        /** ArtifactTagCount */
+        ArtifactTagCount: {
+            /** Count */
+            count: number;
+            /** Tag */
+            tag: string;
+        };
+        /** ArtifactTagsResponse */
+        ArtifactTagsResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactTagCount"][];
+        };
+        /** ArtifactTagsUpdateResponse */
+        ArtifactTagsUpdateResponse: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Tags */
+            tags: string[];
+        };
+        /** ArtifactUsageResponse */
+        ArtifactUsageResponse: {
+            /** Bucket */
+            bucket?: string | null;
+            instance: components["schemas"]["ArtifactUsageTotals"];
+            /** Owners */
+            owners: components["schemas"]["ArtifactOwnerUsage"][];
+        };
+        /** ArtifactUsageTotals */
+        ArtifactUsageTotals: {
+            /** Artifacts */
+            artifacts: number;
+            /** Bytes */
+            bytes: number;
+            /** Versions */
+            versions: number;
+        };
+        /**
+         * ArtifactVersion
+         * @description One ``artifact_versions`` row.
+         */
+        ArtifactVersion: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Code Review Binding */
+            code_review_binding?: string | null;
+            /** Code Review Findings */
+            code_review_findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Code Review Note */
+            code_review_note?: string | null;
+            /** Code Review Policy */
+            code_review_policy?: string | null;
+            /** Code Review Requested At */
+            code_review_requested_at?: string | null;
+            /** Code Review Reviewed At */
+            code_review_reviewed_at?: string | null;
+            /** Code Review Reviewer */
+            code_review_reviewer?: string | null;
+            /** Code Review Run */
+            code_review_run?: string | null;
+            /** Code Review State */
+            code_review_state?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Html Bytes */
+            html_bytes?: number | null;
+            /** Html Key */
+            html_key?: string | null;
+            /** Html Sha256 */
+            html_sha256?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Queries Hash */
+            queries_hash?: string | null;
+            /** Queries Key */
+            queries_key?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Source Bytes */
+            source_bytes?: number | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** State */
+            state?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * ArtifactVersionPublished
+         * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
+         */
+        ArtifactVersionPublished: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Code Review Binding */
+            code_review_binding?: string | null;
+            /** Code Review Findings */
+            code_review_findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Code Review Note */
+            code_review_note?: string | null;
+            /** Code Review Policy */
+            code_review_policy?: string | null;
+            /** Code Review Requested At */
+            code_review_requested_at?: string | null;
+            /** Code Review Reviewed At */
+            code_review_reviewed_at?: string | null;
+            /** Code Review Reviewer */
+            code_review_reviewer?: string | null;
+            /** Code Review Run */
+            code_review_run?: string | null;
+            /** Code Review State */
+            code_review_state?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Html Bytes */
+            html_bytes?: number | null;
+            /** Html Key */
+            html_key?: string | null;
+            /** Html Sha256 */
+            html_sha256?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Queries Hash */
+            queries_hash?: string | null;
+            /** Queries Key */
+            queries_key?: string | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Source Bytes */
+            source_bytes?: number | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** State */
+            state?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+        };
+        /** ArtifactVersionsResponse */
+        ArtifactVersionsResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactVersion"][];
+            /** Head Version */
+            head_version?: number | null;
+            /** May Publish */
+            may_publish: boolean;
+        };
+        /**
+         * ArtifactWatch
+         * @description One watch, joined with its channel's name, state and delivery status.
+         */
+        ArtifactWatch: {
+            /** Agent Slug */
+            agent_slug?: string | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /**
+             * Artifact Title
+             * @description GET /api/me/artifact-watches only.
+             */
+            artifact_title?: string | null;
+            /** Channel Active */
+            channel_active?: boolean | null;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Channel Is Default */
+            channel_is_default?: boolean | null;
+            /** Channel Last Delivery At */
+            channel_last_delivery_at?: string | null;
+            /** Channel Last Error */
+            channel_last_error?: string | null;
+            /** Channel Last Status */
+            channel_last_status?: string | null;
+            /** Channel Name */
+            channel_name?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Deliver To */
+            deliver_to?: string | null;
+            /** Digest Minutes */
+            digest_minutes?: number | null;
+            /** Events */
+            events?: string[] | null;
+            /** Id */
+            id: string;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Event At */
+            last_event_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Target Kind */
+            target_kind?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** ArtifactWatchesResponse */
+        ArtifactWatchesResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactWatch"][];
+            /** Scope */
+            scope: string;
+        };
+        /**
+         * ArtifactWebhook
+         * @description A webhook row without its signing key; ``secret`` only on create.
+         */
+        ArtifactWebhook: {
+            /** Active */
+            active?: boolean | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Events */
+            events?: string[] | null;
+            /** Failures */
+            failures?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Secret
+             * @description The signing key — returned once, on create.
+             */
+            secret?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** ArtifactWebhooksResponse */
+        ArtifactWebhooksResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactWebhook"][];
+        };
+        /** ArtifactsGcResponse */
+        ArtifactsGcResponse: {
+            /**
+             * Jobs
+             * @description job kind -> job id, when queued
+             */
+            jobs?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Reason
+             * @description why it was skipped
+             */
+            reason?: string | null;
+            /**
+             * Status
+             * @description queued | skipped
+             */
+            status: string;
+        };
+        /**
          * AudienceClassIn
          * @description One per-scope audience-class row (2026-08-30 plan, Task 8; spec
          *     §4.1-4.3) — ``name`` is the tag Slice 4b's ``claims.audience`` column
@@ -24610,6 +26886,13 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** BundleSubmit */
+        BundleSubmit: {
+            /** Bundle */
+            bundle: {
+                [key: string]: unknown;
+            };
+        };
         /** CatalogTableItem */
         CatalogTableItem: {
             /** Description */
@@ -24698,6 +26981,32 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** CodeReviewAuthor */
+        CodeReviewAuthor: {
+            /** Approved */
+            approved: boolean;
+            /** Group */
+            group: string;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** CodeReviewDecisionBody */
+        CodeReviewDecisionBody: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "revoke";
+            /** Reason */
+            reason: string;
+            /** Version */
+            version?: number | null;
+        };
+        /** CodeReviewRerun */
+        CodeReviewRerun: {
+            /** Version */
+            version?: number | null;
+        };
         /** ColumnMetadataItem */
         ColumnMetadataItem: {
             /** Basetype */
@@ -24724,15 +27033,17 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** CommentCreate */
-        CommentCreate: {
+        /** CommentStatusUpdate */
+        CommentStatusUpdate: {
+            /** Addressed In Version */
+            addressed_in_version?: number | null;
+            /** Note */
+            note?: string | null;
             /**
-             * Attachment Count
-             * @default 0
+             * Status
+             * @enum {string}
              */
-            attachment_count: number;
-            /** Body */
-            body: string;
+            status: "open" | "addressed" | "dismissed";
         };
         /** ConfigSurfaceResponse */
         ConfigSurfaceResponse: {
@@ -25594,6 +27905,19 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /** DataSettingsUpdate */
+        DataSettingsUpdate: {
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: ("none" | "shared" | "viewer") | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+        };
         /** DatasetDraft */
         DatasetDraft: {
             /**
@@ -25659,6 +27983,26 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * DeliveryTestResult
+         * @description A synchronous test delivery — the receiver's answer, not an API error.
+         *     An agent watch channel's test answers ``job_id`` / ``run_id`` instead of
+         *     ``status_code`` / ``duration_ms``.
+         */
+        DeliveryTestResult: {
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error */
+            error?: string | null;
+            /** Job Id */
+            job_id?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Run Id */
+            run_id?: string | null;
+            /** Status Code */
+            status_code?: number | null;
+        };
         /** DeployRequest */
         DeployRequest: {
             /** Mode */
@@ -25674,6 +28018,111 @@ export interface components {
             schedule?: string | null;
             /** Source */
             source: string;
+        };
+        /** DesignSystemCreate */
+        DesignSystemCreate: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
+        /** DesignSystemDetail */
+        DesignSystemDetail: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Forked From */
+            forked_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Versions */
+            versions: components["schemas"]["DesignSystemVersionSummary"][];
+        };
+        /** DesignSystemOut */
+        DesignSystemOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Forked From */
+            forked_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** DesignSystemUpdate */
+        DesignSystemUpdate: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** DesignSystemVersionCreated */
+        DesignSystemVersionCreated: {
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Bundle Bytes */
+            bundle_bytes?: number | null;
+            /** Bundle Key */
+            bundle_key?: string | null;
+            /** Bundle Sha256 */
+            bundle_sha256?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Design System Id */
+            design_system_id?: string | null;
+            /** Number */
+            number: number;
+            /** Warnings */
+            warnings: {
+                [key: string]: string;
+            }[];
+        };
+        /** DesignSystemVersionSummary */
+        DesignSystemVersionSummary: {
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Bundle Bytes */
+            bundle_bytes?: number | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Number */
+            number: number;
+        };
+        /** DesignSystemsListResponse */
+        DesignSystemsListResponse: {
+            /** Data */
+            data: components["schemas"]["DesignSystemOut"][];
         };
         /** DetachRequest */
         DetachRequest: {
@@ -25815,6 +28264,11 @@ export interface components {
         ElevationRequest: {
             /** Paused */
             paused: boolean;
+        };
+        /** EmbedCodesBody */
+        EmbedCodesBody: {
+            /** Versions */
+            versions: number[];
         };
         /**
          * EngineReplyRequest
@@ -26393,6 +28847,15 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ForkRequest */
+        ForkRequest: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
         /** FreezeRequest */
         FreezeRequest: {
             /** Hours */
@@ -26509,6 +28972,16 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** HeadUpdate */
+        HeadUpdate: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "latest" | "pinned";
+            /** Number */
+            number?: number | null;
+        };
         /** HookEntry */
         HookEntry: {
             /** Description */
@@ -26552,6 +29025,19 @@ export interface components {
             skipped: number;
             /** Stub Users Created */
             stub_users_created: number;
+        };
+        /** ImportExamplesResponse */
+        ImportExamplesResponse: {
+            /**
+             * Imported
+             * @description Slugs created by this call.
+             */
+            imported: string[];
+            /**
+             * Skipped
+             * @description Slugs that already existed and were left untouched.
+             */
+            skipped: string[];
         };
         /** InitialWorkspaceSummary */
         InitialWorkspaceSummary: {
@@ -27404,6 +29890,11 @@ export interface components {
             /** Store */
             store: components["schemas"]["StoreInstallEntry"][];
         };
+        /** MyWatchesResponse */
+        MyWatchesResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactWatch"][];
+        };
         /** NewInstanceDoctorRequest */
         NewInstanceDoctorRequest: {
             /** Email To */
@@ -27634,6 +30125,11 @@ export interface components {
             password: string;
             /** Token */
             token: string;
+        };
+        /** PasswordUpdate */
+        PasswordUpdate: {
+            /** Password */
+            password: string;
         };
         /**
          * PatchDataAppRequest
@@ -28160,6 +30656,26 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** PublishFileBody */
+        PublishFileBody: {
+            /** Design System */
+            design_system?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /** PublishSessionFileBody */
+        PublishSessionFileBody: {
+            /** Design System */
+            design_system?: string | null;
+            /** Path */
+            path: string;
+            /** Title */
+            title?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
         /** PublisherUpdateRequest */
         PublisherUpdateRequest: {
             /**
@@ -28437,6 +30953,11 @@ export interface components {
         RenameSessionBody: {
             /** Title */
             title: string;
+        };
+        /** ReplyCreate */
+        ReplyCreate: {
+            /** Body */
+            body: string;
         };
         /** RescopeSurfaceResponse */
         RescopeSurfaceResponse: {
@@ -28955,6 +31476,30 @@ export interface components {
              * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private.
              */
             group_ids?: string[];
+            /**
+             * Levels
+             * @description Artifacts only: group_id -> "read"|"contribute"|"manage", or the role names "reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer grant). Ignored for every other resource type.
+             */
+            levels?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** SettingsUpdate */
+        SettingsUpdate: {
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Instance Audience */
+            instance_audience?: ("everyone" | "shared") | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Status */
+            status?: ("draft" | "final") | null;
+            /** Title */
+            title?: string | null;
         };
         /** SetupCodeResponse */
         SetupCodeResponse: {
@@ -28983,6 +31528,10 @@ export interface components {
         ShareStateResponse: {
             /** Group Ids */
             group_ids?: string[];
+            /** Levels */
+            levels?: {
+                [key: string]: string;
+            } | null;
             /** Pending Group Ids */
             pending_group_ids?: string[];
             /** Resource Id */
@@ -29364,6 +31913,43 @@ export interface components {
             /** Rationale */
             rationale?: string | null;
         };
+        /** SummariesModelInfo */
+        SummariesModelInfo: {
+            /** Configured */
+            configured: boolean;
+            /** Endpoint */
+            endpoint?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Provider */
+            provider?: string | null;
+        };
+        /** SummariesSettingsBody */
+        SummariesSettingsBody: {
+            /** Llm Enabled */
+            llm_enabled: boolean;
+        };
+        /** SummariesSettingsResponse */
+        SummariesSettingsResponse: {
+            /** Llm Enabled */
+            llm_enabled: boolean;
+            /** Locked By Env */
+            locked_by_env?: string | null;
+            model: components["schemas"]["SummariesModelInfo"];
+        };
+        /**
+         * SummaryUpdate
+         * @description ``PATCH .../versions/{n}/summary`` — only the fields sent change;
+         *     ``summary: null`` (or empty) clears it, ``keywords: []`` clears those.
+         */
+        SummaryUpdate: {
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Suggestion Token */
+            suggestion_token?: string | null;
+            /** Summary */
+            summary?: string | null;
+        };
         /** SyncSettingsUpdate */
         SyncSettingsUpdate: {
             /** Datasets */
@@ -29485,6 +32071,18 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * TagsUpdate
+         * @description ``tags`` replaces the caller's set; ``add``/``remove`` apply on top.
+         */
+        TagsUpdate: {
+            /** Add */
+            add?: string[];
+            /** Remove */
+            remove?: string[];
+            /** Tags */
+            tags?: string[] | null;
+        };
         /** TemplatePreviewRequest */
         TemplatePreviewRequest: {
             /** Content */
@@ -29581,6 +32179,11 @@ export interface components {
             approvals: string[];
             /** Available */
             available: components["schemas"]["ToolApprovalAvailable"][];
+        };
+        /** TransferOwnershipBody */
+        TransferOwnershipBody: {
+            /** New Owner User Id */
+            new_owner_user_id: string;
         };
         /** TriggerDeliveryListResponse */
         TriggerDeliveryListResponse: {
@@ -30186,10 +32789,234 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** VersionSubmit */
+        VersionSubmit: {
+            /** Base Version */
+            base_version: number;
+            /** Design System */
+            design_system?: string | null;
+            /** Html */
+            html?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Markdown */
+            markdown?: string | null;
+            /** Markdown Source */
+            markdown_source?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Queries */
+            queries?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Summary */
+            summary?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** VisibilityUpdate */
+        VisibilityUpdate: {
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "instance" | "public";
+        };
         /** VoteRequest */
         VoteRequest: {
             /** Vote */
             vote: number;
+        };
+        /**
+         * WatchChannel
+         * @description A watch channel without its signing key; ``secret`` only on create.
+         */
+        WatchChannel: {
+            /** Active */
+            active?: boolean | null;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Slug */
+            agent_slug?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Deliver To */
+            deliver_to?: string | null;
+            /** Digest Minutes */
+            digest_minutes?: number | null;
+            /** Failure Count */
+            failure_count?: number | null;
+            /** Id */
+            id: string;
+            /** Instruction */
+            instruction?: string | null;
+            /** Is Default */
+            is_default?: boolean | null;
+            /** Last Delivery At */
+            last_delivery_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            last_run?: components["schemas"]["WatchChannelLastRun"] | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Pending Count */
+            pending_count?: number | null;
+            /**
+             * Secret
+             * @description A URL channel's signing key — returned once, on create.
+             */
+            secret?: string | null;
+            /** Target Kind */
+            target_kind?: string | null;
+            /** Url */
+            url?: string | null;
+            /** User Id */
+            user_id?: string | null;
+            /** Watch Count */
+            watch_count?: number | null;
+        };
+        /** WatchChannelCreate */
+        WatchChannelCreate: {
+            /**
+             * Agent
+             * @description agent channels: your agent's slug, or the id of an agent shared with you.
+             */
+            agent?: string | null;
+            /**
+             * Deliver To
+             * @description agent channels: where the agent's answer reaches you.
+             * @default agnes
+             * @enum {string}
+             */
+            deliver_to: "agnes" | "telegram" | "slack";
+            /**
+             * Digest Minutes
+             * @description Coalesce changes for this many minutes into one delivery; 0 = every change on its own.
+             * @default 15
+             */
+            digest_minutes: number;
+            /**
+             * Instruction
+             * @description agent channels: what the agent does with each digest of changes.
+             */
+            instruction?: string | null;
+            /**
+             * Is Default
+             * @description Make this the default channel a watch without a channel uses (your first channel always is).
+             * @default false
+             */
+            is_default: boolean;
+            /**
+             * Name
+             * @description Your label, unique among your channels.
+             */
+            name: string;
+            /**
+             * Target Kind
+             * @enum {string}
+             */
+            target_kind: "url" | "agent";
+            /**
+             * Url
+             * @description url channels: the receiver Agnes POSTs digests to.
+             */
+            url?: string | null;
+        };
+        /** WatchChannelLastRun */
+        WatchChannelLastRun: {
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status?: string | null;
+        };
+        /** WatchChannelUpdate */
+        WatchChannelUpdate: {
+            /** Active */
+            active?: boolean | null;
+            /** Deliver To */
+            deliver_to?: ("agnes" | "telegram" | "slack") | null;
+            /** Digest Minutes */
+            digest_minutes?: number | null;
+            /** Instruction */
+            instruction?: string | null;
+            /**
+             * Is Default
+             * @description true = make this your default channel.
+             */
+            is_default?: boolean | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** WatchChannelsResponse */
+        WatchChannelsResponse: {
+            /** Agent Runs Available */
+            agent_runs_available: boolean;
+            /** Data */
+            data: components["schemas"]["WatchChannel"][];
+            /** Default Channel Id */
+            default_channel_id?: string | null;
+            /** Max Channels */
+            max_channels: number;
+            surface_status: components["schemas"]["WatchSurfaceStatus"];
+            surfaces: components["schemas"]["WatchSurfaces"];
+        };
+        /** WatchCreate */
+        WatchCreate: {
+            /**
+             * Channel
+             * @description One of your watch channels, by id or name; omitted = your default channel (409 no_default_channel when you have none).
+             */
+            channel?: string | null;
+            /**
+             * Events
+             * @description Change kinds to deliver — version and/or comment; default new versions. A comment change reaches you only for comments you may see. Reads go to the owner's webhooks only.
+             */
+            events?: ("version" | "comment")[] | null;
+        };
+        /** WatchSurfaceStatus */
+        WatchSurfaceStatus: {
+            /** Agnes */
+            agnes: string;
+            /** Slack */
+            slack: string;
+            /** Telegram */
+            telegram: string;
+        };
+        /** WatchSurfaces */
+        WatchSurfaces: {
+            /** Agnes */
+            agnes: boolean;
+            /** Slack */
+            slack: boolean;
+            /** Telegram */
+            telegram: boolean;
+        };
+        /** WebhookCreate */
+        WebhookCreate: {
+            /** Events */
+            events: string[];
+            /** Url */
+            url: string;
+        };
+        /** WebhookTestUrl */
+        WebhookTestUrl: {
+            /**
+             * Url
+             * @description The receiver to try — it need not be a saved webhook yet.
+             */
+            url: string;
         };
         /** _AppendRowsBody */
         _AppendRowsBody: {
@@ -30270,6 +33097,31 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** CommentCreate */
+        app__api__artifact_comments__CommentCreate: {
+            /**
+             * Body
+             * @description Markdown. A passage comment takes up to 10 000 characters, a document comment up to 200 KB.
+             */
+            body: string;
+            /**
+             * Selector
+             * @description {exact, prefix?, suffix?} — a passage comment anchored to this quote; omit for a document comment.
+             */
+            selector?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Title
+             * @description A one-line label (document comments).
+             */
+            title?: string | null;
+            /**
+             * Version
+             * @description The version it is about; required with a selector, the head otherwise.
+             */
+            version?: number | null;
+        };
         /** TemplateGetResponse */
         app__api__claude_md__TemplateGetResponse: {
             /** Content */
@@ -30329,6 +33181,16 @@ export interface components {
             server_url: string;
             /** User Email */
             user_email: string;
+        };
+        /** CommentCreate */
+        app__api__issues__CommentCreate: {
+            /**
+             * Attachment Count
+             * @default 0
+             */
+            attachment_count: number;
+            /** Body */
+            body: string;
         };
         /** TemplateGetResponse */
         app__api__welcome__TemplateGetResponse: {
@@ -33561,6 +36423,292 @@ export interface operations {
             };
         };
     };
+    trigger_artifacts_gc_api_admin_artifacts_gc_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_summaries_settings_api_admin_artifacts_summaries_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummariesSettingsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_summaries_settings_api_admin_artifacts_summaries_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummariesSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummariesSettingsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_usage_api_admin_artifacts_usage_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactUsageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_code_review_api_admin_artifacts__artifact_id__code_review_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeReviewDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCodeReview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transfer_ownership_api_admin_artifacts__artifact_id__transfer_ownership_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOwnershipBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_suggestions_api_admin_authoring_suggestions_get: {
         parameters: {
             query?: {
@@ -35127,6 +38275,51 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_example_design_systems_api_admin_design_systems_import_examples_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportExamplesResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -43570,6 +46763,104 @@ export interface operations {
             };
         };
     };
+    get_service_account_artifact_audience_api_admin_service_accounts__service_account_id__artifact_audience_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactAudienceResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_service_account_artifact_audience_api_admin_service_accounts__service_account_id__artifact_audience_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactAudienceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactAudienceResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mint_service_account_token_api_admin_service_accounts__service_account_id__tokens_post: {
         parameters: {
             query?: never;
@@ -50341,6 +53632,2087 @@ export interface operations {
             };
         };
     };
+    list_artifacts_api_artifacts_get: {
+        parameters: {
+            query?: {
+                view?: "mine" | "shared" | "all" | "instance";
+                status?: ("draft" | "final" | "trashed") | null;
+                q?: string | null;
+                tag?: string | null;
+                keyword?: string | null;
+                has_live_data?: boolean | null;
+                include_trashed?: boolean;
+                sort?: "updated" | "created" | "opens" | "title";
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_artifact_api_artifacts_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_share_id_api_artifacts_by_share__share_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactByShareResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_tags_api_artifacts_tags_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactTagsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_api_artifacts__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trash_artifact_api_artifacts__artifact_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_artifact_settings_api_artifacts__artifact_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_code_review_api_artifacts__artifact_id__code_review_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCodeReview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rerun_code_review_api_artifacts__artifact_id__code_review_rerun_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CodeReviewRerun"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCodeReview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_comments_api_artifacts__artifact_id__comments_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                status?: ("open" | "addressed" | "dismissed") | null;
+                kind?: ("passage" | "document") | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_comment_api_artifacts__artifact_id__comments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__api__artifact_comments__CommentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentThread"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_comment_api_artifacts__artifact_id__comments__thread_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentThread"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_thread_api_artifacts__artifact_id__comments__thread_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_comment_status_api_artifacts__artifact_id__comments__thread_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentStatusUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentThread"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reply_to_thread_api_artifacts__artifact_id__comments__thread_id__replies_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentReply"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_api_artifacts__artifact_id__data_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_settings_api_artifacts__artifact_id__data_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_data_settings_api_artifacts__artifact_id__data_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_data_api_artifacts__artifact_id__data_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRefreshQueued"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    diff_versions_api_artifacts__artifact_id__diff__spec__get: {
+        parameters: {
+            query?: {
+                fmt?: "unified" | "json" | "html";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                spec: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDiffJson"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mint_embed_codes_api_artifacts__artifact_id__embed_codes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmbedCodesBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactEmbedCodesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_head_api_artifacts__artifact_id__head_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeadUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_password_api_artifacts__artifact_id__password_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_password_api_artifacts__artifact_id__password_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    purge_artifact_api_artifacts__artifact_id__purge_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reads_api_artifacts__artifact_id__reads_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactReadsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_artifact_api_artifacts__artifact_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_link_api_artifacts__artifact_id__rotate_link_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_my_tags_api_artifacts__artifact_id__tags_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactTagsUpdateResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_api_artifacts__artifact_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersionsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_version_api_artifacts__artifact_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersionPublished"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_version_api_artifacts__artifact_id__versions__number__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersion"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_version_api_artifacts__artifact_id__versions__number__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_version_summary_api_artifacts__artifact_id__versions__number__summary_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersion"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_version_summary_api_artifacts__artifact_id__versions__number__summary_suggest_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSummarySuggestion"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_visibility_api_artifacts__artifact_id__visibility_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisibilityUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_watches_api_artifacts__artifact_id__watches_get: {
+        parameters: {
+            query?: {
+                all?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWatchesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_watch_api_artifacts__artifact_id__watches_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWatch"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_watch_api_artifacts__artifact_id__watches__watch_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                watch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_webhooks_api_artifacts__artifact_id__webhooks_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWebhooksResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_webhook_api_artifacts__artifact_id__webhooks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWebhook"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_webhook_test_url_api_artifacts__artifact_id__webhooks_test_url_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookTestUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_webhook_api_artifacts__artifact_id__webhooks__webhook_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_webhook_test_api_artifacts__artifact_id__webhooks__webhook_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_attachment_api_attachments__source___attachment_id__download_get: {
         parameters: {
             query?: never;
@@ -51694,6 +57066,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFilePreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_session_file_api_chat_sessions__chat_id__files_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishSessionFileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
                 };
             };
             /** @description Not authenticated */
@@ -53152,6 +58575,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_collection_file_api_collections__collection_id__files__file_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishFileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
                 };
             };
             /** @description Not authenticated */
@@ -54662,6 +60137,393 @@ export interface operations {
             };
         };
     };
+    list_design_systems_api_design_systems_get: {
+        parameters: {
+            query?: {
+                owner?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemsListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_design_system_api_design_systems_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesignSystemCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_design_system_api_design_systems__ref__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_design_system_api_design_systems__ref__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesignSystemUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_design_system_api_design_systems__ref__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_design_system_api_design_systems__ref__fork_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_bundle_version_api_design_systems__ref__versions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BundleSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemVersionCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_bundle_version_api_design_systems__ref__versions__number__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_corrections_api_facts_corrections_get: {
         parameters: {
             query?: never;
@@ -55753,7 +61615,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CommentCreate"];
+                "application/json": components["schemas"]["app__api__issues__CommentCreate"];
             };
         };
         responses: {
@@ -58342,6 +64204,288 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_watch_channels_api_me_artifact_watch_channels_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchChannelsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_watch_channel_api_me_artifact_watch_channels_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchChannelCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchChannel"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_watch_channel_api_me_artifact_watch_channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_watch_channel_api_me_artifact_watch_channels__channel_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchChannelUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchChannel"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_watch_channel_api_me_artifact_watch_channels__channel_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_watches_api_me_artifact_watches_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyWatchesResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -68534,6 +74678,135 @@ export interface operations {
             };
         };
     };
+    artifacts_list_page_artifacts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_design_systems_page_artifacts_design_systems_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_handoff_artifacts_handoff_get: {
+        parameters: {
+            query?: {
+                share?: string;
+                n?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifact_detail_page_artifacts__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_list_tokens_auth_admin_tokens_get: {
         parameters: {
             query?: {
@@ -71236,6 +77509,37 @@ export interface operations {
         };
     };
     me_ai_connector_page_me_ai_connector_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    me_artifact_watches_page_me_artifact_watches_get: {
         parameters: {
             query?: never;
             header?: {
