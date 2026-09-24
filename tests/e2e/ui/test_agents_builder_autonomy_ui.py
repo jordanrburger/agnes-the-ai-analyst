@@ -34,6 +34,9 @@ anything — point it at a server that is already up:
                            ``tests/e2e/mock_github_mcp.py``'s ``/mcp`` endpoint
                            (default ``http://127.0.0.1:18765/mcp``); the test
                            registers it as a bearer, shared MCP source.
+``AGNES_E2E_UI_MOCK_MCP_2`` a second mock (e.g. ``MOCK_MCP_PORT=18766``) the
+                           connections tests register as a second source
+                           (default: the first mock again, under another name).
 ``AGNES_E2E_UI_SHOTS``     directory for screenshots (default: pytest tmp dir).
 ``AGNES_E2E_UI_CHROMIUM``  Chromium executable (default: Playwright's own).
 
@@ -78,6 +81,7 @@ pytestmark = pytest.mark.skipif(
 
 BASE = os.environ.get("AGNES_E2E_UI_URL", "http://127.0.0.1:9100").rstrip("/")
 MOCK_MCP = os.environ.get("AGNES_E2E_UI_MOCK_MCP", "http://127.0.0.1:18765/mcp")
+MOCK_MCP_2 = os.environ.get("AGNES_E2E_UI_MOCK_MCP_2", MOCK_MCP)
 
 #: Throwaway values for this test stack only.
 GIT_TOKEN = "ghp_e2e-ui-git-token-never-shown"
@@ -180,11 +184,26 @@ class Browser:
 
     def shot(self, name: str, locator=None) -> None:
         path = str(self.shots / f"{name}.png")
-        if locator is not None:
-            locator.scroll_into_view_if_needed()
-            locator.screenshot(path=path)
-        else:
+        if locator is None:
             self.page.screenshot(path=path)
+            return
+        # The builder scrolls inside its own pane, and an element taller than
+        # that pane comes out as a garbled element screenshot — so grow the
+        # viewport to fit it, clip the page shot to its box, and put it back.
+        vp = self.page.viewport_size
+        box = locator.bounding_box()
+        if box and box["height"] + 240 > vp["height"]:
+            self.page.set_viewport_size({"width": vp["width"], "height": int(box["height"]) + 400})
+            self.page.wait_for_timeout(200)
+        try:
+            # Centred, not "if needed": a partly visible element is not
+            # scrolled at all, and its top stays under the pane's sticky head.
+            locator.evaluate("e => e.scrollIntoView({block: 'center'})")
+            self.page.wait_for_timeout(100)
+            box = locator.bounding_box()
+            self.page.screenshot(path=path, clip=box) if box else locator.screenshot(path=path)
+        finally:
+            self.page.set_viewport_size(vp)
 
     def take_problems(self) -> list[str]:
         out, self.problems = self.problems, []
@@ -208,24 +227,23 @@ def ui(tmp_path_factory):
     b.close()
 
 
-@pytest.fixture(scope="module")
-def world(ui) -> dict:
-    """The mock MCP source (bearer, shared) with one mutating and one read
-    tool granted to Everyone — what Credentials and Approvals list."""
+def _make_source(url: str, prefix: str, tools: tuple[tuple[str, bool], ...]) -> dict:
+    """Register ``url`` as a bearer, shared MCP source and grant each tool to
+    Everyone (mutating ones with ``allow_mutating``)."""
     groups = _ok(_http("GET", "/api/admin/groups"))
     everyone = next(g["id"] for g in groups if g["name"] == "Everyone")
-    name = f"mockgh{uuid.uuid4().hex[:6]}"
+    name = f"{prefix}{uuid.uuid4().hex[:6]}"
     src = _ok(
         _http(
             "POST",
             "/api/admin/mcp-sources",
-            {"name": name, "transport": "http", "url": MOCK_MCP, "auth_method": "bearer", "scope": "shared"},
+            {"name": name, "transport": "http", "url": url, "auth_method": "bearer", "scope": "shared"},
         ),
         201,
     )
     _ok(_http("PUT", f"/api/admin/mcp-sources/{src['id']}/secret", {"value": "e2e-ui-owner-token"}), 204)
-    tools = {}
-    for tool, mutating in (("create_pull_request", True), ("get_issue", False)):
+    out = {}
+    for tool, mutating in tools:
         created = _ok(
             _http(
                 "POST",
@@ -249,8 +267,23 @@ def world(ui) -> dict:
                 {"group_id": everyone, "allow_mutating": mutating},
             )
         )
-        tools[tool] = created["tool_id"]
-    return {"source_id": src["id"], "source_name": name, "tools": tools, "state": {}}
+        out[tool] = created["tool_id"]
+    return {"source_id": src["id"], "source_name": name, "tools": out}
+
+
+@pytest.fixture(scope="module")
+def world(ui) -> dict:
+    """The mock MCP source (bearer, shared) with one mutating and one read
+    tool granted to Everyone — what Credentials and Approvals list."""
+    src = _make_source(MOCK_MCP, "mockgh", (("create_pull_request", True), ("get_issue", False)))
+    return {**src, "state": {}}
+
+
+@pytest.fixture(scope="module")
+def second_source(ui) -> dict:
+    """A second MCP source (the second mock server, or the first one under
+    another name) so the connections editor has two things to add."""
+    return _make_source(MOCK_MCP_2, "mockgh2", (("get_issue", False),))
 
 
 # ---------------------------------------------------------------------------
@@ -394,7 +427,7 @@ def test_02_credentials_git_and_mcp(ui, world):
     page.wait_for_function(
         """() => document.querySelector('[data-sec="credentials"] .ag-sec-sum').textContent.trim() === '1 held'"""
     )
-    row = body.locator(".ag-rows .ag-row").first
+    row = body.locator("[data-aa-cred-rows] .ag-row").first
     assert "github.com" in row.inner_text()
     assert "Git host" in row.text_content()
     assert row.locator("code").all_inner_texts() == ["acme/*", "acme/api"]
@@ -420,18 +453,19 @@ def test_02_credentials_git_and_mcp(ui, world):
     body.locator("[data-aa-rep-save]").click()
     page.wait_for_function(
         """() => !document.querySelector('[data-aa-rep-field="value"]') &&
-                 [...document.querySelectorAll('[data-aa-body="credentials"] .ag-rows code')].length === 3"""
+                 [...document.querySelectorAll('[data-aa-body="credentials"] [data-aa-cred-rows] code')].length === 3"""
     )
-    assert body.locator(".ag-rows .ag-row").first.locator("code").all_inner_texts() == [
+    assert body.locator("[data-aa-cred-rows] .ag-row").first.locator("code").all_inner_texts() == [
         "acme/*",
         "acme/api",
         "acme/web",
     ]
     assert GIT_TOKEN_2 not in page.content()
 
-    # -- MCP-source credential. A builder-made agent narrows its connections
-    #    and the builder has no editor for them, so the source is not offered
-    #    (it would only earn 409 source_not_in_agent_scope) and the hint says why.
+    # -- MCP-source credential. A builder-made agent narrows its connections,
+    #    so a source outside its scope is not offered (it would only earn 409
+    #    source_not_in_agent_scope) and the hint says why. The editor that adds
+    #    one is test_08's; here the scope is set through the API.
     body.locator('[data-aa-cred-kind="mcp_source"]').click()
     assert body.locator(f'[data-aa-cred-field="source"] option[value="{world["source_id"]}"]').count() == 0
     assert "outside this agent’s connection scope" in body.inner_text()
@@ -456,7 +490,7 @@ def test_02_credentials_git_and_mcp(ui, world):
     page.wait_for_function(
         """() => document.querySelector('[data-sec="credentials"] .ag-sec-sum').textContent.trim() === '2 held'"""
     )
-    kinds = body.locator(".ag-rows .ag-row .ag-kind").all_text_contents()
+    kinds = body.locator("[data-aa-cred-rows] .ag-row .ag-kind").all_text_contents()
     assert sorted(kinds) == ["Git host", "MCP source"], kinds
     assert MCP_TOKEN not in page.content()
     # The bound source is no longer offered for a second credential.
@@ -468,7 +502,7 @@ def test_02_credentials_git_and_mcp(ui, world):
     ui.shot("02d-credentials-both", sec)
 
     # -- Remove the git one (confirm modal); cancel first, then confirm.
-    git_row = body.locator(".ag-rows .ag-row", has_text="Git host")
+    git_row = body.locator("[data-aa-cred-rows] .ag-row", has_text="Git host")
     git_row.locator("[data-aa-cred-del]").click()
     page.get_by_role("dialog").get_by_role("button", name="Cancel").click()
     assert _summary(ui, "credentials") == "2 held"
@@ -503,8 +537,8 @@ def test_03_unattended_approvals(ui, world):
     assert save.is_disabled()
 
     pr_key = f"tool:{world['tools']['create_pull_request']}"
-    body.locator(f'[data-aa-appr="{pr_key}"]').click()
-    assert body.locator(f'[data-aa-appr="{pr_key}"]').get_attribute("aria-pressed") == "true"
+    body.locator(f'.aa-group [data-aa-appr="{pr_key}"]').click()
+    assert body.locator(f'.aa-group [data-aa-appr="{pr_key}"]').get_attribute("aria-pressed") == "true"
     assert not body.locator("[data-aa-appr-save]").is_disabled()
     assert _summary(ui, "approvals") == "1 approved"
     ui.shot("03a-approvals-one-tool", group)
@@ -517,13 +551,16 @@ def test_03_unattended_approvals(ui, world):
 
     # Source-wide toggle: covers every tool of the source.
     src_key = f"source:{world['source_id']}"
-    src_btn = body.locator(f'[data-aa-appr="{src_key}"]')
+    src_btn = body.locator(f'.aa-group [data-aa-appr="{src_key}"]')
     assert src_btn.count() == 1, "no 'All tools of this source' toggle"
     src_btn.click()
-    issue_btn = body.locator(f'[data-aa-appr="tool:{world["tools"]["get_issue"]}"]')
+    issue_btn = body.locator(f'.aa-group [data-aa-appr="tool:{world["tools"]["get_issue"]}"]')
     assert issue_btn.is_disabled() and "Via source" in issue_btn.inner_text()
     body.locator("[data-aa-appr-save]").click()
-    page.wait_for_function("""() => document.querySelector('[data-aa-appr-save]').disabled""")
+    # Disabled alone is also true WHILE saving — wait for the PUT to land.
+    page.wait_for_function(
+        """() => { const s = document.querySelector('[data-aa-appr-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
+    )
     saved = _ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["approvals"]
     assert sorted(saved) == sorted([pr_key, src_key]), saved
     ui.shot("03b-approvals-source-wide", body.locator(".aa-group", has_text=world["source_name"]))
@@ -532,7 +569,7 @@ def test_03_unattended_approvals(ui, world):
     _open_builder(ui, agent_id)
     sec = _expand(ui, "approvals")
     body = sec.locator('[data-aa-body="approvals"]')
-    assert body.locator(f'[data-aa-appr="{src_key}"]').get_attribute("aria-pressed") == "true"
+    assert body.locator(f'.aa-group [data-aa-appr="{src_key}"]').get_attribute("aria-pressed") == "true"
     assert _summary(ui, "approvals") == "2 approved"
     _assert_clean(ui)
 
@@ -933,4 +970,449 @@ def test_07_keyboard_and_narrow(ui, world):
     # Only the sections under test: at 420px the app rail's footer (setup
     # chain + user menu) widens the document on its own, on every page.
     assert not over["bad"], over
+    _assert_clean(ui)
+
+
+# ---------------------------------------------------------------------------
+# 8. connections in scope (Credentials section)
+# ---------------------------------------------------------------------------
+
+
+def _scope_items(agent_id: str) -> list[tuple[str, str]]:
+    agent = _ok(_http("GET", f"/api/v1/agents/{agent_id}"))
+    return sorted((it["item_type"], it["item_id"]) for it in agent.get("scope") or [])
+
+
+def _conn_btn(ui: Browser, source_id: str):
+    return _sec(ui, "credentials").locator(f'[data-aa-conn-panel] [data-aa-conn-toggle="{source_id}"]')
+
+
+def _wait_conn(ui: Browser, source_id: str, text: str) -> None:
+    ui.page.wait_for_function(
+        """([sid, text]) => {
+             const b = document.querySelector('[data-aa-conn-panel] [data-aa-conn-toggle="' + sid + '"]');
+             return b && !b.disabled && b.textContent.trim() === text;
+           }""",
+        arg=[source_id, text],
+        timeout=15_000,
+    )
+
+
+def _picker_values(ui: Browser) -> list[str]:
+    body = _sec(ui, "credentials").locator('[data-aa-body="credentials"]')
+    if body.locator('[data-aa-cred-field="source"]').count() == 0:
+        return []
+    return body.locator('[data-aa-cred-field="source"] option').evaluate_all("os => os.map(o => o.value)")
+
+
+def test_08_connections_in_scope(ui, world, second_source):
+    page = ui.page
+    a, b = world, second_source
+    page.goto(f"{BASE}/agents")
+    page.wait_for_selector("[data-ag-new]", timeout=20_000)
+    _dismiss_tour(page)
+    page.click("[data-ag-new]")
+    page.wait_for_url(re.compile(r"[?&]open="), timeout=20_000)
+    agent_id = re.search(r"open=([^&]+)", page.url).group(1)
+    world["state"]["conn_agent_id"] = agent_id
+    agent = _ok(_http("GET", f"/api/v1/agents/{agent_id}"))
+    assert agent["connections_mode"] == "selected", agent["connections_mode"]
+    assert not [it for it in agent.get("scope") or [] if it["item_type"] == "connection"]
+
+    # A pre-existing, non-connection scope item every connection edit must
+    # carry through untouched (the seeded data package on a fresh instance).
+    pkgs = _ok(_http("GET", "/api/admin/data-packages"))
+    if not pkgs:
+        pkgs = [
+            _ok(
+                _http(
+                    "POST", "/api/admin/data-packages", {"name": "E2E UI pkg", "slug": f"e2e-ui-{uuid.uuid4().hex[:6]}"}
+                ),
+                201,
+            )
+        ]
+    pre = ("data_package", pkgs[0]["id"])
+    _ok(_http("PUT", f"/api/v1/agents/{agent_id}/scope", {"items": [{"item_type": pre[0], "item_id": pre[1]}]}))
+    world["state"]["conn_pre_item"] = pre
+
+    _open_builder(ui, agent_id)
+    sec = _expand(ui, "credentials")
+    body = sec.locator('[data-aa-body="credentials"]')
+    panel = body.locator("[data-aa-conn-panel]")
+    assert panel.locator("h4").inner_text().strip() == "Connections in scope"
+    # A new agent has no connections: every listed source offers "+ Add to scope".
+    labels = panel.locator("[data-aa-conn-toggle]").all_inner_texts()
+    assert labels and all(t.strip() == "+ Add to scope" for t in labels), labels
+    names = panel.locator(".ag-row .ag-row-name").all_inner_texts()
+    assert a["source_name"] in names and b["source_name"] in names, names
+    for s in (a, b):
+        assert _conn_btn(ui, s["source_id"]).get_attribute("aria-pressed") == "false"
+    body.locator('[data-aa-cred-kind="mcp_source"]').click()
+    assert a["source_id"] not in _picker_values(ui)
+
+    # -- add A: "✓ In scope", and the credential picker now offers it.
+    _conn_btn(ui, a["source_id"]).click()
+    _wait_conn(ui, a["source_id"], "✓ In scope")
+    assert _conn_btn(ui, a["source_id"]).get_attribute("aria-pressed") == "true"
+    page.wait_for_function(
+        """sid => [...document.querySelectorAll('[data-aa-cred-field="source"] option')].some(o => o.value === sid)""",
+        arg=a["source_id"],
+    )
+    vals = _picker_values(ui)
+    assert a["source_id"] in vals and b["source_id"] not in vals, vals
+    assert _scope_items(agent_id) == sorted([pre, ("connection", a["source_id"])])
+
+    # -- take A out again, then add A and B with two clicks in the same tick
+    #    (B's click lands while A's read-modify-write is still in flight).
+    _conn_btn(ui, a["source_id"]).click()
+    _wait_conn(ui, a["source_id"], "+ Add to scope")
+    assert _scope_items(agent_id) == [pre]
+    page.evaluate(
+        """([sa, sb]) => {
+             document.querySelector('[data-aa-conn-toggle="' + sa + '"]').click();
+             document.querySelector('[data-aa-conn-toggle="' + sb + '"]').click();
+           }""",
+        [a["source_id"], b["source_id"]],
+    )
+    _wait_conn(ui, a["source_id"], "✓ In scope")
+    _wait_conn(ui, b["source_id"], "✓ In scope")
+    page.wait_for_function(
+        """([sa, sb]) => { const v = [...document.querySelectorAll('[data-aa-cred-field="source"] option')].map(o => o.value);
+                          return v.includes(sa) && v.includes(sb); }""",
+        arg=[a["source_id"], b["source_id"]],
+    )
+    ui.shot("10-connections-live", body)
+
+    _open_builder(ui, agent_id)
+    _expand(ui, "credentials")
+    _wait_conn(ui, a["source_id"], "✓ In scope")
+    _wait_conn(ui, b["source_id"], "✓ In scope")
+    assert _scope_items(agent_id) == sorted([pre, ("connection", a["source_id"]), ("connection", b["source_id"])])
+
+    # -- remove A: gone after a reload, B and the data package untouched.
+    _conn_btn(ui, a["source_id"]).click()
+    _wait_conn(ui, a["source_id"], "+ Add to scope")
+    _open_builder(ui, agent_id)
+    _expand(ui, "credentials")
+    _wait_conn(ui, a["source_id"], "+ Add to scope")
+    _wait_conn(ui, b["source_id"], "✓ In scope")
+    assert _scope_items(agent_id) == sorted([pre, ("connection", b["source_id"])])
+    _assert_clean(ui)
+
+
+# ---------------------------------------------------------------------------
+# 9. unattended approvals, grouped
+# ---------------------------------------------------------------------------
+
+
+def _appr_body(ui: Browser):
+    return _sec(ui, "approvals").locator('[data-aa-body="approvals"]')
+
+
+def _area_blocks(ui: Browser) -> list[dict]:
+    return (
+        _appr_body(ui)
+        .locator("details.aa-appr-group")
+        .evaluate_all(
+            """ds => ds.map(d => ({
+             area: d.querySelector('summary').getAttribute('data-aa-appr-area'),
+             meta: d.querySelector('.aa-appr-area-meta').textContent.trim(),
+             open: d.open,
+             rows: [...d.querySelectorAll('.ag-row .ag-row-name')].map(n => n.firstChild.textContent.trim()),
+             more: (d.querySelector('[data-aa-appr-more]') || {textContent: ''}).textContent.trim(),
+           }))"""
+        )
+    )
+
+
+def _approved_labels(ui: Browser) -> list[str]:
+    return (
+        _appr_body(ui)
+        .locator(".aa-appr-approved .ag-row .ag-row-name")
+        .evaluate_all("ns => ns.map(n => n.firstChild.textContent.trim())")
+    )
+
+
+def test_09_unattended_approvals_grouped(ui, world, second_source):
+    page = ui.page
+    a, b = world, second_source
+    agent_id = world["state"]["conn_agent_id"]
+    pre = world["state"]["conn_pre_item"]
+    # Both sources in scope, so both MCP groups render.
+    _ok(
+        _http(
+            "PUT",
+            f"/api/v1/agents/{agent_id}/scope",
+            {
+                "items": [
+                    {"item_type": pre[0], "item_id": pre[1]},
+                    {"item_type": "connection", "item_id": a["source_id"]},
+                    {"item_type": "connection", "item_id": b["source_id"]},
+                ]
+            },
+        )
+    )
+    avail = _ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["available"]
+    agnes = [i for i in avail if i["kind"] == "agnes"]
+    assert agnes, "no Agnes tools are approvable on this runtime"
+    stack_tool = next(i for i in agnes if i["label"].startswith("stack_"))
+    issue_key = f"tool:{a['tools']['get_issue']}"
+    _ok(_http("PUT", f"/api/v1/agents/{agent_id}/tool-approvals", {"approvals": [issue_key, stack_tool["key"]]}))
+
+    _open_builder(ui, agent_id)
+    _expand(ui, "approvals")
+    body = _appr_body(ui)
+    assert _summary(ui, "approvals") == "2 approved"
+
+    # -- MCP-source groups first, then the Approved block, then Agnes tools.
+    order = body.evaluate(
+        """b => [...b.querySelectorAll('.aa-group, .aa-appr-approved, .aa-appr-agnes')].map(e =>
+             e.classList.contains('aa-group') ? 'mcp:' + e.querySelector('.aa-group-name').textContent.trim()
+             : e.classList.contains('aa-appr-approved') ? 'approved' : 'agnes')"""
+    )
+    mcp = [o for o in order if o.startswith("mcp:")]
+    assert f"mcp:{a['source_name']}" in mcp and f"mcp:{b['source_name']}" in mcp, order
+    assert order.index("approved") == len(mcp) and order[-1] == "agnes", order
+
+    # -- the Approved block reflects the saved approvals, any kind.
+    assert body.locator(".aa-appr-approved h4").inner_text().strip() == "Approved (2)"
+    assert sorted(_approved_labels(ui)) == sorted(["get_issue", stack_tool["label"]])
+    assert a["source_name"] in body.locator(".aa-appr-approved").inner_text()
+
+    # -- collapsed groups with counts that add up to every Agnes tool.
+    blocks = _area_blocks(ui)
+    assert blocks and not any(bl["open"] for bl in blocks), blocks
+    counts = {bl["area"]: int(re.match(r"(\d+) tools?", bl["meta"]).group(1)) for bl in blocks}
+    assert sum(counts.values()) == len(agnes), (counts, len(agnes))
+    stack_block = next(bl for bl in blocks if bl["area"] == "Stack")
+    assert stack_block["meta"].endswith("· 1 approved"), stack_block
+    assert body.locator(".ag-toolcount").inner_text().strip() == f"{len(agnes)} of {len(agnes)}"
+
+    # -- paging: a group with more than 10 tools shows 10 + "Show more".
+    big = [area for area, n in counts.items() if n > 10]
+    if big:
+        area = big[0]
+        n = counts[area]
+        body.locator(f'summary[data-aa-appr-area="{area}"]').click()
+        page.wait_for_function(
+            """a => { const s = document.querySelector('summary[data-aa-appr-area="' + a + '"]'); return s && s.parentElement.open; }""",
+            arg=area,
+        )
+        bl = next(x for x in _area_blocks(ui) if x["area"] == area)
+        assert len(bl["rows"]) == 10 and bl["more"] == f"Show more ({n - 10} left)", bl
+        ui.shot("11-approvals-grouped-live", _sec(ui, "approvals"))
+        body.locator(f'[data-aa-appr-more="{area}"]').click()
+        page.wait_for_function(
+            """([a, n]) => document.querySelectorAll('summary[data-aa-appr-area="' + a + '"] ~ .ag-rows .ag-row').length === n""",
+            arg=[area, min(n, 20)],
+        )
+        bl = next(x for x in _area_blocks(ui) if x["area"] == area)
+        assert bl["more"] == ("" if n <= 20 else f"Show more ({n - 20} left)"), bl
+    else:  # pragma: no cover - depends on the runtime's tool catalogue
+        print(
+            "no Agnes-tools group has more than 10 tools on this runtime; paging is covered by "
+            "tests/test_agents_autonomy_sections.py (Show more (2 left))"
+        )
+        ui.shot("11-approvals-grouped-live", _sec(ui, "approvals"))
+
+    # -- search: a substring opens the matching groups and hides the rest.
+    q = "stack_"
+    expected = sorted(i["label"] for i in agnes if q in i["label"].lower())
+    box = body.locator("[data-aa-appr-query]")
+    box.click()
+    box.press_sequentially(q, delay=40)
+    page.wait_for_function(
+        """n => document.querySelectorAll('[data-aa-body="approvals"] details.aa-appr-group .ag-row').length === n""",
+        arg=len(expected),
+    )
+    assert page.evaluate("document.activeElement.hasAttribute('data-aa-appr-query')"), "search lost focus while typing"
+    assert box.input_value() == q
+    blocks = _area_blocks(ui)
+    assert blocks and all(bl["open"] for bl in blocks), blocks
+    assert len(blocks) < len(counts), blocks
+    assert sorted(r for bl in blocks for r in bl["rows"]) == expected
+    assert body.locator(".ag-toolcount").inner_text().strip() == f"{len(expected)} of {len(agnes)}"
+    ui.shot("12-approvals-search-live", body.locator(".aa-appr-agnes"))
+
+    box.fill("zzqq-nothing")
+    page.wait_for_function("""() => !document.querySelector('[data-aa-body="approvals"] details.aa-appr-group')""")
+    assert "Nothing matches “zzqq-nothing”." in body.locator(".aa-appr-agnes").inner_text()
+    assert body.locator(".ag-toolcount").inner_text().strip() == f"0 of {len(agnes)}"
+    box = body.locator("[data-aa-appr-query]")
+    box.fill("")
+    page.wait_for_function(
+        """n => document.querySelectorAll('[data-aa-body="approvals"] details.aa-appr-group').length === n""",
+        arg=len(counts),
+    )
+
+    # -- edit + save: source B wholesale and one more Agnes tool.
+    other = next(i for i in agnes if i["key"] != stack_tool["key"] and i["label"].startswith("stack_"))
+    body.locator(f'[data-aa-appr="source:{b["source_id"]}"]').click()
+    body.locator('summary[data-aa-appr-area="Stack"]').click()
+    btn = body.locator(f'details [data-aa-appr="{other["key"]}"]')
+    btn.click()
+    assert body.locator(".aa-appr-approved h4").inner_text().strip() == "Approved (4)"
+    assert _summary(ui, "approvals") == "4 approved"
+    body.locator("[data-aa-appr-save]").click()
+    page.wait_for_function(
+        """() => { const s = document.querySelector('[data-aa-appr-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
+    )
+    want = sorted([issue_key, stack_tool["key"], f"source:{b['source_id']}", other["key"]])
+    assert sorted(_ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["approvals"]) == want
+
+    _open_builder(ui, agent_id)
+    _expand(ui, "approvals")
+    body = _appr_body(ui)
+    assert _summary(ui, "approvals") == "4 approved"
+    assert body.locator(".aa-appr-approved h4").inner_text().strip() == "Approved (4)"
+    assert body.locator(f'[data-aa-appr="source:{b["source_id"]}"]').first.get_attribute("aria-pressed") == "true"
+    stack_block = next(bl for bl in _area_blocks(ui) if bl["area"] == "Stack")
+    assert stack_block["meta"].endswith("· 2 approved"), stack_block
+    _assert_clean(ui)
+
+
+# ---------------------------------------------------------------------------
+# 10. connections + approvals: keyboard and 420px
+# ---------------------------------------------------------------------------
+
+
+def _active(page) -> dict:
+    return page.evaluate(
+        """() => { const e = document.activeElement; return {tag: e.tagName, area: e.getAttribute('data-aa-appr-area'),
+                   appr: e.getAttribute('data-aa-appr'), more: e.getAttribute('data-aa-appr-more'),
+                   conn: e.getAttribute('data-aa-conn-toggle'), q: e.hasAttribute('data-aa-appr-query')}; }"""
+    )
+
+
+def test_10_connections_and_approvals_keyboard_and_narrow(ui, world, second_source):
+    page = ui.page
+    agent_id = world["state"]["conn_agent_id"]
+    _open_builder(ui, agent_id)
+    _expand(ui, "credentials")
+    _expand(ui, "approvals")
+    body = _appr_body(ui)
+
+    # Everything interactive in the two sections is Tab-reachable.
+    unreachable = page.evaluate(
+        """() => {
+          const out = [];
+          for (const root of [document.querySelector('[data-aa-conn-panel]'), document.querySelector('[data-aa-body="approvals"]')]) {
+            for (const el of root.querySelectorAll('button:not([disabled]), input, select, summary')) {
+              if (el.tabIndex < 0) out.push(el.outerHTML.slice(0, 80));
+            }
+          }
+          return out;
+        }"""
+    )
+    assert not unreachable, unreachable
+
+    # Search box → Tab → the first group's summary; Enter opens, Space closes.
+    body.locator("[data-aa-appr-query]").focus()
+    page.keyboard.press("Tab")
+    first_area = _active(page)["area"]
+    assert first_area, _active(page)
+    summary = f'summary[data-aa-appr-area="{first_area}"]'
+    page.keyboard.press("Enter")
+    page.wait_for_function("s => document.querySelector(s).parentElement.open", arg=summary)
+    assert _active(page)["area"] == first_area, ("focus lost after Enter", _active(page))
+    page.keyboard.press("Space")
+    page.wait_for_function("s => !document.querySelector(s).parentElement.open", arg=summary)
+    assert _active(page)["area"] == first_area, ("focus lost after Space", _active(page))
+    page.keyboard.press("Enter")
+    page.wait_for_function("s => document.querySelector(s).parentElement.open", arg=summary)
+
+    # Tab into the open group: the first row's toggle; Space flips it (and back).
+    page.keyboard.press("Tab")
+    act = _active(page)
+    assert act["appr"], act
+    key = act["appr"]
+    sel = f'details [data-aa-appr="{key}"]'
+    before = body.locator(sel).get_attribute("aria-pressed")
+    page.keyboard.press("Space")
+    page.wait_for_function(
+        "([s, v]) => document.querySelector(s).getAttribute('aria-pressed') !== v", arg=[sel, before]
+    )
+    assert _active(page)["appr"] == key, ("focus lost after toggling an approval", _active(page))
+    page.keyboard.press("Enter")
+    page.wait_for_function(
+        "([s, v]) => document.querySelector(s).getAttribute('aria-pressed') === v", arg=[sel, before]
+    )
+    assert body.locator("[data-aa-appr-save]").is_disabled()
+
+    # "Show more" is a keyboard-operable button too, and focus lands on the
+    # first row it revealed (the button itself is gone after the re-render).
+    big = next((bl for bl in _area_blocks(ui) if bl["more"]), None)
+    if big is not None:
+        if not big["open"]:
+            body.locator(f'summary[data-aa-appr-area="{big["area"]}"]').click()
+        more = body.locator(f'[data-aa-appr-more="{big["area"]}"]')
+        more.focus()
+        assert _active(page)["more"] == big["area"], _active(page)
+        page.keyboard.press("Enter")
+        page.wait_for_function(
+            """([a, n]) => document.querySelectorAll('summary[data-aa-appr-area="' + a + '"] ~ .ag-rows .ag-row').length > n""",
+            arg=[big["area"], len(big["rows"])],
+        )
+        revealed = next(x for x in _area_blocks(ui) if x["area"] == big["area"])["rows"][len(big["rows"])]
+        assert _active(page)["appr"] == f"agnes:{revealed}", (_active(page), revealed)
+
+    # The connection toggle: Tab-reachable, Enter operates it (remove, then re-add B).
+    # An unsaved approval toggle made first must survive the reloads it triggers.
+    b = second_source["source_id"]
+    body.locator(sel).click()
+    toggled = body.locator(sel).get_attribute("aria-pressed")
+    assert toggled != before and not body.locator("[data-aa-appr-save]").is_disabled()
+    btn = _conn_btn(ui, b)
+    btn.focus()
+    page.keyboard.press("Enter")
+    _wait_conn(ui, b, "+ Add to scope")
+    # The toggle was disabled ("Saving…") mid-edit; focus comes back to it.
+    page.wait_for_function("sid => document.activeElement.getAttribute('data-aa-conn-toggle') === sid", arg=b)
+    page.keyboard.press("Space")
+    _wait_conn(ui, b, "✓ In scope")
+    page.wait_for_function("sid => document.activeElement.getAttribute('data-aa-conn-toggle') === sid", arg=b)
+    assert ("connection", b) in _scope_items(agent_id)
+    page.wait_for_load_state("networkidle")
+    assert body.locator(sel).get_attribute("aria-pressed") == toggled, "a connection edit wiped an unsaved approval"
+    body.locator("[data-aa-appr-revert]").click()
+    assert body.locator("[data-aa-appr-save]").is_disabled()
+
+    # 420px: nothing in either section overflows, with the widest content open
+    # (connections list, a search with results, an open group).
+    body.locator("[data-aa-appr-query]").fill("semantic")
+    page.wait_for_selector('[data-aa-body="approvals"] details.aa-appr-group[open]')
+    page.set_viewport_size({"width": 420, "height": 900})
+    page.wait_for_timeout(400)
+    over = page.evaluate(
+        """() => {
+          const bad = [];
+          const vw = document.documentElement.clientWidth;
+          for (const k of ['credentials', 'approvals']) {
+            const sec = document.querySelector('[data-sec="' + k + '"]');
+            const sr = sec.getBoundingClientRect();
+            if (sr.right > vw + 1) bad.push(k + ' section right=' + sr.right + ' vw=' + vw);
+            for (const el of sec.querySelectorAll('*')) {
+              const r = el.getBoundingClientRect();
+              if (r.width && (r.right > sr.right + 1 || r.right > vw + 1)) {
+                bad.push(k + ': ' + el.tagName + '.' + el.className + ' right=' + Math.round(r.right) + ' > ' + Math.round(sr.right));
+              }
+              if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' && el.clientWidth) {
+                bad.push(k + ': ' + el.tagName + '.' + el.className + ' scrolls horizontally');
+              }
+            }
+          }
+          return bad.slice(0, 20);
+        }"""
+    )
+    # What a phone-width viewer sees around the search box (the section is
+    # taller than the builder's own scroll pane at this width, so no crop of
+    # it shows all of it).
+    body.locator("[data-aa-appr-query]").evaluate("e => e.scrollIntoView({block: 'start'})")
+    page.wait_for_timeout(150)
+    ui.shot("13-narrow-420")
+    _sec(ui, "credentials").locator("[data-aa-conn-panel]").scroll_into_view_if_needed()
+    ui.shot("13b-narrow-420-connections", _sec(ui, "credentials").locator("[data-aa-conn-panel]"))
+    page.set_viewport_size({"width": 1400, "height": 1000})
+    assert not over, over
+    body.locator("[data-aa-appr-query]").fill("")
     _assert_clean(ui)
