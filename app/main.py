@@ -802,6 +802,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
+from app.web.spa import spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -3535,6 +3536,8 @@ def create_app() -> FastAPI:
     # remediation-program's "one agent model" Track C1 (Task C1.2): v1
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
+
+    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
 
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)

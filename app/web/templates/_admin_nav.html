@@ -35,7 +35,7 @@
    the JS on load too — it must never end up hidden just because a stale
    stored value says so. #}
 {% if session.user.is_admin %}
-{% set _admin_path = request.url.path %}
+{% set _admin_path = chrome_path(request.url.path) %}
 {% set _active_href = admin_nav_active_href(_admin_path) %}
 {% set _active_section_key = admin_nav_active_section_key(_admin_path) %}
 {% import "macros/_icon.html" as ico %}
