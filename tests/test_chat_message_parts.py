@@ -14,9 +14,20 @@ from app.chat.message_parts import (
     STATE_OUTPUT_AVAILABLE,
     STATE_OUTPUT_ERROR,
     build_message_parts,
+    extend_tool_history,
     parts_to_content,
     parts_to_tool_calls,
 )
+
+
+class _Row:
+    """A stand-in for a ``ChatMessage`` row — only the three fields
+    ``extend_tool_history`` reads."""
+
+    def __init__(self, role: str, tool_calls=None, parts=None):
+        self.role = role
+        self.tool_calls = tool_calls
+        self.parts = parts
 
 
 def _stamped(frame: dict, seq: int) -> dict:
@@ -198,7 +209,13 @@ def test_a_recorded_approval_decision_rides_the_tool_part():
     parts = build_message_parts(
         [
             _stamped(
-                {"type": "tool_call", "tool_use_id": "c1", "tool": "crm_search", "args": {"q": "x"}, "approval": "allow_session"},
+                {
+                    "type": "tool_call",
+                    "tool_use_id": "c1",
+                    "tool": "crm_search",
+                    "args": {"q": "x"},
+                    "approval": "allow_session",
+                },
                 1,
             ),
             _stamped({"type": "tool_result", "tool_use_id": "c1", "result": "hit", "is_error": False}, 2),
@@ -208,3 +225,60 @@ def test_a_recorded_approval_decision_rides_the_tool_part():
     assert parts[0]["approval"] == "allow_session"
     assert parts[0]["state"] == STATE_OUTPUT_AVAILABLE, "the result still folds onto the same entry"
     assert "approval" not in parts[1], "a call nobody gated carries no decision"
+
+
+class TestExtendToolHistory:
+    """TEAG-216: an assistant message's tool activity, folded onto running
+    accumulators — what lets a follow-up's citation see an earlier turn's
+    tool calls, not just its own."""
+
+    def test_an_assistant_messages_calls_and_results_are_folded_in(self):
+        row = _Row(
+            role="assistant",
+            tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search acme"}}],
+            parts=[
+                {
+                    "type": "tool",
+                    "tool": "Bash",
+                    "args": {"command": "agnes facts search acme"},
+                    "result": "Acme_Report.pdf",
+                }
+            ],
+        )
+        tool_calls: list = []
+        tool_results: list = []
+        extend_tool_history(row, tool_calls, tool_results)
+        assert tool_calls == [{"tool": "Bash", "args": {"command": "agnes facts search acme"}}]
+        assert tool_results == ["Acme_Report.pdf"]
+
+    def test_a_user_message_contributes_nothing(self):
+        """A user row carries no tool activity of its own — folding it in
+        must be a no-op, not an AttributeError on a field it never has."""
+        row = _Row(role="user", tool_calls=None, parts=None)
+        tool_calls: list = []
+        tool_results: list = []
+        extend_tool_history(row, tool_calls, tool_results)
+        assert tool_calls == []
+        assert tool_results == []
+
+    def test_several_messages_accumulate_in_order(self):
+        """A caller folding a whole session walks it oldest-first, one call
+        per message — accumulation, not replacement."""
+        first = _Row(role="assistant", tool_calls=[{"tool": "A", "args": {}}], parts=None)
+        second = _Row(role="assistant", tool_calls=[{"tool": "B", "args": {}}], parts=None)
+        tool_calls: list = []
+        tool_results: list = []
+        extend_tool_history(first, tool_calls, tool_results)
+        extend_tool_history(second, tool_calls, tool_results)
+        assert tool_calls == [{"tool": "A", "args": {}}, {"tool": "B", "args": {}}]
+
+    def test_a_turn_with_no_tool_calls_or_results_is_a_no_op(self):
+        """An assistant message that answered from context with no tool
+        activity of its own — the common follow-up shape this fix exists
+        for — must not blow up on `None` fields."""
+        row = _Row(role="assistant", tool_calls=None, parts=None)
+        tool_calls: list = []
+        tool_results: list = []
+        extend_tool_history(row, tool_calls, tool_results)
+        assert tool_calls == []
+        assert tool_results == []

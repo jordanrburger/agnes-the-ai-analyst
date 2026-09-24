@@ -45,7 +45,7 @@ timing — the one honest gap left between the two renderings.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 #: A tool call whose result has not arrived (the turn died mid-tool, or it is
 #: still running when this is called for a mid-turn partial save).
@@ -58,7 +58,7 @@ STATE_OUTPUT_AVAILABLE = "output-available"
 STATE_OUTPUT_ERROR = "output-error"
 
 
-def build_message_parts(frames: list[dict]) -> Optional[list[dict]]:
+def build_message_parts(frames: list[dict]) -> list[dict] | None:
     """Fold a turn's buffered frames into the ordered ``parts`` array.
 
     ``frames`` is the manager's ``live.turn_buffer`` — ``token``,
@@ -152,7 +152,7 @@ def build_message_parts(frames: list[dict]) -> Optional[list[dict]]:
     return cleaned or None
 
 
-def parts_to_tool_calls(parts: Optional[list[dict]]) -> Optional[list[dict]]:
+def parts_to_tool_calls(parts: list[dict] | None) -> list[dict] | None:
     """Project ``parts`` back to the legacy positionless ``{tool, args}`` list.
 
     ``tool_calls`` stays populated for readers that predate ``parts`` — the
@@ -170,7 +170,7 @@ def parts_to_tool_calls(parts: Optional[list[dict]]) -> Optional[list[dict]]:
     return calls or None
 
 
-def parts_to_tool_results(parts: Optional[list[dict]]) -> Optional[list[Any]]:
+def parts_to_tool_results(parts: list[dict] | None) -> list[Any] | None:
     """Project ``parts`` to just what the tools RETURNED, in call order.
 
     The sibling of :func:`parts_to_tool_calls`, and deliberately a second
@@ -196,7 +196,33 @@ def parts_to_tool_results(parts: Optional[list[dict]]) -> Optional[list[Any]]:
     return results or None
 
 
-def parts_to_content(parts: Optional[list[dict]]) -> str:
+def extend_tool_history(message: Any, tool_calls: list[Any], tool_results: list[Any]) -> None:
+    """Fold one assistant message's tool activity onto running accumulators.
+
+    The `sources` verdict (``app/chat/sources.py::verify``) judges a claim
+    against whatever ``tool_calls``/``tool_results`` its callers hand it. Both
+    now walk a session's messages oldest-first and fold each EARLIER assistant
+    message in before judging the next one: a follow-up that cites a document
+    read two turns ago, without re-running the tool that named it (the model
+    already has the content in context), must still see that earlier turn's
+    tool activity — otherwise every such citation reads as unverified the
+    moment the model stops re-fetching what it already knows (TEAG-216). One
+    fold function, so the live path (``app/chat/manager.py``) and the reload
+    path (``app/api/chat.py``) cannot disagree about how a prior turn's
+    activity is gathered.
+
+    A no-op for anything but an assistant row — a user message carries no
+    tool activity of its own. Mutates ``tool_calls``/``tool_results`` in
+    place rather than returning a new pair, so a caller folding a whole
+    session in a loop is one call per message, not a rebuild each time.
+    """
+    if getattr(message, "role", None) != "assistant":
+        return
+    tool_calls.extend(getattr(message, "tool_calls", None) or [])
+    tool_results.extend(parts_to_tool_results(getattr(message, "parts", None)) or [])
+
+
+def parts_to_content(parts: list[dict] | None) -> str:
     """Join a turn's text parts the way both producers build ``content``.
 
     Blank line between parts, matching ``_TurnState.text()`` and the runner's
