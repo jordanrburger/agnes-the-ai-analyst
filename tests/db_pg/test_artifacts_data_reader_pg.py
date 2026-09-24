@@ -154,6 +154,9 @@ def stack(pg_engine, tmp_path, monkeypatch):
         users_repo=users,
         jobs_repo=jobs,
         catalog_repo=FakeCatalog(),
+        # The reader may read every table the queries touch; revocation is
+        # covered in tests/artifacts/test_live_data.py.
+        table_access=lambda user, table_id: True,
     )
 
     artifact = svc.create(

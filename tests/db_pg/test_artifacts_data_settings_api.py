@@ -222,7 +222,6 @@ def test_main_origin_data_routes_refuse_outside_the_audience(state_backend, seed
     assert r2.json()["detail"]["error"] == "audience_exceeded"
 
 
-
 def test_get_data_shows_sql_to_editors_only(state_backend, seeded_app_both, fake_store):
     # The detail page's Data table expands a query to its SQL; the SQL is
     # returned only to someone who may manage the artifact.

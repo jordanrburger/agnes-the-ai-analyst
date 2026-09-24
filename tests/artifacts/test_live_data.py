@@ -178,8 +178,38 @@ def svc(repos, store, limits):
     )
 
 
+class FakeAudience:
+    """The audience rule, switchable per test (default: covered)."""
+
+    def __init__(self) -> None:
+        self.ok = True
+
+    def covers(self, artifact: dict) -> bool:
+        return self.ok
+
+
+class FakeAccess:
+    """Table access per (user id, table id); everything readable by default."""
+
+    def __init__(self) -> None:
+        self.denied: set[tuple[str, str]] = set()
+
+    def can_read(self, user: dict, table_id: str) -> bool:
+        return (str(user.get("id")), table_id) not in self.denied
+
+
 @pytest.fixture
-def live(repos, store, runner, cache, limits):
+def audience() -> FakeAudience:
+    return FakeAudience()
+
+
+@pytest.fixture
+def access() -> FakeAccess:
+    return FakeAccess()
+
+
+@pytest.fixture
+def live(repos, store, runner, cache, limits, audience, access):
     from src.artifacts.live_data import LiveDataService
 
     return LiveDataService(
@@ -191,6 +221,8 @@ def live(repos, store, runner, cache, limits):
         limits=limits,
         users_repo=FakeUsers(),
         catalog_repo=FakeCatalog(),
+        audience_check=audience.covers,
+        table_access=access.can_read,
     )
 
 
@@ -1026,3 +1058,219 @@ def test_typed_values_are_cached_and_returned_json_safe_by_a_viewer_refresh(svc,
     json.dumps(out, allow_nan=False)
     cached = json.loads(next(iter(cache.values.values())))
     assert cached["results"]["revenue"]["rows"] == [_TYPED_ROW]
+
+
+# -- a snapshot answers for the authority that produced it (review #3) ----
+
+
+def test_a_snapshot_is_never_served_under_another_backing_account(svc, repos, live, runner):
+    """Refresh under a restricted account, switch to an account that may not
+    read the table, then widen: the reader must not receive the first
+    account's rows, and the old snapshot must not hold the cadence either."""
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = FakeResult(rows=[["restricted"]])
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "revenue")["rows"] == [["restricted"]]
+
+    repos["pub"].set_data_settings(pub["id"], data_identity_user_id="u2")
+    current = repos["pub"].get(pub["id"])
+
+    assert live.snapshot(current, "revenue") is None
+    assert all(q["row_count"] is None for q in live.manifest_for(current)["queries"])
+    assert live.can_refresh(current) is True
+
+    runner.default = FakeResult(rows=[["own"]])
+    out = live.refresh_shared(current, actor_user_id="u1")
+    assert out["refreshed"] is True
+    assert runner.calls[-1]["user"]["id"] == "u2"
+    assert live.snapshot(current, "revenue")["rows"] == [["own"]]
+
+
+def test_switching_back_to_the_first_account_does_not_resurrect_its_old_snapshot(svc, repos, live):
+    """Bound to the settings generation as well as the account: A -> B -> A
+    must not bring back a snapshot produced before either change."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    repos["pub"].set_data_settings(pub["id"], data_identity_user_id="u2")
+    repos["pub"].set_data_settings(pub["id"], data_identity_user_id="svc")
+    assert live.snapshot(repos["pub"].get(pub["id"]), "revenue") is None
+
+
+def test_a_sharing_change_retires_the_snapshot_like_a_settings_change(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    with repos["pub"].engine.begin() as conn:
+        repos["pub"].bump_share_generation(conn, pub["id"])
+    assert live.snapshot(repos["pub"].get(pub["id"]), "revenue") is None
+
+
+def test_a_failed_run_under_a_new_account_does_not_carry_the_old_accounts_rows(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = FakeResult(rows=[["restricted"]])
+    live.refresh_shared(pub, actor_user_id="u1")
+    repos["pub"].set_data_settings(pub["id"], data_identity_user_id="u2")
+    current = repos["pub"].get(pub["id"])
+
+    runner.default = RuntimeError("warehouse is down")
+    out = live.refresh_shared(current, actor_user_id="u1")
+    assert out["results"]["revenue"]["error"] == "warehouse is down"
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["object_key"] == "" and row["refreshed_at"] is None
+    assert row["refreshed_by"] == "u2"
+    snapshot = live.snapshot(current, "revenue")
+    assert snapshot["rows"] == [] and snapshot["refreshed_at"] is None
+    assert snapshot["last_error"] == "warehouse is down"
+
+
+def test_a_settings_change_waits_for_an_in_flight_commit_and_then_retires_it(svc, repos, live):
+    """The commit row-locks the artifact, so a settings change cannot land
+    between the fence and the upserts; it waits, and its generation bump
+    then retires what the run published."""
+    import threading
+
+    pub = _artifact(svc, repos, mode="shared")
+    original_upsert = repos["data"].upsert
+    changer: list[threading.Thread] = []
+    blocked: list[bool] = []
+
+    def upsert(conn, **kw):
+        if not changer:
+            thread = threading.Thread(
+                target=lambda: repos["pub"].set_data_settings(pub["id"], data_identity_user_id="u2")
+            )
+            thread.start()
+            changer.append(thread)
+            thread.join(0.5)
+            blocked.append(thread.is_alive())
+        return original_upsert(conn, **kw)
+
+    repos["data"].upsert = upsert  # type: ignore[method-assign]
+    try:
+        out = live.refresh_shared(pub, actor_user_id="u1")
+    finally:
+        del repos["data"].upsert
+    changer[0].join(10)
+    assert out["refreshed"] is True
+    assert blocked == [True], "the settings write must wait for the snapshot commit"
+    current = repos["pub"].get(pub["id"])
+    assert current["data_identity_user_id"] == "u2"
+    assert live.snapshot(current, "revenue") is None
+
+
+def test_a_refresh_the_audience_rule_no_longer_allows_runs_nothing(svc, repos, live, runner, audience):
+    """Re-checked when the job runs, not only when it was enqueued."""
+    pub = _artifact(svc, repos, mode="shared")
+    audience.ok = False
+    with pytest.raises(ArtifactError) as exc:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert exc.value.code == "audience_exceeded"
+    assert runner.calls == []
+
+
+# -- an authorization failure is not a transient one (review #7) ---------
+
+
+def _denied() -> Exception:
+    from fastapi import HTTPException
+
+    return HTTPException(status_code=403, detail="Table 'orders' is not in your stack.")
+
+
+def test_a_shared_authorization_failure_drops_the_accounts_last_rows(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    runner.results["SELECT 1 AS n FROM orders"] = _denied()
+    live.refresh_shared(pub, actor_user_id="u1")
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["object_key"] == "" and row["row_count"] == 0 and row["refreshed_at"] is None
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and "not in your stack" in snapshot["last_error"]
+    # The sibling that still succeeds is unaffected.
+    assert live.snapshot(pub, "regions")["rows"] == [[1]]
+
+
+def test_a_viewer_authorization_failure_evicts_the_cached_rows(svc, repos, live, runner, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[99]])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _age_viewer_cache(cache, seconds=7200)
+
+    runner.results["SELECT 1 AS n FROM orders"] = _denied()
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    revenue = out["results"]["revenue"]
+    assert revenue["rows"] == [] and revenue["refreshed_at"] is None
+    assert "not in your stack" in revenue["error"]
+    cached = json.loads(next(iter(cache.values.values())))
+    assert cached["results"]["revenue"]["rows"] == []
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == []
+
+
+def test_cached_viewer_rows_are_rechecked_against_current_table_access(svc, repos, live, runner, cache, access):
+    """A revoked grant must not keep being answered out of the cache — on a
+    snapshot read, in the manifest, and on a refresh inside the cadence."""
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+    access.denied.add(("u2", "orders"))
+    snapshot = live.snapshot(pub, "revenue", viewer=VIEWER)
+    assert snapshot["rows"] == [] and "not in your stack" in snapshot["last_error"]
+    manifest = {q["name"]: q for q in live.manifest_for(pub, viewer=VIEWER)["queries"]}
+    assert manifest["revenue"]["row_count"] == 0 and manifest["revenue"]["last_error"]
+    again = live.refresh_viewer(pub, viewer=VIEWER)
+    assert again["refreshed"] is False
+    assert again["results"]["revenue"]["rows"] == []
+
+    access.denied.clear()  # access restored: the cached rows serve again
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+
+# -- viewer cache commits are atomic (review #18) ------------------------
+
+
+def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_write(
+    svc, repos, live, runner, cache, monkeypatch
+):
+    """The older run is paused AFTER its "is there a newer result?" check and
+    BEFORE its write. The newer run must not be able to commit in that gap
+    (the commit lock holds it), so the older run writes first and the newer
+    one then replaces it — the final cache holds the newer result."""
+    import threading
+
+    pub = _artifact(svc, repos, mode="viewer")
+
+    def run(sql, **kw):
+        return FakeResult(rows=[[threading.current_thread().name]])
+
+    runner.run = run  # type: ignore[method-assign]
+    in_gap = threading.Event()
+    release = threading.Event()
+    original = live._viewer_cached
+    calls: dict[str, int] = {}
+
+    def cached(artifact, viewer):
+        name = threading.current_thread().name
+        calls[name] = calls.get(name, 0) + 1
+        value = original(artifact, viewer)
+        # older: 1 = cadence, 2 = carry-forward, 3 = the commit's re-read
+        if name == "older" and calls[name] == 3:
+            in_gap.set()
+            release.wait(10)
+        return value
+
+    monkeypatch.setattr(live, "_viewer_cached", cached)
+    older = threading.Thread(name="older", target=lambda: live.refresh_viewer(pub, viewer=VIEWER))
+    older.start()
+    assert in_gap.wait(10)
+    newer = threading.Thread(name="newer", target=lambda: live.refresh_viewer(pub, viewer=VIEWER))
+    newer.start()
+    newer.join(0.5)
+    assert newer.is_alive(), "the newer run must wait for the older run's commit"
+    release.set()
+    older.join(10)
+    newer.join(10)
+
+    final = json.loads(next(iter(cache.values.values())))
+    assert final["results"]["revenue"]["rows"] == [["newer"]]

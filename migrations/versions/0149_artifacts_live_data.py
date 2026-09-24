@@ -19,6 +19,11 @@ Two notes worth keeping next to the DDL:
   sharing change — bumps it, and a token minted under an older generation is
   refused, which is what makes revocation immediate rather than "within the
   token's 15 minutes".
+- ``artifact_data_snapshots.share_generation`` binds a stored result to the
+  authority that produced it: a snapshot is served only while it equals the
+  artifact's current ``share_generation`` (and ``refreshed_by`` its current
+  backing account). Without it, changing the backing account and then
+  widening the sharing handed the wider audience the previous account's rows.
 - ``artifact_reads`` has NO unique constraint expressing "one row per reader
   per 15 minutes". The window slides, so no fixed key can state it; the
   repository's ``record`` enforces it with a guarded INSERT and returns
@@ -106,6 +111,11 @@ def upgrade() -> None:
             sa.Column("refreshed_by", sa.String(), nullable=True),
             sa.Column("last_error", sa.Text(), nullable=True),
             sa.Column("truncated", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+            # The artifact's ``share_generation`` the row was produced under.
+            # Served only while it still equals the artifact's, so a change
+            # of backing account, data settings or reach retires every
+            # snapshot the old authority produced, atomically with the write.
+            sa.Column("share_generation", sa.Integer(), nullable=False, server_default=sa.text("0")),
         )
 
     if "artifact_reads" not in tables:

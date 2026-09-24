@@ -316,9 +316,20 @@ the `artifacts-refresh` worker job (deduplicated per artifact via its
 idempotency key) and runs fenced — `generation > latest` and the head
 version unmoved — so a slow refresh superseded by a newer one writes
 nothing rather than resurrecting stale data over fresh. One failing query
-never fails the others; a failure keeps the PREVIOUS snapshot and records
-`last_error`, shown in the reader chrome — an empty result is a success
-(zero rows is an answer), a failure is not silently blanked. `refreshed_at`
+never fails the others; a transient failure keeps the PREVIOUS snapshot and
+records `last_error`, shown in the reader chrome — an empty result is a
+success (zero rows is an answer), a failure is not silently blanked. An
+AUTHORIZATION failure (the identity may no longer read a table the query
+reads — HTTP 401/403 from the query path) is the exception: the previous
+rows are dropped, not carried forward, and only the reason is kept. Cached
+`viewer` rows are also re-checked against the reader's CURRENT table access
+on every serve, so a revoked grant stops the rows at once rather than when
+the cache expires. A `shared` snapshot answers for the authority that
+produced it: it is served only while its backing account and
+`share_generation` still equal the artifact's, so any data-settings, sharing
+or reach change retires it in the same write, and the snapshot commit
+row-locks the artifact so no such change can land between its fence and its
+write. `refreshed_at`
 is the last SUCCESSFUL refresh: a failed attempt only moves
 `last_attempt_at`, so stale data is never relabelled fresh, and the cadence
 counts from the last success, so a retry after a warehouse outage is not
@@ -413,8 +424,10 @@ no group", not "not configured"). Switching an artifact to `shared` mode,
 or widening its sharing while already `shared`, requires the backing
 account's `artifact_audience` to cover the artifact's EFFECTIVE audience
 — `409 audience_exceeded` otherwise (`src/artifacts/audience.py`, the one
-definition every surface calls). The effective audience is every group the
-artifact is shared with PLUS the `Everyone` system group when its settings
+definition every surface calls). The effective audience is the artifact's
+OWNER (who reads it with no grant, so the account must serve a group the
+owner is in, unless the owner is an Admin), every group the artifact is
+shared with, PLUS the `Everyone` system group when its settings
 alone open it to every account: `visibility=instance` with
 `instance_audience=everyone` (every signed-in account may read it) or
 `visibility=public` (anyone with the link). Only an account whose audience
@@ -426,7 +439,10 @@ tokens minted under the old reach die at once), and re-checked on every
 live `/data` call, reader host and main origin alike, so a
 manager adding a group AFTER data settings were accepted stops the data
 flowing rather than quietly reaching people the admin never signed the
-account up for. `viewer` mode and `none` have nothing to check — a
+account up for. The owner and their memberships are read on every call,
+so an ownership transfer or the owner leaving the covered group stops the
+data the same way; the `artifacts-refresh` job re-checks the rule too before
+it runs anything. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
 
 ## The artifacts list

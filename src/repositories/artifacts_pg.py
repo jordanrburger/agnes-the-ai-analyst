@@ -258,16 +258,23 @@ class ArtifactsPgRepository:
     def get(self, artifact_id: str) -> dict[str, Any] | None:
         return self._one("id = :v", artifact_id)
 
-    def get_in(self, conn: Connection, artifact_id: str) -> dict[str, Any] | None:
+    def get_in(self, conn: Connection, artifact_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
         """:meth:`get`, in the caller's transaction.
 
         The live-data refresh needs it: its fencing check ("is this still the
         head version, and is my generation still the newest?") has to read the
         artifact inside the same transaction that writes the snapshots, or
         the answer is already stale by the time it is acted on.
+
+        ``for_update`` row-locks the artifact until the caller commits. Every
+        change of the authority a snapshot answers for (data settings,
+        sharing, reach) UPDATEs this row, so the refresh commit and such a
+        change are serialized: the change either lands first and the fence
+        sees it, or waits for the snapshots and then retires them.
         """
+        lock = " FOR UPDATE" if for_update else ""
         row = (
-            conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = :v"), {"v": artifact_id})
+            conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = :v{lock}"), {"v": artifact_id})
             .mappings()
             .first()
         )

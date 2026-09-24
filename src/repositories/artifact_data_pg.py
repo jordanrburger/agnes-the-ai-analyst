@@ -34,7 +34,7 @@ from sqlalchemy.engine import Connection, Engine
 
 _COLS = (
     "artifact_id, query_name, generation, version_number, queries_hash, object_key, row_count, bytes, "
-    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at"
+    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at, share_generation"
 )
 
 
@@ -103,6 +103,7 @@ class ArtifactDataPgRepository:
         last_error: str | None = None,
         truncated: bool = False,
         succeeded: bool = True,
+        share_generation: int = 0,
     ) -> dict[str, Any]:
         """Write one query's current snapshot, in the caller's transaction.
 
@@ -118,6 +119,13 @@ class ArtifactDataPgRepository:
         previous ``object_key``/``row_count`` carried by the caller — so the
         document keeps showing its last good data next to an honest "the last
         refresh failed", instead of either going blank or lying about age.
+        A failure keeps ``refreshed_at`` only while it carries that same
+        object forward; one that carries nothing (no prior result under the
+        current authority, or an authorization failure) clears it.
+
+        ``refreshed_by`` and ``share_generation`` always describe THIS write:
+        together they are the authority the row answers for, and the service
+        serves a row only while both still match the artifact.
         """
         row = (
             conn.execute(
@@ -126,11 +134,11 @@ class ArtifactDataPgRepository:
                     INSERT INTO artifact_data_snapshots
                       (artifact_id, query_name, generation, version_number, queries_hash, object_key,
                        row_count, bytes, columns, refreshed_at, refreshed_by, last_error, truncated,
-                       last_attempt_at)
+                       last_attempt_at, share_generation)
                     VALUES
                       (:pid, :name, :gen, :ver, :qh, :key, :rows, :bytes, CAST(:cols AS JSONB),
                        CASE WHEN CAST(:ok AS BOOLEAN) THEN current_timestamp END, :by, :err, :trunc,
-                       current_timestamp)
+                       current_timestamp, :sg)
                     ON CONFLICT (artifact_id, query_name) DO UPDATE SET
                        generation = EXCLUDED.generation,
                        version_number = EXCLUDED.version_number,
@@ -139,13 +147,17 @@ class ArtifactDataPgRepository:
                        row_count = EXCLUDED.row_count,
                        bytes = EXCLUDED.bytes,
                        columns = EXCLUDED.columns,
-                       refreshed_at = CASE WHEN CAST(:ok AS BOOLEAN) THEN EXCLUDED.refreshed_at
-                                           ELSE artifact_data_snapshots.refreshed_at END,
-                       refreshed_by = CASE WHEN CAST(:ok AS BOOLEAN) THEN EXCLUDED.refreshed_by
-                                           ELSE artifact_data_snapshots.refreshed_by END,
+                       refreshed_at = CASE
+                           WHEN CAST(:ok AS BOOLEAN) THEN EXCLUDED.refreshed_at
+                           WHEN EXCLUDED.object_key <> ''
+                                AND EXCLUDED.object_key = artifact_data_snapshots.object_key
+                           THEN artifact_data_snapshots.refreshed_at
+                       END,
+                       refreshed_by = EXCLUDED.refreshed_by,
                        last_error = EXCLUDED.last_error,
                        truncated = EXCLUDED.truncated,
-                       last_attempt_at = EXCLUDED.last_attempt_at
+                       last_attempt_at = EXCLUDED.last_attempt_at,
+                       share_generation = EXCLUDED.share_generation
                     RETURNING """
                     + _COLS
                 ),
@@ -163,6 +175,7 @@ class ArtifactDataPgRepository:
                     "err": last_error,
                     "trunc": truncated,
                     "ok": succeeded,
+                    "sg": int(share_generation),
                 },
             )
             .mappings()
@@ -184,6 +197,23 @@ class ArtifactDataPgRepository:
         conn.execute(
             sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-data:' || CAST(:pid AS TEXT)))"),
             {"pid": artifact_id},
+        )
+
+    def lock_viewer_cache(self, conn: Connection, cache_key: str) -> None:
+        """Serialize viewer-mode cache commits for one cache key until
+        ``conn`` commits.
+
+        A viewer's result lives in the coordination cache, which has no
+        compare-and-set; "keep whichever run started later" is a read, a
+        comparison and a write. Holding this transaction-scoped advisory lock
+        across all three makes them one step against every other commit for
+        the same key, in any process: the lock is released by the commit or
+        by the connection's death, never by a timer, so a stalled holder
+        cannot lose it between its comparison and its write.
+        """
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-viewer:' || CAST(:key AS TEXT)))"),
+            {"key": cache_key},
         )
 
     def latest_generation(self, artifact_id: str, *, conn: Connection | None = None) -> int:

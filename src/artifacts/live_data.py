@@ -19,11 +19,16 @@ is resolved here, once, per mode.
 — the last result plus ``next_allowed_at`` — because the caller is a
 document rendering a panel, and "429" would just make it show nothing.
 
-**What a failure does.** It keeps the previous snapshot and records
-``last_error``. A refresh that blanked the dashboard because the warehouse
-was briefly down would be worse than stale data honestly labelled, and the
-trusted reader chrome (never the author's own script) is what shows the
-label. An empty result is a SUCCESS: zero rows is an answer.
+**What a failure does.** A transient one keeps the previous snapshot and
+records ``last_error``. A refresh that blanked the dashboard because the
+warehouse was briefly down would be worse than stale data honestly labelled,
+and the trusted reader chrome (never the author's own script) is what shows
+the label. An AUTHORIZATION failure is the opposite case: the identity may no
+longer read what the query reads, so its previous rows are exactly what must
+stop being served — they are dropped, and the reason is recorded instead.
+Cached viewer rows are also re-checked against the viewer's current table
+access every time they are served, not only when they are refreshed. An
+empty result is a SUCCESS: zero rows is an answer.
 
 Ordering, as everywhere in this subsystem: objects first, rows second, and
 the rows go in ONE transaction guarded by a fencing check
@@ -40,6 +45,7 @@ import logging
 import math
 import secrets
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -100,6 +106,8 @@ class LiveDataService:
         users_repo: Any = None,
         jobs_repo: Any = None,
         catalog_repo: Any = None,
+        audience_check: Callable[[dict], bool] | None = None,
+        table_access: Callable[[dict, str], bool] | None = None,
     ) -> None:
         self.repo = repo
         self.data_repo = data_repo
@@ -110,6 +118,12 @@ class LiveDataService:
         self._users = users_repo
         self._jobs = jobs_repo
         self._catalog = catalog_repo
+        #: ``artifact -> bool`` — the audience rule; defaults to
+        #: :func:`src.artifacts.audience.audience_covers`.
+        self._audience_check = audience_check
+        #: ``(user, table_id) -> bool`` — defaults to
+        #: :func:`src.rbac.can_access_table`, the check the query path runs.
+        self._table_access = table_access
 
     # -- collaborators resolved lazily so the service is constructible in a
     # test with no repository factory wired up -------------------------------
@@ -162,6 +176,8 @@ class LiveDataService:
         manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
         rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
         cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
+        if cached is not None and viewer:
+            cached = {**cached, "results": self._entitled(manifest, viewer, cached.get("results") or {})}
         now = datetime.now(UTC)
         queries = []
         for query in manifest.queries:
@@ -238,11 +254,14 @@ class LiveDataService:
             )
         if mode == "viewer":
             cached = self._viewer_cached(artifact, viewer) if viewer else None
-            if cached is None:
+            if cached is None or viewer is None:
                 return None
             result = (cached.get("results") or {}).get(name)
             if result is None:
                 return None
+            # Re-checked on every serve: rows cached while the viewer could
+            # read the table must not outlive their access to it.
+            result = self._entitled(manifest, viewer, {name: result})[name]
             stamp = _viewer_refreshed_at(cached, result)
             refreshed = _aware_iso(stamp)
             return {
@@ -343,6 +362,10 @@ class LiveDataService:
             return self._unchanged(artifact, pending)
 
         identity = self._identity(artifact)
+        # The audience rule is re-checked here, not only by the routes that
+        # enqueue a refresh: the job runs later, after the sharing, the
+        # owner's memberships or the account's audience may have moved.
+        self._require_audience(artifact)
         manifest = self.manifest(artifact)
         if manifest.queries:
             # An empty manifest runs nothing, so it is not charged. Both
@@ -373,6 +396,11 @@ class LiveDataService:
             except Exception as exc:  # one failing query never fails the rest
                 message = self._error_text(exc)
                 log.warning("artifacts: query %s of %s failed: %s", query.name, pid, message)
+                if _is_authorization_failure(exc):
+                    # The account may no longer read what this query reads:
+                    # its last rows are exactly what it is no longer allowed
+                    # to hand out, so they are dropped, not carried forward.
+                    prior = None
                 results[query.name] = {"error": message, "row_count": (prior or {}).get("row_count") or 0}
                 writes.append(
                     {
@@ -417,7 +445,9 @@ class LiveDataService:
             # that claimed the same generation both read the old maximum
             # and the later upsert replaces the earlier at that generation.
             self.data_repo.lock_commit(conn, pid)
-            current = self.repo.get_in(conn, pid)
+            # Row-locked: a data-settings or sharing change (both UPDATE this
+            # row) cannot land between this fence and the upserts below.
+            current = self.repo.get_in(conn, pid, for_update=True)
             superseded = (
                 current is None
                 or current.get("head_version") != head
@@ -446,6 +476,9 @@ class LiveDataService:
                         version_number=head,
                         queries_hash=manifest.hash,
                         refreshed_by=artifact.get("data_identity_user_id"),
+                        # The authority this run answers for; the fence above
+                        # proved it is still the artifact's current one.
+                        share_generation=settings_at_start[0],
                         **write,
                     )
         if superseded:
@@ -463,17 +496,17 @@ class LiveDataService:
         if not self.manifest(artifact).queries:
             raise _no_queries()
         pid = artifact["id"]
+        manifest = self.manifest(artifact)
         pending = self.next_allowed_at(artifact, viewer)
         if pending is not None:
             cached = self._viewer_cached(artifact, viewer) or {}
             return {
                 "generation": 0,
-                "results": cached.get("results") or {},
+                "results": self._entitled(manifest, viewer, cached.get("results") or {}),
                 "refreshed_at": cached.get("refreshed_at"),
                 "next_allowed_at": _iso(pending),
                 "refreshed": False,
             }
-        manifest = self.manifest(artifact)
         self._charge_daily(pid)
         # The cache key carries the manifest hash, so this is always a prior
         # run of the SAME query set -- the only kind that may be carried
@@ -501,41 +534,49 @@ class LiveDataService:
             except Exception as exc:
                 message = self._error_text(exc)
                 log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
-                # Mirrors shared mode: a failure keeps the last good rows,
-                # labelled with the error and with their OWN success time, so
-                # a transient warehouse outage shows stale data honestly
-                # rather than blanking the report.
-                results[query.name] = _viewer_carry_forward(
-                    previous.get(query.name), prior_cache.get("refreshed_at"), message, attempt
-                )
+                # Mirrors shared mode: a transient failure keeps the last good
+                # rows, labelled with the error and with their OWN success
+                # time, so a warehouse outage shows stale data honestly rather
+                # than blanking the report. An authorization failure does the
+                # opposite: the viewer may no longer read these rows, so the
+                # cached ones are evicted and only the reason is kept.
+                carried = None if _is_authorization_failure(exc) else previous.get(query.name)
+                results[query.name] = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
                 continue
             results[query.name] = entry
         payload = {"refreshed_at": attempt, "results": results}
+        key = self._viewer_cache_key(artifact, viewer)
         # A slower run that started earlier must not replace a newer one that
-        # finished first: re-read just before writing and keep whichever run
-        # STARTED later. ISO-8601 UTC stamps compare correctly as strings. The
-        # window between this read and the write is microseconds; the cache
-        # is per reader, so the only racer is the same reader's second tab.
-        latest = self._viewer_cached(artifact, viewer) or {}
-        if str(latest.get("refreshed_at") or "") > attempt:
-            return {
-                "generation": 0,
-                "results": latest.get("results") or {},
-                "refreshed_at": latest.get("refreshed_at"),
-                "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
-                "refreshed": False,
-            }
-        # Cached, never stored: a viewer-mode result belongs to one reader,
-        # and an object in the bucket is one bug away from belonging to all
-        # of them. Kept for two cadences, not one: the entry must still exist
-        # when the next refresh becomes due, or a failure then would have no
-        # last-good rows to carry forward. Freshness never reads the TTL --
-        # cadence and ``stale_seconds`` both come from the stored stamps.
-        self.cache.kv_set(
-            self._viewer_cache_key(artifact, viewer),
-            json.dumps(payload, allow_nan=False),
-            ttl_s=_VIEWER_CACHE_CADENCES * self._interval(artifact),
-        )
+        # finished first: keep whichever run STARTED later (ISO-8601 UTC
+        # stamps compare correctly as strings). The comparison and the write
+        # are ONE step: every viewer commit for this cache key holds the same
+        # transaction-scoped Postgres advisory lock across both, so no other
+        # run -- another tab, another worker -- can write between them. The
+        # lock is released by the commit (or the connection's death), never
+        # by a timer, so a stalled holder cannot lose it mid-write.
+        with self.data_repo.engine.begin() as conn:
+            self.data_repo.lock_viewer_cache(conn, key)
+            latest = self._viewer_cached(artifact, viewer) or {}
+            if str(latest.get("refreshed_at") or "") > attempt:
+                return {
+                    "generation": 0,
+                    "results": self._entitled(manifest, viewer, latest.get("results") or {}),
+                    "refreshed_at": latest.get("refreshed_at"),
+                    "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
+                    "refreshed": False,
+                }
+            # Cached, never stored: a viewer-mode result belongs to one
+            # reader, and an object in the bucket is one bug away from
+            # belonging to all of them. Kept for two cadences, not one: the
+            # entry must still exist when the next refresh becomes due, or a
+            # failure then would have no last-good rows to carry forward.
+            # Freshness never reads the TTL -- cadence and ``stale_seconds``
+            # both come from the stored stamps.
+            self.cache.kv_set(
+                key,
+                json.dumps(payload, allow_nan=False),
+                ttl_s=_VIEWER_CACHE_CADENCES * self._interval(artifact),
+            )
         return {
             "generation": 0,
             "results": results,
@@ -609,7 +650,9 @@ class LiveDataService:
             )
 
     def _unchanged(self, artifact: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
-        rows = self.data_repo.list(artifact["id"])
+        # Only what is servable now: a row from an earlier authority or query
+        # set says nothing about this artifact's data.
+        rows = list(self._current_rows(artifact).values())
         return {
             "generation": self.data_repo.latest_generation(artifact["id"]),
             "results": {
@@ -653,6 +696,86 @@ class LiveDataService:
                 hint="pick an active backing account in the artifact's data settings",
             )
         return dict(user)
+
+    def _require_audience(self, artifact: dict) -> None:
+        """Refuse a ``shared`` run the audience rule no longer allows — the
+        same ``audience_exceeded`` the data routes answer."""
+        check = self._audience_check
+        if check is None:
+            from src.artifacts.audience import audience_covers
+
+            check = audience_covers
+        if not check(artifact):
+            raise ArtifactError(
+                "audience_exceeded",
+                409,
+                "this artifact is shared beyond what its backing account may serve",
+                hint="narrow the sharing, or ask an admin to widen the account's artifact audience "
+                "(it must also cover the artifact's owner)",
+            )
+
+    def _query_tables(self, sql: str) -> list[str]:
+        """The registered (and internal) tables a statement reads, by id.
+
+        Found with the query path's own reference test, matched on registry
+        id and display name the way its RBAC layers match them.
+        """
+        from app.api.query import _sql_reference_test
+        from connectors.internal.access import find_internal_refs
+
+        references = _sql_reference_test(sql.strip().lower())
+        found: list[str] = []
+        for row in self.catalog.list_all():
+            rid = str(row.get("id") or "")
+            name = str(row.get("name") or "")
+            if rid and (references(rid.lower()) or (name and references(name.lower()))):
+                found.append(rid)
+        for rid in find_internal_refs(sql):
+            if rid not in found:
+                found.append(rid)
+        return found
+
+    def _can_read(self, viewer: dict, table_id: str) -> bool:
+        check = self._table_access
+        if check is None:
+            from src.rbac import can_access_table
+
+            check = can_access_table
+        return bool(check(viewer, table_id))
+
+    def _entitled(self, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:
+        """``results`` with every query the viewer may no longer run emptied.
+
+        Cached viewer rows were produced while the viewer could read the
+        tables; re-checking the tables at serve time is what keeps a revoked
+        grant (or a table leaving the viewer's stack) from being answered out
+        of the cache until it expires. A query whose tables are all still
+        readable passes through unchanged; a denied one keeps only the reason.
+        A table check that raises denies — an unknowable entitlement serves
+        nothing.
+        """
+        checked: dict[str, Any] = {}
+        for name, result in results.items():
+            query = manifest.get(name)
+            if query is None or not isinstance(result, dict):
+                checked[name] = result
+                continue
+            denied: str | None = None
+            try:
+                for table_id in self._query_tables(query.sql):
+                    if not self._can_read(viewer, table_id):
+                        from src.rbac import table_not_in_stack_message
+
+                        denied = table_not_in_stack_message(table_id)
+                        break
+            except Exception:
+                log.warning("artifacts: could not re-check table access for query %s", name, exc_info=True)
+                denied = "your access to this query's tables could not be verified"
+            if denied is None:
+                checked[name] = result
+            else:
+                checked[name] = _viewer_carry_forward(None, None, denied, result.get("last_attempt_at"))
+        return checked
 
     def _identity_still_active(self, artifact: dict) -> bool:
         """Commit-time re-check of :meth:`_identity`: ``False`` when the
@@ -705,19 +828,33 @@ class LiveDataService:
         return f"artifacts/{artifact_id}/data/g{int(generation)}.{run}/{name}.json"
 
     def _current_rows(self, artifact: dict, manifest: Manifest | None = None) -> dict[str, dict]:
-        """This artifact's stored snapshots that belong to the head's query set.
+        """This artifact's stored snapshots that belong to the head's query set
+        AND to its current authority.
 
         A row written under another ``queries_hash`` ran different SQL (or a
-        query the head no longer has), so it is neither served nor counted
-        for the cadence.
+        query the head no longer has), and one written under another backing
+        account or ``share_generation`` answers for an authority the artifact
+        no longer has; neither is served nor counted for the cadence.
         """
         if manifest is None:
             manifest = self.manifest(artifact)
         names = set(manifest.names)
+        generation = int(artifact.get("share_generation") or 0)
+        identity = artifact.get("data_identity_user_id")
         return {
             r["query_name"]: r
             for r in self.data_repo.list(artifact["id"])
-            if r["query_name"] in names and r.get("queries_hash") == manifest.hash
+            if r["query_name"] in names
+            and r.get("queries_hash") == manifest.hash
+            # Bound to the authority that produced it: the backing account
+            # and the settings/reach generation it ran under. Anything that
+            # bumps share_generation (a data-settings, sharing or reach
+            # change) retires the row in that same write -- no delete to
+            # forget or race -- so the previous account's rows never reach
+            # the audience the NEW settings allow.
+            and int(r.get("share_generation") or 0) == generation
+            and identity is not None
+            and r.get("refreshed_by") == identity
         }
 
     def _read_object(self, key: str | None) -> dict | None:
@@ -848,6 +985,22 @@ def _no_queries() -> ArtifactError:
     )
 
 
+def _is_authorization_failure(exc: BaseException) -> bool:
+    """Whether a query failed because the identity may not read its data.
+
+    The query path reports a denial as an HTTP 401/403 (a table outside the
+    caller's stack, an unresolvable access-policy identity); an
+    :class:`ArtifactError` carries the same status. Everything else — a
+    warehouse outage, a timeout, a size cap — is transient for this purpose.
+    """
+    if isinstance(exc, PermissionError):
+        return True
+    status = getattr(exc, "status_code", None)
+    if status is None and isinstance(exc, ArtifactError):
+        status = exc.status
+    return status in (401, 403)
+
+
 def _aware_iso(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
@@ -890,7 +1043,9 @@ def _json_cell(value: Any) -> Any:
     return str(value)
 
 
-def _viewer_carry_forward(prior: dict | None, prior_refreshed_at: str | None, message: str, attempt: str) -> dict:
+def _viewer_carry_forward(
+    prior: dict | None, prior_refreshed_at: str | None, message: str, attempt: str | None
+) -> dict:
     """One failed viewer query: its prior cached result (if any) plus the error."""
     if not prior:
         return {
