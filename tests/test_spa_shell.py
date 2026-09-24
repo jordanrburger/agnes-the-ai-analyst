@@ -1,0 +1,329 @@
+"""app/web/spa.py — route list, asset tags, bootstrap, shell rendering."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.templating import Jinja2Templates
+from fastapi.testclient import TestClient
+
+from app.web import spa
+
+# Captured before any fixture stubs it out, so a test can put the real one back.
+REAL_READ_MANIFEST = spa.read_manifest
+
+ADMIN_USER = {"id": 7, "email": "admin@example.com", "name": "Ada", "is_admin": True}
+PLAIN_USER = {"id": 8, "email": "user@example.com", "name": None, "is_admin": False}
+
+ROUTES = (
+    spa.SpaRoute(path="/admin/widgets", spa=True, title="Widgets", stylesheets=("css/icon_btn.css",)),
+    spa.SpaRoute(path="/admin/gated", spa=True, title="Gated", guard="always_off"),
+    spa.SpaRoute(path="/me", spa=True, title="Me", chrome="app", admin=False),
+    spa.SpaRoute(path="/admin/still-jinja", spa=False, title="Jinja"),
+)
+
+
+# ---------------------------------------------------------------- pure functions
+
+
+def test_load_spa_routes_missing_file_is_empty(tmp_path: Path) -> None:
+    assert spa.load_spa_routes(tmp_path / "nope.json") == []
+
+
+def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/x", "spa": True}]}))
+    (route,) = spa.load_spa_routes(p)
+    assert route == spa.SpaRoute(path="/x", spa=True)
+
+
+@pytest.mark.parametrize(
+    "entry, needle",
+    [
+        ({"path": "x", "spa": True}, "must start with"),
+        ({"path": "/x", "spa": True, "chrome": "sidebar"}, "unknown chrome"),
+        ({"path": "/x", "spa": True, "guard": "nope"}, "unknown guard"),
+        ({"spa": True}, "missing 'path'"),
+        ("/x", "must be an object"),
+        ({"path": "/x", "spa": "yes"}, "spa must be bool"),
+        ({"path": "/x", "spa": 1}, "spa must be bool"),
+        ({"path": "/x", "spa": True, "admin": "no"}, "admin must be bool"),
+        ({"path": "/x", "spa": True, "title": 7}, "title must be str"),
+        ({"path": "/x", "spa": True, "guard": 7}, "guard must be str or null"),
+        ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
+        ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
+    ],
+)
+def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, needle: str) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [entry]}))
+    with pytest.raises(ValueError, match=needle):
+        spa.load_spa_routes(p)
+
+
+def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/x", "spa": True}, {"path": "/x", "spa": False}]}))
+    with pytest.raises(ValueError, match="duplicate path"):
+        spa.load_spa_routes(p)
+
+
+# ---------------------------------------------------------------- brand tokens
+
+
+def test_brand_tokens_css_is_empty_without_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    assert spa.brand_tokens_css() == ""
+
+
+def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
+    monkeypatch.setattr(spa, "get_brand", lambda: object())
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
+
+
+def test_read_manifest_missing_file_is_no_bundle(tmp_path: Path) -> None:
+    assert spa.read_manifest(tmp_path / "nope.json") is None
+
+
+def test_read_manifest_half_written_file_is_no_bundle(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A build killed mid-write leaves truncated JSON. Every SPA page reads this
+    file, so raising here would 500 the lot of them instead of showing the notice."""
+    p = tmp_path / "manifest.json"
+    p.write_text('{"src/main.tsx": {"file": "assets/m')
+    with caplog.at_level(logging.WARNING):
+        assert spa.read_manifest(p) is None
+    assert str(p) in caplog.text
+
+
+def test_read_manifest_non_object_is_no_bundle(tmp_path: Path) -> None:
+    p = tmp_path / "manifest.json"
+    p.write_text("[]")
+    assert spa.read_manifest(p) is None
+
+
+def test_asset_tags_from_manifest() -> None:
+    manifest = {"src/main.tsx": {"file": "assets/main-abc.js", "css": ["assets/main-def.css"]}}
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/main-def.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"css": []}, id="no-file"),
+        pytest.param({"file": ""}, id="empty-file"),
+        pytest.param({"file": 3}, id="file-not-a-string"),
+        pytest.param("assets/main-abc.js", id="entry-not-an-object"),
+        pytest.param({"file": "assets/main-abc.js", "css": "assets/main-def.css"}, id="css-not-a-list"),
+        pytest.param({"file": "assets/main-abc.js", "css": [None]}, id="css-entry-not-a-string"),
+    ],
+)
+def test_asset_tags_malformed_entry_is_visible_alert(
+    entry: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A syntactically valid manifest can still be nonsense. Every SPA page builds
+    its tags from it, so a bad entry must take the same fail-soft path as no
+    build at all rather than raising on each request."""
+    with caplog.at_level(logging.WARNING):
+        html = str(spa.asset_tags({"src/main.tsx": entry}))
+    assert 'role="alert"' in html and "pnpm --dir web build" in html
+    assert caplog.text
+
+
+def test_asset_tags_dev_server_has_preamble_before_client() -> None:
+    html = str(spa.asset_tags(None, dev_server="http://localhost:5173/"))
+    assert html.index("@react-refresh") < html.index("@vite/client") < html.index("src/main.tsx")
+    assert "http://localhost:5173/static/spa/@vite/client" in html
+
+
+def test_asset_tags_dev_server_on_ipv6_loopback() -> None:
+    """Vite listening on ``::1`` is a bracketed host — a valid origin, and the
+    default one on a machine that resolves localhost to IPv6 first."""
+    html = str(spa.asset_tags(None, dev_server="http://[::1]:5173"))
+    assert "http://[::1]:5173/static/spa/@vite/client" in html
+
+
+def test_asset_tags_ignores_whitespace_around_the_dev_server() -> None:
+    """A value read from a file carries its newline. Trimming it loads the dev
+    server the developer asked for; leaving it in would put a raw newline inside
+    the quoted import URL of the inline preamble module."""
+    html = str(spa.asset_tags(None, dev_server=" http://localhost:5173/\n"))
+    assert "http://localhost:5173/static/spa/@vite/client" in html
+    assert "\n" not in html.split("@vite/client")[0].split("import")[-1]
+
+
+@pytest.mark.parametrize(
+    "dev_server",
+    [
+        pytest.param("http://x'-alert(1)-'", id="apostrophe"),
+        pytest.param("http://x</script><img src=x onerror=alert(1)>", id="script-close"),
+        pytest.param('http://x"onload="alert(1)', id="double-quote"),
+        pytest.param("javascript:alert(1)", id="not-http"),
+        pytest.param("http://localhost:5173\nalert(1)", id="embedded-newline"),
+        pytest.param("http://[:::1]:5173", id="malformed-ipv6"),
+    ],
+)
+def test_asset_tags_rejects_a_dev_server_that_is_not_a_plain_url(
+    dev_server: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The base is interpolated into a single-quoted JS string in the refresh
+    preamble. Escaping already neutralises it, but a value that is not an
+    ordinary http(s) origin is a typo either way — refuse it and say so."""
+    with caplog.at_level(logging.WARNING):
+        html = str(spa.asset_tags(None, dev_server=dev_server))
+    assert spa.DEV_SERVER_ENV in caplog.text
+    assert "alert(1)" not in html
+    assert 'role="alert"' in html
+
+
+def test_asset_tags_missing_bundle_is_visible_alert() -> None:
+    html = str(spa.asset_tags(None))
+    assert 'role="alert"' in html and "pnpm --dir web build" in html
+
+
+def test_bootstrap_json_escapes_script_close() -> None:
+    out = str(spa.bootstrap_json({"x": "</script><b>"}))
+    assert "</script>" not in out and "\\u003c" in out
+
+
+def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
+    data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
+    assert data == {
+        "user": {"id": "8", "email": "user@example.com", "name": "user@example.com", "is_admin": False},
+        "csrf_token": "tok",
+        "instance": {"name": "Acme Analyst"},
+        "route": "/me",
+        "routes": [
+            {"path": "/admin/widgets", "spa": True},
+            {"path": "/admin/gated", "spa": True},
+            {"path": "/me", "spa": True},
+            {"path": "/admin/still-jinja", "spa": False},
+        ],
+    }
+
+
+# ---------------------------------------------------------------- shell rendering
+
+
+@pytest.fixture
+def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    tdir = tmp_path / "templates"
+    tdir.mkdir()
+    (tdir / "spa_shell_admin.html").write_text(
+        "ADMIN|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}|{{ spa_tokens_css }}|"
+        "{% for s in spa_stylesheets %}{{ s }};{% endfor %}"
+    )
+    (tdir / "spa_shell.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
+    monkeypatch.setattr(spa, "templates", Jinja2Templates(directory=str(tdir)))
+    monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user})
+    monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
+    monkeypatch.setattr(spa, "get_brand", lambda: object())
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: True)
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
+    monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
+    monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
+
+    app = FastAPI()
+    app.include_router(spa.build_spa_router(list(ROUTES)))
+    app.dependency_overrides[spa.require_admin] = lambda: ADMIN_USER
+    app.dependency_overrides[spa.get_current_user] = lambda: PLAIN_USER
+    return TestClient(app)
+
+
+def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    body = r.text
+    assert body.startswith("ADMIN|Widgets|")
+    assert '"route":"/admin/widgets"' in body
+    assert '"is_admin":true' in body
+    assert '<script type="module" src="/static/spa/assets/m.js"></script>' in body
+    assert "#agnes-spa{--x:1}" in body
+    assert body.endswith("css/icon_btn.css;")
+    assert "web_csrf=" in r.headers.get("set-cookie", "")
+
+
+def test_shell_omits_brand_tokens_without_an_operator_brand(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No operator brand => no `#agnes-spa` override, so the instance theme wins."""
+    monkeypatch.setattr(spa, "is_operator_brand_active", lambda: False)
+    body = shell_app.get("/admin/widgets").text
+    assert body.startswith("ADMIN|Widgets|")
+    assert "#agnes-spa{--x:1}" not in body
+
+
+def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> None:
+    r = shell_app.get("/me")
+    assert r.status_code == 200
+    assert r.text.startswith("APP|Me|")
+    assert '"name":"user@example.com"' in r.text
+
+
+def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
+    r = shell_app.get("/admin/gated", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/"
+
+
+def test_spa_false_route_is_not_mounted(shell_app: TestClient) -> None:
+    assert shell_app.get("/admin/still-jinja").status_code == 404
+
+
+def test_dev_server_env_switches_tags(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
+    r = shell_app.get("/admin/widgets")
+    assert "http://localhost:5173/static/spa/@vite/client" in r.text
+
+
+def test_unreadable_manifest_renders_the_alert_not_a_500(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bad = tmp_path / "manifest.json"
+    bad.write_text("{")
+    monkeypatch.setattr(spa, "MANIFEST_PATH", bad)
+    monkeypatch.setattr(spa, "read_manifest", REAL_READ_MANIFEST)
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert 'role="alert"' in r.text
+
+
+def test_dev_server_does_not_read_the_manifest(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
+
+    def refuse(path: Path | None = None) -> None:
+        raise AssertionError("read the built manifest while the dev server was configured")
+
+    monkeypatch.setattr(spa, "read_manifest", refuse)
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert "http://localhost:5173/static/spa/@vite/client" in r.text
+
+
+def test_an_unusable_dev_server_falls_back_to_the_built_bundle(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manifest is skipped for the dev server's sake, so a value the shell
+    cannot use must not also hide a bundle that is sitting on disk."""
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "not-a-url")
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert "assets/m.js" in r.text
+    assert 'role="alert"' not in r.text
+
+
+def test_real_route_list_is_valid() -> None:
+    routes = spa.load_spa_routes()
+    assert any(r.path == "/admin/knowledge-digests" for r in routes)

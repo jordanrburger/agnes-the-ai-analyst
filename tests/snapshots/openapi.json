@@ -6881,6 +6881,317 @@
         "title": "KnobEntry",
         "type": "object"
       },
+      "KnowledgeDigestDetail": {
+        "description": "One digest as ``_serialize`` returns it (full ``output_md``).",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "output_md": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Md"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_corpus_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Corpus Ids",
+            "type": "array"
+          },
+          "source_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Fingerprint"
+          },
+          "status": {
+            "default": "pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "instructions"
+        ],
+        "title": "KnowledgeDigestDetail",
+        "type": "object"
+      },
+      "KnowledgeDigestList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeDigestPreview"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "KnowledgeDigestList",
+        "type": "object"
+      },
+      "KnowledgeDigestPreview": {
+        "description": "List-row shape: ``output_md`` truncated to ``_PREVIEW_CHARS``, plus its full length.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "output_chars": {
+            "default": 0,
+            "title": "Output Chars",
+            "type": "integer"
+          },
+          "output_md": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Md"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_corpus_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Corpus Ids",
+            "type": "array"
+          },
+          "source_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Fingerprint"
+          },
+          "status": {
+            "default": "pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "instructions"
+        ],
+        "title": "KnowledgeDigestPreview",
+        "type": "object"
+      },
+      "KnowledgeDigestRef": {
+        "description": "PUT fallback when the row cannot be re-read after the update.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "KnowledgeDigestRef",
+        "type": "object"
+      },
       "LibraryPreviewItem": {
         "description": "One row of a person's Library, as the Simulate lens previews it.",
         "properties": {
@@ -24388,7 +24699,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeDigestList"
+                }
               }
             },
             "description": "Successful Response"
@@ -24449,7 +24762,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeDigestDetail"
+                }
               }
             },
             "description": "Successful Response"
@@ -24567,7 +24882,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeDigestDetail"
+                }
               }
             },
             "description": "Successful Response"
@@ -24637,7 +24954,17 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/KnowledgeDigestDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/KnowledgeDigestRef"
+                    }
+                  ],
+                  "title": "Response Update Knowledge Digest Api Admin Knowledge Digests  Digest Id  Put"
+                }
               }
             },
             "description": "Successful Response"
