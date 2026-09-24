@@ -573,7 +573,10 @@ _ISSUE_UPLOAD_REASON = (
     "streams them back for the browser to draw in the thread, so neither has a JSON analogue for "
     "MCP. Nor is there anything for a CLI to do with it: the surface that picks the files is the "
     "reply box, the id is minted by the POST, and the thread that carries them is already "
-    "reachable through `agnes issue show` (binary-body precedent: _ISSUE_ATTACHMENT_REASON)"
+    "reachable through `agnes issue show` (binary-body precedent: _ISSUE_ATTACHMENT_REASON). "
+    "DELETE is the uploader taking back a file that has not left the instance, a control on the "
+    "strip the same reply box painted; with no CLI or MCP way to attach a file there is none to "
+    "take one back either"
 )
 
 
@@ -1022,6 +1025,21 @@ _EXEMPT: dict[str, str] = {
         "reviewed can empty the review queue without anybody reading anything "
         "(same reasoning as the store's publish/verify verbs)"
     ),
+    # Saved views on the sessions browser (stage 4 of #2649, second half).
+    # A named filter set is a habit of ONE person working in ONE console —
+    # it holds nothing an analyst or an agent could act on elsewhere, and
+    # the filters it names are on a page neither can reach.
+    "/api/admin/sessions/views": (
+        "admin-console convenience behind /admin/sessions: one admin's own "
+        "named filter sets for a page only admins can open. Nothing to script "
+        "and nothing for an agent to invoke — the state it stores is which "
+        "filters a person likes, and applying it needs the page"
+    ),
+    "/api/admin/sessions/views/{view_id}": (
+        "admin-console convenience behind /admin/sessions: deletes one of the "
+        "caller's own saved filter sets (same reasoning as the collection "
+        "above)"
+    ),
     "/api/admin/sessions/search": (
         "admin-console cross-user transcript search behind /admin/sessions: "
         "returns snippets of other users' conversation text for a "
@@ -1078,6 +1096,19 @@ _EXEMPT: dict[str, str] = {
         "real runner -- this is the impatience button beside the toggle, not "
         "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
         "must not hold that lever"
+    ),
+    "/api/admin/session-analysis/topics": (
+        "admin-console read behind /admin/session-analysis: the topic mix for "
+        "the active clustering run, same posture as "
+        "/api/admin/session-analysis/summary above"
+    ),
+    "/api/admin/session-analysis/topics/{topic_id}": (
+        "admin-console read behind /admin/session-analysis: per-topic "
+        "drill-through, same posture as /api/admin/session-analysis/facets above"
+    ),
+    "/api/admin/session-analysis/topics/refit": (
+        "admin-console action behind /admin/session-analysis: enqueues the "
+        "clustering fit job, same posture as the backfill estimate above"
     ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "

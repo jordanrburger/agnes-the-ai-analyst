@@ -43,10 +43,13 @@ class SessionFacetsPgRepository:
 
         The replace is guarded on ``conversation_end`` so a SLOWER extraction
         of an OLDER state cannot win. Two jobs can be in flight over the same
-        corpus — the queue dedupes a pending key, not a running one — and each
-        reads and extracts independently, so completion order is not read
-        order. Job A reads a thread ending 10:00, a turn lands, job B reads and
-        stores the 10:05 version, then A finishes last. An unguarded upsert
+        corpus — and each reads and extracts independently, so completion
+        order is not read order. (The job queue's idempotency key dedupes
+        against a RUNNING job too — see the partial unique index in
+        ``src/repositories/jobs_pg.py`` — but two jobs can still overlap when
+        one was enqueued under a different key, so this guard is not
+        redundant.) Job A reads a thread ending 10:00, a turn lands, job B
+        reads and stores the 10:05 version, then A finishes last. An unguarded upsert
         would leave A's stale facets stored permanently, because B has already
         advanced the watermark past that conversation and nothing revisits it.
 
@@ -866,6 +869,35 @@ class SessionFacetsPgRepository:
             stmt = stmt.where(term)
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
+
+    def iter_text_facets(self):
+        """``(source, thread_id, task_label, task_summary)`` for every analysed row.
+
+        Only the fields that compose the embedded text (see
+        ``src/session_analysis/facet_text.py::compose_facet_text``), so the
+        clustering path never pulls the wide row it does not need.
+        """
+        stmt = sa.select(
+            SessionFacet.source,
+            SessionFacet.thread_id,
+            SessionFacet.task_label,
+            SessionFacet.task_summary,
+        ).order_by(SessionFacet.source, SessionFacet.thread_id)
+        with self._engine.connect() as conn:
+            for r in conn.execute(stmt):
+                yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3]}
+
+    def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
+        """One conversation's full facet row, or ``None``.
+
+        Used by the fit job to look up a topic medoid's ``task_label`` for
+        its provisional name — a single-row read, not a page.
+        """
+        stmt = sa.select(SessionFacet).where((SessionFacet.source == source) & (SessionFacet.thread_id == thread_id))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().first()
+        return dict(row) if row else None
+
 
 
 def any_flag_sql() -> str:

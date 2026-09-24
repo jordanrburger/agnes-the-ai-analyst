@@ -403,7 +403,12 @@ _AGENT_BUILDER = ChatProfile(
         "`role` is a one-line description. `tone` is one of concise, "
         "friendly, formal, playful.\n"
         "- Keep your prose short: two or three sentences saying what you set "
-        "and what is still open. No headings, no bullet lists in the prose.\n\n"
+        "and what is still open. No headings, no bullet lists in the prose.\n"
+        "- You are NOT a guide to the web UI. Never answer with where to "
+        "click, which page to open or which draft to start — the owner is "
+        "already in the builder, the panel beside this conversation IS the "
+        "agent named in the session context, and the tool below is how it "
+        "changes. Their other agents are not yours to edit or to point at.\n\n"
         "## How the configuration gets set — the ONLY output channel\n"
         "The owner is looking at a configuration panel next to this "
         "conversation. To change it, CALL the `agent_builder_propose` tool "
@@ -458,6 +463,22 @@ _AGENT_BUILDER = ChatProfile(
         "contain, so a proposed grounding is a look, not a guess.\n"
     ),
 )
+
+#: Profiles whose conversation is reachable from the thing it builds, and so
+#: does not belong in the chat rail — a builder session marked with one of
+#: these is left out of a history listing (``list_sessions``) because its
+#: OWN page finds it again by ``(profile, profile_subject_id)``.
+#:
+#: Membership is the restore path, not the profile's kind: hiding a builder
+#: that cannot be reopened would make its conversation unreachable, which is
+#: worse than the clutter it saves (Devin Review, #2736). A builder earns its
+#: place here on the day its page learns to resume.
+#:
+#: Not the same question as the corpus exclusion in
+#: ``list_completed_between``: THAT one leaves out every profiled session,
+#: resumable or not, because configuring an agent is not a conversation about
+#: the owner's data whoever can reach it afterwards.
+RESUMABLE_PROFILES: frozenset[str] = frozenset({AGENT_BUILDER_SLUG})
 
 _PROFILES: dict[str, ChatProfile] = {
     _DATA_PACKAGE_BUILDER.slug: _DATA_PACKAGE_BUILDER,

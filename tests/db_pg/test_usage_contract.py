@@ -2836,3 +2836,34 @@ def test_active_days_returns_no_row_for_a_user_with_no_sessions_in_window(usage_
     since = datetime(2026, 9, 1, tzinfo=UTC)
     rows = repo.summary_active_days_by_user(since, user_id="u-nobody")
     assert rows == []
+
+
+class TestBothBackendsCoverTheListingVocabulary:
+    """Review of #2690. Saved-view validation used to import
+    `usage_pg._SESSION_SORT_KEYS` — one backend's private name — which tied
+    the saved-view contract to the Postgres implementation on a page that
+    serves both. The names now live in `src/session_listing.py`, and this is
+    what keeps that from becoming a third, drifting copy."""
+
+    def test_the_postgres_map_covers_exactly_the_public_keys(self):
+        from src.repositories.usage_pg import _SESSION_SORT_KEYS
+        from src.session_listing import SESSION_SORT_KEYS
+
+        assert set(_SESSION_SORT_KEYS) == set(SESSION_SORT_KEYS)
+
+    def test_the_duckdb_map_covers_exactly_the_public_keys(self):
+        from src.repositories.usage import UsageRepository
+        from src.session_listing import SESSION_SORT_KEYS
+
+        assert set(UsageRepository._SESSION_SORT_KEYS) == set(SESSION_SORT_KEYS)
+
+    def test_the_default_sort_is_one_the_backends_can_serve(self):
+        from src.session_listing import (
+            DEFAULT_SESSION_SORT,
+            SESSION_SORT_DIRECTIONS,
+            SESSION_SORT_KEYS,
+        )
+
+        column, _, direction = DEFAULT_SESSION_SORT.partition(":")
+        assert column in SESSION_SORT_KEYS
+        assert direction in SESSION_SORT_DIRECTIONS

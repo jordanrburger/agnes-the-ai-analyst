@@ -26,17 +26,18 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
+import tempfile
 import threading
 import zipfile
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 
 import duckdb
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import List, Optional
 
 from app.utils import get_initial_workspace_dir
-from src.marketplace import _credential_args, _git_env, _redact, _scrub_credentialed_remote
+from src.marketplace import _credential_args, _git_env, _redact, _scrub_credentialed_remote, _strip_userinfo
 
 logger = logging.getLogger(__name__)
 
@@ -81,11 +82,11 @@ class TemplateValidationError(ValueError):
 
 
 def _run_git(
-    args: List[str],
-    cwd: Optional[Path] = None,
+    args: list[str],
+    cwd: Path | None = None,
     *,
-    url: Optional[str] = None,
-    token: Optional[str] = None,
+    url: str | None = None,
+    token: str | None = None,
 ) -> subprocess.CompletedProcess:
     """Run git with the PAT supplied via the environment, never on argv.
 
@@ -169,18 +170,35 @@ def validate_template_tree(root: Path) -> None:
 
 def sync_template(
     url: str,
-    branch: Optional[str] = None,
-    token_env: Optional[str] = None,
+    branch: str | None = None,
+    token_env: str | None = None,
 ) -> dict:
     """Shallow-clone (first run) or fetch+reset (subsequent runs) the
     template repo into ``${DATA_DIR}/initial-workspace/``.
 
     Returns ``{commit_sha, path, file_count}``. Raises ``RuntimeError`` on
     git failure (token-redacted) or ``TemplateValidationError`` when the
-    cloned tree contains an Agnes-reserved or structurally unsafe path.
+    fetched commit's tree contains an Agnes-reserved or structurally unsafe
+    path.
 
     Serialized via the module-level ``_sync_lock`` so two parallel admin
     clicks don't race the working directory.
+
+    Validates BEFORE the live working tree (or, on a first sync, `target`
+    itself) is ever touched — a candidate commit is fetched (update) or
+    cloned into a throwaway staging directory (first sync), extracted there,
+    and checked by `validate_template_tree`; only a commit that passes moves
+    into `target`. Every `_iwt_snapshot()`-based reader (`build_zip`, the
+    kai/chat sandbox, `resolve_prompt`/`resolve_agent_prompt`) reads straight
+    off disk with no lock of its own — `_sync_lock` here only serializes
+    concurrent *writers* — so a rejected commit must never become visible on
+    disk at all, not merely be rolled back after the fact (a reset-then-
+    validate ordering has a live window where such a reader observes the
+    rejected commit, and a rollback that itself fails would replace the
+    clean `TemplateValidationError` with a git error while leaving the
+    rejected commit checked out). This ordering makes both moot: nothing
+    reads or writes `target`'s working tree until the candidate has already
+    passed.
     """
     if not url:
         raise ValueError("initial-workspace template: url is required")
@@ -191,36 +209,112 @@ def sync_template(
     action = "update" if is_git else "clone"
 
     with _sync_lock:
-        # F-2 upgrade path: clean a credentialed remote written by a pre-fix
-        # Agnes before doing anything else with this checkout.
-        if is_git:
-            _scrub_credentialed_remote(target, url)
         try:
             if not is_git:
-                if target.exists():
-                    shutil.rmtree(target)
+                # First-ever sync (or a prior purge): clone into a sibling
+                # staging directory, validate THAT, and only then move it
+                # into place — an invalid repo never creates `target` at all.
                 target.parent.mkdir(parents=True, exist_ok=True)
-                clone_args = ["clone", "--depth", "1"]
-                if branch:
-                    clone_args += ["--branch", branch]
-                clone_args += [url, str(target)]
-                _run_git(clone_args, url=url, token=token)
+                with tempfile.TemporaryDirectory(dir=target.parent, prefix=".sync-") as tmp:
+                    staging = Path(tmp) / "clone"
+                    clone_args = ["clone", "--depth", "1"]
+                    if branch:
+                        clone_args += ["--branch", branch]
+                    clone_args += [url, str(staging)]
+                    _run_git(clone_args, url=url, token=token)
+                    validate_template_tree(staging)
+                    sha = _run_git(["rev-parse", "HEAD"], cwd=staging).stdout.strip()
+                    # Two renames, not rmtree-then-move: a plain `os.rename`
+                    # is atomic on the same filesystem (guaranteed here —
+                    # `staging` and this `old` path both live under `tmp`,
+                    # itself created under `target.parent`), so the window
+                    # where `target` doesn't exist at all shrinks from
+                    # "however long rmtree takes to walk and remove every
+                    # file" to the gap between two renames with no directory
+                    # content removal in between it.
+                    old_target = None
+                    if target.exists():
+                        old_target = Path(tmp) / "old"
+                        os.rename(target, old_target)
+                    os.rename(staging, target)
+                    if old_target is not None:
+                        shutil.rmtree(old_target, ignore_errors=True)
             else:
+                # Hygiene pass on the CURRENT (old, still-valid) checkout,
+                # before anything about the candidate commit is touched.
+                # `-x` also removes gitignored untracked files and the
+                # doubled `-f` also removes untracked nested repositories —
+                # `target` is an Agnes-managed checkout with no local state
+                # worth preserving, so a plain `-fd` leaving either behind
+                # would let a stale file `list_template_files`/`build_zip`
+                # ship it forever, invisible to the staging validation below
+                # (which only ever inspects the CANDIDATE COMMIT's tracked
+                # content, never `target`'s own working-tree state).
+                # Deliberately BEFORE fetch/reset, not after: `target`'s
+                # tracked content isn't touched here (`reset --hard` is what
+                # reconciles TRACKED paths against a new commit — clean only
+                # ever removes untracked ones, so ordering doesn't change
+                # what ends up removed), but it does change WHEN a clean
+                # failure can happen. Run after reset, a clean failure would
+                # leave HEAD already advanced to the candidate while the sync
+                # still reports (and `instance.yaml` still records) failure
+                # at the OLD sha — exactly the reported-vs-served mismatch
+                # this whole rewrite exists to prevent. Run here, a failure
+                # leaves the checkout exactly where it already was.
+                _run_git(["clean", "-ffdx"], cwd=target)
+                # F-2 upgrade path: clean a credentialed remote written by a
+                # pre-fix Agnes before doing anything else with this checkout.
+                _scrub_credentialed_remote(target, url)
+                # `remote set-url` above is best-effort (a stale
+                # `.git/config.lock`, a read-only config, a missing `origin`
+                # can all silently no-op it) — confirm it actually landed
+                # before fetching, mirroring the same hardening
+                # `src/marketplace.py::_sync_spec` already carries: everything
+                # below fetches from `origin`, so an unverified assumption
+                # here means the sync can report success against the
+                # PREVIOUS repository under the NEW url's metadata — e.g. an
+                # admin re-pointing the template at a different repo,
+                # syncing, and silently still getting the old one.
+                # `config --get`, not `remote get-url` — the latter expands
+                # `insteadOf` rewrites and would false-positive on a
+                # corporate-mirror host that rewrote what `set-url` stored.
+                # `_strip_userinfo`: a pre-F-2 legacy remote can still embed
+                # a credential in `current` at exactly this check (the whole
+                # reason it exists is that the scrub above may have silently
+                # failed to overwrite it) — that must never reach the
+                # persisted `last_error` this exception becomes.
+                current = _run_git(["config", "--get", "remote.origin.url"], cwd=target).stdout.strip()
+                if current != url:
+                    raise RuntimeError(
+                        f"git {action} refused: origin is {_strip_userinfo(current)!r}, not the "
+                        f"configured {_strip_userinfo(url)!r} — could not re-point the checkout, "
+                        "so a fetch here would silently pull from the wrong remote"
+                    )
                 ref = branch or "HEAD"
                 _run_git(["fetch", "--depth", "1", "origin", ref], cwd=target, url=url, token=token)
-                _run_git(["reset", "--hard", "FETCH_HEAD"], cwd=target)
-            sha = _run_git(["rev-parse", "HEAD"], cwd=target).stdout.strip()
+                candidate_sha = _run_git(["rev-parse", "FETCH_HEAD"], cwd=target).stdout.strip()
+                # Extract the FETCHED commit's tree from the local object
+                # database into a throwaway staging dir — this does not touch
+                # `target`'s working tree or index, so a rejection below
+                # never becomes visible to any reader of `target`.
+                with tempfile.TemporaryDirectory(prefix="agnes-iwt-validate-") as staging:
+                    _extract_commit_tree(target, candidate_sha, Path(staging))
+                    validate_template_tree(Path(staging))
+                # Only a validated commit ever gets checked out. The checkout
+                # was already clean going in (the `clean -ffdx` above), and
+                # `reset --hard` fully reconciles TRACKED paths against the
+                # new commit on its own — no untracked leftovers of ITS OWN
+                # making, so no second clean is needed (or wanted: see the
+                # comment on the pre-fetch clean for why running one here
+                # instead would reopen the exact failure-ordering problem it
+                # exists to avoid).
+                _run_git(["reset", "--hard", candidate_sha], cwd=target)
+                sha = candidate_sha
         except subprocess.CalledProcessError as e:
             stderr = _redact(e.stderr or "", token).strip()
             raise RuntimeError(f"git {action} failed: {stderr}") from None
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"git {action} timed out after {GIT_TIMEOUT_SEC}s") from None
-
-        # Run the strict validator AFTER the working tree is settled.
-        # A failure here leaves the working dir on disk so the admin can
-        # inspect with `git -C ${DATA_DIR}/initial-workspace/ log` what
-        # got cloned — we don't auto-rollback.
-        validate_template_tree(target)
 
         files = list_template_files()
         logger.info(
@@ -232,7 +326,52 @@ def sync_template(
         return {"commit_sha": sha, "path": str(target), "file_count": len(files)}
 
 
-def list_template_files() -> List[str]:
+def _extract_commit_tree(repo: Path, sha: str, dest: Path) -> None:
+    """Extract commit ``sha``'s full tree from ``repo``'s local git object
+    database into ``dest``, without touching ``repo``'s own working tree or
+    index. ``sha`` must already be present locally (e.g. just fetched) —
+    this does no network I/O.
+
+    Used by ``sync_template`` to validate a candidate commit before it is
+    ever checked out. Raises ``subprocess.CalledProcessError`` /
+    ``subprocess.TimeoutExpired`` on a git failure, same as ``_run_git``
+    (this isn't ``_run_git`` itself: archive output is a binary tar stream,
+    and ``_run_git``'s ``subprocess.run`` always decodes as text). Raises
+    ``TemplateValidationError`` when the archive itself contains an entry
+    ``tarfile``'s own extraction-security filter refuses (an escaping
+    symlink/hardlink, an absolute path, a device/FIFO special file) — git
+    happily tracks a symlink pointing anywhere, including outside the repo,
+    so a hostile commit can reach this before ``validate_template_tree``
+    (which walks the EXTRACTED directory and would otherwise reject the very
+    same symlink itself) ever gets a chance to produce that same, expected,
+    typed error.
+    """
+    result = subprocess.run(
+        ["git", "archive", "--format=tar", sha],
+        cwd=str(repo),
+        capture_output=True,
+        timeout=GIT_TIMEOUT_SEC,
+        check=True,
+    )
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as tf:
+        # Explicit attribute form (not the `filter=` keyword some call sites
+        # use elsewhere) so this behaves identically on every Python this
+        # project supports (>=3.11) — the security backport that added
+        # `data_filter` shipped it as a settable `TarFile.extraction_filter`
+        # attribute on every branch; the `extractall(filter=...)` keyword
+        # itself is 3.12+ only.
+        tf.extraction_filter = tarfile.data_filter
+        try:
+            tf.extractall(dest)
+        except tarfile.FilterError as e:
+            # `data_filter` raises rather than skips on a refused entry — a
+            # bare escape here would surface as an unhandled 500 instead of
+            # the typed error every OTHER rejection reason in this module
+            # produces, and skip recording `last_error` entirely.
+            raise TemplateValidationError(f"template repository rejected: {e}") from None
+
+
+def list_template_files() -> list[str]:
     """Walk ``<initial-workspace>/workspace/``, exclude ``.git/``, return
     sorted POSIX-style relative paths. Deterministic order so
     ``build_zip`` and the status endpoint return stable content / ETag.
@@ -254,7 +393,7 @@ def list_template_files() -> List[str]:
     workspace_dir = target / _WORKSPACE_SUBDIR
     if not workspace_dir.is_dir():
         return []
-    out: List[str] = []
+    out: list[str] = []
     for entry in workspace_dir.rglob("*"):
         if not entry.is_file():
             continue
@@ -266,7 +405,7 @@ def list_template_files() -> List[str]:
     return out
 
 
-def list_iwt_repo_files() -> List[str]:
+def list_iwt_repo_files() -> list[str]:
     """Repo-ROOT-relative file list of the synced IWT clone, for the admin
     bind-git picker (#622 Slice 3).
 
@@ -281,7 +420,7 @@ def list_iwt_repo_files() -> List[str]:
     iwt_root = _iwt_snapshot()
     if iwt_root is None:
         return []
-    out: List[str] = []
+    out: list[str] = []
     for entry in iwt_root.rglob("*"):
         if entry.is_symlink() or not entry.is_file():
             continue
@@ -332,7 +471,7 @@ def build_zip(conn=None, *, user=None, server_url=None) -> bytes:
     target = get_initial_workspace_dir()
     validate_template_tree(target)
 
-    workspace_overlay: Optional[str] = None
+    workspace_overlay: str | None = None
     # On Postgres the overlay is resolved through the repository factory
     # (resolve_prompt / build_claude_md_context both honor use_pg() with
     # conn=None), so the overlay must run even though no system-DuckDB conn is
@@ -427,7 +566,7 @@ def is_configured() -> bool:
     return bool(_read_section().get("url"))
 
 
-def _iwt_snapshot() -> Optional[Path]:
+def _iwt_snapshot() -> Path | None:
     """Single-call atomic read of the IWT state. Returns the on-disk
     clone path iff (a) ``instance.yaml`` currently reports IWT
     configured AND (b) the clone directory exists at that moment.
@@ -468,7 +607,7 @@ def _is_within(root: Path, candidate: Path) -> bool:
         return False
 
 
-def blob_sha(rel_path: str) -> Optional[str]:
+def blob_sha(rel_path: str) -> str | None:
     """Return the git blob sha of ``rel_path`` in the IWT clone HEAD, or None.
 
     Per-file precision for divergence detection (#622 Slice 2): the blob sha
@@ -498,7 +637,7 @@ def blob_sha(rel_path: str) -> Optional[str]:
         return None
 
 
-def resolve_seed_file(rel_path: str) -> Optional[tuple[str, str]]:
+def resolve_seed_file(rel_path: str) -> tuple[str, str] | None:
     """Look up a seed file by repo-relative path.
 
     ``rel_path`` is the path inside the seed repo root — e.g.
@@ -614,7 +753,7 @@ def _prompt_repo(kind: str, conn=None):
     raise ValueError(f"unknown managed-prompt kind: {kind!r}")
 
 
-def resolve_prompt(kind: str, conn=None) -> tuple[Optional[str], str]:
+def resolve_prompt(kind: str, conn=None) -> tuple[str | None, str]:
     """Resolve the EFFECTIVE content for a managed prompt, honoring its
     ``source_mode`` toggle.
 
@@ -668,7 +807,7 @@ def _agent_bindings_repo():
     return agent_prompt_bindings_repo()
 
 
-def resolve_agent_prompt(agent_row: dict) -> Optional[str]:
+def resolve_agent_prompt(agent_row: dict) -> str | None:
     """Content of the repo file an agent's system prompt is bound to, or
     ``None`` to use ``agents.system_prompt``.
 
@@ -730,8 +869,7 @@ def resolve_agent_prompt(agent_row: dict) -> Optional[str]:
         # empty — leaving the agent with no profile at all.
         if not content.strip():
             logger.warning(
-                "resolve_agent_prompt(%s): git-bound to %r but the file is empty — "
-                "falling back to the stored prompt",
+                "resolve_agent_prompt(%s): git-bound to %r but the file is empty — falling back to the stored prompt",
                 agent_id,
                 rel_path,
             )
@@ -747,7 +885,7 @@ def resolve_agent_prompt(agent_row: dict) -> Optional[str]:
     return None
 
 
-def list_seed_files(rel_dir: str) -> List[Path]:
+def list_seed_files(rel_dir: str) -> list[Path]:
     """Enumerate seed files under a repo-relative directory, with IWT
     clone winning over the bundle as a whole. Used by the connector
     manifest scan: when IWT has any ``connector-*/`` skill, the bundle's
@@ -791,9 +929,9 @@ def list_seed_files(rel_dir: str) -> List[Path]:
 class TemplateStatus:
     configured: bool = False
     synced: bool = False
-    template_source: Optional[str] = None
-    template_sha: Optional[str] = None
-    synced_at: Optional[str] = None
+    template_source: str | None = None
+    template_sha: str | None = None
+    synced_at: str | None = None
     files: list[str] = field(default_factory=list)
 
 
@@ -882,15 +1020,15 @@ def write_sentinel(
     *,
     agnes_version: str,
     server_url: str,
-    template_source: Optional[str],
-    template_sha: Optional[str],
+    template_source: str | None,
+    template_sha: str | None,
     override: bool,
 ) -> None:
     """Write ``.claude/init-complete`` marking the workspace as initialized."""
     sentinel = workspace / ".claude" / "init-complete"
     sentinel.parent.mkdir(parents=True, exist_ok=True)
     sentinel.write_text(
-        f"completed_at: {datetime.now(timezone.utc).isoformat()}\n"
+        f"completed_at: {datetime.now(UTC).isoformat()}\n"
         f"agnes_version: {agnes_version}\n"
         f"server_url: {server_url}\n"
         f"override: {'true' if override else 'false'}\n"
@@ -929,7 +1067,7 @@ def is_override_workspace(workspace: Path) -> bool:
     return False
 
 
-def read_sentinel_server_url(workspace: Path) -> Optional[str]:
+def read_sentinel_server_url(workspace: Path) -> str | None:
     """Read the ``server_url`` recorded in ``.claude/init-complete``.
 
     Returns ``None`` when the sentinel is missing or unreadable, or when it
@@ -959,8 +1097,8 @@ def initialize_workspace_from_template(
     *,
     agnes_version: str,
     server_url: str,
-    template_source: Optional[str],
-    template_sha: Optional[str],
+    template_source: str | None,
+    template_sha: str | None,
 ) -> ExtractResult:
     """Extract template zip into ``workspace`` and write the override sentinel."""
     result = extract_zip_to_workspace(template_zip_bytes, workspace)
@@ -1064,7 +1202,7 @@ class UpdatePlan:
 def classify_workspace_update(
     workspace: Path,
     new_zip_bytes: bytes,
-    baseline_zip_bytes: Optional[bytes],
+    baseline_zip_bytes: bytes | None,
 ) -> UpdatePlan:
     """Compute the 3-way diff plan WITHOUT touching disk.
 
@@ -1094,7 +1232,7 @@ def classify_workspace_update(
             created.append(name)
             continue
         try:
-            disk_content: Optional[bytes] = target.read_bytes()
+            disk_content: bytes | None = target.read_bytes()
         except OSError:
             disk_content = None
         if disk_content == new_content:
@@ -1116,12 +1254,12 @@ def classify_workspace_update(
 def update_workspace_from_template(
     workspace: Path,
     new_zip_bytes: bytes,
-    baseline_zip_bytes: Optional[bytes],
+    baseline_zip_bytes: bytes | None,
     *,
     agnes_version: str,
     server_url: str,
-    template_source: Optional[str],
-    template_sha: Optional[str],
+    template_source: str | None,
+    template_sha: str | None,
 ) -> UpdateResult:
     """Backup-aware re-apply of the template zip into an existing workspace.
 
@@ -1147,7 +1285,7 @@ def update_workspace_from_template(
         _assert_safe_entry(name, workspace)
 
     plan = classify_workspace_update(workspace, new_zip_bytes, baseline_zip_bytes)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     backed_up: list[tuple[str, str]] = []
 
     # Back up analyst-modified files first (preserve their work), then write.

@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -398,6 +399,19 @@ def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     return row
 
 
+def _is_comment_author(comment: dict | None, user: Any) -> bool:
+    """Whether ``user`` wrote ``comment``: whose its files are.
+
+    One rule for three places — attaching a file, deleting one, and whether
+    the thread offers the delete — so the page cannot offer what the route
+    refuses.
+    """
+    if not comment:
+        return False
+    author_id, _ = _reporter(user)
+    return str(comment.get("author_id") or "") == str(author_id)
+
+
 def attachment_dir(issue_id: str) -> Path:
     """Where one report's fetched support attachments live.
 
@@ -547,6 +561,43 @@ def _declared_media_type(raw: str | None) -> str:
     """
     token = (raw or "").split(";", 1)[0].strip().lower()
     return token if _MEDIA_TYPE_RE.match(token) else "application/octet-stream"
+
+
+#: What a normalized name falls back to when nothing printable is left. The
+#: route never reaches it (a blank name is refused before this runs); a row
+#: written before normalization existed might.
+_FALLBACK_UPLOAD_FILENAME = "attachment"
+
+
+def normalize_upload_filename(raw: str | None) -> str:
+    """The one rule for what a reporter's file is called, everywhere.
+
+    Applied by the upload route before the row is written, so what is stored,
+    what the thread strip shows, what the download is named and what the
+    support tracker receives are one string. The sender applies it again,
+    which changes nothing on a normalized name and repairs a row step 2's
+    route wrote before this rule existed.
+
+    **Replaces, never refuses.** A refusal here costs the reporter their file
+    over a character they may not have typed. Each rule below is aimed at
+    something the tracker's receiver refuses permanently (``invalid_payload``,
+    which leaves the file stranded behind ``external_error``) or builds a
+    header from:
+
+    * ``/`` and ``\\`` become ``_`` — the receiver refuses a path separator.
+    * Every control character (Unicode ``Cc``: NUL, tab, CR, LF, DEL, …)
+      becomes ``_`` — the receiver puts the name in a multipart header and
+      strips only CR and LF itself, so anything else is a header the tracker
+      may reject.
+    * Surrounding whitespace is trimmed, and a name with nothing left becomes
+      ``attachment`` — the receiver refuses a blank one.
+
+    **Length is not this function's rule**: the route refuses a name over 255
+    characters before storing it, far inside the receiver's 1,000, so no row
+    can carry one.
+    """
+    name = "".join("_" if ch in "/\\" or unicodedata.category(ch) == "Cc" else ch for ch in str(raw or "")).strip()
+    return name or _FALLBACK_UPLOAD_FILENAME
 
 
 def upload_dir(issue_id: str) -> Path:
@@ -874,7 +925,9 @@ async def get_comment_attachment(
     """
     row = _owned_or_admin(repo, issue_id, user)
     attachment = repo.get_attachment(row["id"], attachment_id)
-    if not attachment or not attachment.get("stored_path"):
+    # Removed by support is the same answer: the bytes are already unlinked,
+    # and the row alone must not be enough to reach a file that is not there.
+    if not attachment or not attachment.get("stored_path") or attachment.get("removed_at"):
         raise _err(404, "issue_not_found", "no such attachment on this issue")
 
     # `stored_path` is a record of where the bytes went; the path is rebuilt
@@ -893,6 +946,7 @@ async def post_comment_upload(
     issue_id: str,
     comment_id: str,
     request: Request,
+    background: BackgroundTasks,
     filename: str,
     media_type: str | None = None,
     user: dict = Depends(get_current_user),
@@ -955,13 +1009,17 @@ async def post_comment_upload(
     name = _clean(filename)
     if not name:
         raise _err(400, "missing_filename", "filename is required")
+    # Normalized BEFORE anything is written, so the row, the strip, the
+    # download and the tracker all carry this one string. See the helper for
+    # the rule and why it replaces rather than refuses.
+    name = normalize_upload_filename(name)
     if len(name) > 255:
         raise _err(400, "filename_too_long", "filename must be under 256 characters")
 
     row = _owned_or_admin(repo, issue_id, user)
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
-    if not comment or str(comment["issue_id"]) != str(row["id"]) or str(comment["author_id"] or "") != str(author_id):
+    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
         raise _err(404, "comment_not_found", "No comment you can attach to.")
 
     # Minted here, never taken from the caller: it names the file on disk, and
@@ -1022,7 +1080,127 @@ async def post_comment_upload(
         resource=row["id"],
         params={"comment_id": comment_id, "bytes": size},
     )
-    return upload
+
+    # **An upload is what sends its comment.** The comment's own 201 scheduled
+    # a send that deferred — its files were still coming — so without this a
+    # reply carrying a picture would wait a whole worker interval to reach
+    # support. Scheduled for every upload: whether the set is complete is
+    # `_uploads_still_coming`'s question, and every upload but the last is
+    # answered "not yet" by it at the cost of one count. By id, so the send
+    # reads the comment as it is now rather than as this route found it.
+    from app.services.support_sender import deliver_comment_after_upload
+
+    background.add_task(deliver_comment_after_upload, comment_id)
+    # The caller's own file, and not sent yet: what `get_issue` would say about
+    # it, so the chip the page paints from this answer offers the same delete.
+    return {**upload, "sent": False, "removed": False, "deletable": True}
+
+
+#: The refusal for a file that is, or may already be, on the tracker.
+_ALREADY_SENT = (
+    409,
+    "already_sent",
+    "this file has been sent to support, or may have been, so deleting it here would not remove their copy",
+    "ask support to remove it from the ticket; it then disappears here too",
+)
+
+
+@router.delete("/api/issues/{issue_id}/uploads/{upload_id}", status_code=204)
+async def delete_comment_upload(
+    issue_id: str,
+    upload_id: str,
+    background: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Delete a file the caller attached, while it has not left this instance.
+
+    **Only while no send has been attempted.** Not merely "the tracker holds
+    no id": a send that timed out leaves the id NULL, and the tracker may
+    have stored the file anyway. Once one may have crossed, deleting the
+    local copy would remove nothing support can see and leave the reporter
+    believing it gone; the answer is ``409 already_sent`` with a hint to ask
+    support, who can remove it in the tracker — which then reaches this
+    instance as a tombstone (``removed_attachments`` on the push).
+
+    **CSRF**: ``DELETE`` is outside what a cross-origin HTML form can send, so
+    a forged request must come from ``fetch``, which the browser preflights
+    and this app does not answer cross-origin — the reasoning
+    :func:`post_comment_upload` gives for its fixed content type, reached here
+    by the method alone. ``CsrfOriginMiddleware`` refuses a cookie-borne
+    cross-site one as well.
+
+    **Whose file**: the comment's author only, the rule the upload route
+    applies, and narrower than ``_owned_or_admin``. An admin reads the thread
+    and may not take a reporter's file off it. Every refusal about WHICH file
+    is a 404, like every other ownership refusal here.
+
+    **Never under a send.** The file's claim (``claim_upload_send``) is what
+    the sender holds while its bytes are on the wire, and the guarded UPDATE
+    refuses while it is held: ``409 upload_in_flight``, because a delete that
+    won would tell the reporter a file was gone that support is about to
+    receive. Once a send has been attempted at all (``send_attempted_at``,
+    stamped before the request) the answer is ``already_sent``, even if that
+    send crashed with no answer recorded. That UPDATE decides, not the reads
+    above it. A failed unlink answers ``503 delete_failed`` with the row
+    already removed, and repeating the delete finishes it.
+    """
+    row = _owned_or_admin(repo, issue_id, user)
+    author_id, _ = _reporter(user)
+    upload = repo.get_upload(row["id"], upload_id) if ATTACHMENT_ID_RE.match(upload_id) else None
+    if not upload or not _is_comment_author(repo.get_comment(str(upload["comment_id"])), user):
+        raise _err(404, "issue_not_found", "no such upload on this issue")
+    if upload.get("removed_at") and (
+        # Already deleted. Repeating the delete of one's OWN upload (no
+        # tracker id: support's removal always has one) finishes an unlink
+        # that failed the first time; with the bytes gone it is not found.
+        upload.get("external_attachment_id") or not (upload_dir(row["id"]) / upload_id).exists()
+    ):
+        raise _err(404, "issue_not_found", "no such upload on this issue")
+    try:
+        if upload.get("removed_at"):
+            # A retry: the row is already removed, so only the unlink is left,
+            # and the rest of a successful delete (audit, re-send) follows.
+            repo.finish_local_removal(row["id"], upload_id)
+            removed = True
+        else:
+            removed = repo.remove_local_upload(row["id"], upload_id)
+    except OSError:
+        # The row is removed (nothing serves or sends it); only the bytes are
+        # left, and the same delete again is the retry.
+        logger.warning("upload %s on %s could not be unlinked", upload_id, row["id"], exc_info=True)
+        raise _err(503, "delete_failed", "the file could not be deleted right now", "try again in a moment") from None
+    if not removed:
+        # The guarded UPDATE decided; this read only says why.
+        fresh = repo.get_upload(row["id"], upload_id)
+        if not fresh or fresh.get("removed_at"):
+            raise _err(404, "issue_not_found", "no such upload on this issue")
+        if fresh.get("sending") and not fresh.get("external_attachment_id"):
+            raise _err(
+                409,
+                "upload_in_flight",
+                "this file is being sent to support right now",
+                "try again in a moment; if it has gone, ask support to remove it",
+            )
+        # Sent, or a send was attempted: either may have put the file on the
+        # tracker.
+        raise _err(*_ALREADY_SENT)
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=author_id,
+        action="issue.comment_upload_delete",
+        resource=row["id"],
+        params={"comment_id": str(upload["comment_id"]), "upload_id": upload_id},
+    )
+    # The comment may have been waiting on this very file (backing off, and
+    # still entitled to hold); nothing holds it now, so try it again rather
+    # than leave the words to the next worker tick.
+    from app.services.support_sender import deliver_comment_after_upload
+
+    background.add_task(deliver_comment_after_upload, str(upload["comment_id"]))
+    return Response(status_code=204)
 
 
 @router.get("/api/issues/{issue_id}/uploads/{upload_id}")
@@ -1054,7 +1232,7 @@ async def get_comment_upload(
     """
     row = _owned_or_admin(repo, issue_id, user)
     upload = repo.get_upload(row["id"], upload_id)
-    if not upload or not upload.get("stored_path"):
+    if not upload or not upload.get("stored_path") or upload.get("removed_at"):
         raise _err(404, "issue_not_found", "no such upload on this issue")
     # Named on disk by its own primary key, which is the one difference from
     # the inbound route above — that one is named by the TRACKER's id.
@@ -1086,9 +1264,22 @@ async def get_issue(
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """One report and its comment thread — the reporter's own, or any as admin."""
+    """One report and its comment thread — the reporter's own, or any as admin.
+
+    Each upload carries ``deletable``: whether THIS caller may delete it
+    (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
+    removed). Decided here rather than in the page, which does not know who
+    is looking; the route still decides again on the request itself.
+    """
     row = _owned_or_admin(repo, issue_id, user)
-    return {**row, "comments": repo.list_comments(row["id"])}
+    comments = repo.list_comments(row["id"])
+    for comment in comments:
+        own = _is_comment_author(comment, user)
+        for upload in comment["uploads"]:
+            # A removed upload that is still listed was sent (support removed
+            # it), so `sent` alone decides.
+            upload["deletable"] = own and not upload["sent"]
+    return {**row, "comments": comments}
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201)

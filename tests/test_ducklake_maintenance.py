@@ -157,6 +157,8 @@ class TestRegistration:
             "sharepoint-facts-extraction",
             "next-action-mining",
             "support-sync",
+            "session-topics-assign",
+            "session-topics-fit",
         }
 
 

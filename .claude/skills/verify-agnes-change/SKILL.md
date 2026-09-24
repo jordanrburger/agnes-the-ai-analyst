@@ -70,7 +70,9 @@ instead of running all of them:
 
 These guards are ratchets. When one fails on a *pre-existing* entry rather than
 your change, do not widen its allow-list to make it quiet — that converts a
-guard into decoration. Confirm on a clean tree (`git stash`) and note it.
+guard into decoration. Confirm on a clean tree (a detached worktree at
+`origin/main` — never a bare `git stash`, the stash stack is shared across
+worktrees) and note it.
 
 ## Gate 3 — the tests for the behavior you changed
 
@@ -105,8 +107,9 @@ summary. Quote that line, not just "green": a lane passing is a different claim
 from the suite passing, and the difference is the whole point of the gate.
 
 Failures in code you touched: fix before pushing. Failures unrelated to your
-diff: confirm with `git stash` that they reproduce on a clean branch, note them
-in the PR body, do not block on them.
+diff: confirm they reproduce on a clean branch (a detached worktree at
+`origin/main`, never a bare `git stash`), note them in the PR body, do not
+block on them.
 
 **Run the full suite locally only when** you touched a merge magnet
 (`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,

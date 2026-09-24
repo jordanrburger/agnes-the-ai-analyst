@@ -10,7 +10,7 @@ platform diagram, the analyst loop, and query routing, in
 ```
 agnes-the-ai-analyst/
 ├── src/                  Core engine (db, orchestrator, rbac, profiler, repositories)
-├── connectors/           Pluggable data connectors (keboola, bigquery, jira, llm)
+├── connectors/           Pluggable data connectors (keboola, bigquery, jira, databricks, snowflake, sharepoint, mcp, internal, llm)
 ├── app/                  FastAPI application (API + web UI)
 │   ├── api/              REST API routers
 │   ├── auth/             Auth providers (JWT, Google OAuth, email magic link, password)
@@ -441,12 +441,12 @@ POST /api/sync/trigger (admin)
 
 ### Jira — Real-Time Push
 
-`connectors/jira/webhook.py` → `incremental_transform.py` → `extract_init.py`
+`app/api/jira_webhooks.py` → `connectors/jira/service.py` → `incremental_transform.py` → `extract_init.py`
 
 ```
 Jira Cloud webhook (issue created/updated/deleted)
-  → POST /api/jira/webhook  (HMAC-SHA256 verification)
-  → connectors/jira/webhook.py  (validate, persist raw JSON)
+  → POST /webhooks/jira  (HMAC-SHA256 verification, app/api/jira_webhooks.py)
+  → connectors/jira/service.py  (refetch issue, persist raw JSON)
   → connectors/jira/incremental_transform.py  (update monthly parquet shards)
   → extract_init.py  (update _meta)
   → SyncOrchestrator().rebuild_source('jira')
@@ -461,7 +461,7 @@ Background supplements:
 - `jira-sla-poll` — refreshes SLA fields for open tickets every 45 min.
 - `jira-consistency` — detects and backfills missing issues every 30 min.
 
-Files NOT to modify: `connectors/jira/file_lock.py`, `connectors/jira/transform.py`.
+Files NOT to modify: `connectors/jira/file_lock.py`.
 
 ---
 
@@ -518,7 +518,7 @@ other.
 
 ### system.duckdb — `{DATA_DIR}/state/system.duckdb`
 
-Current schema version: **123** (auto-migrated from any earlier version on startup — see `src/db.py`; the authoritative constant is `SCHEMA_VERSION` there).
+Current schema version: **124** (auto-migrated from any earlier version on startup — see `src/db.py`; the authoritative constant is `SCHEMA_VERSION` there).
 
 | Table | Purpose |
 |-------|---------|
@@ -574,7 +574,7 @@ validates the JWT and loads the user from `users` in `system.duckdb`.
 | Provider | Available when | Flow |
 |----------|---------------|------|
 | `google.py` | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set | Google OAuth 2.0 / OIDC (Authlib). Domain restriction via `allowed_domains` in `instance.yaml`. Callback issues JWT cookie. |
-| `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Authentication only (no Graph group sync); users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
+| `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`), off by default (`auth.microsoft.group_sync_enabled`); without it users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
 | `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.setup_token`; `POST /auth/email/verify` exchanges it for a JWT. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
 | `password.py` | Always registered | Email + password with hashed credentials. |
 
@@ -613,19 +613,17 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 | `admin` | `/api/admin` | `GET /discover-tables`, `GET /registry`, `POST /register-table`, `PUT /registry/{id}`, `DELETE /registry/{id}` |
 | `catalog` | `/api/catalog` | Data catalog: table list, profiles, metric definitions |
 | `users` | `/api/users` | User CRUD (admin), self-service profile |
-| `permissions` | `/api/permissions` | Dataset permission grants (admin) |
-| `access_requests` | `/api/access-requests` | Request + review workflow |
 | `scripts` | `/api/scripts` | Deploy, list, run, delete Python notification scripts |
 | `settings` | `/api/settings` | Instance and user settings |
 | `memory` | `/api/memory` | Corporate memory CRUD and voting |
 | `upload` | `/api/upload` | File upload (CSV, parquet) |
 | `telegram` | `/api/telegram` | Telegram account link/unlink |
-| `jira_webhooks` | `/api/jira` | Jira webhook receiver (HMAC-SHA256 verified) |
+| `jira_webhooks` | `/webhooks` | `POST /jira` — Jira webhook receiver (HMAC-SHA256 verified), `GET /jira/health` |
 | `health` | `/api/health` | Service health, sync status, disk |
 
 ### Auth routes (`app/auth/`)
 
-`POST /auth/token`, `GET /auth/me`, `POST /auth/logout`,
+`POST /auth/token`, `POST /auth/logout`,
 `GET /auth/google/login`, `GET /auth/google/callback`,
 `POST /auth/email/send-link`, `POST /auth/email/verify`,
 `POST /auth/password/login`
@@ -684,11 +682,17 @@ Docker Compose service.
 
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
-| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: `POST /api/sync/trigger` every 15 min, `GET /api/health` every 5 min, `POST /api/admin/run-session-collector` every 10 min, `POST /api/admin/run-verification-detector` every 15 min, `POST /api/admin/run-corporate-memory` every 17 min, `POST /api/marketplaces/sync-all` daily 03:00. Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
+| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min), `corporate-memory` (every 17 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`; `GET /api/health` every 5 min; `POST /api/admin/run-session-processor?processor=verification` every 15 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
 | `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
 | `corporate_memory` | (driven by scheduler) | Every 17 min | Scans `CLAUDE.local.md` files in **both** layouts — `<HOME_BASE>/<user>/` (bare VM, analysts working on the server; root overridable via `CORPORATE_MEMORY_HOME_BASE`) and `${DATA_DIR}/user_local_md/` (laptop analysts, uploaded by `agnes push`) — extracts knowledge via LLM (Claude Haiku), writes to `knowledge_items` in system.duckdb. Inline contradiction detection runs after each new item: one batched Haiku structured-output call returns judgments + structured resolution suggestions for every same-domain candidate (no SQL keyword pre-filter — see [ADR Decision 4](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
 | `verification_detector` | (driven by scheduler) | Every 15 min | Scans unprocessed analyst session JSONLs, extracts corrections / confirmations / unprompted definitions via Haiku structured outputs. Confidence is computed in code from `(source_type, detection_type)` — never trusted from the LLM. Each verification persists a `verification_evidence` row carrying `user_quote` + `detection_type` ([ADR Decision 3](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
+| `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
+| `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
+| `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
+| `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
+| `teams_bot` | library only | — | Bot Framework request-signature verification (`services/teams_bot/sigverify.py`); no Teams route is wired in `app/` yet. |
+| `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
 **Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
 
@@ -1081,7 +1085,7 @@ fails verification gets `422 invalid_viewer_assertion` — never a silent
 anonymous row.
 
 **Postgres-only.** Declarations, stats and column lists live in the
-`data_app_tables` table (migration `0116`,
+`data_app_tables` table (migration `0120_data_app_tables`,
 `src/repositories/data_app_tables_pg.py`) — there is no DuckDB app-state
 sibling (A3 ratchet). On an instance still running the DuckDB app-state
 backend every route under `/api/data-apps/{slug}/tables*` answers the typed

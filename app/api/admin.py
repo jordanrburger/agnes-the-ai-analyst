@@ -63,7 +63,12 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.scheduler import is_valid_schedule, parse_duration_minutes
+from src.scheduler import (
+    effective_sync_schedule,
+    is_valid_schedule,
+    parse_duration_minutes,
+    refresh_mode_for_row,
+)
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_versions import safe_to_remove_whole_item
 
@@ -881,7 +886,21 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 # `docs/superpowers/specs/` for the flag-consolidation note. `extraction`
 # itself carries no switch of its own; it stays a `_STATIC_EDITABLE_SECTIONS`
 # entry purely for its remaining schedule/timeout_s/crawler/anonymization config.
-_EXTRACTION_ENV_LOCKS: tuple[tuple[tuple[str, ...], str], ...] = ()
+#: Leaves of the `extraction` section whose EFFECTIVE value is decided by an
+#: environment variable rather than by `instance.yaml` + this endpoint's
+#: writable overlay. A save that touches one is refused (409
+#: `field_locked_by_deployment`) instead of being stored and then silently
+#: ignored at runtime — see `_validate_extraction_section` below.
+#:
+#: `extraction.facts.cache_user_turn` resolves through
+#: `app.instance_config.feature_enabled`, whose order is env > overlay >
+#: default, so a deployment setting AGNES_EXTRACTION_FACTS_CACHE_USER_TURN
+#: wins over anything saved here. It is the first entry because it is the
+#: first knob to be BOTH env-readable and editable here; its siblings are
+#: one or the other.
+_EXTRACTION_ENV_LOCKS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("facts", "cache_user_turn"), "AGNES_EXTRACTION_FACTS_CACHE_USER_TURN"),
+)
 
 _EXTRACTION_TIMEOUT_MIN = 60
 _EXTRACTION_TIMEOUT_MAX = 86400  # 24h
@@ -1117,6 +1136,9 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                     status_code=422,
                     detail=f"extraction.facts.{key} must be one of {list(allowed)} (got {value!r})",
                 )
+        cache_user_turn = facts.get("cache_user_turn")
+        if cache_user_turn is not None and not isinstance(cache_user_turn, bool):
+            raise HTTPException(status_code=422, detail="extraction.facts.cache_user_turn must be a boolean")
         vertex_region = facts.get("vertex_region")
         if vertex_region is not None:
             if not isinstance(vertex_region, str):
@@ -1775,6 +1797,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "workload on this instance."
             ),
         },
+        "clustering": {
+            "kind": "object",
+            "hint": (
+                "Leaf-topic clustering over the facets above — the Topics section of "
+                "/admin/session-analysis. Makes NO LLM calls of its own (the embedding "
+                "model is self-hosted and KMeans is local), but it REQUIRES the "
+                "`agnes[embeddings]` extra — the `-rich` image — for bge-small and "
+                "scikit-learn, and it does nothing until `enabled` above is on too. "
+                "Requires a restart to register its scheduler row."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "clustering", "enabled"), False),
+                    "hint": (
+                        "Turn leaf-topic clustering on. Off by default: without the "
+                        "`agnes[embeddings]` extra the page reports exactly that and no "
+                        "job does any work."
+                    ),
+                },
+            },
+        },
     },
     "facts": {
         "enabled": {
@@ -2067,6 +2111,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "deterministic repair), 'off' (never retry — cheapest, lowest recall), "
                         "'always' (retry whenever the first pass had any failure). A connection "
                         "can override it on its source card."
+                    ),
+                },
+                "cache_user_turn": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Put a second prompt-cache breakpoint at the end of each document's "
+                        "user turn, so the corrective retry's re-send of the same document is "
+                        "billed as a cache read (0.1x) instead of fresh input (1.0x). OFF by "
+                        "default because it is not free either way: the 1.25x cache WRITE is "
+                        "paid on every document while the read is only collected on a RETRIED "
+                        "one, so break-even is a 27.8% retry rate and below that it costs money "
+                        "on every document. Decide from this connection's own run report — "
+                        "facts_retries / docs_extracted — not on principle. Forced off under "
+                        "retry_mode 'off', where no retry can ever read the cached prefix."
                     ),
                 },
                 "provider": {
@@ -6385,6 +6444,124 @@ def list_registry(
         _registry_read_lock.release()
 
 
+def _keboola_change_detection_status() -> tuple[dict[str, dict[str, Any]], dict[str, datetime]]:
+    """Per-table Keboola freshness signals for :func:`_read_registry`, read
+    ONCE per request rather than once per row.
+
+    Returns ``(sidecar_by_table, downloaded_at_by_table)``:
+
+    - ``sidecar_by_table``: ``table_name -> {"upstream_changed_at",
+      "last_checked_at", "last_check_outcome"}`` from the change-detection
+      sidecar the scheduled sync writes
+      (``${DATA_DIR}/extracts/keboola/change_detection.json`` — see
+      ``connectors/keboola/change_detection.py``). Tolerant of both shapes:
+      v2 (``tables[name]`` a dict with ``fp``/``checked_at``/
+      ``upstream_changed_at``/``last_outcome``) and the pre-existing v1
+      shape (``tables[name]`` a bare fingerprint string, no freshness
+      fields recorded — every value comes back ``None``). ``{}`` on a
+      missing file, a malformed file, or any read error: nothing can be
+      proven fresh or stale, so every row just shows blank rather than a
+      guess.
+    - ``downloaded_at_by_table``: ``table_name -> _meta.extracted_at`` for
+      every ``query_mode='local'`` row of the extract
+      (:func:`connectors.keboola.change_detection.read_extracted_at`),
+      ``{}`` on any read error.
+
+    Never raises — every field here is best-effort observability for the
+    admin dashboard, never the source of truth for a scheduling decision.
+    """
+    from app.utils import get_data_dir
+
+    extract_dir = get_data_dir() / "extracts" / "keboola"
+
+    sidecar: dict[str, dict[str, Any]] = {}
+    try:
+        raw = json.loads((extract_dir / "change_detection.json").read_text(encoding="utf-8"))
+        raw_tables = raw.get("tables") if isinstance(raw, dict) else None
+        if isinstance(raw_tables, dict):
+            for name, entry in raw_tables.items():
+                if isinstance(entry, dict):
+                    sidecar[str(name)] = {
+                        "upstream_changed_at": entry.get("upstream_changed_at"),
+                        "last_checked_at": entry.get("checked_at"),
+                        "last_check_outcome": entry.get("last_outcome"),
+                    }
+                else:
+                    # v1 shape: a bare fingerprint string, no freshness fields.
+                    sidecar[str(name)] = {
+                        "upstream_changed_at": None,
+                        "last_checked_at": None,
+                        "last_check_outcome": None,
+                    }
+    except FileNotFoundError:
+        pass
+    except Exception:
+        logger.exception("Failed to read Keboola change-detection sidecar for registry")
+
+    downloaded_at: dict[str, datetime] = {}
+    try:
+        from connectors.keboola.change_detection import read_extracted_at
+
+        downloaded_at = read_extracted_at(extract_dir / "extract.duckdb")
+    except Exception:
+        logger.exception("Failed to read Keboola extract _meta for registry")
+
+    return sidecar, downloaded_at
+
+
+def keboola_freshness_fields(
+    row: dict[str, Any],
+    state_row: dict[str, Any] | None,
+    kb_sidecar: dict[str, dict[str, Any]],
+    kb_downloaded_at: dict[str, Any],
+) -> dict[str, Any]:
+    """The per-table Keboola freshness fields every listing surface carries
+    — ``GET /api/admin/registry``, ``GET /api/catalog/tables`` and
+    ``GET /api/v2/catalog`` (so `agnes catalog` and the MCP tool) — derived in
+    ONE place so the surfaces cannot disagree on what "fresh" means.
+
+    The sidecar and ``_meta`` maps from :func:`_keboola_change_detection_status`
+    are keyed by table NAME, which is unique only within the Keboola extract:
+    a BigQuery row that happens to share a name must not inherit a Keboola
+    table's stamps, so every field is gated on the row being a Keboola row.
+    ``downloaded_at`` is ``_meta.extracted_at`` for a ``local`` row and
+    ``sync_state.last_sync`` for a ``materialized`` one — no ``_meta`` row
+    exists for it, and the materialized pass owns that stamp (the orchestrator
+    never re-stamps it, see ``_update_sync_state``). A ``remote`` row downloads
+    nothing and gets ``None``."""
+    out: dict[str, Any] = {
+        "upstream_changed_at": None,
+        "last_checked_at": None,
+        "last_check_outcome": None,
+        "downloaded_at": None,
+    }
+    # Same ownership rule as the sync dispatch. An EMPTY `source_type` is a
+    # legacy Keboola row on the extractor path (`_is_keboola_row`: the column
+    # post-dates the connector) — but `_run_materialized_pass` dispatches a
+    # materialized row with no source_type to BigQuery, so there it is NOT
+    # Keboola and its `sync_state.last_sync` is a BigQuery materialization,
+    # never a Keboola download. An explicitly foreign source is refused too.
+    source_type = (row.get("source_type") or "").lower()
+    mode = row.get("query_mode") or "local"
+    legacy_keboola = source_type == "" and mode != "materialized"
+    if source_type != "keboola" and not legacy_keboola:
+        return out
+    name = row.get("name")
+    sc = kb_sidecar.get(name) if name else None
+    if sc:
+        out["upstream_changed_at"] = sc.get("upstream_changed_at")
+        out["last_checked_at"] = sc.get("last_checked_at")
+        out["last_check_outcome"] = sc.get("last_check_outcome")
+    mode = row.get("query_mode") or "local"
+    downloaded_at: Any = None
+    if mode == "local":
+        downloaded_at = kb_downloaded_at.get(name) if name else None
+    elif mode == "materialized":
+        downloaded_at = (state_row or {}).get("last_sync")
+    out["downloaded_at"] = downloaded_at.isoformat() if hasattr(downloaded_at, "isoformat") else downloaded_at
+    return out
+
+
 def _read_registry():
     repo = table_registry_repo()
     tables = repo.list_all()
@@ -6418,6 +6595,14 @@ def _read_registry():
         # enriched columns on this call.
         logger.exception("Failed to read sync_state for registry")
 
+    # TEAG-45 Part 1c: per-table refresh mode + Keboola freshness stamps, so
+    # the admin can see the effect of a per-table `sync_schedule` choice
+    # (`on_change` / `manual` / a schedule expression) instead of just its
+    # raw string. `refresh_mode` is generic (any `sync_schedule`); the three
+    # Keboola-only stamps come from one sidecar + extract read, done once for
+    # the whole registry rather than once per row.
+    kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+
     for t in tables:
         state = sync_state_row_for_registry_row(t, state_by_key)
         status = state.get("status") if state else None
@@ -6430,6 +6615,12 @@ def _read_registry():
         t["last_sync_display"] = str(ls)[:16] if ls else None  # "YYYY-MM-DD HH:MM"
         t["rows"] = state.get("rows") if state else None
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
+
+        t["refresh_mode"] = refresh_mode_for_row(t)
+        # The cadence the sweep actually applies — differs from the stored
+        # string only for a materialized row with none (the hourly default).
+        t["effective_sync_schedule"] = effective_sync_schedule(t)
+        t.update(keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at))
 
     packaged: set = set()
     # `packaged_read_ok` tells a reader whether the stamps below are real. On a

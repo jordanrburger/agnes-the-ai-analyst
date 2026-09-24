@@ -1251,6 +1251,14 @@
     background: var(--ds-primary); border-color: var(--ds-primary);
   }
   .ax-pk-r__nm { font-size: 13px; font-weight: 600; min-width: 0; color: var(--ds-text-primary); }
+  /* A row the group already reaches through Everyone: shown so the reader
+     learns WHY it is not offered, never tickable. The box is drawn empty and
+     dimmed rather than removed, so the row keeps the list's grid and the eye
+     reads "not a choice here" instead of "a different kind of row". */
+  .ax-pk-r--inherited { cursor: default; }
+  .ax-pk-r--inherited:hover { background: none; }
+  .ax-pk-r--inherited .ax-pk-r__nm { color: var(--ds-text-secondary); font-weight: 500; }
+  .ax-pk-r__box--off { border-style: dashed; background: var(--ds-surface-dim); }
 
   .ax-picker .ds-drawer__foot {
     display: flex; align-items: center; gap: 10px;

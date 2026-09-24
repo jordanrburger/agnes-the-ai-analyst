@@ -52,7 +52,7 @@ Anything else (`<script>`, `<style>`, `<object>`, `<embed>`, `<base>`, `<link>`,
 - `<a href>`, `<img src>`: `http://`, `https://`, `mailto:`, or relative paths (no scheme). `javascript:` and `data:` are blocked.
 - `<a target="_blank">`: the sanitizer auto-injects `rel="noopener noreferrer"` so target-blank links can't pivot the parent window.
 - `<iframe src>`: must start with one of the video-host prefixes. Any other src strips the entire iframe element:
-  - `https://www.youtube.com/embed/…`, `https://youtube.com/embed/…`, `https://www.youtube-nocookie.com/embed/…`
+  - `https://www.youtube.com/embed/…`, `https://youtube.com/embed/…`, `https://www.youtube-nocookie.com/embed/…`, `https://youtube-nocookie.com/embed/…`
   - `https://player.vimeo.com/video/…`
   - `https://www.loom.com/embed/…`, `https://www.loom.com/share/…`
 

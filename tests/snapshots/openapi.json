@@ -1938,6 +1938,17 @@
             ],
             "title": "Description"
           },
+          "downloaded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloaded At"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1973,6 +1984,17 @@
             "title": "Query Mode",
             "type": "string"
           },
+          "refresh_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Mode"
+          },
           "source_type": {
             "anyOf": [
               {
@@ -1994,6 +2016,17 @@
               }
             ],
             "title": "Sync Strategy"
+          },
+          "upstream_changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Changed At"
           }
         },
         "required": [
@@ -5276,6 +5309,17 @@
       },
       "FactsConfigPatch": {
         "properties": {
+          "cache_user_turn": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache User Turn"
+          },
           "provider": {
             "anyOf": [
               {
@@ -15450,7 +15494,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.101.0"
+    "version": "1.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -35345,6 +35389,201 @@
         ]
       }
     },
+    "/api/admin/session-analysis/topics": {
+      "get": {
+        "description": "Active clustering run, its topics, drift, and the pending-embedding backlog.\n\nAnswers with ``available: false`` and zeroed fields rather than an error\nwhenever clustering can't run right now \u2014 same empty-state convention as\n``/summary`` above \u2014 and separately, an ``available: true`` empty state\n(``topics: []``) when clustering is on but no run has completed yet.",
+        "operationId": "get_topics_api_admin_session_analysis_topics_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Topics Api Admin Session Analysis Topics Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Topics",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/topics/refit": {
+      "post": {
+        "description": "Enqueue a fit under the SAME fixed key the assign job uses.\n\nSharing the key means clicking this during an automatic fit joins that\nrun rather than racing a second KMeans over the same corpus \u2014 the jobs\ntable's partial unique index covers status IN ('queued', 'running'). No\nmanual audit write here: the route is declared in ``src.audit_posture``\nunder the real action ``session_topics_refit``, so\n``AuditFallbackMiddleware`` writes it on the handler's behalf, exactly\nas the sibling ``/run`` endpoint above already relies on for\n``session_analysis.run``.",
+        "operationId": "refit_topics_api_admin_session_analysis_topics_refit_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refit Topics Api Admin Session Analysis Topics Refit Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refit Topics",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/topics/{topic_id}": {
+      "get": {
+        "description": "Members of one topic, most representative (nearest centroid) first.",
+        "operationId": "get_topic_conversations_api_admin_session_analysis_topics__topic_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "title": "Topic Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Topic Conversations Api Admin Session Analysis Topics  Topic Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Topic Conversations",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/sessions/facets": {
       "get": {
         "description": "Dropdown options for the listing \u2014 windowed on the listing's OWN\nanchor (arrival by default), so a value can never be missing from a\ndropdown while its sessions are in the table below it.",
@@ -36205,6 +36444,181 @@
           }
         },
         "summary": "Search Sessions",
+        "tags": [
+          "admin-sessions"
+        ]
+      }
+    },
+    "/api/admin/sessions/views": {
+      "get": {
+        "description": "This caller's saved filter sets, by name.\n\n`session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance\nanswers the typed `501` and the page hides the control \u2014 the same way it\nhides the annotation filters it cannot serve.",
+        "operationId": "list_views_api_admin_sessions_views_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Views",
+        "tags": [
+          "admin-sessions"
+        ]
+      },
+      "post": {
+        "description": "Save the current filter set under a name, replacing one of the same name.\n\nSaving over a name is deliberate: the operator who types a name they\nalready used means \"make this the view I meant\", and a second `Failed`\nthe dropdown cannot tell apart would be worse than an overwrite.",
+        "operationId": "save_view_api_admin_sessions_views_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save View",
+        "tags": [
+          "admin-sessions"
+        ]
+      }
+    },
+    "/api/admin/sessions/views/{view_id}": {
+      "delete": {
+        "description": "Drop one of this caller's saved views.",
+        "operationId": "delete_view_api_admin_sessions_views__view_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "title": "View Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete View",
         "tags": [
           "admin-sessions"
         ]
@@ -46103,6 +46517,42 @@
             }
           },
           {
+            "description": "Find this builder's conversation instead of the history",
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Find this builder's conversation instead of the history",
+              "title": "Profile"
+            }
+          },
+          {
+            "description": "What that builder is building (an agent id)",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What that builder is building (an agent id)",
+              "title": "Subject"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -52307,7 +52757,7 @@
     },
     "/api/issues/{issue_id}": {
       "get": {
-        "description": "One report and its comment thread \u2014 the reporter's own, or any as admin.",
+        "description": "One report and its comment thread \u2014 the reporter's own, or any as admin.\n\nEach upload carries ``deletable``: whether THIS caller may delete it\n(:func:`delete_comment_upload`'s rule \u2014 their own comment, not sent, not\nremoved). Decided here rather than in the page, which does not know who\nis looking; the route still decides again on the request itself.",
         "operationId": "get_issue_api_issues__issue_id__get",
         "parameters": [
           {
@@ -52730,6 +53180,71 @@
       }
     },
     "/api/issues/{issue_id}/uploads/{upload_id}": {
+      "delete": {
+        "description": "Delete a file the caller attached, while it has not left this instance.\n\n**Only while no send has been attempted.** Not merely \"the tracker holds\nno id\": a send that timed out leaves the id NULL, and the tracker may\nhave stored the file anyway. Once one may have crossed, deleting the\nlocal copy would remove nothing support can see and leave the reporter\nbelieving it gone; the answer is ``409 already_sent`` with a hint to ask\nsupport, who can remove it in the tracker \u2014 which then reaches this\ninstance as a tombstone (``removed_attachments`` on the push).\n\n**CSRF**: ``DELETE`` is outside what a cross-origin HTML form can send, so\na forged request must come from ``fetch``, which the browser preflights\nand this app does not answer cross-origin \u2014 the reasoning\n:func:`post_comment_upload` gives for its fixed content type, reached here\nby the method alone. ``CsrfOriginMiddleware`` refuses a cookie-borne\ncross-site one as well.\n\n**Whose file**: the comment's author only, the rule the upload route\napplies, and narrower than ``_owned_or_admin``. An admin reads the thread\nand may not take a reporter's file off it. Every refusal about WHICH file\nis a 404, like every other ownership refusal here.\n\n**Never under a send.** The file's claim (``claim_upload_send``) is what\nthe sender holds while its bytes are on the wire, and the guarded UPDATE\nrefuses while it is held: ``409 upload_in_flight``, because a delete that\nwon would tell the reporter a file was gone that support is about to\nreceive. Once a send has been attempted at all (``send_attempted_at``,\nstamped before the request) the answer is ``already_sent``, even if that\nsend crashed with no answer recorded. That UPDATE decides, not the reads\nabove it. A failed unlink answers ``503 delete_failed`` with the row\nalready removed, and repeating the delete finishes it.",
+        "operationId": "delete_comment_upload_api_issues__issue_id__uploads__upload_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Comment Upload",
+        "tags": [
+          "issues"
+        ]
+      },
       "get": {
         "description": "Stream a file the reporter attached to one of their own comments.\n\n**A separate route segment from inbound's ``/attachments/``, and it has\nto be.** The two read different tables, and an id minted here can equal a\ntracker's id \u2014 one route trying both would authorize a file with the\nother direction's rules and serve the wrong bytes to a caller who is\ngenuinely allowed to see *a* file with that id. Staying off\n``/attachments/`` also keeps these files outside ``MINTED_ATTACHMENT_RE``,\nwhich is correct: a reporter's own upload is never referenced from a\nmarkdown body.\n\nEverything below the authorization is :func:`_serve_stored_file`, the\nsame function :func:`get_comment_attachment` calls \u2014 the id\nre-validation, the containment, the inline allowlist and the headers are\none security contract and they get one copy. What is left here is the\npart that genuinely differs: which table the row comes from, and that the\nfile on disk is named by its own primary key rather than by a tracker's\nid. The media type it carries was chosen by the person who picked the\nfile rather than by a tracker \u2014 a different author, the same trust level.",
         "operationId": "get_comment_upload_api_issues__issue_id__uploads__upload_id__get",

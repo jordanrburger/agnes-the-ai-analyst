@@ -184,7 +184,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
 | Landing route after auth (`/home` vs `/dashboard`) | `AGNES_HOME_ROUTE` | `instance.home_route` | `/dashboard` | `get_home_route()` |
-| Offer the org-verification axis on the store/marketplace (Verify / Request changes / Request verification + the Verified marker). Off means the whole vocabulary is hidden — publisher attribution still carries accountability — and every user-authored item stays at Community with no admin action able to move it. | `AGNES_STORE_VERIFICATION_ENABLED` | `store.verification_enabled` | `true` | `get_store_verification_enabled()` |
+| Offer the org-verification axis on the store/marketplace (Verify / Request changes / Request verification + the Verified marker). Off means the whole vocabulary is hidden — publisher attribution still carries accountability — and every user-authored item stays at Community with no admin action able to move it. | — | `store.verification_enabled` | `false` | `get_store_verification_enabled()` |
 | Require an MCP source's `url` to be https to a public, resolvable address. Off by default, which is **not** unguarded: link-local/metadata, multicast and reserved addresses, and cleartext http to a public address, are refused either way. What the default permits is a source on an internal address — an organization's own tool server, a developer's localhost — because those are ordinary deployments. Turn on for instances that only ever talk to third-party MCP services; it makes an intranet source unconfigurable. | `AGNES_MCP_SOURCE_URL_STRICT` | `mcp.source_url_strict` | `false` | `get_mcp_source_url_strict()` |
 | Enforce the DNS-free half of the MCP source url policy at the two credentialed forward seams too (#1216), not only when a source is configured. Off by default — an already-enabled legacy source keeps forwarding exactly as it does today. Before turning this on, review the `url_policy_verdict` column on the admin MCP source list for any `would_refuse` row and fix its url first — this switch converts each one into a refused call with no other warning. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `false` | `get_mcp_source_url_runtime_enforce()` |
 | Show the "turn on auto-accept mode" install block | `AGNES_HOME_SHOW_AUTOMODE` | `instance.home.show_automode` | `true` | `get_home_automode_visibility()` |
@@ -292,7 +292,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `agent_scope_snapshots` retention (days, `0` = keep forever) | `retention.agent_scope_snapshots_days` | `0` | `get_agent_scope_snapshots_retention_days()` |
 | `llm_calls` retention (days, `0` = keep forever) | `retention.llm_calls_days` | `0` | `get_llm_calls_retention_days()` |
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
-| `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/usage/prune` job, not the sweep | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
+| `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 
 ### Conversation corpus export (push sink)
 
@@ -338,6 +338,29 @@ erroring. The `conversation_language` facet additionally needs the optional
 The published image installs it. On a build that does not, that one field is
 always `"und"` and every other facet is unaffected — the import is lazy and
 its absence is a clean fallback, not an error.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `false` | `get_session_analysis_clustering_config()` |
+
+Nested under, and a separate gate from, `session_analysis.enabled` above —
+an instance running facets on the default image needs to be able to leave
+clustering off without that reading as a misconfiguration. Also requires the
+`agnes[embeddings]` extra (the published `-rich` image); on any other image
+every clustering read and job reports a clean "requires `agnes[embeddings]`"
+reason rather than an error. `target_topic_size` (default `200`, clamped
+`20`-`5000`) and `max_topics` (default `500`, clamped `2`-`2000`) size `k`;
+`min_topic_size` (default `5`, clamped `2`-`100`) collapses smaller clusters
+into the reserved miscellaneous topic; `min_conversations` (default `100`,
+clamped `10`-`100000`) is the floor below which a fit refuses rather than
+emitting a degenerate result; `refit_interval_days` (default `7`, clamped
+`1`-`365`) and `refit_drift_threshold` (default `0.20`, clamped
+`0.01`-`1.0`) each independently trigger a refit; `random_seed` (default
+`42`, clamped `0`-`2147483647`) is passed to `MiniBatchKMeans` for
+reproducibility; `max_embed_per_run` (default `2000`, clamped `1`-`50000`)
+bounds one assign tick's embedding work. See
+[`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
+full reference.
 
 ---
 

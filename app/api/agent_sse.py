@@ -102,7 +102,7 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
         # Field names are the runner's own (ApprovalGate.__call__). `attended`
         # is deliberately absent: it is ChatManager's internal record of who
         # was attached when the card was RAISED, not a statement to a client.
-        return {
+        request: dict[str, Any] = {
             "type": "APPROVAL_REQUEST",
             "request_id": frame.get("request_id"),
             "tool": frame.get("tool"),
@@ -110,6 +110,13 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
             "reason": frame.get("reason"),
             "timeout_seconds": frame.get("timeout_seconds"),
         }
+        # Optional on the wire, not null-filled, for the same reason the
+        # resolution's `reason` is: a client tells a plan card from a
+        # command card by this field's PRESENCE, and a `plan: null` on
+        # every ordinary approval would make that check meaningless.
+        if frame.get("plan"):
+            request["plan"] = frame.get("plan")
+        return request
     if ftype == "approval_resolved":
         resolved: dict[str, Any] = {
             "type": "APPROVAL_RESOLVED",

@@ -152,3 +152,146 @@ def test_a_git_bound_prompt_is_never_patched_on_either_transport():
     transports use."""
     merge = _block(PAGE, "function mergePatch(a, patch, sent)")
     assert "if (k === 'instructions' && a.prompt_binding) return;" in merge
+
+
+def test_the_opening_turn_is_told_what_the_conversation_is_for():
+    """The persona alone did not survive the tool surface.
+
+    Measured on the live engine: given "an agent that writes hi to me every
+    day", the model called `agent_list`, `whoami`, `agent_runs` and Bash,
+    found an unrelated draft of the owner's and answered with directions to
+    the Agents page — `agent_builder_propose` never called, the panel still
+    empty. The same message with this directive appended called the tool
+    first. So it is sent, and it is sent on the OPENING turn only: by the
+    second the conversation is already about the panel.
+    """
+    block = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "var directive = startersApply() ? OPENING_DIRECTIVE : '';" in block, (
+        "the directive rides on the opening turn only"
+    )
+    assert "builderEngine.send(text + note + directive)" in block, "it must reach the engine"
+    # ...and it is read before the push that ends the opening turn, or every
+    # turn would carry it.
+    assert block.index("var directive") < block.index("conv.push({ role: 'user'")
+    assert "agent_builder_propose" in PAGE[PAGE.index("var OPENING_DIRECTIVE") :][:600]
+
+
+def test_the_directive_is_sent_and_never_shown():
+    """The transcript keeps the owner's own words: `conv` holds the typed
+    text, the directive is appended to what goes over the socket."""
+    block = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "conv.push({ role: 'user', text: text });" in block, "the pane shows the typed text alone"
+    assert "conv.push({ role: 'user', text: text + directive" not in block
+
+
+def test_a_turn_that_reports_nothing_says_so():
+    """A turn can end with no reply AND no error.
+
+    Seen twice on a live instance out of memory: the kernel killed the
+    sandbox mid-turn, the socket closed, "Thinking…" vanished and nothing
+    took its place — a page that looks idle and an owner who cannot tell a
+    dead turn from a slow one. The service reports what it knows; when it
+    knows nothing, the page says that much.
+    """
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
+    assert "turnAnswered = true; return engineReply(raw)" in block, "a reply marks the turn answered"
+    assert "else if (!turnAnswered) {" in block, "an unreported turn must not end in silence"
+    assert "ended without an answer" in block
+
+
+def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
+    """A proposal reaches the panel ahead of the reply.
+
+    `onToolCall` sanitizes and merges it on its own, so a turn that dies
+    afterwards has still changed what the owner is looking at — and the
+    notice used to tell them "Nothing was changed", contradicting the
+    configuration in front of them (Devin Review on this PR).
+    """
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
+    # Remembered where the patch LANDS, never on the tool-call frame: that
+    # frame is the model's intent, and the sanitize round trip can still
+    # refuse it, fail, or find every field owned by the owner (Devin Review,
+    # second round). `mergePatch` reports whether the draft actually changed.
+    tool_call = _block(PAGE, "onToolCall: function (frame) {", 700)
+    assert "turnProposed" not in tool_call, "intent is not application"
+    assert "if (mergePatch(a, body.patch || {}, sent)) turnProposed = true;" in PAGE
+    merge = _block(PAGE, "function mergePatch(a, patch, sent) {", 1800)
+    assert "if (!Object.keys(patch).length) return false;" in merge
+    assert "var applied = Object.keys(touched).length > 0;" in merge, (
+        "a patch whose every field the owner held changes nothing"
+    )
+    assert merge.index("var applied") < merge.index("renderCfgPane();"), (
+        "captured before the render that clears `touched`"
+    )
+    assert "return applied;" in merge
+    # The denial is reachable ONLY when nothing was proposed.
+    notice = block[block.index("else if (!turnAnswered) {") :]
+    assert "turnProposed" in notice[:400], "the wording has to branch on it"
+    assert "What it proposed is in the configuration, unsaved" in notice
+    assert "Nothing was changed" in notice
+    send = _block(PAGE, "function sendEngineTurn(text) {")
+    assert "turnProposed = false;" in send, "and it is per turn, not per conversation"
+
+
+def test_a_turn_the_owner_stops_is_not_reported_as_silent():
+    """Stop is an answer of its own — the notice above is for a turn that
+    stopped on its own."""
+    stop = _block(PAGE, "if (t.getAttribute('data-ag-stop') === 'create'", 400)
+    assert "turnAnswered = true;" in stop
+    assert stop.index("turnAnswered = true;") < stop.index("builderEngine.cancel();")
+
+
+def test_a_restore_never_replaces_a_conversation_already_under_way():
+    """The composer stays live while the restore's two fetches run, and
+    `adopt` closes whatever socket it finds. An owner quick enough to send
+    first would have had their turn moved into a hidden session and its
+    answer lost (Devin Review, #2736)."""
+    block = _block(PAGE, "function restorable(agentId) {", 400)
+    assert "currentId === agentId" in block
+    assert "!convBusy" in block and "!be.session" in block and "!conv.length" in block
+    restore = _block(PAGE, "function restoreConversation(agentId) {", 2000)
+    # Checked on BOTH hops — the second fetch is where the race actually lands.
+    assert restore.count("restorable(agentId)") == 2
+
+
+def test_a_restore_reads_every_page_not_the_first():
+    """The bare listing is a bounded read of the OLDEST rows, so a long
+    conversation would come back missing the turns the owner remembers."""
+    block = _block(PAGE, "function fetchAllMessages(sid, acc, cursor, pages) {", 1200)
+    assert "messages?limit=" in block and "cursor=" in block
+    assert "body.next_cursor" in block, "it must follow the envelope's cursor"
+    # The pages are oldest-first, so a cap on what to FETCH keeps the wrong
+    # end (Devin Review: stopping at 2000 preserved 1-2000 of 2100). The walk
+    # runs on and the window slides.
+    assert "acc.slice(acc.length - RESTORE_WINDOW)" in block, "the window keeps the NEWEST"
+    assert "(pages || 0) < RESTORE_MAX_PAGES" in block, "the page count is what bounds the walk"
+    assert "acc.length < 2000" not in block, "never bound the walk by what is kept"
+    assert "fetchAllMessages(sid, [], null)" in PAGE
+
+
+def test_a_restored_reply_shows_the_prose_not_the_protocol():
+    """`engine-reply` strips these fences server-side on the live path, but
+    the STORED message is raw model output — restoring it verbatim showed the
+    payload the live pane had hidden."""
+    fences = re.search(r"var PROTOCOL_FENCES = \[([^\]]+)\]", PAGE)
+    assert fences, "the page must name the fences it strips"
+    in_page = {f.strip().strip("'\"") for f in fences.group(1).split(",")}
+    server = (ROOT / "app" / "api" / "agent_builder.py").read_text(encoding="utf-8")
+    in_server = set(re.findall(r'strip_fenced\(prose, "([a-z_]+)"\)', server))
+    in_server |= set(re.findall(r'extract_fenced_json\([^,]+, "([a-z_]+)"\)', server))
+    assert in_server, "the server's own list must be discoverable, or this guard is vacuous"
+    assert in_server <= in_page, f"the page misses fences the server strips: {in_server - in_page}"
+
+
+def test_a_resumed_conversation_is_told_what_the_panel_holds():
+    """A restored session was told the draft when it was created and has
+    heard nothing since; with no baseline the note said nothing at all and
+    the model could propose over newer values (Devin Review, #2736)."""
+    block = _block(PAGE, "function handEditNote(a) {", 1400)
+    assert "if (!lastSentCfg && !convResumed) return '';" in block
+    assert "var seen = lastSentCfg || {};" in block, "everything is news to a resumed session"
+    assert "var lead = lastSentCfg ? HAND_EDIT_NOTE : RESUMED_NOTE;" in block, (
+        "and the lead-in must not claim the owner typed it"
+    )
+    assert "convResumed = true;" in _block(PAGE, "function restoreConversation(agentId) {", 2000)
+    assert "convResumed = false;" in _block(PAGE, "function resetBuilderPanes() {", 600)
