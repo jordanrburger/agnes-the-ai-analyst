@@ -598,9 +598,7 @@ class ArtifactsService:
 
         artifact = self._require(artifact_id)
         version = self._require_version(artifact_id, number, servable=True)
-        is_author = bool(version.get("author_user_id")) and version.get("author_user_id") == self._user_id(
-            actor, required=False
-        )
+        is_author = self._is_version_author(actor, version)
         if not (is_author or at_least(self._level(actor, artifact), "manage")):
             raise InsufficientLevel(
                 "only the version's author or an Editor can edit its summary",
@@ -1108,6 +1106,7 @@ class ArtifactsService:
             _one_of("kind", kind, COMMENT_KINDS)
         level = self._level(actor, artifact)
         user_id = self._user_id(actor, required=False)
+        own_id = self._comment_author_id(actor)
         open_for_you = (
             bool(user_id) and may_comment(level, artifact) and artifact.get("status") not in ("final", "trashed")
         )
@@ -1115,11 +1114,11 @@ class ArtifactsService:
             rows = self.comments.list_threads(artifact_id, version_number=version_number, status=status, kind=kind)
             counts = self.comments.counts(artifact_id)
             scope = "all"
-        elif user_id:
+        elif own_id:
             rows = self.comments.list_threads(
-                artifact_id, version_number=version_number, status=status, kind=kind, author_user_id=user_id
+                artifact_id, version_number=version_number, status=status, kind=kind, author_user_id=own_id
             )
-            counts = self.comments.counts(artifact_id, author_user_id=user_id)
+            counts = self.comments.counts(artifact_id, author_user_id=own_id)
             scope = "own"
         else:
             rows, counts, scope = [], dict.fromkeys(COMMENT_STATUSES, 0), "own"
@@ -1192,7 +1191,8 @@ class ArtifactsService:
         self._require_thread_visible(actor, artifact, thread)
         user_id = self._user_id(actor, required=False)
         editor = at_least(self._level(actor, artifact), "manage")
-        author = bool(user_id) and thread.get("author_user_id") == user_id
+        own_id = self._comment_author_id(actor)
+        author = bool(own_id) and thread.get("author_user_id") == own_id
         expected: str | None = None
         if not editor:
             if not author or status != "dismissed":
@@ -1233,10 +1233,10 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
-        user_id = self._user_id(actor, required=False)
+        own_id = self._comment_author_id(actor)
         if not (
             at_least(self._level(actor, artifact), "manage")
-            or (bool(user_id) and thread.get("author_user_id") == user_id)
+            or (bool(own_id) and thread.get("author_user_id") == own_id)
         ):
             raise InsufficientLevel("only the comment's author or an Editor may delete it")
         self.comments.delete_thread(thread_id)
@@ -1275,8 +1275,8 @@ class ArtifactsService:
 
         if may_see_all_comments(self._level(actor, artifact), artifact):
             return
-        user_id = self._user_id(actor, required=False)
-        if not user_id or thread.get("author_user_id") != user_id:
+        own_id = self._comment_author_id(actor)
+        if not own_id or thread.get("author_user_id") != own_id:
             raise NotFound("no such comment thread")
 
     @staticmethod
@@ -1924,6 +1924,9 @@ class ArtifactsService:
         if isinstance(actor, dict):
             if actor.get("level"):
                 return str(actor["level"])
+            if actor.get("principal") is not None:
+                # A restricted principal: its own level, never the person's.
+                return effective_level(actor["principal"], artifact)
             user_id = actor.get("id") or actor.get("user_id")
             if not user_id:
                 return None  # an anonymous actor has no instance level at all
@@ -1947,6 +1950,44 @@ class ArtifactsService:
             agent_id = actor.get("agent_id")
             return str(agent_id) if agent_id else None
         return str(getattr(actor, "agent_id", "") or "") or None
+
+    @staticmethod
+    def _restricted(actor: Any) -> bool:
+        """An agent / co-session / data-app viewer principal, as opposed to a
+        person — see ``app.api.artifacts._actor``."""
+        from app.auth.session_principal import PRINCIPAL_TYPES
+
+        if isinstance(actor, dict):
+            return actor.get("principal") is not None
+        return isinstance(actor, PRINCIPAL_TYPES)
+
+    def _comment_author_id(self, actor: Any) -> str | None:
+        """Whose comment threads count as the caller's OWN — for the
+        "authors see / withdraw / delete their own comment" exceptions.
+
+        ``None`` for a restricted principal (review round 2, R1): a comment
+        row records only the person (``author_user_id``), so matching on it
+        would hand an agent or a co-session the person's hidden threads.
+        Such a caller sees and moves comments by its level alone."""
+        if self._restricted(actor):
+            return None
+        return self._user_id(actor, required=False)
+
+    def _is_version_author(self, actor: Any, version: dict) -> bool:
+        """Whether ``actor`` wrote ``version`` — the summary-edit exception.
+
+        A person matches on ``author_user_id``. A restricted principal never
+        does (R1); an agent instead matches on ``author_agent_id``, the
+        version it published itself, for the same person."""
+        if self._restricted(actor):
+            agent_id = self._agent_id(actor)
+            return (
+                bool(agent_id)
+                and str(version.get("author_agent_id") or "") == agent_id
+                and version.get("author_user_id") == self._user_id(actor, required=False)
+            )
+        user_id = self._user_id(actor, required=False)
+        return bool(user_id) and version.get("author_user_id") == user_id
 
     def _actor_key(self, actor: Any) -> str:
         """The counter key half that identifies WHO is spending the quota."""

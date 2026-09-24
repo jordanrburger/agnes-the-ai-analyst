@@ -86,8 +86,18 @@ def _actor(user: Any, *, level: str | None = None) -> dict:
     ``level`` (already resolved by ``require_artifact_level``) lets the
     service skip a second group/grant lookup — see
     ``ArtifactsService._level``.
+
+    A restricted principal (agent / co-session / data-app viewer) also
+    carries ``principal`` — the principal itself. The service then never
+    applies the PERSON's authorship exceptions (their own hidden comments,
+    their own version's summary) to it, and derives a missing ``level`` from
+    the principal, never from the person behind it (review round 2, R1).
     """
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
     out: dict[str, Any] = {"id": human_id(user), "agent_id": getattr(user, "agent_id", None)}
+    if isinstance(user, PRINCIPAL_TYPES):
+        out["principal"] = user
     if level is not None:
         out["level"] = level
     return out
@@ -220,6 +230,27 @@ def _normalized_keyword_or_400(keyword: str) -> str | None:
     return normalized[0] if normalized else None
 
 
+def _principal_row(principal: Any, row: dict) -> dict:
+    """A list row as a restricted principal may see it (review round 2, R1).
+
+    ``list_view`` computes its per-row projections for the PERSON (``uid``):
+    open-comment counts that include the person's own hidden threads and
+    their Editor rights, readership numbers gated on those rights, their
+    private tags, their groups and their watches. The principal gets the
+    projections its OWN level allows and none of the person's private
+    state."""
+    out = dict(row)
+    level = pub_access.effective_level(principal, out)
+    if not pub_access.may_see_all_comments(level, out):
+        out["open_comments"] = 0
+    if not pub_access.at_least(level, "manage"):
+        out["opens_total"] = out["opens_unique"] = None
+    out["my_tags"] = []
+    out["via_group_ids"] = []
+    out["i_watch"] = False
+    return out
+
+
 @router.get("")
 def list_artifacts(
     view: ListView = "all",
@@ -273,6 +304,8 @@ def list_artifacts(
         offset=offset,
         **narrowed,
     )
+    if scope is not None:
+        rows = [_principal_row(user, row) for row in rows]
     return {
         "data": [svc._decorated(row) for row in rows],
         "total": total,
