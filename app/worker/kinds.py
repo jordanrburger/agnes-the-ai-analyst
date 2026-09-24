@@ -1102,6 +1102,14 @@ CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 #: more than a one-line hint to recover the paid-for answer.
 SCHEMA_VALIDATION_ERROR_PREFIX = "schema_validation_failed: "
 
+#: Prefix of the error a job fails with when its turn ended on an engine
+#: `error` frame with no answer (refused, runner crashed, a budget cap). Same
+#: JSON-body contract as `SCHEMA_VALIDATION_ERROR_PREFIX` (`code` = the
+#: frame's kind, `message`, `session_id`, `usage`) so the job reads `failed`
+#: everywhere — its status, the `job.failed` webhook, `agnes agent ask` — and
+#: the run row still gets the session and the tokens the turn spent.
+TURN_FAILED_ERROR_PREFIX = "turn_failed: "
+
 
 def _agent_response_job_timeout_seconds() -> int:
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
@@ -1265,10 +1273,20 @@ def _run_agent_response(payload: dict) -> dict:
         "timed_out": run_result["timed_out"],
     }
     # A turn that ended on an `error` frame (engine refused it, runner
-    # crashed, a budget cap) with no answer: carried so the run row can
-    # say `failed` instead of an empty `succeeded` (app/chat/agent_run_close.py).
+    # crashed, a budget cap) with no answer FAILS the job — with a JSON body
+    # carrying the session and usage, so nothing the turn spent is lost
+    # (`app/chat/agent_run_close.py` files the run from it) and every surface
+    # that reads the job's status or its webhook sees the failure.
     if turn_failed:
-        out["error"] = run_result["error"]
+        turn_error = run_result["error"] if isinstance(run_result["error"], dict) else {}
+        kind = str(turn_error.get("kind") or "turn_failed")
+        error_payload = {
+            "code": kind,
+            "message": str(turn_error.get("message") or kind),
+            "session_id": run_result["chat_id"],
+            "usage": usage,
+        }
+        raise RuntimeError(f"{TURN_FAILED_ERROR_PREFIX}{json.dumps(error_payload)}")
     _carry_unattended_denials(out, run_result)
     return out
 

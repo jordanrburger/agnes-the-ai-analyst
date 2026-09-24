@@ -126,8 +126,9 @@ class TestFeatureFlagsRegistry:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
-            "keboola_skip_unchanged",
             "rail_library_bands",
+            "named_browse_destinations",
+            "activity_leaderboard",
         }
 
     def test_every_entry_resolves(self, monkeypatch):
@@ -348,8 +349,9 @@ class TestServerConfigFeatureFlagsInventory:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
-            "keboola_skip_unchanged",
             "rail_library_bands",
+            "named_browse_destinations",
+            "activity_leaderboard",
         }
         # The retired `instance.experience` preset no longer leads the
         # inventory as an informational row — it is not an operator switch

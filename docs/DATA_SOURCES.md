@@ -190,6 +190,26 @@ agnes admin register-table --source-type keboola --bucket "in.c-crm" --table "co
 2. Produces `extract.duckdb` with `_meta` table + parquet files in `/data/extracts/keboola/data/`
 3. The SyncOrchestrator ATTACHes `extract.duckdb` into `analytics.duckdb` and creates views
 
+### Per-table refresh mode (`sync_schedule`)
+
+A Keboola `local` table's `sync_schedule` string decides both when the
+cadence sweep considers it due AND how the download happens:
+
+- Empty, `daily HH:MM`, `every Nm`/`Nh`, or `cron ...` — the default:
+  downloaded unconditionally whenever due, exactly like any other connector.
+- `on_change` — checked on every sync cycle, but downloaded only when
+  Keboola Storage reports the table actually changed since its last
+  extraction (`lastImportDate` / `lastChangeDate` vs. the extract's own
+  `_meta.extracted_at`). This makes a fast cadence cheap: a sweep costs one
+  Storage bucket listing instead of a download when nothing moved.
+- `manual` — never picked up by the cadence sweep at all; only an explicit
+  `POST /api/sync/trigger` (or `agnes admin sync --tables ...`) with the
+  table named extracts it.
+
+See [`connectors/keboola/README.md`](../connectors/keboola/README.md#per-table-refresh-mode)
+for the full mechanics of the `on_change` check, its fail-open cases, and the
+`extracts/keboola/change_detection.json` freshness sidecar.
+
 ### Materialized rows: parquet export, with an automatic CSV fallback
 
 A `query_mode='materialized'` Keboola row is exported through the Storage API's

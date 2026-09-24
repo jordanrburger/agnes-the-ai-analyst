@@ -2481,7 +2481,16 @@
       credentials: 'same-origin',
       body: JSON.stringify(payload)
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) {
+        // Say WHY: the server's `detail` (a quota, a missing grant, an
+        // invalid template) is the sentence the owner can act on — a bare
+        // status code is not.
+        return r.json().catch(function () { return {}; }).then(function (body) {
+          var d = body && body.detail;
+          var why = typeof d === 'string' ? d : (d && (d.message || d.error)) || ('HTTP ' + r.status);
+          throw new Error(why);
+        });
+      }
       return r.json();
     }).then(function (created) {
       /* The row is created up front because the conversation and the preview
@@ -2491,7 +2500,9 @@
       openBuilder(created.id, { isNew: true });
     }).catch(function (err) {
       console.error('agents: create failed', err);
-      if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not create the agent: ' + err.message });
+      // Sticky (timeout 0): the click produced nothing else on screen, so a
+      // four-second toast was easy to miss entirely.
+      if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not create the agent: ' + err.message, timeout: 0 });
       renderList();
     }).finally(function () { if (btn) btn.disabled = false; });
   }
@@ -2916,6 +2927,46 @@
     if (!hasPendingWork()) return;
     e.preventDefault();
     e.returnValue = '';   // required by older browsers to show the prompt
+  });
+
+  /* …and once the owner HAS left that way (they confirmed the browser's
+     prompt, or closed the tab), an unsaved placeholder must go with them —
+     the same discard "← All agents" performs. Without this every "+ New
+     agent" abandoned through the rail or a reload stayed on the server as an
+     "Untitled" draft. `keepalive` lets the request outlive the page. A page
+     restored from the back/forward cache comes back without its placeholder,
+     so it returns to the list rather than showing a builder for an agent
+     that no longer exists. */
+  /* Never while a save is in flight: `isNewAgent` clears only when the PUT
+     answers, so leaving mid-save would race a DELETE against the save that
+     is turning this placeholder into a real agent — and could win. On a
+     restore, the agent is dropped from the page only once the server
+     CONFIRMED the delete; a failed or unanswered one leaves a live agent,
+     so the builder stays as it was. */
+  var discardedOnHide = null;
+  var discardConfirmed = false;
+  window.addEventListener('pagehide', function () {
+    if (!isNewAgent || !currentId || saving) return;
+    var id = currentId;
+    discardedOnHide = id;
+    discardConfirmed = false;
+    try {
+      fetch('/api/v1/agents/' + encodeURIComponent(id), {
+        method: 'DELETE', credentials: 'same-origin', keepalive: true
+      }).then(function (r) {
+        if (discardedOnHide === id && (r.ok || r.status === 404)) discardConfirmed = true;
+      }).catch(function () {});
+    } catch (_) { /* a browser refusing keepalive leaves the draft, as before */ }
+  });
+  window.addEventListener('pageshow', function (e) {
+    if (!e.persisted || !discardedOnHide) return;
+    var gone = discardedOnHide;
+    var confirmed = discardConfirmed;
+    discardedOnHide = null;
+    discardConfirmed = false;
+    if (!confirmed) return;
+    agents = agents.filter(function (x) { return x.id !== gone; });
+    if (currentId === gone) closeBuilder({ replaceUrl: true });
   });
 
   /* Enter sends, Shift+Enter opens a line — the convention every chat box on

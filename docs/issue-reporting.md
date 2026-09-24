@@ -67,9 +67,12 @@ Notes:
   no UI at all.
 - The `agnes_*` keys are Marker custom data; the Marker.io project settings
   decide which of them are mapped into the connected tracker's fields.
-- Set `silent: true` in `window.markerConfig` if you want the rail button to
-  be the only entry point and hide Marker's own floating button — see the
-  Marker.io widget documentation.
+- The rail button is the only entry point: when it hands off to Marker it
+  hides Marker's own floating launcher (`Marker.hide()` on the widget's
+  `load` event, and again on every `show`, because Marker re-shows the
+  launcher after a capture closes). Nothing to configure. Note that
+  `silent: true` in `window.markerConfig` does **not** hide the launcher — it
+  only mutes Marker's console logging.
 - The native dialog and `POST /api/issues` stay as the fallback: an instance
   without a widget, or a hand-off whose widget method throws, gets the dialog.
   `agnes issue report` and the `report_issue` MCP tool always file into the

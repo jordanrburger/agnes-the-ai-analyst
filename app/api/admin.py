@@ -63,7 +63,12 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.scheduler import is_valid_schedule, parse_duration_minutes
+from src.scheduler import (
+    effective_sync_schedule,
+    is_valid_schedule,
+    parse_duration_minutes,
+    refresh_mode_for_row,
+)
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_versions import safe_to_remove_whole_item
 
@@ -2346,6 +2351,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mobile behaviour applies either way."
             ),
         },
+        # Named browse destinations — Marketplace, Data Packages, Memory and
+        # Activity center as their own rail rows/pages instead of Library
+        # bands / a hidden profile-menu page. Resolved by
+        # `app/instance_config.py::get_named_browse_destinations_enabled()`.
+        "named_browse_destinations": {
+            "kind": "bool",
+            "default": _flag_default("instance", "named_browse_destinations", False),
+            "hint": (
+                "Named browse destinations instead of a single Library. Off "
+                "(default): the rail and /library render exactly as they do "
+                "today. Wins over library.rail_bands when both are on."
+            ),
+        },
         # Deployment display name — page titles, email subjects, and the
         # /login <h1> + <title> an install agent reads to verify operator
         # identity before trusting the instance (#2329). Left unset, the app
@@ -2429,6 +2447,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "chat space.</p>'. Rendered with | safe — admin trust "
                 "boundary (link target is operator-controlled). Empty "
                 "value hides the block."
+            ),
+        },
+        # /me/activity's cross-user leaderboard + team roll-up. Off by
+        # default — see the `activity_leaderboard` switch in
+        # app/switches.py for why. Resolved via `switch_value()`, not a
+        # dedicated get_*() accessor.
+        "activity_leaderboard": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Add a top-10 leaderboard and per-team participation panel to the "
+                "bottom of /me/activity, ranked by active days in the selected "
+                "period. Off by default: it names colleagues and their teams."
             ),
         },
     },
@@ -2536,15 +2567,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "e.g. https://connection.keboola.com (instance-specific stack URL). "
                         "Validated against private-IP allowlist on save (SSRF guard)."
-                    ),
-                },
-                "skip_unchanged": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("data_source", "keboola", "skip_unchanged"), True),
-                    "hint": (
-                        "Scheduled sync checks Storage lastImportDate/lastChangeDate first and "
-                        "skips a due local table whose parquet is already newer. Makes a short "
-                        "sync_schedule (every 5m) cheap. Explicit triggers always extract."
                     ),
                 },
             },
@@ -4056,6 +4078,14 @@ def _known_fields_resolved() -> dict:
     # chat-section save would silently lower the cap. Same failure mode as the
     # preset-coupled leaves above, so the same fix — render what is in force.
     fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
+    # Same rule for the navigation chrome, which now has a layer BELOW the
+    # overlay: an operator brand's `shell`. Under a `topnav` brand and no
+    # explicit choice the runtime serves topbar while the registry's static
+    # literal rendered `rail`, so the first save of any instance setting
+    # persisted `rail` and silently retired the brand's own navigation.
+    from app.instance_config import get_nav_style
+
+    fields["instance"]["nav_style"]["default"] = get_nav_style()
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
@@ -6422,6 +6452,124 @@ def list_registry(
         _registry_read_lock.release()
 
 
+def _keboola_change_detection_status() -> tuple[dict[str, dict[str, Any]], dict[str, datetime]]:
+    """Per-table Keboola freshness signals for :func:`_read_registry`, read
+    ONCE per request rather than once per row.
+
+    Returns ``(sidecar_by_table, downloaded_at_by_table)``:
+
+    - ``sidecar_by_table``: ``table_name -> {"upstream_changed_at",
+      "last_checked_at", "last_check_outcome"}`` from the change-detection
+      sidecar the scheduled sync writes
+      (``${DATA_DIR}/extracts/keboola/change_detection.json`` — see
+      ``connectors/keboola/change_detection.py``). Tolerant of both shapes:
+      v2 (``tables[name]`` a dict with ``fp``/``checked_at``/
+      ``upstream_changed_at``/``last_outcome``) and the pre-existing v1
+      shape (``tables[name]`` a bare fingerprint string, no freshness
+      fields recorded — every value comes back ``None``). ``{}`` on a
+      missing file, a malformed file, or any read error: nothing can be
+      proven fresh or stale, so every row just shows blank rather than a
+      guess.
+    - ``downloaded_at_by_table``: ``table_name -> _meta.extracted_at`` for
+      every ``query_mode='local'`` row of the extract
+      (:func:`connectors.keboola.change_detection.read_extracted_at`),
+      ``{}`` on any read error.
+
+    Never raises — every field here is best-effort observability for the
+    admin dashboard, never the source of truth for a scheduling decision.
+    """
+    from app.utils import get_data_dir
+
+    extract_dir = get_data_dir() / "extracts" / "keboola"
+
+    sidecar: dict[str, dict[str, Any]] = {}
+    try:
+        raw = json.loads((extract_dir / "change_detection.json").read_text(encoding="utf-8"))
+        raw_tables = raw.get("tables") if isinstance(raw, dict) else None
+        if isinstance(raw_tables, dict):
+            for name, entry in raw_tables.items():
+                if isinstance(entry, dict):
+                    sidecar[str(name)] = {
+                        "upstream_changed_at": entry.get("upstream_changed_at"),
+                        "last_checked_at": entry.get("checked_at"),
+                        "last_check_outcome": entry.get("last_outcome"),
+                    }
+                else:
+                    # v1 shape: a bare fingerprint string, no freshness fields.
+                    sidecar[str(name)] = {
+                        "upstream_changed_at": None,
+                        "last_checked_at": None,
+                        "last_check_outcome": None,
+                    }
+    except FileNotFoundError:
+        pass
+    except Exception:
+        logger.exception("Failed to read Keboola change-detection sidecar for registry")
+
+    downloaded_at: dict[str, datetime] = {}
+    try:
+        from connectors.keboola.change_detection import read_extracted_at
+
+        downloaded_at = read_extracted_at(extract_dir / "extract.duckdb")
+    except Exception:
+        logger.exception("Failed to read Keboola extract _meta for registry")
+
+    return sidecar, downloaded_at
+
+
+def keboola_freshness_fields(
+    row: dict[str, Any],
+    state_row: dict[str, Any] | None,
+    kb_sidecar: dict[str, dict[str, Any]],
+    kb_downloaded_at: dict[str, Any],
+) -> dict[str, Any]:
+    """The per-table Keboola freshness fields every listing surface carries
+    — ``GET /api/admin/registry``, ``GET /api/catalog/tables`` and
+    ``GET /api/v2/catalog`` (so `agnes catalog` and the MCP tool) — derived in
+    ONE place so the surfaces cannot disagree on what "fresh" means.
+
+    The sidecar and ``_meta`` maps from :func:`_keboola_change_detection_status`
+    are keyed by table NAME, which is unique only within the Keboola extract:
+    a BigQuery row that happens to share a name must not inherit a Keboola
+    table's stamps, so every field is gated on the row being a Keboola row.
+    ``downloaded_at`` is ``_meta.extracted_at`` for a ``local`` row and
+    ``sync_state.last_sync`` for a ``materialized`` one — no ``_meta`` row
+    exists for it, and the materialized pass owns that stamp (the orchestrator
+    never re-stamps it, see ``_update_sync_state``). A ``remote`` row downloads
+    nothing and gets ``None``."""
+    out: dict[str, Any] = {
+        "upstream_changed_at": None,
+        "last_checked_at": None,
+        "last_check_outcome": None,
+        "downloaded_at": None,
+    }
+    # Same ownership rule as the sync dispatch. An EMPTY `source_type` is a
+    # legacy Keboola row on the extractor path (`_is_keboola_row`: the column
+    # post-dates the connector) — but `_run_materialized_pass` dispatches a
+    # materialized row with no source_type to BigQuery, so there it is NOT
+    # Keboola and its `sync_state.last_sync` is a BigQuery materialization,
+    # never a Keboola download. An explicitly foreign source is refused too.
+    source_type = (row.get("source_type") or "").lower()
+    mode = row.get("query_mode") or "local"
+    legacy_keboola = source_type == "" and mode != "materialized"
+    if source_type != "keboola" and not legacy_keboola:
+        return out
+    name = row.get("name")
+    sc = kb_sidecar.get(name) if name else None
+    if sc:
+        out["upstream_changed_at"] = sc.get("upstream_changed_at")
+        out["last_checked_at"] = sc.get("last_checked_at")
+        out["last_check_outcome"] = sc.get("last_check_outcome")
+    mode = row.get("query_mode") or "local"
+    downloaded_at: Any = None
+    if mode == "local":
+        downloaded_at = kb_downloaded_at.get(name) if name else None
+    elif mode == "materialized":
+        downloaded_at = (state_row or {}).get("last_sync")
+    out["downloaded_at"] = downloaded_at.isoformat() if hasattr(downloaded_at, "isoformat") else downloaded_at
+    return out
+
+
 def _read_registry():
     repo = table_registry_repo()
     tables = repo.list_all()
@@ -6455,6 +6603,14 @@ def _read_registry():
         # enriched columns on this call.
         logger.exception("Failed to read sync_state for registry")
 
+    # TEAG-45 Part 1c: per-table refresh mode + Keboola freshness stamps, so
+    # the admin can see the effect of a per-table `sync_schedule` choice
+    # (`on_change` / `manual` / a schedule expression) instead of just its
+    # raw string. `refresh_mode` is generic (any `sync_schedule`); the three
+    # Keboola-only stamps come from one sidecar + extract read, done once for
+    # the whole registry rather than once per row.
+    kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+
     for t in tables:
         state = sync_state_row_for_registry_row(t, state_by_key)
         status = state.get("status") if state else None
@@ -6467,6 +6623,12 @@ def _read_registry():
         t["last_sync_display"] = str(ls)[:16] if ls else None  # "YYYY-MM-DD HH:MM"
         t["rows"] = state.get("rows") if state else None
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
+
+        t["refresh_mode"] = refresh_mode_for_row(t)
+        # The cadence the sweep actually applies — differs from the stored
+        # string only for a materialized row with none (the hourly default).
+        t["effective_sync_schedule"] = effective_sync_schedule(t)
+        t.update(keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at))
 
     packaged: set = set()
     # `packaged_read_ok` tells a reader whether the stamps below are real. On a

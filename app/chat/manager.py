@@ -215,6 +215,38 @@ def _agent_uses_git_broker(agent_id: object) -> bool:
     return agent_has_git_credential(agent_id)
 
 
+#: Sentinel for ``LiveSession.native_exec_fingerprint`` before the first
+#: turn boundary has established a baseline — distinct from every real
+#: fingerprint (``None`` included, which means "no profile / no override").
+_NATIVE_FP_UNSET = "\x00native-exec-fingerprint-unset\x00"
+
+
+async def _native_agent_exec_fingerprint(agent_id: str) -> str | None:
+    """Canonical fingerprint of the runner-env overrides the agent's CURRENT
+    execution profile would hand a freshly spawned native runner for
+    ``agent_id`` — ``None`` for no profile / no override.
+
+    Mirrors ``kai_engine_provider.py``'s ``_profile_fingerprint`` freshness
+    check for the native runner (Devin review on #2787, "native session
+    limits remain stale"): a native runner reads ``AGNES_MAX_TURNS`` /
+    ``AGNES_PER_TOOL_CALL_SECONDS`` — and passes ``max_turns`` into
+    ``ClaudeAgentOptions`` — exactly once, at spawn, and never again, so this
+    is compared at every turn boundary rather than trusted to stay current
+    for the sandbox's whole life.
+
+    Raises whatever ``load_effective_profile(strict=True)`` raises on a
+    genuine repository read failure — never on the frozen-DuckDB-backend "no
+    such table" case, which that loader already turns into a clean ``None``
+    regardless of ``strict`` — so the caller can tell "confirmed unchanged"
+    apart from "couldn't tell".
+    """
+    from app import agent_execution_policy as _exec_policy
+
+    profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id, strict=True)
+    overrides = _exec_policy.runner_env_overrides(profile)
+    return json.dumps(overrides, sort_keys=True) if overrides else None
+
+
 async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     """Claim the right to PERSIST one submit. ``True`` = go ahead (#1973).
 
@@ -574,6 +606,15 @@ class LiveSession:
     # late-seated sinks and persisted as an interrupted message on forced
     # death. Cleared when the turn's assistant_message lands.
     turn_buffer: list[dict] = field(default_factory=list)
+    #: Approval decisions that arrived BEFORE the ``tool_call`` they are
+    #: about, keyed by ``tool_use_id``. The native runner's gate resolves
+    #: inside the SDK's PreToolUse callback while the turn loop is handing
+    #: the same call out as a ``tool_call`` frame; a human answering takes
+    #: seconds, so the call is almost always buffered first, but a gate that
+    #: resolves instantly (a remembered "allow for session", the unattended
+    #: answer) races it. Held here, the decision is stamped onto the call
+    #: when it lands. Per turn, like ``turn_buffer`` — cleared with it.
+    unpaired_approvals: dict[str, str] = field(default_factory=dict)
     #: Approval cards raised but not yet answered, keyed by request_id.
     #: Deliberately NOT in turn_buffer: that is a per-turn replay buffer
     #: with a seq watermark, and a pending approval outlives its turn
@@ -688,6 +729,20 @@ class LiveSession:
     #: request clears the depth guard (``handle_delegation``); reset when
     #: the NEXT user turn starts (``_deliver_local_user_message``).
     delegated_this_turn: bool = False
+    #: Fingerprint of the agent execution profile's runner-env overrides as
+    #: of the last turn boundary (see ``_native_agent_exec_fingerprint`` /
+    #: ``_refresh_native_exec_profile``) — ``_NATIVE_FP_UNSET`` until the
+    #: first turn boundary after a spawn or respawn establishes it as a
+    #: baseline. Meaningless (never read) for a kai-engine-backed session or
+    #: an agent-less one. Devin review on #2787, "native session limits
+    #: remain stale".
+    native_exec_fingerprint: str | None = _NATIVE_FP_UNSET
+    #: Serializes the profile-freshness check + respawn above across
+    #: concurrent turn deliveries (co-drivers landing at once) — deliberately
+    #: its OWN lock, never ``_stdin_lock``: the respawn awaits
+    #: ``_push_ticket_frame``, which takes ``_stdin_lock`` itself, and
+    #: ``asyncio.Lock`` is not reentrant.
+    native_profile_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Linger task: fires _linger_then_pause after the last sink detaches.
     linger_task: asyncio.Task | None = None
     # Session workdir; set at spawn/resume so helpers can access it.
@@ -846,7 +901,7 @@ class Delivery(NamedTuple):
         return self.outcome in (DeliveryOutcome.ACCEPTED_LOCAL, DeliveryOutcome.PUBLISHED)
 
 
-def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
+def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
     """Stamp a resolved approval's decision onto the buffered ``tool_call`` it
     was about, so the transcript keeps a trace of it.
 
@@ -860,18 +915,58 @@ def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
     "approved by you" note live and on reload. A call the provider let through
     on an earlier "Allow for session" arrives the same way (its resolution is
     marked ``remembered``), so those rows say so too instead of looking
-    ungated. A ``request_id`` that matches no buffered call (the native
-    runner's ``appr-…`` ids are unrelated to tool ids) records nothing — the
-    row cannot claim a decision it cannot pair.
+    ungated.
+
+    The native runner's own ``appr-…`` request ids are unrelated to tool
+    ids, which is why NO decision taken in a docker-provider session was
+    ever recorded here — #2161 fixed the engine path and the native one
+    silently kept recording nothing. Its frames now carry the CLI's
+    ``tool_use_id`` alongside the request id, so pair on that when it is
+    there and fall back to ``request_id`` for the engine provider. A key
+    that matches no buffered call records nothing HERE — the row cannot
+    claim a decision it cannot pair — and the caller decides whether to hold
+    it for a call still on its way (``_hold_unpaired_approval``).
+
+    Returns True when the decision landed on a buffered call.
     """
-    request_id = str(frame.get("request_id") or "")
+    key = str(frame.get("tool_use_id") or frame.get("request_id") or "")
     decision = frame.get("decision")
-    if not request_id or decision not in _RECORDED_APPROVAL_DECISIONS:
-        return
+    if not key or decision not in _RECORDED_APPROVAL_DECISIONS:
+        return False
     for buffered in reversed(turn_buffer):
-        if buffered.get("type") == "tool_call" and str(buffered.get("tool_use_id") or "") == request_id:
+        if buffered.get("type") == "tool_call" and str(buffered.get("tool_use_id") or "") == key:
             buffered["approval"] = decision
-            return
+            return True
+    return False
+
+
+def _hold_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
+    """Keep a decision whose ``tool_call`` has not arrived yet.
+
+    Only a frame carrying ``tool_use_id`` is held: that is the native
+    runner, whose gate can resolve before its call is buffered (see
+    ``LiveSession.unpaired_approvals``). An engine-provider frame pairs on
+    ``request_id`` and its call always precedes the card, and an id-less
+    native frame (fake agent, an SDK that passed none) has nothing that
+    could ever pair with it — holding either would only accumulate.
+    """
+    key = str(frame.get("tool_use_id") or "")
+    decision = frame.get("decision")
+    if key and decision in _RECORDED_APPROVAL_DECISIONS:
+        unpaired[key] = decision
+
+
+def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
+    """Stamp a held decision onto the ``tool_call`` it was waiting for.
+
+    Runs BEFORE the frame is broadcast, so the live card is drawn with its
+    decision already on it (the web client reads ``frame.approval`` for a
+    live call exactly as it does for a replayed one) and the buffered copy
+    persists it — one stamp covers both.
+    """
+    decision = unpaired.pop(str(frame.get("tool_use_id") or ""), None)
+    if decision is not None:
+        frame["approval"] = decision
 
 
 #: `ChatManager.cancel`'s outcomes. `turn_changed` is the one a caller has to
@@ -4267,6 +4362,8 @@ class ChatManager:
                 if rid:
                     pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
                     pending[rid] = frame
+            if ftype == "tool_call" and live.unpaired_approvals:
+                _apply_unpaired_approval(live.unpaired_approvals, frame)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
@@ -4279,7 +4376,8 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
-                _record_approval_on_tool_call(live.turn_buffer, frame)
+                if not _record_approval_on_tool_call(live.turn_buffer, frame):
+                    _hold_unpaired_approval(live.unpaired_approvals, frame)
                 if frame.get("decision") == runner.UNATTENDED:
                     # `_resolve_if_unattended` denied this on behalf of an
                     # owner who was never asked — see that method's
@@ -4386,6 +4484,7 @@ class ChatManager:
                 # trace and the usage row price one turn identically.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
@@ -4405,6 +4504,7 @@ class ChatManager:
                 # cancelled or errored turn); a no-op after one.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
@@ -5070,6 +5170,123 @@ class ChatManager:
         """
         emit_chat_message_event(chat_id=chat_id, surface=surface, sender=sender)
 
+    async def _refresh_native_exec_profile(self, live: LiveSession) -> None:
+        """Turn-boundary freshness check for a native runner's execution
+        profile (Devin review on #2787, "native session limits remain
+        stale"). Mirrors the kai-engine provider's own per-turn
+        ``_profile_fingerprint`` re-check in ``_bearer``
+        (``app/chat/kai_engine_provider.py``): that path re-mints its
+        session JWT the moment the claim it carries goes stale; this is the
+        native-runner equivalent for a sandbox process, which cannot be
+        handed a new claim mid-life — the only way to make it see a
+        tightened profile is to respawn it.
+
+        No-op for an agent-less session, and for a kai-engine-backed one —
+        that provider already freshens itself over its own JWT claim, so
+        checking here too would just duplicate the read.
+
+        Tolerant of a lookup failure exactly like the kai engine's own
+        check: keeps the running sandbox as-is and logs a warning, never
+        refuses the turn. An unchanged profile never respawns; the very
+        first turn boundary after a spawn or respawn only ADOPTS the
+        current fingerprint as a baseline (nothing to compare it against
+        yet) rather than respawning a sandbox that has not run a turn.
+        """
+        if not live.agent_id:
+            return
+        if getattr(self._provider, "provides_own_credentials", False) is True:
+            return
+        async with live.native_profile_lock:
+            try:
+                current = await _native_agent_exec_fingerprint(live.agent_id)
+            except Exception:
+                logger.warning(
+                    "native exec profile: refresh failed for agent %s on %s; keeping current limits",
+                    live.agent_id,
+                    live.chat_id,
+                    exc_info=True,
+                )
+                return
+            if live.native_exec_fingerprint is _NATIVE_FP_UNSET:
+                live.native_exec_fingerprint = current
+                return
+            if current == live.native_exec_fingerprint:
+                return
+            logger.info(
+                "native execution profile changed for agent %s on %s; respawning before this turn",
+                live.agent_id,
+                live.chat_id,
+            )
+            await self._respawn_native_runner_for_profile_change(live)
+            live.native_exec_fingerprint = current
+
+    async def _respawn_native_runner_for_profile_change(self, live: LiveSession) -> None:
+        """Kill and replace this session's native sandbox because its
+        agent's execution profile changed since it was spawned, so the turn
+        about to be delivered runs under the CURRENT
+        ``AGNES_MAX_TURNS``/``AGNES_PER_TOOL_CALL_SECONDS`` instead of the
+        ones the sandbox booted with — a native runner reads both once, at
+        ``ClaudeAgentOptions`` construction, and never again
+        (``app/chat/runner.py``).
+
+        Mirrors ``_respawn_co_runner``'s kill-then-spawn-then-swap-tasks
+        shape and reasons — cancel the crash-respawn watcher BEFORE the kill
+        so it never mistakes this intentional exit for a crash and
+        double-respawns; conversation continuity travels via the
+        restored-context transcript ``_spawn_runner`` uploads, never a stdin
+        replay — but keeps the SAME ``session_dir``/workspace: a profile
+        change narrows turn/tool limits, never the grant intersection, so
+        there is nothing to recompute there.
+
+        Deliberately does NOT call ``_redeliver_pending_question``: unlike a
+        crash respawn, the caller (``_refresh_native_exec_profile``, called
+        from ``_deliver_local_user_message`` before its own stdin write) is
+        about to deliver the very message this respawn was triggered for —
+        there is no orphaned prior turn to resend.
+        """
+        session = self._repo.get_session(live.chat_id)
+        if session is None:
+            return
+        session_dir = live.session_dir
+        if session_dir is None:
+            return
+        old_wait = live.current_wait
+        if old_wait is not None and not old_wait.done():
+            old_wait.cancel()
+            try:
+                await old_wait
+            except (asyncio.CancelledError, Exception):
+                pass
+        if old_wait is not None and old_wait in live.tasks:
+            live.tasks.remove(old_wait)
+        live.current_wait = None
+        if live.handle is not None:
+            try:
+                await live.handle.kill()
+            except Exception:
+                logger.exception("_respawn_native_runner_for_profile_change: kill old handle failed")
+        new_handle = await self._spawn_runner(session, session_dir)
+        await self._install_runner(live, new_handle)
+        live.state = SessionState.ACTIVE
+        self._repo.set_sandbox_ref(live.chat_id, sandbox_id=new_handle.sandbox_id, runner_pid=new_handle.pid)
+        await self._push_ticket_frame(live)
+        await self._broadcast(live, {"type": "ready"})
+        old_pump = live.current_pump
+        if old_pump is not None and not old_pump.done():
+            old_pump.cancel()
+            try:
+                await old_pump
+            except (asyncio.CancelledError, Exception):
+                pass
+        if old_pump is not None and old_pump in live.tasks:
+            live.tasks.remove(old_pump)
+        new_pump = asyncio.create_task(self._pump_subprocess_to_ws(live))
+        live.current_pump = new_pump
+        live.tasks.append(new_pump)
+        new_wait = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
+        live.current_wait = new_wait
+        live.tasks.append(new_wait)
+
     async def _enforce_sender_limits(self, sender: str, chat_id: str, live: LiveSession | None) -> None:
         """Sender-keyed daily-budget / per-session-token / rate-limit gate
         shared by both send_user_message's direct-owner path and the
@@ -5156,7 +5373,17 @@ class ChatManager:
         opened (so it is never left dangling and unexported) and re-raises;
         it does not resurrect the previous turn, whose span this call
         already closed as part of establishing the new one.
+
+        BEFORE any of that: a native-runner session with an agent gets its
+        execution profile re-checked here, at the turn boundary, and
+        respawned first if it has drifted (``_refresh_native_exec_profile``)
+        — deliberately OUTSIDE ``_stdin_lock`` below, since the respawn
+        machinery takes that same lock itself (``_push_ticket_frame``) and
+        it is not reentrant. By the time the lock below is taken,
+        ``live.handle`` already points at whatever runner should receive
+        this message.
         """
+        await self._refresh_native_exec_profile(live)
         payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
         try:
             async with live._stdin_lock:
@@ -5234,6 +5461,7 @@ class ChatManager:
             self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
+        live.unpaired_approvals.clear()
         live.turn_in_flight = True
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
@@ -6873,6 +7101,7 @@ class ChatManager:
         # answer this method just persisted is what the run points at.
         self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
+        live.unpaired_approvals.clear()
         live.turn_in_flight = False
         # A turn that died without a ``done`` never reaches the pump's status
         # publish, and the rail would keep a torn-down session pulsing

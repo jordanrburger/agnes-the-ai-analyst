@@ -317,6 +317,28 @@ class TestATurnThatEndedOnAnErrorIsNotASuccess:
         assert calls[0]["error_message"] == "engine turn failed: no bearer"
         assert calls[0]["session_id"] == "sess_1"
 
+    def test_a_failed_turn_job_closes_the_run_with_its_own_kind_and_session(self, monkeypatch):
+        import json as _json
+
+        from app.chat.agent_run_close import close_agent_run_for_job
+        from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+        calls = self._closed(monkeypatch)
+        body = {
+            "code": "run_budget_exhausted",
+            "message": "budget spent",
+            "session_id": "sess_9",
+            "usage": {"input": 5},
+        }
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"}, "failed", error=TURN_FAILED_ERROR_PREFIX + _json.dumps(body)
+        )
+        assert calls[0]["status"] == "failed"
+        assert calls[0]["error_code"] == "run_budget_exhausted"
+        assert calls[0]["error_message"] == "budget spent"
+        assert calls[0]["session_id"] == "sess_9"
+        assert calls[0]["tokens_input"] == 5
+
     def test_an_error_the_turn_recovered_from_still_succeeds(self, monkeypatch):
         # e.g. a crashed runner respawned and answered after all.
         from app.chat.agent_run_close import close_agent_run_for_job
@@ -359,7 +381,14 @@ class TestATurnThatEndedOnAnErrorIsNotASuccess:
             monkeypatch.setattr(agent_usage, "usage_for_session", lambda a, c: {})
             monkeypatch.setattr(kinds, "_flush_usage_accumulator", lambda: None)
             payload = {"mode": "fresh", "owner_email": "o@x", "agent_id": "a1", "prompt": "p"}
-            assert kinds._run_agent_response(payload)["error"] == err
+            # No answer: the job FAILS, with the engine's kind and the session.
+            with pytest.raises(RuntimeError) as exc:
+                kinds._run_agent_response(payload)
+            body = str(exc.value)
+            assert body.startswith(kinds.TURN_FAILED_ERROR_PREFIX)
+            parsed = json.loads(body[len(kinds.TURN_FAILED_ERROR_PREFIX) :])
+            assert parsed["code"] == "engine_error" and parsed["message"] == "boom" and parsed["session_id"] == "c1"
+            # An answer despite the error frame: the job completes normally.
             assert "error" not in kinds._run_agent_response(payload)
         finally:
             loop.call_soon_threadsafe(loop.stop)
@@ -396,9 +425,11 @@ class TestAStructuredOutputRunKeepsTheEngineError:
                 "prompt": "p",
                 "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}},
             }
-            out = kinds._run_agent_response(payload)
-            assert out["error"] == err
-            assert "parsed" not in out
+            with pytest.raises(RuntimeError) as exc:
+                kinds._run_agent_response(payload)
+            assert str(exc.value).startswith(kinds.TURN_FAILED_ERROR_PREFIX)
+            assert '"code": "run_budget_exhausted"' in str(exc.value)
+            assert kinds.SCHEMA_VALIDATION_ERROR_PREFIX not in str(exc.value)
         finally:
             loop.call_soon_threadsafe(loop.stop)
             t.join(timeout=5)

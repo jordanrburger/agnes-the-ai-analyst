@@ -393,6 +393,9 @@ class TestFire:
             def __init__(self, inner):
                 self._inner = inner
 
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
             def enqueue(self, *a, **kw):
                 job = self._inner.enqueue(*a, **kw)
                 calls["n"] += 1
@@ -435,6 +438,9 @@ class TestFire:
         class _BlockThenFail:
             def __init__(self, inner):
                 self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
 
             def enqueue(self, *a, **kw):
                 claimed.set()
@@ -501,6 +507,79 @@ class TestFire:
         run = agent_runs_repo().get(retry.json()["run_id"])
         assert run is not None and run["job_id"] == jobs[0].get("id", run["job_id"])
         assert agent_triggers_repo().get_delivery(t["id"], "crashed")["status"] == "accepted"
+
+    @staticmethod
+    def _crash_after_enqueue(env, t, delivery: str, *, job_status: str = "completed") -> str:
+        """Leave the state a crash between enqueue and the `accepted` flip
+        leaves: an expired `dispatching` claim, a job under the delivery's
+        idempotency key (here already finished), and no run row."""
+        from datetime import timedelta as _td
+
+        import sqlalchemy as sa
+
+        from app.api.agent_triggers import _job_key
+        from src.repositories import agent_triggers_repo, jobs_repo
+        from src.repositories.agent_triggers_pg import _DISPATCH_LEASE_SECONDS
+
+        crashed_at = datetime.now(UTC) - _td(seconds=_DISPATCH_LEASE_SECONDS + 5)
+        assert (
+            agent_triggers_repo().claim_accepted_within_limit(
+                t["id"], delivery, run_id="x", limit=60, since=crashed_at - _td(hours=1), received_at=crashed_at
+            )
+            == "dispatching"
+        )
+        job = jobs_repo().enqueue(
+            "agent_response", {"mode": "fresh", "prompt": "first attempt"}, idempotency_key=_job_key(t["id"], delivery)
+        )
+        with env["engine"].begin() as conn:
+            conn.execute(sa.text("UPDATE jobs SET status = :s WHERE id = :i"), {"s": job_status, "i": job["id"]})
+        return job["id"]
+
+    def test_a_retry_after_a_crash_past_enqueue_never_runs_the_work_twice(self, trig_env):
+        """The first attempt's job already FINISHED (so the jobs table's own
+        queued/running idempotency no longer dedupes it): the retry must
+        acknowledge that job, not enqueue a second one."""
+        from src.repositories import agent_runs_repo, agent_triggers_repo
+
+        env = trig_env
+        t = _created(env)
+        job_id = self._crash_after_enqueue(env, t, "post-enqueue")
+        retry = _agnes_fire(env, t, delivery="post-enqueue")
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["status"] == "accepted"
+        assert len(_jobs(env)) == 1
+        run = agent_runs_repo().get(retry.json()["run_id"])
+        assert run is not None and run["job_id"] == job_id
+        assert agent_triggers_repo().get_delivery(t["id"], "post-enqueue")["status"] == "accepted"
+
+    def test_recovering_a_crashed_delivery_is_not_rate_limited(self, trig_env):
+        """Recovering an already-enqueued job consumes no new slot, so a full
+        hourly window must not answer it 429."""
+        env = trig_env
+        t = _created(env, rate_limit_per_hour=1)
+        job_id = self._crash_after_enqueue(env, t, "orphan", job_status="queued")
+        from src.repositories import agent_triggers_repo
+
+        # Another delivery already holds the window's only accepted slot.
+        assert agent_triggers_repo().claim_delivery(t["id"], "other", status="accepted", run_id="r-other")
+        retry = _agnes_fire(env, t, delivery="orphan")
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["status"] == "accepted"
+        from src.repositories import agent_runs_repo
+
+        assert agent_runs_repo().get(retry.json()["run_id"])["job_id"] == job_id
+
+    def test_a_retry_of_an_accepted_delivery_after_a_filter_change_is_a_duplicate(self, trig_env):
+        env = trig_env
+        t = _created(env, event_filter=["ticket.created"])
+        first = _agnes_fire(env, t, delivery="d-filter", event="ticket.created")
+        assert first.status_code == 202 and first.json()["status"] == "accepted"
+        from src.repositories import agent_triggers_repo
+
+        agent_triggers_repo().update(t["id"], event_filter=["ticket.closed"])
+        retry = _agnes_fire(env, t, delivery="d-filter", event="ticket.created")
+        assert retry.status_code == 202
+        assert retry.json() == {"status": "duplicate", "run_id": first.json()["run_id"]}
 
     def test_a_delivery_stuck_dispatching_inside_the_lease_is_retryable_not_stuck(self, trig_env):
         env = trig_env

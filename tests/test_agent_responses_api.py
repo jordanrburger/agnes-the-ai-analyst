@@ -696,6 +696,31 @@ def test_get_job_status_mapping(env, monkeypatch):
     assert done_get.json()["result"]["answer"] == "done answer"
 
 
+def test_a_job_whose_turn_failed_reads_as_failed_with_a_structured_error(env, monkeypatch):
+    """A turn that ended on an engine error with no answer fails its job with
+    a JSON body; the job read returns it structured (`code` = the kind, the
+    session and usage) — what `agnes agent ask` renders."""
+    _patch_run_one_shot(monkeypatch)
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "later", "background": True},
+        headers=_auth(env["owner_token"]),
+    )
+    job_id = r.json()["job_id"]
+    from src.repositories import jobs_repo
+
+    import json as _json
+
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    claimed = jobs_repo().claim_next(kinds=["agent_response"], worker_id="w1")
+    err = {"code": "run_budget_exhausted", "message": "budget spent", "session_id": "s1", "usage": {}}
+    jobs_repo().fail(job_id, "w1", claimed["lease_token"], TURN_FAILED_ERROR_PREFIX + _json.dumps(err))
+    body = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"])).json()
+    assert body["status"] == "failed"
+    assert body["error"] == err
+
+
 def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     """A job that failed via the `ConcurrencyCapHit` path
     (`app/worker/kinds.py::_run_agent_response`) surfaces a structured
@@ -721,3 +746,17 @@ def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     failed_get = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"]))
     assert failed_get.json()["status"] == "failed"
     assert failed_get.json()["error"] == {"code": "concurrency_cap", "message": "cap hit"}
+
+
+def test_agnes_agent_ask_names_a_failed_turns_engine_kind(capsys):
+    """`agnes agent ask` renders a failed background turn by the engine's own
+    kind (the job error's `code`), not a generic `error`."""
+    import pytest as _pytest
+    import typer
+
+    from cli.commands.agent import _render_job_result
+
+    job = {"status": "failed", "error": {"code": "run_budget_exhausted", "message": "budget spent"}}
+    with _pytest.raises(typer.Exit):
+        _render_job_result(job, as_json=False)
+    assert "Job failed: run_budget_exhausted: budget spent" in capsys.readouterr().err

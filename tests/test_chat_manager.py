@@ -257,9 +257,7 @@ def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: 
         await manager.create_session(user_email="u@x", surface=Surface.WEB)
 
         row = manager._repo.get_session(abandoned.id)
-        assert row is not None and row.archived is False, (
-            "the sweep ran on a partial view of what is live"
-        )
+        assert row is not None and row.archived is False, "the sweep ran on a partial view of what is live"
 
     asyncio.run(_run())
 
@@ -588,9 +586,7 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatc
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    monkeypatch.setattr(
-        ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window")
-    )
+    monkeypatch.setattr(ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window"))
 
     conn = duckdb.connect(":memory:")
     _ensure_schema(conn)
@@ -5880,6 +5876,16 @@ def test_a_resolved_approval_is_recorded_on_the_tool_call_it_gated():
     _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "appr-7", "decision": "deny"})
     assert all("approval" not in f or f["tool_use_id"] == "call-2" for f in buffer if f["type"] == "tool_call")
 
+    # …which is why the runner now sends the CLI's tool id alongside it.
+    # Pair on that when it is there, and the native runner's decisions stop
+    # being invisible on the transcript.
+    _record_approval_on_tool_call(
+        buffer,
+        {"type": "approval_resolved", "request_id": "appr-8", "tool_use_id": "call-1", "decision": "deny"},
+    )
+    assert buffer[1]["approval"] == "deny"
+    del buffer[1]["approval"]
+
     # A turn that ended before anyone answered says nothing on the row.
     _record_approval_on_tool_call(
         buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"}
@@ -5889,6 +5895,85 @@ def test_a_resolved_approval_is_recorded_on_the_tool_call_it_gated():
     # Denials and timeouts are recorded too — the row says what happened.
     _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "timeout"})
     assert buffer[1]["approval"] == "timeout"
+
+
+def test_a_decision_that_beats_its_tool_call_still_lands_on_the_row(manager: ChatManager):
+    """The native runner's REAL order when the gate resolves instantly:
+    request, resolution, THEN the tool call.
+
+    The gate answers inside the SDK's PreToolUse callback while the turn loop
+    is still handing the same call out as a ``tool_call`` frame. A human
+    takes seconds, so the call is normally buffered first — but a remembered
+    "allow for session" or the unattended answer resolves at once and races
+    it. Pairing only against what is already buffered dropped those
+    decisions, on the persisted part and on the live card alike (Devin
+    review on #2726). Held until the call lands, and stamped on the frame
+    BEFORE it is broadcast, one stamp covers both.
+    """
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+        await manager.send_user_message(s.id, "go")
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        try:
+            live.handle.emit(
+                {"type": "approval_request", "request_id": "appr-1-x", "tool": "Bash", "tool_use_id": "toolu_1"}
+            )
+            live.handle.emit(
+                {"type": "approval_resolved", "request_id": "appr-1-x", "tool_use_id": "toolu_1", "decision": "allow"}
+            )
+            live.handle.emit({"type": "tool_call", "tool_use_id": "toolu_1", "tool": "Bash", "args": {"command": "ls"}})
+            await _wait_until(lambda: any(f.get("type") == "tool_call" for f in live.turn_buffer))
+
+            (buffered,) = [f for f in live.turn_buffer if f.get("type") == "tool_call"]
+            assert buffered.get("approval") == "allow", "the persisted part must carry the decision"
+            (sent,) = [f for f in ws.sent if f.get("type") == "tool_call"]
+            assert sent.get("approval") == "allow", "the live card must be drawn with the decision on it"
+            assert live.unpaired_approvals == {}, "a held decision is consumed when its call lands"
+        finally:
+            pump.cancel()
+            try:
+                await pump
+            except asyncio.CancelledError:
+                pass
+
+    asyncio.run(_run())
+
+
+def test_a_held_decision_does_not_outlive_its_turn(manager: ChatManager):
+    """A decision whose call never arrived must not surface on a LATER turn's
+    row that happens to reuse nothing but the bookkeeping."""
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.unpaired_approvals["toolu_stale"] = "deny"
+        await manager.send_user_message(s.id, "next turn")
+        assert live.unpaired_approvals == {}
+
+    asyncio.run(_run())
+
+
+def test_only_a_native_frame_with_a_tool_id_is_held():
+    """An engine frame pairs on ``request_id`` and its call always precedes
+    the card; a native frame with no ``tool_use_id`` has nothing that could
+    ever pair. Holding either would only accumulate."""
+    from app.chat.manager import _hold_unpaired_approval
+
+    held: dict[str, str] = {}
+    _hold_unpaired_approval(held, {"request_id": "call-9", "decision": "allow"})
+    _hold_unpaired_approval(held, {"request_id": "appr-3-x", "decision": "deny"})
+    _hold_unpaired_approval(held, {"tool_use_id": "toolu_2", "decision": "cancelled"})
+    assert held == {}, "nothing pairable, and a cancelled card records nothing"
+    _hold_unpaired_approval(held, {"request_id": "appr-4-x", "tool_use_id": "toolu_3", "decision": "timeout"})
+    assert held == {"toolu_3": "timeout"}
 
 
 def test_local_approval_delivery_reports_accepted_local(manager: ChatManager):
@@ -6082,7 +6167,7 @@ def test_an_engine_question_id_the_handle_no_longer_holds_reports_unknown_reques
 
 
 def test_a_raising_knows_question_probe_falls_through_to_the_write(manager: ChatManager):
-    """"Cannot tell" is not "unknown": a broken probe must not turn a real
+    """ "Cannot tell" is not "unknown": a broken probe must not turn a real
     answer into a false `unknown_request` (same posture as the approval
     path)."""
 
@@ -6157,9 +6242,7 @@ def test_a_card_answered_during_its_own_fan_out_is_accepted(manager: ChatManager
                 await super().send_json(data)
                 if data.get("type") == "approval_request":
                     outcomes.append(
-                        await manager.deliver_approval_decision(
-                            s.id, data["request_id"], "allow", sender_email="u@x"
-                        )
+                        await manager.deliver_approval_decision(s.id, data["request_id"], "allow", sender_email="u@x")
                     )
 
         ws = _AnswersImmediately()

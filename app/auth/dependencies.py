@@ -545,13 +545,22 @@ def get_optional_user(
         return None
 
 
+_CHAT_SESSION_TOKEN_TYPES = frozenset({"co_session", "agent_session"})
+
+
 def non_interactive_credential_kind(request: Request) -> Optional[str]:
     """Name the non-interactive credential kind on ``request``, or None.
 
     Returns a short noun phrase — ``"a Storage API token"``, ``"a service
-    token"``, ``"a PAT"`` — naming why this request must not be treated as
-    an interactive session, or ``None`` when it carries one (a browser
-    cookie / session JWT) or no credential at all.
+    token"``, ``"a PAT"``, ``"a chat-session credential"``, ``"an MCP
+    connector token"`` — naming why this request must not be treated as an
+    interactive session, or ``None`` when it carries one (a browser cookie /
+    session JWT) or no credential at all.
+
+    A chat-session credential is any JWT minted for a chat sandbox: the
+    broker's replay identity (``scope="chat"``, or ``typ`` ``co_session`` /
+    ``agent_session``) and the per-user runner token. It is a session JWT by
+    shape, but the sandbox's agent drives it, not a person.
 
     This is the single definition of the rule ``require_session_token``
     enforces. It is a plain function, not a dependency, so surfaces that
@@ -591,6 +600,10 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
         payload = verify_token(token) or {}
         if payload.get("typ") in _PAT_LIKE_TYPES:
             return "a PAT"
+        if payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat":
+            return "a chat-session credential"
+        if payload.get("scope") == "mcp-oauth":
+            return "an MCP connector token"
     return None
 
 
@@ -666,6 +679,10 @@ def require_session_token(request: Request, user: dict = Depends(get_current_use
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"This endpoint requires an interactive session, not {kind}",
         )
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session")
     return user
 
 

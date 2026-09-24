@@ -223,8 +223,9 @@ agnes agent profile set coder --template coding \
 agnes agent profile show coder
 ```
 
-The broker refuses the next completion once a run (one chat session) has spent
-its budget (`429 run_budget_exhausted`). On the native runner the tool timeout
+The broker refuses the next completion once a run (one chat session — a
+scheduled or triggered run is its own session, while an interactive chat shares
+one budget across all its messages) has spent its budget (`429 run_budget_exhausted`). On the native runner the tool timeout
 is a per-turn allowance; the kai engine times each tool call. Values above the
 operator's ceilings are refused with `422`. Web UI: builder → **Execution**.
 

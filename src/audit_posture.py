@@ -1545,6 +1545,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /_debug/error-surfaces": "exempt:noise",
     "GET /_debug/throw/exc": "exempt:noise",
     "GET /_debug/throw/http/{code:int}": "exempt:noise",
+    # A plain alias to GET /me/activity (design doc 2026-09-23, named browse
+    # destinations) — same posture as that route, since it is nothing but a
+    # redirect to it.
+    "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
@@ -1576,6 +1580,7 @@ READ_POSTURE: dict[str, str] = {
     # above, which carry their own posture.
     "GET /admin/issues": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
+    "GET /_legacy/admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
@@ -1624,6 +1629,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
+    # Data packages — its own named destination when `named_browse_
+    # destinations` is on, folded into the Library (302) when it is off.
+    # Same posture as `GET /library` either way: the same rows, narrowed.
+    "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
     "GET /first-time-setup": "exempt:ui_support",
@@ -1669,7 +1678,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /marketplace/guide/curated": "exempt:ui_support",
     "GET /marketplace/guide/flea": "exempt:ui_support",
     "GET /mcp-connect": "exempt:ui_support",
-    "GET /me/activity": "exempt:ui_support",
+    # Self-scoped tabs would be `exempt:ui_support`, but with `activity_leaderboard`
+    # on the same page lists OTHER people's names, teams and activity counts —
+    # "another user's data" in the READ_POSTURE rule above — so the route carries a
+    # real action; the handler logs it only when a leaderboard actually rendered.
+    # Listed in READ_SELF_AUDITING below, so the fallback middleware never writes
+    # the action for a visit where NO cross-user data was read (switch off, or
+    # nothing to rank) — which is every visit on a default instance.
+    "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
@@ -1681,6 +1697,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
+    # Memory — its own named destination when `named_browse_destinations` is
+    # on, folded into the Library (302) when it is off; unconditionally
+    # replaces /corporate-memory's own redirect target when on. Same posture
+    # as /library either way.
+    "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
@@ -1749,6 +1770,13 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v2/schema/{table_id}",
         "GET /marketplace.zip",
         "GET /marketplace/cowork/{prefixed_name}.zip",
+        # Not a thread-offloaded handler — the one CONDITIONAL writer in the
+        # set. /me/activity writes usage.leaderboard_view itself, and only
+        # when the opt-in leaderboard actually rendered other people's rows;
+        # on every other visit nothing cross-user was read and the fallback
+        # must not claim otherwise. Verified by
+        # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
+        "GET /me/activity",
     }
 )
 

@@ -807,6 +807,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
+from app.web.spa import spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -1251,6 +1252,20 @@ async def lifespan(app):
         from app.auth.provider_registry import configured_allowlist
 
         configured_allowlist()
+    except Exception:
+        pass
+
+    # Same reason for the operator brand file: it is read lazily by the render
+    # path, so a file that fails the schema used to announce itself on the first
+    # themed page view — or, on a quiet instance, not at all. `docs/branding.md`
+    # promises the operator learns at startup, and a restart is exactly when
+    # they have just mounted the file. `get_brand()` logs the failure itself and
+    # falls back to the bundled default, so this only moves WHEN that happens;
+    # it warms the cache too. Fail-soft — branding must never block startup.
+    try:
+        from app.branding import get_brand
+
+        get_brand()
     except Exception:
         pass
 
@@ -2465,6 +2480,15 @@ async def lifespan(app):
             await close_mcp_sessions()
         except Exception:
             logger.exception("MCP session pool close failed during shutdown (non-fatal)")
+        # The broker's shared keep-alive client for the LLM forward
+        # (app/api/broker.py::_upstream_client) holds pooled upstream
+        # connections on THIS loop; close them while it is still running.
+        try:
+            from app.api.broker import close_upstream_clients
+
+            await close_upstream_clients()
+        except Exception:
+            logger.exception("broker upstream client close failed during shutdown (non-fatal)")
         # Flush buffered OTLP spans while the loop is still up (no-op when
         # export is off) — a BatchSpanProcessor's own atexit hook would run
         # too late for a graceful compose stop.
@@ -3532,6 +3556,8 @@ def create_app() -> FastAPI:
     # remediation-program's "one agent model" Track C1 (Task C1.2): v1
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
+
+    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
 
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)

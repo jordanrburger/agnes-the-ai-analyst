@@ -130,8 +130,64 @@ class TestValidateProfile:
     def test_a_wildcard_host_is_accepted_only_inside_an_allowed_wildcard(self):
         assert validate_profile({"egress_allow": ["*.github.com"]}, _POLICY)["egress_allow"] == ["*.github.com"]
         with pytest.raises(ProfileValidationError) as exc:
-            validate_profile({"egress_allow": ["*.com"]}, _POLICY)
+            validate_profile({"egress_allow": ["*.example.com"]}, _POLICY)
         assert exc.value.code == "egress_host_not_allowed"
+
+    @pytest.mark.parametrize(
+        "operator, owner, allowed",
+        [
+            (("api.example.com",), "*.example.com", False),
+            (("?.example.com",), "*.example.com", False),
+            (("api-*.example.com",), "*.example.com", False),
+            (("[a-z].example.com",), "*.example.com", False),
+            (("*.example.com",), "*.example.com", True),
+            (("*.example.com",), "*.api.example.com", True),
+            (("*example.com",), "*.example.com", True),
+            (("*",), "*.example.com", True),
+            (("?.example.com",), "a.example.com", True),
+        ],
+    )
+    def test_a_wildcard_owner_host_never_exceeds_the_operator_pattern(self, operator, owner, allowed):
+        policy = ExecutionPolicy(allowed_egress_hosts=operator)
+        if allowed:
+            assert validate_profile({"egress_allow": [owner]}, policy)["egress_allow"] == [owner]
+        else:
+            with pytest.raises(ProfileValidationError) as exc:
+                validate_profile({"egress_allow": [owner]}, policy)
+            assert exc.value.code == "egress_host_not_allowed"
+        assert (effective_profile({"egress_allow": [owner]}, policy) or {}).get("egress_allow", []) == (
+            [owner] if allowed else []
+        )
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "*",
+            "*.com",
+            "localhost",
+            "140.82.112.3",
+            "169.254.169.254",
+            "*.168.192",
+            "127.0.0.1.nip.io",
+            "*.10.0.0.1.sslip.io",
+            "10-0-0-1.sslip.io",
+            "app-169-254-169-254.nip.io",
+        ],
+    )
+    def test_a_host_the_engine_would_refuse_is_invalid(self, host):
+        """The kai engine refuses the whole `sandbox_profile` claim on such a
+        host, so it is refused here, at the owner's write — and dropped from
+        an already-stored profile."""
+        policy = ExecutionPolicy(allowed_egress_hosts=("*",))
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"egress_allow": [host]}, policy)
+        assert exc.value.code == "invalid_egress_host"
+        assert (effective_profile({"egress_allow": [host], "max_turns": 5}, policy) or {}).get("egress_allow") == []
+
+    @pytest.mark.parametrize("host", ["api.github.com", "s3.eu-west-1.amazonaws.com", "v2.1.example.com", "*.pypi.org"])
+    def test_ordinary_hosts_with_digits_stay_valid(self, host):
+        policy = ExecutionPolicy(allowed_egress_hosts=("*",))
+        assert validate_profile({"egress_allow": [host]}, policy)["egress_allow"] == [host]
 
     def test_too_many_hosts_is_refused(self):
         policy = ExecutionPolicy(allowed_egress_hosts=("*",))

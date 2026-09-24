@@ -745,7 +745,10 @@
 
     var viewCfg = cfg.view || null;
     var viewBtns = viewCfg ? qsa(viewCfg.buttons) : [];
-    var currentView = 'table';
+    // 'table' unless the page opts a destination into cards by default
+    // (viewCfg.defaultView === 'grid') — a STORED preference below still
+    // overrides either default, same as it always did.
+    var currentView = (viewCfg && viewCfg.defaultView === 'grid') ? 'grid' : 'table';
 
     function renderGrid() {
       if (!viewCfg.card) return;
@@ -1149,8 +1152,11 @@
     // flashes the table on its way to the grid.
     if (viewCfg && viewCfg.storageKey) {
       try {
-        if (localStorage.getItem(viewCfg.storageKey) === 'grid') currentView = 'grid';
-      } catch (e) { /* private mode — table default */ }
+        // Either stored value wins over the page default — a reader who chose
+        // the table on a grid-default page must get the table back on reload.
+        var storedView = localStorage.getItem(viewCfg.storageKey);
+        if (storedView === 'grid' || storedView === 'table') currentView = storedView;
+      } catch (e) { /* private mode — page default */ }
     }
 
     // Re-read the row set from the DOM, then re-apply. A page that MUTATES its

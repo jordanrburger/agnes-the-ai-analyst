@@ -107,6 +107,9 @@ _CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 #: `_CONCURRENCY_CAP_ERROR_PREFIX` above. The remainder of the string (after
 #: this prefix) is a JSON object — see `_serialize_error` below.
 _SCHEMA_VALIDATION_ERROR_PREFIX = "schema_validation_failed: "
+#: Duplicated from `app/worker/kinds.py::TURN_FAILED_ERROR_PREFIX`, same JSON
+#: body contract as the schema-validation prefix above.
+_TURN_FAILED_ERROR_PREFIX = "turn_failed: "
 
 _DEFAULT_TIMEOUT_S = 120
 _MIN_TIMEOUT_S = 1
@@ -284,11 +287,12 @@ def _serialize_error(raw_error: str | None) -> Any:
     falls back to the raw string rather than raising."""
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
-    if raw_error is not None and raw_error.startswith(_SCHEMA_VALIDATION_ERROR_PREFIX):
-        try:
-            return json.loads(raw_error[len(_SCHEMA_VALIDATION_ERROR_PREFIX) :])
-        except (ValueError, TypeError):
-            return raw_error
+    for prefix in (_SCHEMA_VALIDATION_ERROR_PREFIX, _TURN_FAILED_ERROR_PREFIX):
+        if raw_error is not None and raw_error.startswith(prefix):
+            try:
+                return json.loads(raw_error[len(prefix) :])
+            except (ValueError, TypeError):
+                return raw_error
     return raw_error
 
 
@@ -1096,6 +1100,45 @@ class RunOutcomeRequest(BaseModel):
         return value.strip()
 
 
+class RunUsageOut(BaseModel):
+    input: int | None = None
+    output: int | None = None
+    cache_read: int | None = None
+    cache_creation: int | None = None
+
+
+class AgentRunOut(BaseModel):
+    """Public shape of one run — mirrors :func:`_serialize_run`."""
+
+    id: str
+    agent_id: str
+    trigger_kind: str
+    trigger_ref: str | None = None
+    triggered_by_user_id: str | None = None
+    status: str
+    needs_attention: bool
+    attention_reason: str | None = None
+    summary: str | None = None
+    session_id: str | None = None
+    job_id: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    usage: RunUsageOut
+    cost_usd: float | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    acknowledged_at: str | None = None
+
+
+class RunOutcomeResponse(AgentRunOut):
+    """Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`."""
+
+    outcome: dict[str, Any] | None = None
+    feedback_id: str
+    turn_id: str
+
+
 def _outcome_turn_id(run: dict[str, Any], feedback_user_id: str) -> str | None:
     """The turn an external outcome is filed against: the run's LAST turn.
 
@@ -1132,7 +1175,7 @@ def _aware(value: Any) -> datetime | None:
     return value if isinstance(value, datetime) else None
 
 
-@router.post("/agents/{slug}/runs/{run_id}/outcome")
+@router.post("/agents/{slug}/runs/{run_id}/outcome", response_model=RunOutcomeResponse)
 async def record_agent_run_outcome(
     slug: str,
     run_id: str,

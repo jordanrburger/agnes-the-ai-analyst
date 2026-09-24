@@ -31,7 +31,7 @@ pages, same names, only the placement differs.
 - **Admin** `/admin` — admins only; non-admins do not see this row.
 
 Plus a **global search** box and the **user menu**: Profile, Change
-password, My connections, My activity, News, How Agnes works, Logout.
+password, My connections, Activity center, News, How Agnes works, Logout.
 
 In the top-bar layout, **Chats**, **Agents** and **Take Agnes to your
 tools** sit under a **"…"** button at the end of the bar rather than in the
