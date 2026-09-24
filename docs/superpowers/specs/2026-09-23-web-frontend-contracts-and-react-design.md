@@ -271,7 +271,7 @@ set by whoever filed the last request.
 
 | The work | Where it is built | Its gate |
 |---|---|---|
-| A brand-new page | React, `spa: true`, **no `/_legacy` twin and no mirror entry** — it has no prior rendering to be at parity with | a11y gate + design-system contract + the page's own tests. Never pixel parity |
+| A brand-new page | React, `spa: true`, **no `/_legacy` twin and no mirror entry** — it has no prior rendering to be at parity with | the parity gate's selftest + a11y gate + design-system contract + the page's own tests. Not the *legacy* comparison: that one diffs the React head against the Jinja one, and this page has only the one head |
 | A change to an already-flipped page | Both heads, in one change | parity gate + the hook's twin notice |
 | A change to a page still on Jinja | Jinja. It does **not** trigger that page's migration | the existing gates for a Jinja page |
 | A feature that needs a page migrated first | flip the page as its own change, then build the feature on the React head | the flip carries the parity gate; the feature carries the new-page gates |
@@ -396,9 +396,13 @@ Docker on the critical path of every PR.
   the same page twice with a fixed clock, `reducedMotion`, and masked dynamic
   regions and asserts a zero diff — proves determinism before any migration.
   `legacy` renders `/_legacy<path>` (a server-side mirror of the old handler,
-  registered only for paths listed in `web/spa-routes.json`) and `<path>` and
-  compares with the per-page `maxDiffRatio` from `web/gates/pages.json`. The
-  tolerance is a reviewed number in a reviewed file, never a flag.
+  registered only for MIGRATED paths in `web/spa-routes.json` — a route
+  declaring `legacy: false` has no twin, and the gate filters it out rather
+  than compare it against a path nothing serves) and `<path>`, and compares
+  them with the per-page `maxDiffRatio` from `web/gates/pages.json`. That
+  tolerance is a reviewed number in a reviewed file, never a flag. The twin is
+  rendered from the canonical page's manifest entry and never has one of its
+  own — `/_legacy` is excluded from the manifest by construction.
 - **Accessibility** (`@axe-core/playwright`, tags `wcag2a wcag2aa wcag21a
   wcag21aa`). Every violation in that tag set fails, regardless of axe's
   `impact` — impact is recorded on each finding for triage, never used as a

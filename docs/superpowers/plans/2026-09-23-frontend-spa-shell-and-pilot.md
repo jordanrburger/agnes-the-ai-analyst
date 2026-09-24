@@ -3340,15 +3340,65 @@ def test_mirror_metadata_is_well_formed() -> None:
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", m["flipped"]), m["route"]
 
 
-def test_both_heads_are_covered_by_the_parity_gate() -> None:
-    """A mirror the gate does not render is a mirror nothing compares."""
+def test_both_heads_are_covered_by_the_parity_gate(shared_app) -> None:
+    """A mirror the gate does not render is a mirror nothing compares.
+
+    The two heads are covered asymmetrically, and deliberately. Only the
+    CANONICAL path is a manifest entry: ``scripts/list_web_routes.py`` excludes
+    ``/_legacy/`` because the twin is the *reference* side of the comparison,
+    rendered from the canonical entry through ``legacyEntryOf`` — same masks,
+    same tolerance. Adding the twin to ``pages.json`` to satisfy an assertion
+    here would fail ``test_manifest_matches_router`` as an entry with no route.
+    So the twin's half of the check is that it is actually SERVED: a mirror
+    whose ``/_legacy`` route was never registered fails the gate on a 404,
+    which reads as a rendering difference and costs an afternoon to unpick.
+    """
     if not GATE_PAGES.exists():  # pragma: no cover - Plan B not landed in this tree
         pytest.skip("web/gates/pages.json not present")
     gated = {p["path"] for p in json.loads(GATE_PAGES.read_text())["pages"]}
+    served = {getattr(r, "path", None) for r in shared_app.routes}
     for m in _mirrors():
-        assert m["route"] in gated, f"{m['route']} is not in web/gates/pages.json"
-        assert m["legacy_route"] in gated, f"{m['legacy_route']} is not in web/gates/pages.json"
+        assert m["route"] in gated, (
+            f"{m['route']} is not in web/gates/pages.json — run "
+            "scripts/list_web_routes.py --write"
+        )
+        assert m["legacy_route"] in served, (
+            f"{m['legacy_route']} is not registered in app/web — the parity gate's "
+            "legacy render would 404. Register the mirror route in the PR that "
+            "flips the page (it is NOT in web/gates/pages.json, and must not be)"
+        )
+
+
+def test_every_stylesheet_the_route_declares_is_registered_as_shared() -> None:
+    """The one class of shared asset a machine can enumerate, enumerated.
+
+    ``spa-routes.json`` already names the legacy stylesheets the shell links
+    for a flipped page — they are shared with the Jinja twin by construction,
+    since that is where the list came from. Anything beyond them (a JS module
+    that binds the page's DOM, a token file two stylesheets both import)
+    remains a judgement call the flipping PR makes; see the note below.
+    """
+    by_path = {r["path"]: r for r in _spa_routes()}
+    for m in _mirrors():
+        declared = {s.lstrip("/") for s in by_path[m["route"]].get("stylesheets", [])}
+        registered = {s["path"].split("app/web/static/", 1)[-1] for s in m["shared"]}
+        missing = sorted(declared - registered)
+        assert not missing, (
+            f"{m['route']} links {missing} from spa-routes.json but does not list "
+            "them in mirrors.json — the notice would stay silent on an edit to a "
+            "file both heads render from"
+        )
 ```
+
+`test_every_stylesheet_…` closes the half of registry completeness that is
+derivable. The other half is not: a legacy JS module that binds the page's DOM,
+or a token file a stylesheet imports, is shared through behaviour rather than
+through a list anything already holds, and inferring it would mean parsing
+templates and JS for a guess that fails open. That half stays with the PR that
+flips the page — which is why **Step 7** puts the registry entry in the same
+checklist as the flip, and why every `shared` entry is required to carry a
+`note`: an entry nobody could justify writing is an entry the reviewer
+challenges.
 
 - [ ] **Step 2: Run it and watch it fail**
 
@@ -3625,14 +3675,18 @@ Add the failing test to `tests/test_spa_shell.py`:
 ```python
 def test_route_without_a_jinja_twin_declares_legacy_false(tmp_path: Path) -> None:
     """A brand-new React page has no page to mirror; the route list must say so."""
-    routes = _write_routes(tmp_path, [{"path": "/admin/new-thing", "spa": True, "legacy": False}])
-    (route,) = load_spa_routes(routes)
+    p = tmp_path / "r.json"
+    p.write_text(
+        json.dumps({"routes": [{"path": "/admin/new-thing", "spa": True, "legacy": False}]})
+    )
+    (route,) = spa.load_spa_routes(p)
     assert route.legacy is False
 
 
 def test_legacy_defaults_to_true_for_a_migrated_route(tmp_path: Path) -> None:
-    routes = _write_routes(tmp_path, [{"path": "/admin/knowledge-digests", "spa": True}])
-    (route,) = load_spa_routes(routes)
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/admin/knowledge-digests", "spa": True}]}))
+    (route,) = spa.load_spa_routes(p)
     assert route.legacy is True
 ```
 
@@ -3651,11 +3705,22 @@ and read it in `load_spa_routes` alongside `admin`:
             legacy=bool(entry.get("legacy", True)),
 ```
 
-Nothing else changes: the `/_legacy` route is registered in `app/web/router.py`
-per page, not generated here, so `legacy: false` simply means no such
-registration is written. `tests/test_frontend_mirrors.py` (Step 1) already
-asserts the two directions — a `legacy: false` route may not have a mirror
-entry, and a `legacy: true` flipped route must.
+The `/_legacy` route is registered in `app/web/router.py` per page, not
+generated here, so `legacy: false` simply means no such registration is
+written. `tests/test_frontend_mirrors.py` (Step 1) already asserts the two
+directions — a `legacy: false` route may not have a mirror entry, and a
+`legacy: true` flipped route must.
+
+**The gate must read the field too, or `legacy: false` is a Python-only
+opinion.** `web/gates/parity.spec.ts` selects its legacy pairs from
+`spa-routes.json`, and a filter on `spa` alone walks a React-only page into a
+comparison against a `/_legacy` path nothing serves — the gate then fails on a
+404 that reads as a rendering difference. Plan B's Task 3 carries that half:
+`SpaRoute` declares `legacy?: boolean`, `loadSpaRoutes` normalises an absent
+field to `true`, and the legacy describe filters `r.spa && r.legacy !== false`
+(*Plan B, Task 3, Step 1 and Step 4*). If Plan B has already landed when this
+task runs, make that change here instead — the selftest and a11y gates keep
+covering the page either way, since both iterate the manifest, not this list.
 
 - [ ] **Step 9: `docs/frontend-spa.md` — the two sections this task exists for**
 
@@ -3685,10 +3750,7 @@ file with a note saying what the dependency is. Two things read it:
 **Flipping a page adds an entry** (step 7 of *Adding a page*). **Deleting the
 Jinja template removes it**, in the same commit — which makes the file the
 migration's burn-down list. A React page that never had a Jinja head is not a
-mirror: give it `"legacy": false` in `web/spa-routes.json` instead — a key step
-8 below adds. Until it lands, `load_spa_routes` refuses it as an unknown field
-rather than dropping it silently, so the recipe is unusable before then and
-fails loudly, not quietly.
+mirror: give it `"legacy": false` in `web/spa-routes.json` instead.
 
 ## Building a new feature while the migration is running
 
@@ -3698,7 +3760,7 @@ in, and the migration order ends up set by the feature backlog.
 
 | The work | Build it | Its gate |
 |---|---|---|
-| A brand-new page | React. `"spa": true, "legacy": false` (the second key from step 8 — before that step lands, `load_spa_routes` refuses it) — no `/_legacy` twin, no mirror entry, one head | a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. **Not** pixel parity: there is no prior rendering to compare with |
+| A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head | the parity gate's **selftest** (it renders like any other page, and must render identically twice), the a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. Only the *legacy* comparison is skipped — that one diffs a React head against a Jinja one, and this page has no Jinja head |
 | A change to an already-flipped page | Both heads, one change | parity gate + the twin notice |
 | A change to a page still on Jinja | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |
 | A feature that really wants the React head first | Flip the page as its own PR, then build the feature on top | the flip carries the parity gate; the feature carries the new-page gates |
@@ -3719,7 +3781,27 @@ whoever files the next request. Pulling a page forward is a decision recorded
 in that plan, not a side effect of a feature PR.
 ```
 
-And extend *Adding a page* with a seventh step:
+And extend *Adding a page* — a paragraph above the numbered list, which splits
+the two cases the one recipe had been conflating, and a seventh step:
+
+```markdown
+Steps 3, 5, 6 and 7 are the *migration* path: they exist because the page
+already renders from Jinja. **A brand-new page has no Jinja twin**, so it takes
+a shorter route: step 2 declares `"spa": true, "legacy": false` straight away
+(there is no `false` → `true` flip later), its CSS is written in the React
+feature instead of extracted from a template (step 3), nothing is registered
+under `/_legacy` and no page test is re-pointed at it (steps 5 and 6), and
+there is no second head to mirror (step 7). What remains is: type the API
+(1), add the route entry (2), write the page (4), add a shell test and run the
+gates (the tail of 6).
+
+It also owes one step a flip never does: a new page is a **new route**, and
+both the selftest and the a11y gate iterate `web/gates/pages.json`. Run
+`.venv/bin/python scripts/list_web_routes.py --write` and commit the manifest,
+or the page is in neither run — `tests/test_web_pages_manifest.py` fails the
+PR rather than letting it land ungated. Flipping a page changes no route, so
+its manifest entry is already there.
+```
 
 ```markdown
 7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
