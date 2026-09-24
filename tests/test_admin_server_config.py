@@ -1216,6 +1216,7 @@ class TestDangerFields:
         assert row is not None
         params = json.loads(row[0]) if isinstance(row[0], str) else row[0]
         assert "instance.logo_svg" in params["danger_fields"]
+        assert resp.json()["danger_fields"] == params["danger_fields"] == ["instance.logo_svg"]
         # Not in danger_sections — `instance` itself is not gated.
         assert params["danger_sections"] == []
 
@@ -1243,6 +1244,7 @@ class TestDangerFields:
         assert row is not None
         params = json.loads(row[0]) if isinstance(row[0], str) else row[0]
         assert params["danger_fields"] == []
+        assert resp.json()["danger_fields"] == []
 
     def test_a_refused_field_save_writes_nothing_and_frees_the_lock(self, seeded_app, tmp_path, monkeypatch):
         """The gate runs inside the overlay write lock but before any write: a refused save leaves the overlay
@@ -1492,6 +1494,10 @@ class TestSinkValueValidation:
             # zsh runs code from a glob qualifier on a word like `.`: `(e<delim>code<delim>)`
             "a .(e0marker pwned0)",
             "a .(e:marker pwned:)",
+            # ASCII only: the launcher word keeps ASCII alphanumerics, so these would leave it blank
+            "東京",
+            "Účetnictví",
+            "_x",
             "../x",
             "x/y",
             "$(id)",
@@ -1511,7 +1517,6 @@ class TestSinkValueValidation:
         [
             "FoundryAI",
             "agnes-workspace",
-            "Účetnictví",
             "a.b_c-d",
             "",
         ],

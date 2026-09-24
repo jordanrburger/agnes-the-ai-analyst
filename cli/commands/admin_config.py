@@ -283,6 +283,10 @@ def apply_config(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
+    # The server says which gated leaves it treated as changed: clearing a leaf or resending the stored value is
+    # not one, which this command's own diff cannot tell. An older server does not say; the diff is the fallback.
+    if isinstance(body.get("danger_fields"), list):
+        touched_danger_fields = sorted(str(path) for path in body["danger_fields"])
     typer.echo(f"Applied {len(sections)} section(s): {', '.join(sorted(sections))}")
     if touched_danger:
         typer.echo(f"Danger-zone section(s) touched: {', '.join(touched_danger)}")

@@ -2107,7 +2107,7 @@ def get_custom_scripts() -> list[dict]:
     return out
 
 
-_WORKSPACE_DIR_NAME_RE = re.compile(r"\w[\w.-]{0,63}")
+_WORKSPACE_DIR_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 def is_safe_workspace_dir_name(value: str) -> bool:
@@ -2115,9 +2115,10 @@ def is_safe_workspace_dir_name(value: str) -> bool:
 
     The guide prints it inside ``mkdir -p ~/<name>``, ``cd ~/<name>`` and a ``yolo()`` function it tells the
     analyst to append to ``~/.zshrc`` (a PowerShell profile on Windows), and HTML escaping is not shell
-    quoting. Letters and digits of any script, ``_``, ``.`` and ``-`` (never first), and nothing else: a
-    space splits the word, and a parenthesis is enough for zsh to run code (``.(e:cmd:)`` is a glob
-    qualifier), so neither is allowed.
+    quoting. ASCII letters and digits, ``_``, ``.`` and ``-`` (the first is a letter or digit), and nothing
+    else: a space splits the word, a parenthesis is enough for zsh to run code (``.(e:cmd:)`` is a glob
+    qualifier), and the launcher word (``src.launcher_word``) keeps ASCII alphanumerics only, so a name
+    without one would leave the guide with a blank command.
     """
     return _WORKSPACE_DIR_NAME_RE.fullmatch(value) is not None
 

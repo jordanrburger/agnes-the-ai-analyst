@@ -19,7 +19,9 @@
   confirmation and no distinct audit signal. `POST /api/admin/server-config`
   now answers 400 until `confirm_danger: true` is sent (`agnes admin config apply
   --confirm-danger`, or the dialog in `/admin/server-config`), and the audit row
-  records `danger_fields`. The gate is per leaf, not per section, and fires only
+  records `danger_fields`, and so does the response, which `agnes admin config
+  apply` now reads to say which leaves it treated as changed. The gate is per
+  leaf, not per section, and fires only
   on an actual change to a non-empty value: the editor resends every leaf of the
   section it saves, so a routine edit to `instance.name`, `subtitle` or `theme`
   is unaffected, and so is resending the stored value or clearing a field. The
@@ -30,8 +32,8 @@
   Automation that applies one of these leaves without the flag now gets the 400.
 - **BREAKING (rare)** An `instance.workspace_dir` (or
   `AGNES_WORKSPACE_DIR_NAME`) with a space, a parenthesis or any character other
-  than letters, digits, `.`, `_` and `-` (at most 64, not starting with `.` or
-  `-`) is no longer used: the name derived from the brand is used instead, and a
+  than ASCII letters, digits, `.`, `_` and `-` (at most 64, starting with a letter
+  or digit) is no longer used: the name derived from the brand is used instead, and a
   warning names the value once. The install guide prints the folder name
   unquoted inside `mkdir -p ~/<name>`, `cd ~/<name>` and a `yolo()` function it
   tells the analyst to append to `~/.zshrc`; a space splits the word there, and in

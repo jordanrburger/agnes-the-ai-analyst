@@ -288,7 +288,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
     if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
         raise HTTPException(
             status_code=422,
-            detail="instance.workspace_dir must be a plain folder name: letters, digits, '.', '_' and '-'",
+            detail="instance.workspace_dir must be a plain folder name: ASCII letters, digits, '.', '_' and '-'",
         )
 
     for key in THEME_CSS_VAR_MAP:
@@ -1445,6 +1445,11 @@ _DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
 # deliberately outside this gate: it is not markup, and the welcome-template,
 # prompts and workspace-prompt endpoints replace the whole prompt with no
 # confirmation, so gating one leaf would leave the class open.
+#
+# The confirmation belongs to THIS endpoint (the server-config editor and
+# `agnes admin config apply`); other admin endpoints that write rendered
+# content, such as the welcome template and the prompt endpoints, are separate
+# and are not gated by it.
 #
 # `tests/test_instance_leaf_escaping.py` renders every text leaf as a markup
 # canary and fails when one that is not listed here comes out unescaped.
@@ -4818,6 +4823,9 @@ async def update_server_config(
         "sections_effect": sections_effect,
         "sections_updated": sorted(request.sections.keys()),
         "diff_count": len(diff),
+        # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
+        # stored value is not one, which a client's own diff cannot tell.
+        "danger_fields": danger_fields,
     }
 
 

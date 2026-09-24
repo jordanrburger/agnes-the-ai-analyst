@@ -49,6 +49,17 @@ def test_a_messy_folder_gets_the_same_launcher_word_on_both_sides(workspace_dir)
     assert launcher_word(workspace_dir) == _launcher_word(workspace_dir)
 
 
+@pytest.mark.parametrize("override", ["東京", "Účetnictví", "___", "Acme-Data", "My Team AI"])
+def test_the_launcher_word_is_never_blank_whatever_the_override_says(override, monkeypatch):
+    """The folder name and the launcher word come from the same string: an override the word cannot be derived
+    from (all non-ASCII, only punctuation) would leave the guide with a blank command and `agnes init` with no
+    launcher, so it is not accepted."""
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme")
+    monkeypatch.setenv("AGNES_WORKSPACE_DIR_NAME", override)
+
+    assert get_workspace_launcher_word() != ""
+
+
 def test_launcher_word_is_shell_safe(monkeypatch):
     """Whatever the folder is called, the word must be typeable as a command."""
     monkeypatch.setenv("AGNES_WORKSPACE_DIR_NAME", "Acme-Data.Analyst_2026")

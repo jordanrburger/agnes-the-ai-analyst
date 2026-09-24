@@ -59,7 +59,7 @@ instance:
                                      # above still win. Env override: AGNES_BRAND_FILE.
                                      # Unset → the bundled look, byte-for-byte as today.
                                      # See docs/branding.md.
-  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name (letters, digits, . _ - only: the
+  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name (ASCII letters, digits, . _ - only: the
                                      # install guide prints it unquoted in shell commands, and a space
                                      # or parenthesis is not safe there) for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from

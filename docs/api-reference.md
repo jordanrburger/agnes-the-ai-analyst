@@ -759,21 +759,25 @@ that are raw markup by design — `logo_svg`, `logo_mark_svg`, `support`, `overv
 unescaped for everyone, the pre-auth login page included. Only an actual change to
 a non-empty value counts: resending the stored value, resending a blank default or
 clearing the field needs no confirmation. `GET /api/admin/server-config` lists these
-as `danger_fields`. The comparison is exact, line breaks included: in a script a newline
-ends a `//` comment, so moving one is an edit (the editor's text inputs cannot carry line
-breaks, so the page sends a multi-line value it did not touch back exactly as it was
-stored). Three leaves that are not markup but reach a page in a way HTML escaping cannot
-fix are validated instead of
-confirmed, and only when the save CHANGES them (a stored value that predates the check
-never blocks an unrelated save): `instance.privacy_policy_url` (a link on the login page
-and in every footer, and the target `/privacy` redirects to) must be an `http(s)` URL or a
-relative link, so `javascript:`, `data:` and `mailto:` are refused; `instance.workspace_dir`
-(printed unquoted inside shell commands, where a space splits it and a parenthesis lets zsh
-run code) may only hold letters, digits, `.`, `_` and `-`; a `theme.*` colour, font or
-radius value
-(written into a `<style>` declaration) may not contain `;`, quotes, `&`, braces, `<`, `>`,
-`@`, a backslash, a comment, `url(` or `expression(` — all answer 422. The retired
-`theme.font_url` reaches no declaration and is not checked.
+as `danger_fields`, and the POST response's `danger_fields` lists the ones that save
+treated as changed. The comparison is exact, line breaks included: in a script a
+newline ends a `//` comment, so moving one is an edit (the editor's text inputs cannot
+carry line breaks, so the page sends a multi-line value it did not touch back exactly
+as it was stored). The confirmation belongs to this endpoint: other admin endpoints
+that write rendered content (the welcome template, the prompt endpoints) are separate
+and not gated by it.
+
+Three leaves that are not markup but reach a page in a way HTML escaping cannot fix are
+validated instead of confirmed, and only when the save CHANGES them (a stored value
+that predates the check never blocks an unrelated save), each answering 422:
+`instance.privacy_policy_url` (a link on the login page and in every footer, and the
+target `/privacy` redirects to) must be an `http(s)` URL or a relative link, so
+`javascript:`, `data:` and `mailto:` are refused; `instance.workspace_dir` (printed
+unquoted inside shell commands, where a space splits it and a parenthesis lets zsh run
+code) may only hold ASCII letters, digits, `.`, `_` and `-`; a `theme.*` colour, font
+or radius value (written into a `<style>` declaration) may not contain `;`, quotes,
+`&`, braces, `<`, `>`, `@`, a backslash, a comment, `url(` or `expression(`. The
+retired `theme.font_url` reaches no declaration and is not checked.
 
 An env-var reference (`${VAR}`) is accepted only in a credential field (a key
 such as `api_key`, `client_secret` or `password`) outside `connectors`, and only

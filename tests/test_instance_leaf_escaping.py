@@ -376,6 +376,10 @@ HOSTILE_WORKSPACE_DIRS = [
     # zsh runs code from a glob qualifier on a word like `.`: `(e<delim>code<delim>)`
     "a .(e0marker pwned0)",
     "a .(e:marker pwned:)",
+    # ASCII only: the launcher word keeps ASCII alphanumerics, so these would leave it blank
+    "東京",
+    "Účetnictví",
+    "_x",
     "a =(marker)",
     "a <(marker)",
     "a\nb",
@@ -397,7 +401,7 @@ def test_a_workspace_dir_that_the_guides_unquoted_commands_cannot_carry_is_not_u
     assert f"~/{value}" not in html
 
 
-@pytest.mark.parametrize("value", ["FoundryAI", "agnes-workspace", "Účetnictví", "a.b_c-d"])
+@pytest.mark.parametrize("value", ["FoundryAI", "agnes-workspace", "a.b_c-d"])
 def test_a_plain_workspace_dir_is_used_as_given(value, tmp_path, monkeypatch):
     _write_overlay(tmp_path, monkeypatch, {"brand": "Acme", "workspace_dir": value})
     import app.instance_config as ic
