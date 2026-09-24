@@ -11,7 +11,7 @@ Key responsibilities:
   (relative to ``CONFIG_DIR``, like instance.yaml) > the bundled default
   ``config/brands/agnes-paper.json``.
 - Validate it against ``config/schemas/brand.schema.json`` (Draft 2020-12) and
-  cache the parsed brand keyed by (path, mtime).
+  cache the parsed brand keyed by (path, mtime, ctime).
 - Derive: the ``--ds-*``/legacy overrides for the Jinja chrome (ONLY when an
   operator brand is active), the scoped "R G B" tokens for the SPA mount, the
   nav style implied by ``shell``, and WCAG AA contrast findings.
@@ -37,6 +37,7 @@ import json
 import logging
 import os
 import re
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -147,6 +148,15 @@ def is_brand_configured() -> bool:
 #: caused it and branding stayed off until the file was edited or the process
 #: restarted. It only ever invalidates more, never less.
 _BRAND_CACHE: dict[tuple[str, int, int], Brand | BrandError] = {}
+#: Guards every mutation of the cache above. The cache is read from
+#: FastAPI's threadpool on every themed render, and replacing a mounted
+#: brand file makes two of those threads evict the same stale key at once:
+#: unlocked, the second deletion raised ``KeyError`` and a walk concurrent
+#: with an insert raised ``RuntimeError``, failing the requests in flight
+#: at exactly the moment an operator is watching. The read itself stays
+#: OUTSIDE the lock — parsing and validating a brand under it would
+#: serialise every render behind one file read.
+_CACHE_LOCK: Final = threading.Lock()
 _warned_keys: set[str] = set()
 
 
@@ -159,7 +169,8 @@ def _warn_once(key: str, message: str) -> None:
 
 def reset_brand_cache() -> None:
     """Test hook: forget loaded brands and one-time warnings."""
-    _BRAND_CACHE.clear()
+    with _CACHE_LOCK:
+        _BRAND_CACHE.clear()
     _warned_keys.clear()
 
 
@@ -169,22 +180,31 @@ def _load_cached(path: Path) -> Brand:
     Storing an entry evicts only the *other states of the same path*, never the
     whole cache: an operator brand and the bundled default are both live at
     once on the fallback path, and clearing wholesale made each eviction cost
-    the other a re-read.
+    the other a re-read. That eviction plus the insert it belongs to are one
+    atomic step under :data:`_CACHE_LOCK`; the file read is deliberately not.
     """
     try:
         stat = path.stat()
     except OSError as exc:
         raise BrandError(f"brand file not found: {path}") from exc
     key = (str(path), stat.st_mtime_ns, stat.st_ctime_ns)
-    cached = _BRAND_CACHE.get(key)
+    with _CACHE_LOCK:
+        cached = _BRAND_CACHE.get(key)
     if cached is None:
         try:
-            cached = load_brand(path)
+            loaded: Brand | BrandError = load_brand(path)
         except BrandError as exc:
-            cached = exc
-        for stale in [k for k in _BRAND_CACHE if k[0] == key[0]]:
-            del _BRAND_CACHE[stale]
-        _BRAND_CACHE[key] = cached
+            loaded = exc
+        with _CACHE_LOCK:
+            # Another thread may have read the same new file state while this
+            # one parsed. Its entry is this one's answer, and deferring to it
+            # keeps each file state to a single eviction pass.
+            cached = _BRAND_CACHE.get(key)
+            if cached is None:
+                for stale in [k for k in _BRAND_CACHE if k[0] == key[0]]:
+                    del _BRAND_CACHE[stale]
+                _BRAND_CACHE[key] = loaded
+                cached = loaded
     if isinstance(cached, BrandError):
         # A fresh error: re-raising the stored instance would accrete one
         # traceback frame per call for the life of the process.

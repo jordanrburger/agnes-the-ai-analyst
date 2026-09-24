@@ -297,3 +297,58 @@ def test_a_permission_repair_is_picked_up(tmp_path, monkeypatch):
 
     path.chmod(0o644)
     assert branding.get_brand().id == "example-brand"
+
+
+def test_concurrent_reloads_of_a_changed_brand_serve_it_instead_of_raising(tmp_path, monkeypatch):
+    """Two threads that both miss the cache for one new file state both run the
+    eviction that replaces the path's older entries. Evicting outside a lock, the
+    second thread deleted a key the first had already removed (`KeyError`) — or
+    walked the dict while the first inserted (`RuntimeError`) — so editing a
+    mounted brand file could fail the requests in flight at that moment, which is
+    exactly when an operator is watching. The cache is shared mutable state read
+    from FastAPI's threadpool on every themed render; neither a brand nor the
+    fallback may ever leave `get_brand()` as an exception.
+
+    The interleaving is forced rather than raced for: a cache that parks the
+    first deletion until the second thread also reaches one puts both threads in
+    the eviction holding the same stale key, which is the collision itself.
+    """
+    import os
+    import threading
+
+    path = _write(tmp_path, VALID)
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+    branding.get_brand()  # one state cached, so the next read has something to evict
+
+    collide = threading.Barrier(2, timeout=1)
+
+    class _ParkFirstDeletion(dict):
+        def __delitem__(self, key):
+            try:
+                collide.wait()
+            except threading.BrokenBarrierError:
+                pass  # the fixed loader serialises, so the second party never arrives
+            super().__delitem__(key)
+
+    monkeypatch.setattr(branding, "_BRAND_CACHE", _ParkFirstDeletion(branding._BRAND_CACHE))
+
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+
+    failures: list[BaseException] = []
+    results: list[str] = []
+
+    def _read():
+        try:
+            results.append(branding.get_brand().id)
+        except BaseException as exc:  # noqa: BLE001 — that nothing escapes is the assertion
+            failures.append(exc)
+
+    threads = [threading.Thread(target=_read) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert not failures, f"a concurrent brand reload raised {failures[0]!r}"
+    assert results == ["example-brand", "example-brand"]
