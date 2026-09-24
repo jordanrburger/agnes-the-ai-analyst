@@ -231,3 +231,66 @@ def test_the_fake_agent_switch_reaches_the_sandbox(spawn_env, monkeypatch):
 def test_without_the_switch_the_sandbox_env_carries_none(spawn_env, monkeypatch):
     monkeypatch.delenv("AGNES_RUNNER_FAKE_AGENT", raising=False)
     assert "AGNES_RUNNER_FAKE_AGENT" not in spawn_env()
+
+
+# ---------------------------------------------------------------------------
+# the multi-step ``__script__`` trigger (shell + MCP in one turn)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_script_finds_the_marker_mid_text():
+    text = 'Ticket DEMO-1 …\n__script__:[{"bash": "true"}, {"mcp": "gh.create_pull_request", "args": {}}] tail'
+    assert runner._parse_fake_script(text) == [{"bash": "true"}, {"mcp": "gh.create_pull_request", "args": {}}]
+
+
+@pytest.mark.parametrize(
+    "text", ["hello", "__script__:", "__script__:{not json", "__script__:[]", '__script__:[{"x": 1}]', "__script__:[1]"]
+)
+def test_parse_script_refuses_what_is_not_a_script(text):
+    assert runner._parse_fake_script(text) is None
+
+
+def test_a_script_runs_bash_then_mcp_and_threads_saved_output(broker, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_WORKDIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_GIT_BROKER", "1")
+    gate = _Gate(None)
+    script = [
+        # The git broker's insteadOf rewrite reaches the child's env: the
+        # relay is started before the first shell step.
+        {"bash": "git config --get-regexp '^url\\..*insteadof$' | sed 's/ .*//'; echo branch-7", "save_as": "out"},
+        {"mcp": "gh.create_pull_request", "args": {"title": "PR for @@out@@"}},
+    ]
+    frames = _drive(monkeypatch, gate, "__script__:" + json.dumps(script))
+
+    assert [s["tool_name"] for s in gate.seen] == ["Bash", "mcp__agnes__gh.create_pull_request"]
+    answer = next(f for f in frames if f["type"] == "assistant_message")["content"]
+    assert answer.startswith("script ok: 2/2 steps"), answer
+    call = broker.calls[-1]["envelope"]
+    assert call["path"] == "/api/mcp/passthrough/tools/tid-1/call"
+    title = call["body"]["arguments"]["title"]
+    # the child saw `url.http://127.0.0.1:<port>/git/github.com/.insteadof`
+    assert "/git/github.com/.insteadof" in title and title.endswith("branch-7"), title
+    assert frames[-1] == {"type": "done"}
+
+
+def test_a_denied_step_stops_the_script(broker, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_WORKDIR", str(tmp_path))
+    marker = tmp_path / "ran"
+    frames = _drive(
+        monkeypatch,
+        _Gate("deny"),
+        "__script__:" + json.dumps([{"bash": f"touch {marker}"}, {"mcp": "gh.create_pull_request", "args": {}}]),
+    )
+    answer = next(f for f in frames if f["type"] == "assistant_message")["content"]
+    assert answer.startswith("script failed: 1/2 steps") and "denied: nope" in answer, answer
+    assert not marker.exists()
+    assert broker.calls == []
+
+
+def test_a_failing_shell_step_stops_the_script(broker, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_WORKDIR", str(tmp_path))
+    frames = _drive(
+        monkeypatch, _Gate(None), "__script__:" + json.dumps([{"bash": "echo boom; exit 3"}, {"bash": "true"}])
+    )
+    answer = next(f for f in frames if f["type"] == "assistant_message")["content"]
+    assert answer.startswith("script failed: 1/2 steps") and "boom" in answer, answer

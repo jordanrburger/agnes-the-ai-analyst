@@ -28,6 +28,7 @@ import asyncio
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import traceback
@@ -2331,6 +2332,88 @@ async def _fake_invoke_passthrough(tool_name: str, args: dict) -> dict:
         return {"ok": False, "status": 0, "text": f"{type(exc).__name__}: {exc}"}
 
 
+#: Scripted fake-agent trigger: ``__script__:<json list of steps>``. A
+#: multi-step turn for demos/E2E that need what a real coding agent does in
+#: one turn — shell out (``git clone`` / ``commit`` / ``push`` through the git
+#: broker) and then call MCP tools. Found anywhere in the message, like
+#: ``__mcp_call__``. Fake-agent mode only: the real loop never parses it.
+_FAKE_SCRIPT_MARKER = "__script__:"
+
+#: ``@@name@@`` in a later step is replaced by an earlier step's saved output
+#: (``"save_as": "name"``) — not ``{{ }}``, which the trigger's Jinja template
+#: would render first.
+_FAKE_SCRIPT_VAR_RE = re.compile(r"@@([A-Za-z_][A-Za-z0-9_]*)@@")
+
+
+def _parse_fake_script(text: str) -> list[dict] | None:
+    """The step list of a ``__script__`` message, or ``None``.
+
+    Each step is ``{"bash": "<command>"}`` or ``{"mcp": "<tool>", "args":
+    {...}}``, optionally with ``"save_as": "<name>"`` (the step's output
+    becomes ``@@<name>@@`` in later steps). Anything that is not a JSON list
+    of such objects is ``None`` (the message is then echoed like any other).
+    """
+    idx = text.find(_FAKE_SCRIPT_MARKER)
+    if idx < 0:
+        return None
+    raw = text[idx + len(_FAKE_SCRIPT_MARKER) :].lstrip()
+    try:
+        steps, _ = json.JSONDecoder().raw_decode(raw)
+    except ValueError:
+        return None
+    if not isinstance(steps, list) or not steps:
+        return None
+    for step in steps:
+        if not isinstance(step, dict) or not (isinstance(step.get("bash"), str) or isinstance(step.get("mcp"), str)):
+            return None
+    return steps
+
+
+def _fake_script_substitute(value: object, saved: dict[str, str]) -> object:
+    """``@@name@@`` → ``saved[name]`` in every string of ``value`` (recursive)."""
+    if isinstance(value, str):
+        return _FAKE_SCRIPT_VAR_RE.sub(lambda m: saved.get(m.group(1), m.group(0)), value)
+    if isinstance(value, dict):
+        return {k: _fake_script_substitute(v, saved) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fake_script_substitute(v, saved) for v in value]
+    return value
+
+
+async def _fake_run_bash(command: str, *, cwd: str, timeout: float) -> dict:
+    """Run one scripted shell step; ``{"ok", "exit_code", "text"}``, never raises.
+
+    The relay is started first so the git broker's ``insteadOf`` rewrite
+    (``_configure_git_broker_env``) is in this process's env and therefore in
+    the child's. ``stdin`` is ``/dev/null``: fd 0 is the runner's frame pipe,
+    already non-blocking under asyncio, and a child must not read from it.
+    """
+    try:
+        await _fake_ensure_relay()
+    except Exception as exc:  # noqa: BLE001 — shell steps may still run without a relay
+        print(f"fake script: relay not started ({exc})", file=sys.stderr, flush=True)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "bash",
+            "-c",
+            command,
+            cwd=cwd,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return {"ok": False, "exit_code": None, "text": f"timed out after {timeout:.0f}s"}
+        text = out.decode("utf-8", "replace")
+        return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "text": text[-2000:]}
+    except Exception as exc:  # noqa: BLE001 — a scripted fake reports, never crashes
+        return {"ok": False, "exit_code": None, "text": f"{type(exc).__name__}: {exc}"}
+
+
 async def _fake_agent_loop(
     queue: "asyncio.Queue[dict]",
     *,
@@ -2367,6 +2450,13 @@ async def _fake_agent_loop(
       ``/api/mcp/passthrough`` → upstream. Emits ``tool_call`` /
       ``tool_result`` and an ``mcp_call ok: …`` / ``mcp_call denied: …`` /
       ``mcp_call failed: …`` answer.
+    - ``__script__:<json list>`` (anywhere in the message) — a multi-step
+      turn: each ``{"bash": cmd}`` / ``{"mcp": tool, "args": {...}}`` step
+      takes the ApprovalGate like ``__mcp_call__`` does, then runs (Bash in
+      the sandbox with the git broker's ``insteadOf`` env, MCP through the
+      relay); the first denied or failing step ends the script. ``save_as``
+      makes a step's output available to later steps as ``@@name@@``.
+      Answers ``script ok|failed: n/N steps`` plus one line per step.
 
     Both gate triggers also honour ``stop_signal``: when a round-trip ends
     with nobody having answered, the turn emits the human-timeout error
@@ -2428,6 +2518,83 @@ async def _fake_agent_loop(
                 # Concurrent task: the loop must keep reading stdin so the
                 # approval_decision frame can reach gate.resolve above.
                 _spawn(_run_gate(tool_call))
+                continue
+            script = _parse_fake_script(text) if gate is not None else None
+            if script is not None and gate is not None:
+
+                async def _run_script(steps: list[dict]) -> None:
+                    saved: dict[str, str] = {}
+                    lines: list[str] = []
+                    ok = True
+                    for n, raw_step in enumerate(steps, 1):
+                        step = _fake_script_substitute(raw_step, saved)
+                        assert isinstance(step, dict)
+                        call_id = f"fake_{uuid.uuid4().hex[:12]}"
+                        if isinstance(step.get("bash"), str):
+                            tool_name, tool_input = "Bash", {"command": step["bash"]}
+                        else:
+                            tool_name = str(step["mcp"])
+                            if not tool_name.startswith(_MCP_TOOL_PREFIX):
+                                tool_name = f"{_MCP_TOOL_PREFIX}{_AGNES_MCP_SERVER_NAME}__{tool_name}"
+                            tool_input = step.get("args") if isinstance(step.get("args"), dict) else {}
+                        _emit(
+                            {
+                                "type": "tool_call",
+                                "id": call_id,
+                                "tool_use_id": call_id,
+                                "tool": tool_name,
+                                "args": tool_input,
+                                "emitted_at": time.monotonic(),
+                            }
+                        )
+                        out = await gate.check({"tool_name": tool_name, "tool_input": tool_input}, call_id, {})
+                        if _turn_stopped():
+                            _emit_stop_notice()
+                            return
+                        hook = out.get("hookSpecificOutput") or {}
+                        if hook.get("permissionDecision") == "deny":
+                            reason = str(hook.get("permissionDecisionReason") or "denied")
+                            result: dict = {"ok": False, "denied": True, "text": reason}
+                        elif tool_name == "Bash":
+                            result = await _fake_run_bash(
+                                tool_input["command"],
+                                cwd=os.environ.get("AGNES_WORKDIR") or os.getcwd(),
+                                timeout=per_tool_seconds,
+                            )
+                        else:
+                            result = await _fake_invoke_passthrough(tool_name, tool_input)
+                        _emit(
+                            {
+                                "type": "tool_result",
+                                "id": call_id,
+                                "tool_use_id": call_id,
+                                "tool": call_id,
+                                "result": result,
+                                "emitted_at": time.monotonic(),
+                            }
+                        )
+                        verdict = "denied" if result.get("denied") else ("ok" if result["ok"] else "failed")
+                        lines.append(f"step {n} {tool_name}: {verdict}: {str(result['text']).strip()[-300:]}")
+                        if isinstance(step.get("save_as"), str):
+                            saved[step["save_as"]] = str(result["text"]).strip()
+                        if not result["ok"]:
+                            ok = False
+                            break
+                    head = f"script {'ok' if ok else 'failed'}: {len(lines)}/{len(steps)} steps"
+                    _emit(
+                        {
+                            "type": "assistant_message",
+                            "content": head + "\n" + "\n".join(lines),
+                            "tokens_in": 1,
+                            "tokens_out": 1,
+                            "model": "fake",
+                        }
+                    )
+                    _emit({"type": "done"})
+
+                # Concurrent task for the same reason as __approval__ above:
+                # an unattended card is answered over stdin.
+                _spawn(_run_script(script))
                 continue
             parsed_mcp_call = _parse_fake_mcp_call(text) if gate is not None else None
             if parsed_mcp_call is not None and gate is not None:
