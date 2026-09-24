@@ -76,6 +76,46 @@ def test_glued_heading_and_qualified_sections():
     }
 
 
+@pytest.mark.parametrize(
+    "text, headline",
+    [
+        ("**BREAKING** **The picker is gone.** Use it.", "The picker is gone."),
+        ("**BREAKING:** **The flag is gone.** More.", "The flag is gone."),
+        ("**BREAKING (UI):** demo content removed. More.", "Demo content removed."),
+        ("**BREAKING (admin API): the route moved.** Detail.", "The route moved."),
+    ],
+)
+def test_every_breaking_marker_spelling_is_labelled(text, headline):
+    entry = whats_new._split_entry(text)
+    assert entry.breaking
+    assert entry.headline_md == headline
+
+
+def test_bullets_before_the_first_heading_become_overview():
+    text = """## [0.54.0] — 2026-05-12Activity Center build.
+
+Five surfaces:
+
+- **Audit log** — server-side actions.
+- **Telemetry** — invocations.
+
+### Added — Unified Activity page
+- **One page.**
+
+### Internal
+- **Hidden.**
+"""
+    v = whats_new.parse(text)[0]
+    by_name = {s.name: [e.headline_md for e in s.entries] for s in v.sections}
+    assert by_name == {"Overview": ["Audit log…", "Telemetry…"], "Added": ["One page."]}
+
+
+def test_internal_only_release_is_kept_without_sections():
+    text = "## [0.83.74] - 2026-08-18\n\n### Internal\n- **Refactor.**\n"
+    [v] = whats_new.parse(text)
+    assert v.version == "0.83.74" and v.sections == []
+
+
 def test_bold_lead_is_headline_and_rest_is_detail():
     added = whats_new.parse(SAMPLE)[0].sections[0].entries
     assert added[0].headline_md == "Data apps declare their packages."
@@ -122,7 +162,7 @@ def test_bundled_changelog_parses():
     """The real file must keep parsing — a format drift would empty the page."""
     versions = whats_new.load_versions()
     assert len(versions) > 100
-    assert all(v.sections for v in versions)
+    assert sum(1 for v in versions if v.sections) > 100
 
 
 @pytest.fixture

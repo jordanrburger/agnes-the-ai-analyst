@@ -11,6 +11,11 @@
 .wn-running strong { color: var(--ds-text-secondary); font-weight: 600; }
 
 .wn-news { background: var(--ds-surface); border: 1px solid var(--ds-border); border-left: 3px solid var(--ds-primary); border-radius: var(--ds-radius-md); padding: 16px 20px; margin-bottom: 24px; }
+/* news.html styles these under body.news-page only; restate them here. */
+.wn-news .news-intro { color: var(--ds-text-secondary); line-height: 1.55; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--ds-border-light); }
+.wn-news .news-intro p { margin: 0 0 8px; }
+.wn-news .news-intro p:last-child { margin-bottom: 0; }
+.wn-quiet { font-size: 13.5px; color: var(--ds-text-muted); margin: 4px 0 0; }
 .wn-news-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ds-primary); margin-bottom: 6px; }
 
 .wn-version { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); padding: 18px 22px; margin-bottom: 16px; scroll-margin-top: 16px; }
@@ -109,6 +114,7 @@
         one "Show N more" button at the end of the release. -#}
     {% set total = v.sections | map(attribute='entries') | map('length') | sum %}
     {% set ns = namespace(n=0) %}
+    {% if not v.sections %}<p class="wn-quiet">No user-facing changes in this release.</p>{% endif %}
     {% for s in v.sections %}
     {% set first = ns.n %}
     {% set ns.n = ns.n + (s.entries | length) %}

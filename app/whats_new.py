@@ -40,7 +40,13 @@ HIDDEN_SECTIONS = frozenset({"internal", "test", "review", "tracker-only", "docu
 #: Changes a release shows before its "Show N more" button.
 PREVIEW_ENTRIES = 15
 #: Display order; anything unlisted follows in file order.
-SECTION_ORDER = ("Added", "Changed", "Security", "Deprecated", "Removed", "Fixed")
+SECTION_ORDER = ("Overview", "Added", "Changed", "Security", "Deprecated", "Removed", "Fixed")
+#: Name for the bullets some older releases list before their first heading.
+OVERVIEW_SECTION = "Overview"
+#: Every historical spelling of the breaking marker: ``**BREAKING**`` (the
+#: current form), ``**BREAKING:**``, ``**BREAKING (ops):**``, and a whole bold
+#: lead that opens with it (``**BREAKING (admin API): the lead.**``).
+_BREAKING_MARKER_RE = re.compile(r"^\*\*BREAKING\b\s*(?:\([^)]*\))?\s*:?\s*(?:\*\*\s*[:—-]?\s*)?")
 
 _VERSION_RE = re.compile(r"^## \[(?P<version>[^\]]+)\](?:\s*[-—–]\s*(?P<date>\d{4}-\d{2}-\d{2}))?")
 _SECTION_RE = re.compile(r"^### (?P<name>.+?)\s*$")
@@ -95,9 +101,17 @@ class Version:
 
 def _split_entry(text: str) -> Entry:
     text = text.strip()
-    breaking = text.startswith("**BREAKING**")
-    if breaking:
-        text = text[len("**BREAKING**") :].lstrip(" :—-")
+    marker = _BREAKING_MARKER_RE.match(text)
+    breaking = marker is not None
+    if marker:
+        rest = text[marker.end() :]
+        # When the marker closed its own bold span the lead starts fresh;
+        # otherwise it opened the lead's bold span, which stays open.
+        closed = marker.group(0).rstrip(" :—-").endswith("**")
+        text = rest.lstrip(" :—-") if closed else "**" + rest
+        # "**BREAKING (UI):** demo content removed" reads as a sentence once
+        # the marker is gone, so it starts with a capital.
+        text = re.sub(r"^(\*\*)?([a-z])", lambda m: (m.group(1) or "") + m.group(2).upper(), text)
     m = _BOLD_LEAD_RE.match(text)
     if m:
         lead = m["lead"].strip()
@@ -127,6 +141,7 @@ def parse(text: str) -> list[Version]:
     version: Version | None = None
     section: Section | None = None
     bullet: list[str] = []
+    headed = False  # has the current release reached its first ### heading?
 
     def open_section(heading: str) -> Section | None:
         m = _CATEGORY_RE.match(heading)
@@ -154,6 +169,7 @@ def parse(text: str) -> list[Version]:
             version = Version(vm["version"], vm["date"])
             versions.append(version)
             glued = _GLUED_SECTION_RE.search(raw[vm.end() :])
+            headed = glued is not None
             if glued:
                 section = open_section(glued["name"])
             continue
@@ -164,7 +180,10 @@ def parse(text: str) -> list[Version]:
             _flush_bullet(section, bullet)
             bullet = []
             section = open_section(sm["name"].strip())
+            headed = True
             continue
+        if section is None and not headed and raw.startswith(("- ", "* ")):
+            section = open_section(OVERVIEW_SECTION)
         if section is None:
             continue
         if raw.startswith(("- ", "* ")):
@@ -184,7 +203,9 @@ def parse(text: str) -> list[Version]:
     for v in versions:
         v.sections = [s for s in v.sections if s.entries]
         v.sections.sort(key=lambda s: order.get(s.name, len(order)))
-    return [v for v in versions if v.sections]
+    # A release with nothing user-facing (Internal only) is kept: an instance
+    # may be running it, and the page says so instead of skipping the number.
+    return versions
 
 
 def _render(version: Version) -> None:
