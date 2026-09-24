@@ -135,13 +135,13 @@ class TestReadinessSurvivesTheIsolation:
 
         assert _ready(_FakeContainer({"State": {"Health": {"Status": "starting"}}})) is False
 
-    def test_a_container_with_no_healthcheck_is_ready_once_running(self):
+    def test_a_container_with_no_healthcheck_is_probed_not_assumed(self):
         """A container started from a spec written before this change has no
-        health block. Treating that as never-ready would hang every app that
-        survived the upgrade without being recreated."""
+        health block, so it is probed by exec rather than assumed either way.
+        `_FakeContainer` cannot exec, which is the unknown case."""
         from services.apps_runner.api import _ready
 
-        assert _ready(_FakeContainer({"State": {}})) is True
+        assert _ready(_FakeContainer({"State": {}})) is False
 
 
 class _FakeContainer:
@@ -225,12 +225,14 @@ class TestLegacyContainersAreProbed:
 
         assert _ready(_ExecContainer({"State": {}}, exit_code=1)) is False
 
-    def test_a_probe_that_cannot_run_falls_back_to_running(self):
-        """An unexpected container shape converges instead of hanging until
-        the stale reaper fails it."""
+    def test_a_probe_that_cannot_run_is_not_ready(self):
+        """An unknown is not a success. A false "ready" sends people to an app
+        that does not answer; a false "not ready" leaves the row in
+        `deploying` until `reap-idle` marks it `error` — visible, and fixed by
+        a redeploy."""
         from services.apps_runner.api import _ready
 
-        assert _ready(_ExecContainer({"State": {}}, raises=True)) is True
+        assert _ready(_ExecContainer({"State": {}}, raises=True)) is False
 
 
 class _ExecContainer:

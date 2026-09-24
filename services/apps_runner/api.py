@@ -409,9 +409,14 @@ def _ready(container) -> bool:
     Probe it by running the same check INSIDE it, over the socket — calling it
     ready just because it is running would flip ``deploying`` to ``running``
     while the app is still booting, and the waking page reloads the moment
-    that happens. A probe that cannot run at all is the only case that falls
-    back to "running means ready", so an unexpected container shape still
-    converges instead of hanging until the stale reaper fails it.
+    that happens.
+
+    A probe that cannot run at all answers "not ready", not "ready". It is an
+    unknown, and the two ways to resolve an unknown are not symmetric: a false
+    "ready" sends people to an app that does not answer, while a false "not
+    ready" leaves the row in ``deploying`` until ``reap-idle`` marks it
+    ``error`` past ``_DEPLOY_STALE_TIMEOUT_S`` — visible, and recoverable by a
+    redeploy. Prefer the failure someone can see.
     """
     attrs = getattr(container, "attrs", None) or {}
     health = (attrs.get("State") or {}).get("Health")
@@ -421,7 +426,7 @@ def _ready(container) -> bool:
         rc = container.exec_run(_READY_PROBE)
         return int(getattr(rc, "exit_code", rc[0] if isinstance(rc, tuple) else 1)) == 0
     except Exception:  # noqa: BLE001 — status must not 500 because a probe misbehaved
-        return True
+        return False
 
 
 @app.get("/apps/{slug}/status")
