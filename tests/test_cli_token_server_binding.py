@@ -106,3 +106,14 @@ def test_explicit_override_still_wins(cfg, monkeypatch):
 
     with _with_token_override("explicit-token"):
         assert get_token() == "explicit-token"
+
+
+def test_chat_sandbox_relay_keeps_file_fallback(cfg, monkeypatch):
+    """The sandbox runner points AGNES_SERVER at its loopback relay; an empty
+    AGNES_TOKEN there still falls back to the file, as before."""
+    monkeypatch.setenv("AGNES_SESSION_ID", "chat_abc123")
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:41234/agnes-api")
+    monkeypatch.setenv("AGNES_TOKEN", "")
+    from cli.config import get_token
+
+    assert get_token() == "saved-token"

@@ -139,11 +139,13 @@ def _saved_token_belongs_elsewhere() -> bool:
     instance used to send the first instance's credential to the second
     instance's host. ``config.yaml``'s ``server`` is the saved token's
     provenance (every sign-in writes both); with none recorded there is nothing
-    to compare against and the legacy behavior stands.
+    to compare against and the legacy behavior stands. The chat sandbox is out
+    of scope: its runner rewrites ``AGNES_SERVER`` to the local relay, which
+    never matches a saved server, yet still reaches the same instance.
     """
     global _warned_server_mismatch
     env_server = os.environ.get("AGNES_SERVER")
-    if not env_server:
+    if not env_server or os.environ.get("AGNES_SESSION_ID"):
         return False
     saved_server = (load_config() or {}).get("server")
     if not saved_server or _normalize_server(env_server) == _normalize_server(str(saved_server)):

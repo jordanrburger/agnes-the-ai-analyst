@@ -545,6 +545,27 @@ def _guard_real_shell_config():
         )
 
 
+# CLI commands export these into `os.environ` in-process (`agnes auth login`,
+# `import-token`, the onboard code exchange, `setup`), and a test that only
+# `monkeypatch.delenv(..., raising=False)`s a variable that was not set records
+# nothing to restore — so the value leaked into the next test on the worker.
+# Harmless while the saved token was sent wherever AGNES_SERVER pointed; since
+# `get_token()` withholds a token saved for another server, a leaked
+# AGNES_SERVER signs every later CLI test out.
+_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER")
+
+
+@pytest.fixture(autouse=True)
+def _restore_cli_process_env():
+    before = {name: os.environ.get(name) for name in _CLI_PROCESS_ENV}
+    yield
+    for name, value in before.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
 @pytest.fixture(autouse=True)
 def _flea_guardrails_disabled_by_default(monkeypatch):
     """Default flea-market upload pipeline to OFF for every test.
