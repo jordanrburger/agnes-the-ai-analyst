@@ -1,0 +1,2 @@
+### Changed
+- **An unattended agent run that auto-denied a tool call is no longer filed as a clean success.** A scheduled, triggered or agent-API run has nobody to ask when its approval gate blocks a tool call, so it now closes with status `needs_attention` (instead of `succeeded`) when that happens, naming the denied tool in `attention_reason` — surfaced in the `/agents` Runs panel, `agnes agent runs`/`agnes agent run show`, and `GET /api/v1/agents/{slug}/runs`. A run that already failed, or that never hit an unattended denial, is unaffected.

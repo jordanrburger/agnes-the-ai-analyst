@@ -5602,14 +5602,16 @@ def register_foundation_tools(
 
         Use this to answer "how did last night go" before digging into a
         single run with ``agent_run_get``. A run whose ``needs_attention``
-        is true is waiting on a person — either it asked something
-        (``status="needs_input"``, the question is in ``attention_reason``)
-        or it failed.
+        is true is waiting on a person: it asked something
+        (``status="needs_input"``, the question is in ``attention_reason``),
+        it failed, or it succeeded but ran unattended and auto-denied a tool
+        call nobody was there to approve (``status="needs_attention"``, the
+        denied tool is in ``attention_reason``).
 
         Args:
             slug:         Agent slug (from ``agent_list``).
             status:       Optional filter — queued/running/succeeded/failed/
-                          needs_input/cancelled/expired.
+                          needs_input/needs_attention/cancelled/expired.
             trigger_kind: Optional filter — manual/chat/schedule/webhook/
                           delegation/api. ``chat`` is a turn taken in a
                           conversation (web, Slack, Telegram); ``manual`` is

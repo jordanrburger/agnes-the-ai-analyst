@@ -35,7 +35,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import TERMINAL_STATUSES
+from src.agent_runs import ATTENTION_STATUSES, TERMINAL_STATUSES
 
 _COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
@@ -44,6 +44,12 @@ _COLS = (
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms"
 )
+
+#: ``ATTENTION_STATUSES`` rendered once as a SQL ``IN`` literal — built here
+#: rather than hand-copied into each query, so a status added to the shared
+#: vocabulary (``src/agent_runs.py``) is picked up by both queries below
+#: without touching this file again.
+_ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES))
 
 #: Bound on one PAGE of runs a caller may ask for.
 MAX_LIMIT = 200
@@ -380,17 +386,18 @@ class AgentRunsPgRepository:
     def list_attention_for_owner(self, owner_user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """Unacknowledged questions and failures across one owner's agents.
 
-        The status filter mirrors ``src.agent_runs.ATTENTION_STATUSES``; the
-        ``acknowledged_at IS NULL`` half is the same predicate
-        ``needs_attention`` applies per row, pushed into SQL so the badge is
-        one query rather than a scan.
+        The status filter IS ``src.agent_runs.ATTENTION_STATUSES`` (built into
+        the ``IN`` clause below, not hand-copied) so a status added to that
+        set is picked up here automatically; the ``acknowledged_at IS NULL``
+        half is the same predicate ``needs_attention`` applies per row,
+        pushed into SQL so the badge is one query rather than a scan.
         """
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         f"SELECT {_COLS} FROM agent_runs "
-                        "WHERE owner_user_id = :o AND status IN ('needs_input', 'failed') "
+                        f"WHERE owner_user_id = :o AND status IN ({_ATTENTION_STATUSES_SQL}) "
                         "AND acknowledged_at IS NULL "
                         "ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
@@ -405,8 +412,8 @@ class AgentRunsPgRepository:
         with self._engine.connect() as conn:
             val = conn.execute(
                 sa.text(
-                    "SELECT COUNT(*) FROM agent_runs WHERE owner_user_id = :o "
-                    "AND status IN ('needs_input', 'failed') AND acknowledged_at IS NULL"
+                    f"SELECT COUNT(*) FROM agent_runs WHERE owner_user_id = :o "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL"
                 ),
                 {"o": owner_user_id},
             ).scalar()

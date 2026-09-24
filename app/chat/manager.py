@@ -631,6 +631,20 @@ class LiveSession:
     #: headless continuation that attaches after the turn ended can still
     #: report the cause (``app/chat/headless.py``). Reset with the kind.
     turn_error_message: str | None = None
+    #: How many of this turn's approval requests ``_resolve_if_unattended``
+    #: auto-denied because no client could ever answer them (``Surface.API``
+    #: with nobody watching). Counted rather than a flag: the number itself
+    #: is worth showing. Reset with the rest of the per-turn bookkeeping so a
+    #: stale count from a PRIOR turn on the same session can never leak into
+    #: this one's close.
+    turn_unattended_denials: int = 0
+    #: The first denied tool's name, kept for the close (``app/chat/
+    #: headless.py`` -> ``app/chat/agent_run_close.py`` /
+    #: ``app/api/agent_runtime.py``), which demotes an otherwise-``succeeded``
+    #: run to ``needs_attention`` (``src.agent_runs.unattended_denial_
+    #: outcome``) so the owner can tell a clean answer from one that worked
+    #: around a refusal it never got to weigh in on.
+    turn_unattended_denied_tool: str | None = None
     #: The open ``agent_runs`` row this turn is being recorded as (#2594),
     #: or ``None`` when the turn opens none — a session with no agent, the
     #: ``api`` surface (whose runs ``app/api/agent_runtime.py`` already
@@ -4264,8 +4278,21 @@ class ChatManager:
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
-                live.pending_approvals.pop(frame.get("request_id"), None)
+                retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
                 _record_approval_on_tool_call(live.turn_buffer, frame)
+                if frame.get("decision") == runner.UNATTENDED:
+                    # `_resolve_if_unattended` denied this on behalf of an
+                    # owner who was never asked — see that method's
+                    # docstring. Counted here, at the one seam every
+                    # `approval_resolved` frame passes through regardless of
+                    # which provider (native runner or kai engine) raised
+                    # it, rather than at the two `_resolve_if_unattended`
+                    # call sites, so a future third caller inherits the
+                    # bookkeeping for free.
+                    live.turn_unattended_denials += 1
+                    if live.turn_unattended_denied_tool is None:
+                        tool = retired_request.get("tool") if retired_request else None
+                        live.turn_unattended_denied_tool = str(tool) if tool else "unknown_tool"
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
             elif ftype == "error":
@@ -5163,6 +5190,8 @@ class ChatManager:
                 live.turn_tool_spans = {}
                 live.turn_error_kind = None
                 live.turn_error_message = None
+                live.turn_unattended_denials = 0
+                live.turn_unattended_denied_tool = None
                 # A fresh turn starts with a clean slate: the previous
                 # turn's cancel or budget stall must not colour the idle
                 # status this one ends on.

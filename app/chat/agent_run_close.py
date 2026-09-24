@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -164,12 +164,22 @@ def close_agent_run_for_job(
             error_code = str(turn_error.get("kind") or "turn_failed")
             error_message = str(turn_error.get("message") or error_code)
 
+        # A still-`succeeded` run whose turn auto-denied a tool call nobody
+        # was there to approve is flagged rather than closed clean — see
+        # `src.agent_runs.unattended_denial_outcome`. Never touches a run
+        # already `failed`: that status already has the owner's attention,
+        # and demoting it here would overwrite the real failure reason.
+        from src.agent_runs import unattended_denial_outcome
+
+        run_status, attention_reason = unattended_denial_outcome(result, run_status)
+
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
         repo.close_by_job_id(
             job["id"],
             run_status,
             summary=summarize_answer(result.get("answer")),
             session_id=session_id,
+            attention_reason=attention_reason,
             error_code=error_code,
             error_message=error_message,
             tokens_input=usage.get("input"),
