@@ -147,6 +147,22 @@ def test_asset_tags_dev_server_has_preamble_before_client() -> None:
     assert "http://localhost:5173/static/spa/@vite/client" in html
 
 
+def test_asset_tags_dev_server_on_ipv6_loopback() -> None:
+    """Vite listening on ``::1`` is a bracketed host — a valid origin, and the
+    default one on a machine that resolves localhost to IPv6 first."""
+    html = str(spa.asset_tags(None, dev_server="http://[::1]:5173"))
+    assert "http://[::1]:5173/static/spa/@vite/client" in html
+
+
+def test_asset_tags_ignores_whitespace_around_the_dev_server() -> None:
+    """A value read from a file carries its newline. Trimming it loads the dev
+    server the developer asked for; leaving it in would put a raw newline inside
+    the quoted import URL of the inline preamble module."""
+    html = str(spa.asset_tags(None, dev_server=" http://localhost:5173/\n"))
+    assert "http://localhost:5173/static/spa/@vite/client" in html
+    assert "\n" not in html.split("@vite/client")[0].split("import")[-1]
+
+
 @pytest.mark.parametrize(
     "dev_server",
     [
@@ -154,6 +170,7 @@ def test_asset_tags_dev_server_has_preamble_before_client() -> None:
         pytest.param("http://x</script><img src=x onerror=alert(1)>", id="script-close"),
         pytest.param('http://x"onload="alert(1)', id="double-quote"),
         pytest.param("javascript:alert(1)", id="not-http"),
+        pytest.param("http://localhost:5173\nalert(1)", id="embedded-newline"),
     ],
 )
 def test_asset_tags_rejects_a_dev_server_that_is_not_a_plain_url(
@@ -292,6 +309,18 @@ def test_dev_server_does_not_read_the_manifest(shell_app: TestClient, monkeypatc
     r = shell_app.get("/admin/widgets")
     assert r.status_code == 200
     assert "http://localhost:5173/static/spa/@vite/client" in r.text
+
+
+def test_an_unusable_dev_server_falls_back_to_the_built_bundle(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manifest is skipped for the dev server's sake, so a value the shell
+    cannot use must not also hide a bundle that is sitting on disk."""
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "not-a-url")
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert "assets/m.js" in r.text
+    assert 'role="alert"' not in r.text
 
 
 def test_real_route_list_is_valid() -> None:
