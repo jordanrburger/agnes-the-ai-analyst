@@ -32,6 +32,11 @@ SCRIPT = REPO / "scripts" / "list_web_routes.py"
 FIX = "run: .venv/bin/python scripts/list_web_routes.py --write  (then review and commit web/gates/pages.json)"
 
 
+def _render_page(name: str):
+    """A module-level renderer the stub route below delegates to — never called, only read."""
+    return templates.TemplateResponse(name, {})  # noqa: F821
+
+
 @pytest.fixture(scope="module")
 def routes_mod():
     spec = importlib.util.spec_from_file_location("list_web_routes", SCRIPT)
@@ -189,3 +194,23 @@ def test_write_still_reports_a_page_that_renders_html_without_declaring_it(
     ]
     assert "/reports" in captured.err, captured.err + captured.out
     assert code == 1, "an undeclared HTML page is a red result in --write mode too"
+
+
+def test_undeclared_html_routes_sees_a_page_that_renders_through_a_helper(routes_mod) -> None:
+    """The evidence is not always in the handler's own body.
+
+    A page handler is frequently a thin wrapper around a shared renderer, and a scan of the body
+    alone sees no ``TemplateResponse`` there — so the route would be classified as a non-page and
+    ship with no gate covering it, which is the one outcome this guard exists to prevent.
+    """
+    from fastapi import FastAPI
+
+    app = FastAPI()
+
+    def dashboard():
+        return _render_page("dashboard.html")
+
+    dashboard.__module__ = "app.web.router"
+    app.get("/dashboard")(dashboard)
+
+    assert routes_mod.undeclared_html_routes(app) == ["/dashboard"]

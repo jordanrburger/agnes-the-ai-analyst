@@ -43,6 +43,11 @@ else
 fi
 
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+# Is pid $1 the uvicorn THIS script started on THIS port? A pidfile outlives the process it
+# names and the OS reuses pid numbers, so `kill -0` proves a pid is alive, never that it is
+# ours. Without this, a pidfile left behind by a server that died would make `stop` — including
+# the workflow's unconditional cleanup — send SIGTERM to whatever process inherited the number.
+is_ours() { ps -ww -o command= -p "$1" 2>/dev/null | grep -qE -- "app\.main:app.*--port $PORT([^0-9]|\$)"; }
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
 # Bounded on purpose. A listener that accepts the connection and never answers holds curl
 # open with no deadline of its own, and every timeout below counts iterations rather than
@@ -141,7 +146,17 @@ case "${1:-}" in
     done
     give_up "gates server did not become healthy in ${READY_TIMEOUT}s; killing pid $PID. Tail of $LOG:" "$PID" ;;
   stop)
-    if running; then kill "$(cat "$PIDFILE")"; echo "stopped"; fi
+    if running; then
+      STOP_PID="$(cat "$PIDFILE")"
+      if is_ours "$STOP_PID"; then
+        kill "$STOP_PID"; echo "stopped"
+      else
+        # Not a refusal to clean up — a stale pidfile IS the whole thing to clean up here, and
+        # removing it is what lets the next `start` past the "already running" guard.
+        echo "pid $STOP_PID is alive but is not this script's uvicorn on port $PORT — the pidfile" >&2
+        echo "is stale; removing it without signalling that process." >&2
+      fi
+    fi
     rm -f "$PIDFILE" ;;
   url)
     echo "http://127.0.0.1:$PORT" ;;

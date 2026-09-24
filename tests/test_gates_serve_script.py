@@ -19,6 +19,8 @@ Key responsibilities:
   processes; ``start`` reports a server only when they are about the same one.
 - Every health probe is bounded, so a listener that never answers fails the
   command instead of hanging it past any timeout.
+- ``stop`` signals only a process it can identify as its own uvicorn: a pidfile
+  outlives the process it names, and pid numbers are reused.
 
 Design constraints:
 - No uvicorn: the script resolves it from ``$VIRTUAL_ENV/bin/uvicorn`` first, so
@@ -304,3 +306,34 @@ def test_a_server_that_never_becomes_healthy_is_not_left_running(free_port, tmp_
     with pytest.raises(OSError):
         os.kill(pid, 0)  # reaped, not orphaned
     assert not (REPO / "web" / "gates" / "output" / f"uvicorn-{free_port}.pid").exists()
+
+
+def run_serve(command: str, port: int, tmp_path: Path) -> subprocess.CompletedProcess:
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": str(tmp_path),
+        "AGNES_GATES_PORT": str(port),
+        "AGNES_GATES_DATA_DIR": str(tmp_path / "data"),
+    }
+    return subprocess.run(
+        [str(SERVE), command], capture_output=True, text=True, timeout=60, env=env, cwd=str(REPO), check=False
+    )
+
+
+def test_stop_never_signals_a_pid_it_did_not_start(free_port, tmp_path, live_pid, planted_pidfile) -> None:
+    """A pid number outlives the process that held it, and the next owner is a stranger.
+
+    A gates server that exits without running `stop` leaves its pidfile behind. Pid numbers wrap,
+    so that number is eventually handed to an unrelated process on the developer's machine — and
+    `stop`, which CI runs unconditionally in cleanup, would then kill it. Liveness is not identity:
+    the only evidence that a pid is ours is that it is running our uvicorn on our port.
+    """
+    pidfile = planted_pidfile(free_port, live_pid)
+
+    result = run_serve("stop", free_port, tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    os.kill(live_pid, 0)  # raises ProcessLookupError if `stop` killed the stranger
+    assert not pidfile.exists(), "a stale pidfile must still be cleaned up, or `start` stays blocked"
+    assert "stopped" not in result.stdout, result.stdout
+    assert "stale" in (result.stdout + result.stderr), result.stdout + result.stderr

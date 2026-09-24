@@ -80,6 +80,13 @@ listener that accepts the connection and never answers would otherwise hold
 rather than seconds, one such probe would hang `start` straight past the
 readiness deadline it exists to enforce.
 
+`stop` applies the same distinction to the other direction: a pid number
+outlives the process that held it and is eventually handed to something
+else, so `stop` kills the recorded pid only after `ps` confirms it is this
+script's uvicorn on this port. A pidfile whose pid now belongs to a stranger
+is removed without a signal — which is the whole cleanup a stale pidfile
+needs, and what lets the next `start` past the "already running" guard.
+
 ### What the gate server is, and what it is not
 
 `serve.sh` starts a server with `LOCAL_DEV_MODE=1`, which seeds the dev user
@@ -156,8 +163,10 @@ that returns a `TemplateResponse` without `response_class=HTMLResponse`
 inherits the app's JSON default, so it would be missing from the manifest
 *and* reported as no drift — the one way to ship a browser page that no gate
 has ever visited. `undeclared_html_routes` closes that: a route whose
-handler builds a `TemplateResponse` or an `HTMLResponse` while declaring
-neither fails the generator and `tests/test_web_pages_manifest.py`, naming
+handler builds a `TemplateResponse` or an `HTMLResponse` — in its own body
+or in a helper defined beside it, since a page handler is often a thin
+wrapper around a shared renderer — while declaring neither fails the
+generator and `tests/test_web_pages_manifest.py`, naming
 the route and the missing keyword — including under `--write`, which is
 when it matters most: regenerating is what you run after adding a page, and
 the manifest cannot carry the one page it cannot see, so `--write` writes
@@ -171,7 +180,7 @@ list.
 | `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. Parity only — see the a11y section. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
-| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. |
+| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. It runs **once per page**, not once per navigation: a legacy comparison renders both twins on one page, and a seed that inserts a row would otherwise leave them looking at different data. |
 | `globalMasks` | Applied to every page: `#toast-stack` and `.site-footer__build` (the footer's "updated Ns ago" is a live relative timestamp on every page). |
 
 A mask hides an element; it does not change layout. When the live thing

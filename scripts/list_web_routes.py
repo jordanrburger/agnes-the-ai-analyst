@@ -38,6 +38,7 @@ import argparse
 import inspect
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -74,6 +75,32 @@ def html_page_paths(app: Any) -> list[str]:
     return sorted(paths)
 
 
+def _rendering_sources(endpoint: Any) -> list[str]:
+    """The handler's own source plus that of any same-module function it calls, one level deep.
+
+    A page handler is often a thin wrapper: the ``TemplateResponse`` is built by a helper it
+    delegates to, and a body-only scan would see no evidence of HTML and call the route a
+    non-page — the exact silence this guard exists to break. One level is deliberate: it covers
+    the wrapper shape a route actually takes, while a scan that followed every call would end up
+    reading the framework. Resolution is through the endpoint's own globals, so a helper defined
+    beside it is found and an unrelated name that merely looks like a call is not.
+    """
+    try:
+        sources = [inspect.getsource(endpoint)]
+    except (OSError, TypeError):
+        return []
+    scope = getattr(endpoint, "__globals__", {})
+    for name in sorted(set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", sources[0]))):
+        helper = scope.get(name)
+        if not inspect.isfunction(helper) or helper is endpoint:
+            continue
+        try:
+            sources.append(inspect.getsource(helper))
+        except (OSError, TypeError):
+            continue
+    return sources
+
+
 def undeclared_html_routes(app: Any) -> list[str]:
     """Sorted paths of ``app.web.*`` GET routes that render HTML without declaring it.
 
@@ -85,10 +112,11 @@ def undeclared_html_routes(app: Any) -> list[str]:
     the fix being one keyword argument.
 
     The classification is the handler's own source, because that is where the evidence is: a route
-    that builds a ``TemplateResponse`` or an ``HTMLResponse`` serves a page. A handler that only
-    returns a ``RedirectResponse`` is an alias, not a page, and stays out of both lists — that is
-    what every non-HTML web route in this app is today. A handler whose source cannot be read
-    (a C extension, a lambda) is left alone rather than guessed at.
+    that builds a ``TemplateResponse`` or an ``HTMLResponse`` serves a page — directly, or through
+    a helper beside it (see ``_rendering_sources``). A handler that only returns a
+    ``RedirectResponse`` is an alias, not a page, and stays out of both lists — that is what every
+    non-HTML web route in this app is today. A handler whose source cannot be read (a C extension,
+    a lambda) is left alone rather than guessed at.
     """
     from fastapi.responses import HTMLResponse
     from fastapi.routing import APIRoute
@@ -105,11 +133,8 @@ def undeclared_html_routes(app: Any) -> list[str]:
         response_class = getattr(route.response_class, "value", route.response_class)
         if isinstance(response_class, type) and issubclass(response_class, HTMLResponse):
             continue
-        try:
-            source = inspect.getsource(route.endpoint)
-        except (OSError, TypeError):
-            continue
-        if any(marker in source for marker in renders_html):
+        sources = _rendering_sources(route.endpoint)
+        if any(marker in source for source in sources for marker in renders_html):
             paths.add(route.path)
     return sorted(paths)
 

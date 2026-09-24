@@ -12,6 +12,11 @@ const clocked = new WeakSet<Page>();
 /** Pages already carrying the mask stylesheet hook — tracked apart from the clock so the a11y gate
  *  can take the clock without the masks. */
 const masked = new WeakSet<Page>();
+/** Pages whose seed has already run. Unlike the clock, a seed is not idempotent in general — a
+ *  POST that inserts a row inserts it again — and both legacy comparisons audit two paths on ONE
+ *  page. Seeding a second time would leave the twins looking at different data, and the comparison
+ *  would then be about the seed rather than about the rewrite. */
+const seeded = new WeakSet<Page>();
 
 /** Install the fixed clock before the FIRST navigation on a page; a no-op on every later call. */
 export async function installClock(page: Page, _entry: PageEntry, _manifest: Manifest): Promise<void> {
@@ -81,7 +86,8 @@ export async function capture(page: Page): Promise<Buffer> {
  *  clock. Seed through `page.request` (API calls share the browser context's cookies) or `page.goto`
  *  (UI-driven seeding) — either way the later renderOnce sees the data. */
 export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
-  if (!entry.seed) return;
+  if (!entry.seed || seeded.has(page)) return;
+  seeded.add(page);
   await installClock(page, entry, manifest);
   const mod = (await import(`../seed/${entry.seed}.ts`)) as { seed: (page: Page) => Promise<void> };
   await mod.seed(page);
