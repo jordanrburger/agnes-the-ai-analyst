@@ -46,14 +46,14 @@ import sys
 import time
 import traceback
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import demo_common as dc  # noqa: E402
-from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright  # noqa: E402
+import demo_common as dc
+from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
 MAIN = dc.MAIN
 PY = sys.executable
@@ -121,7 +121,7 @@ def money(s: str) -> float:
 
 def load_plan(path: Path) -> dict:
     html = path.read_text(encoding="utf-8")
-    m = re.search(r'<script type="application/json" id="plan-data">(.*?)</script>', html, re.S)
+    m = re.search(r'<script type="application/json" id="plan-data">(.*?)</script>', html, re.DOTALL)
     if not m:
         raise SystemExit(f"{path}: no plan-data island (expected the checklist HTML the seed publishes)")
     return json.loads(m.group(1).replace("<\\/", "</"))
@@ -250,7 +250,10 @@ class Run:
     def region_revenue(self) -> dict[str, float]:
         """Current revenue by region straight from the demo data."""
         out = self.simulate("show")
-        return {m.group(1): float(m.group(2).replace(",", "")) for m in re.finditer(r"^\s+(\w+)\s+([\d,\.]+)\s*$", out, re.M)}
+        return {
+            m.group(1): float(m.group(2).replace(",", ""))
+            for m in re.finditer(r"^\s+(\w+)\s+([\d,\.]+)\s*$", out, re.MULTILINE)
+        }
 
     def data_state(self, key: str) -> dict:
         return dc.expect(self.api.get(f"/api/artifacts/{self.arts[key]['id']}/data"), 200)
@@ -342,8 +345,7 @@ def show_comments(page: Page, which: str) -> list[str]:
     page.get_by_role("combobox", name="Show").select_option(which)
     page.wait_for_load_state("networkidle")
     page.wait_for_function(
-        "() => { const l = document.getElementById('pd-comments-list');"
-        " return l && !/Loading/.test(l.textContent); }"
+        "() => { const l = document.getElementById('pd-comments-list'); return l && !/Loading/.test(l.textContent); }"
     )
     page.wait_for_timeout(300)
     return [norm(i.inner_text()) for i in comment_items(page).all()]
@@ -351,7 +353,7 @@ def show_comments(page: Page, which: str) -> list[str]:
 
 def doc_numbers(page: Page, label: str) -> str | None:
     # Card labels are upper-cased by CSS, and inner_text() reports them so.
-    m = re.search(re.escape(label) + r" (\$?[\d,]+)", text(page), re.I)
+    m = re.search(re.escape(label) + r" (\$?[\d,]+)", text(page), re.IGNORECASE)
     return m.group(1) if m else None
 
 
@@ -379,7 +381,11 @@ def table_column(page: Page, header: str) -> list[str]:
     table = page.locator("table").filter(has=page.get_by_role("columnheader", name=header, exact=True)).first
     headers = [norm(h.inner_text()) for h in table.locator("th").all()]
     idx = headers.index(header)
-    return [norm(r.locator("td").nth(idx).inner_text()) for r in table.locator("tbody tr").all() if r.locator("td").count() > idx]
+    return [
+        norm(r.locator("td").nth(idx).inner_text())
+        for r in table.locator("tbody tr").all()
+        if r.locator("td").count() > idx
+    ]
 
 
 def review_page(r: Run, page: Page, key: str) -> list[str]:
@@ -388,7 +394,9 @@ def review_page(r: Run, page: Page, key: str) -> list[str]:
     obs = []
     goto(page, r.review_url(key))
     if not page.url.rstrip("/").endswith("/review"):
-        obs.append(f"the /review link landed on {page.url.split('hub.localhost')[-1]} after the sign-in handoff; opened it again")
+        obs.append(
+            f"the /review link landed on {page.url.split('hub.localhost')[-1]} after the sign-in handoff; opened it again"
+        )
         goto(page, r.review_url(key))
     page.locator("#rv-frame").wait_for()
     page.wait_for_function("() => /\\d+ thread/.test((document.getElementById('rv-count')||{}).textContent||'')")
@@ -542,7 +550,9 @@ def c1_3(r: Run) -> str:
     page.wait_for_function("(b) => document.getElementById('asof').textContent !== b", arg=asof(page), timeout=60_000)
     page.wait_for_timeout(800)
     after = region_bars(page)
-    need(after.get("EU", 0) > before_bars.get("EU", 0), f"EU did not grow: {before_bars.get('EU')} -> {after.get('EU')}")
+    need(
+        after.get("EU", 0) > before_bars.get("EU", 0), f"EU did not grow: {before_bars.get('EU')} -> {after.get('EU')}"
+    )
     need(asof(page) != before_asof, "'Data as of' did not move")
     r.state["asof_1"] = asof(page)
     r.state["bars_1"] = after
@@ -569,7 +579,9 @@ def c1_4(r: Run) -> str:
     if page.locator("#rv-composer").is_visible():
         problems.append("the review page offers Dan a comment composer after selecting text")
     else:
-        obs.append("review page: no composer after selecting text ('" + norm(page.locator("#rv-closed").inner_text()) + "')")
+        obs.append(
+            "review page: no composer after selecting text ('" + norm(page.locator("#rv-closed").inner_text()) + "')"
+        )
     if problems:
         raise Nok("; ".join(problems + obs))
     return "; ".join(obs)
@@ -593,14 +605,22 @@ def c1_6(r: Run) -> str:
     lead = norm(page.get_by_role("combobox", name="Role for Leadership").locator("option:checked").inner_text())
     need((fin, lead) == ("Commenter", "Reader"), f"Finance={fin}, Leadership={lead}")
     open_section(page, "Data")
-    need(page.get_by_role("radio", name=re.compile(r"^Same data for everyone")).is_checked(), "'Same data for everyone' not selected")
+    need(
+        page.get_by_role("radio", name=re.compile(r"^Same data for everyone")).is_checked(),
+        "'Same data for everyone' not selected",
+    )
     account = norm(page.get_by_role("combobox", name="Technical account").locator("option:checked").inner_text())
     need(account == "Artifacts demo", f"technical account: {account!r}")
-    row = page.locator("#pd-data-queries-tbody tr").filter(has=page.locator("button.pd-sql-toggle", has_text="revenue_by_region"))
+    row = page.locator("#pd-data-queries-tbody tr").filter(
+        has=page.locator("button.pd-sql-toggle", has_text="revenue_by_region")
+    )
     row.get_by_role("button").click()
     sql = row.locator("xpath=following-sibling::tr[1]").locator("pre")
     sql.wait_for(timeout=5000)
-    need(re.match(r"\s*SELECT\b.*region", sql.inner_text(), re.I | re.S), f"SQL shown: {sql.inner_text()[:80]!r}")
+    need(
+        re.match(r"\s*SELECT\b.*region", sql.inner_text(), re.IGNORECASE | re.DOTALL),
+        f"SQL shown: {sql.inner_text()[:80]!r}",
+    )
     return "Finance=Commenter, Leadership=Reader; Same data for everyone, Artifacts demo; SQL expands"
 
 
@@ -675,8 +695,14 @@ def c2_4(r: Run) -> str:
     page = r.admin(r.detail_url("02"))
     panel = review_panel(page)
     need(panel["summary"].startswith("Approved — readers see their own data."), f"check state: {panel['summary']!r}")
-    need("approved for per-reader data" in panel["author"] and "not approved" not in panel["author"], f"author: {panel['author']!r}")
-    need(panel["note"].startswith("Checked by admin:"), f"who checked: {panel['note']!r}")
+    need(
+        "approved for per-reader data" in panel["author"] and "not approved" not in panel["author"],
+        f"author: {panel['author']!r}",
+    )
+    need(
+        panel["note"].startswith("Checked by ") and "admin:" not in panel["note"],
+        f"who checked (should be a name/email, not an internal id): {panel['note']!r}",
+    )
     need(SEED_APPROVAL_REASON in panel["note"], f"the admin's reason is not shown: {panel['note']!r}")
     need(panel["header"].endswith("data released"), f"Data header: {panel['header']!r}")
     r.shot("2.4-review-panel", page)
@@ -717,7 +743,9 @@ def c4_1(r: Run) -> str:
     page = r.anonymous()
     r.state["anon4"] = page
     goto(page, r.reader_url("04"))
-    need(page.get_by_role("heading", name="Password required").count() == 1, f"no password prompt: {text(page)[:100]!r}")
+    need(
+        page.get_by_role("heading", name="Password required").count() == 1, f"no password prompt: {text(page)[:100]!r}"
+    )
     return "'Password required' prompt"
 
 
@@ -785,8 +813,14 @@ def c5_1(r: Run) -> str:
     counts = norm(page.locator("#pd-comments-counts").inner_text())
     need(counts == "2 open · 1 addressed · 1 dismissed", f"counts: {counts!r}")
     need(len(items) == 2, f"{len(items)} open comments")
-    need(any("Is two working days still true" in i and "Alice Finance" in i for i in items), "Alice's question is not open")
-    need(any("Suggested rewrite of section 3 (Support)" in i and "document" in i for i in items), "the assistant's document comment is not open")
+    need(
+        any("Is two working days still true" in i and "Alice Finance" in i for i in items),
+        "Alice's question is not open",
+    )
+    need(
+        any("Suggested rewrite of section 3 (Support)" in i and "document" in i for i in items),
+        "the assistant's document comment is not open",
+    )
     return counts + "; open: Alice's question + the assistant's document comment"
 
 
@@ -811,10 +845,16 @@ def c5_2(r: Run) -> str:
 def c5_3(r: Run) -> str:
     page = r.admin(r.detail_url("05"))
     addressed = show_comments(page, "Addressed")
-    need(len(addressed) == 1 and "five working days" in addressed[0] and "Bob Sales" in addressed[0], f"Addressed: {addressed}")
+    need(
+        len(addressed) == 1 and "five working days" in addressed[0] and "Bob Sales" in addressed[0],
+        f"Addressed: {addressed}",
+    )
     need("addressed in v2" in addressed[0], f"Addressed item: {addressed[0][:120]!r}")
     dismissed = show_comments(page, "Dismissed")
-    need(len(dismissed) == 1 and "Should the NDA" in dismissed[0] and "Bob Sales" in dismissed[0], f"Dismissed: {dismissed}")
+    need(
+        len(dismissed) == 1 and "Should the NDA" in dismissed[0] and "Bob Sales" in dismissed[0],
+        f"Dismissed: {dismissed}",
+    )
     need("Note: Legal requires the NDA" in dismissed[0], "the dismissal note is not shown")
     every = show_comments(page, "All")
     need(len(every) == 4, f"All: {len(every)} comments")
@@ -852,7 +892,9 @@ def c5_5(r: Run) -> str:
     head = comment_items(page).filter(has_text="Suggested rewrite of section 3 (Support)").locator(".pd-comments__head")
     status = norm(head.inner_text())
     need("addressed in v2" in status, f"after marking: {status!r}")
-    comment_items(page).filter(has_text="Suggested rewrite of section 3 (Support)").get_by_role("button", name="Reopen").click()
+    comment_items(page).filter(has_text="Suggested rewrite of section 3 (Support)").get_by_role(
+        "button", name="Reopen"
+    ).click()
     page.wait_for_load_state("networkidle")
     page.wait_for_timeout(800)
     show_comments(page, "All")
@@ -867,7 +909,10 @@ def c5_6(r: Run) -> str:
     goto(page, r.detail_url("05"))
     items = [i for i in show_comments(page, "All") if COMMENT_MARKER not in i]
     need(len(items) == 4, f"Dan sees {len(items)} seeded comments")
-    need(page.get_by_role("textbox", name="Comment (Markdown)").filter(visible=True).count() == 0, "Dan has a comment field")
+    need(
+        page.get_by_role("textbox", name="Comment (Markdown)").filter(visible=True).count() == 0,
+        "Dan has a comment field",
+    )
     need(page.get_by_role("button", name="Post comment").filter(visible=True).count() == 0, "Dan has 'Post comment'")
     for name in ("Mark addressed in", "Dismiss", "Reopen", "Withdraw"):
         need(comment_items(page).get_by_role("button", name=name).count() == 0, f"Dan has a '{name}' button")
@@ -897,7 +942,11 @@ def c6_2(r: Run) -> str:
     need(len(items) == 1 and "Could the Sales roles open in December?" in items[0], f"Bob sees: {items}")
     if "You see only your own comments." in text(page):
         return "only his own comment; 'You see only your own comments.'"
-    hint = page.locator("#pd-comments p").filter(has_text=re.compile(r"you see (only )?your own", re.I)).filter(visible=True)
+    hint = (
+        page.locator("#pd-comments p")
+        .filter(has_text=re.compile(r"you see (only )?your own", re.IGNORECASE))
+        .filter(visible=True)
+    )
     need(hint.count(), "no hint that he sees only his own comments")
     return f"only his own comment; the hint's wording differs from the plan: '{norm(hint.first.inner_text())}'"
 
@@ -968,13 +1017,18 @@ def c7_3(r: Run) -> str:
     need(chosen == "Artifact watcher", f"agent selected: {chosen!r}")
     instr = page.get_by_role("textbox", name="What your agent does with each change").input_value()
     need(len(instr.strip()) > 20, "the instruction is empty")
-    need(page.get_by_role("link", name=re.compile(r"Review it in the agent builder")).is_visible(), "no 'Review it in the agent builder' link")
+    need(
+        page.get_by_role("link", name=re.compile(r"Review it in the agent builder")).is_visible(),
+        "no 'Review it in the agent builder' link",
+    )
     page.locator("[data-aw-submit]").click()
     stop = page.get_by_role("button", name="Stop watching")
     stop.wait_for(timeout=10_000)
     watch = norm(stop.locator("xpath=ancestor::li[1]").inner_text())
     need(watch.startswith("Artifact watcher"), f"saved watch: {watch!r}")
-    return f"'Artifact watcher' created with its instruction, selected, builder link shown; watch saved ('{watch[:50]}')"
+    return (
+        f"'Artifact watcher' created with its instruction, selected, builder link shown; watch saved ('{watch[:50]}')"
+    )
 
 
 @check("7.4")
@@ -1049,7 +1103,10 @@ def c8_1(r: Run) -> str:
     page.locator("#pd-readers-tbody tr").first.wait_for()
     readers = [norm(x.inner_text()) for x in page.locator("#pd-readers-tbody tr").all()]
     need(len(readers) == 2, f"readers: {readers}")
-    need(any(x.startswith("Bob Sales") for x in readers) and any(x.startswith("Carol Sales") for x in readers), f"readers: {readers}")
+    need(
+        any(x.startswith("Bob Sales") for x in readers) and any(x.startswith("Carol Sales") for x in readers),
+        f"readers: {readers}",
+    )
     need(all(" v1 " in f" {x} " for x in readers), f"versions: {readers}")
     opens = int(m.group(1))
     if opens != 2:
@@ -1091,7 +1148,7 @@ def c8_3(r: Run) -> str:
     row = page.locator("table tbody tr").filter(has=page.get_by_role("link", name=T["08"], exact=True))
     need(row.get_by_text("1 webhook ✓").count() == 1, "Test 08 has no '1 webhook ✓' badge under Mine")
     obs = f"listed; '1 webhook ✓' under Mine; Send test: '{test_result}'"
-    if not re.search(r"answered HTTP \d+|succeeded|delivered", test_result, re.I):
+    if not re.search(r"answered HTTP \d+|succeeded|delivered", test_result, re.IGNORECASE):
         raise Skip(obs + " (no answer from the receiver: egress)")
     return obs + " (the test POST reached example.com, which is not a webhook receiver)"
 
@@ -1107,7 +1164,10 @@ def c8_4(r: Run) -> str:
     err.wait_for(state="visible", timeout=10_000)
     msg = norm(err.inner_text())
     need("https" in msg.lower() or "public" in msg.lower(), f"the refusal does not explain the rule: {msg!r}")
-    need(page.locator("#pd-webhooks-tbody tr").filter(has_text=LOCAL_WEBHOOK_URL).count() == 0, "the local webhook was added")
+    need(
+        page.locator("#pd-webhooks-tbody tr").filter(has_text=LOCAL_WEBHOOK_URL).count() == 0,
+        "the local webhook was added",
+    )
     need(page.locator("#pd-webhooks-tbody tr").count() == before, "the webhook list changed")
     return f"refused: '{msg}'"
 
@@ -1116,7 +1176,10 @@ def c8_4(r: Run) -> str:
 
 
 def _access_groups(page: Page) -> list[str]:
-    return [norm(tr.locator("td").first.inner_text()).split(" ")[0] for tr in page.locator("#pd-access-tbody tr[data-access-group]").all()]
+    return [
+        norm(tr.locator("td").first.inner_text()).split(" ")[0]
+        for tr in page.locator("#pd-access-tbody tr[data-access-group]").all()
+    ]
 
 
 @check("9.1")
@@ -1144,7 +1207,10 @@ def _refused_change(r: Run, change: Callable[[Page], None]) -> str:
     open_section(page, "People & access")
     groups = sorted(_access_groups(page))
     need(groups == ["Finance", "Leadership"], f"sharing after the refusal: {groups}")
-    need(page.get_by_role("radio", name=re.compile(r"^Only the groups above")).is_checked(), "the link is no longer groups-only")
+    need(
+        page.get_by_role("radio", name=re.compile(r"^Only the groups above")).is_checked(),
+        "the link is no longer groups-only",
+    )
     art = dc.expect(r.api.get(f"/api/artifacts/{r.arts['09']['id']}"), 200)
     need(art.get("visibility") != "public", "the artifact became public")
     return f"refused: '{msg}'; still Finance + Leadership, not public"
@@ -1252,7 +1318,9 @@ def c11_1(r: Run) -> str:
 
 def _open_compare(page: Page, version: int) -> None:
     open_section(page, "Versions")
-    page.locator(f'#pd-versions-tbody tr[data-version="{version}"]').get_by_role("button", name="Compare with head").click()
+    page.locator(f'#pd-versions-tbody tr[data-version="{version}"]').get_by_role(
+        "button", name="Compare with head"
+    ).click()
     page.locator("#pd-compare-modal.is-open").wait_for()
     page.wait_for_function("() => /comparing/.test(document.getElementById('pd-compare-kind').textContent)")
 
@@ -1347,7 +1415,7 @@ def c12_2(r: Run) -> str:
     body.wait_for()
     need(body.locator("table").count() >= 1, "no cohort table in the full comment")
     t = norm(body.locator("table").first.inner_text())
-    need(re.search(r"cohort|july|jul", t, re.I), f"table: {t[:80]!r}")
+    need(re.search(r"cohort|july|jul", t, re.IGNORECASE), f"table: {t[:80]!r}")
     r.shot("12.2-full-comment", page)
     return "full comment with the cohort table"
 
@@ -1358,7 +1426,10 @@ def c12_3(r: Run) -> str:
     _open_compare(page, 1)
     _, _, added, _ = _diff(page)
     need(re.search(r"8 July|July 8", added), "no cohort finding from July 8 among the added lines")
-    rows = [(x.get_attribute("class") or "", norm(x.inner_text())) for x in page.locator("#pd-compare-diff .pd-diff__row").all()]
+    rows = [
+        (x.get_attribute("class") or "", norm(x.inner_text()))
+        for x in page.locator("#pd-compare-diff .pd-diff__row").all()
+    ]
     at = next((i for i, (_, t) in enumerate(rows) if "Next step" in t), None)
     need(at is not None and any("is-add" in c for c, _ in rows[at + 1 :]), "the 'Next step' section has no new text")
     return "v2 adds the July 8 cohort finding and a new 'Next step'"
@@ -1373,7 +1444,12 @@ def c13_1(r: Run) -> str:
     open_section(page, "People & access")
     empty = page.locator("#pd-access-empty")
     need(empty.is_visible() and "Not shared with any group yet." in norm(empty.inner_text()), "groups are listed")
-    who = norm(page.get_by_role("complementary").locator("dt", has_text="Who can open it").locator("xpath=following-sibling::dd[1]").inner_text())
+    who = norm(
+        page.get_by_role("complementary")
+        .locator("dt", has_text="Who can open it")
+        .locator("xpath=following-sibling::dd[1]")
+        .inner_text()
+    )
     need(who.startswith("Only you"), f"Who sees what: {who!r}")
     need(section_title(page, "Lifecycle").endswith("Draft"), f"lifecycle: {section_title(page, 'Lifecycle')!r}")
     return "Not shared with any group yet; Who sees what: Only you; Draft"
@@ -1388,7 +1464,7 @@ def c13_2(r: Run) -> str:
     need(T["13"] not in titles, "Test 13 is in Alice's list")
     goto(page, r.reader_url("13"))
     t = text(page)
-    need(re.search(r"doesn't exist|not found", t, re.I), f"the reader link for Alice: {t[:100]!r}")
+    need(re.search(r"doesn't exist|not found", t, re.IGNORECASE), f"the reader link for Alice: {t[:100]!r}")
     return f"not in her list ({len(titles)} rows); the link says 'This page doesn't exist'"
 
 
@@ -1461,7 +1537,10 @@ def c14_3(r: Run) -> str:
     panel = review_panel(page)
     need(panel["summary"].startswith("Held — the check found a way"), f"check state: {panel['summary']!r}")
     need(panel["note"].startswith("Checked by scan"), f"who checked: {panel['note']!r}")
-    need(panel["findings"].startswith("[high]") and "location.href" in panel["findings"], f"finding: {panel['findings'][:160]!r}")
+    need(
+        panel["findings"].startswith("[high]") and "location.href" in panel["findings"],
+        f"finding: {panel['findings'][:160]!r}",
+    )
     need("in code that reads the live-data helper" in panel["findings"], f"finding: {panel['findings'][:200]!r}")
     need(panel["header"].endswith("data held"), f"Data header: {panel['header']!r}")
     r.shot("14.3-flagged", page)
@@ -1486,7 +1565,10 @@ def c14_5(r: Run) -> str:
     review_panel(page)
     admin_decision(page, "Approve anyway", UT_APPROVAL_REASON)
     panel = review_panel(page)
-    need(panel["summary"].startswith("Approved — readers see their own data."), f"after Approve anyway: {panel['summary']!r}")
+    need(
+        panel["summary"].startswith("Approved — readers see their own data."),
+        f"after Approve anyway: {panel['summary']!r}",
+    )
     need(UT_APPROVAL_REASON in panel["note"], f"reason not shown: {panel['note']!r}")
     need(panel["header"].endswith("data released"), f"Data header: {panel['header']!r}")
     bob = own_rows(r.view_as("bob@example.com"), r.reader_url("15"), "bob@example.com", "EU")
@@ -1499,7 +1581,9 @@ def c14_6(r: Run) -> str:
     review_panel(page)
     admin_decision(page, "Revoke approval", UT_REVOKE_REASON)
     panel = review_panel(page)
-    need(panel["summary"].startswith("Held until an Admin approves this version."), f"after Revoke: {panel['summary']!r}")
+    need(
+        panel["summary"].startswith("Held until an Admin approves this version."), f"after Revoke: {panel['summary']!r}"
+    )
     need(panel["header"].endswith("data held"), f"Data header: {panel['header']!r}")
     bob = held_reader(r.view_as("bob@example.com"), r.reader_url("15"), HELD_ADMIN)
     return f"'Held until an Admin approves this version.'; Bob: {bob}"
@@ -1546,7 +1630,13 @@ def c15_1(r: Run) -> str:
 def c15_2(r: Run) -> str:
     page = r.admin(r.detail_url("16"))
     panel = review_panel(page)
-    need(panel["summary"].startswith("Approved"), f"check state: {panel['summary']!r}")
+    # The check itself passed (an admin approved it), but the version's own
+    # publisher is not an approved live-data author — the combined gate,
+    # not just the code review, decides the headline.
+    need(
+        panel["summary"].startswith("Held — the author of this version is not approved for per-reader data."),
+        f"check state: {panel['summary']!r}",
+    )
     need(SEED_APPROVAL_REASON in panel["note"], f"the admin's approval note: {panel['note']!r}")
     need(
         panel["author"].startswith("Held: the author of v") and f"“{AUTHORS_GROUP}”" in panel["author"],
@@ -1779,7 +1869,10 @@ def run(args: argparse.Namespace) -> int:
                         (out / f"trace-{cid}.txt").write_text(traceback.format_exc(), encoding="utf-8")
                     shot = r.shot(f"{cid}-NOK")
                     results[cid] = ("nok", reason + (f" [screenshot: {shot}]" if shot else ""))
-                print(f"  [{results[cid][0].upper():4}] {cid} ({time.monotonic() - t0:.0f}s) {results[cid][1][:160]}", flush=True)
+                print(
+                    f"  [{results[cid][0].upper():4}] {cid} ({time.monotonic() - t0:.0f}s) {results[cid][1][:160]}",
+                    flush=True,
+                )
             try:
                 if sec in TEARDOWN:
                     TEARDOWN[sec](r)
@@ -1788,7 +1881,7 @@ def run(args: argparse.Namespace) -> int:
             r.close_extra()
         browser.close()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     export = {
         "plan": "artifacts-user-test",
         "version": 1,

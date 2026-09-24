@@ -1418,18 +1418,28 @@
         function render(body) {
           box.hidden = !body.applies;
           const state = body.state;
-          summary.textContent = state ? (STATES[state] || state) : "Not checked yet — it starts when readers open this version.";
-          if (!body.automatic && state !== "approved") {
+          const author = body.author || {};
+          // The headline reflects the COMBINED gate: even a passed code
+          // review holds data when the version's publisher is not an
+          // approved live-data author.
+          if (state === "approved" && !author.approved) {
+            summary.textContent = "Held — the author of this version is not approved for per-reader data.";
+          } else {
+            summary.textContent = state ? (STATES[state] || state) : "Not checked yet — it starts when readers open this version.";
+          }
+          // Only when the hold is needs_admin FOR THE LACK of an automatic
+          // check (no model configured, or the check switched off) — not
+          // for a version the deterministic scan itself flagged.
+          if (!body.automatic && state === "needs_admin") {
             summary.textContent += " This instance has no automatic check (no server-side model, or the check is switched off), so an Admin approves each version.";
           }
           dot.classList.toggle("is-fresh", !!body.data_released);
           dot.classList.toggle("is-failed", state === "flagged" || state === "error" || !(body.author && body.author.approved));
-          const author = body.author || {};
           authorEl.textContent = author.approved
             ? "Author of v" + body.version + ": approved for per-reader data."
             : "Held: the author of v" + body.version + " is not approved for per-reader data — an Admin adds them to the “" + author.group + "” group in Admin → Access.";
           const bits = [];
-          if (body.reviewer) bits.push("Checked by " + body.reviewer + (body.reviewed_at ? " at " + body.reviewed_at : ""));
+          if (body.reviewer) bits.push("Checked by " + (body.reviewer_display || body.reviewer) + (body.reviewed_at ? " at " + body.reviewed_at : ""));
           if (body.note) bits.push(body.note);
           noteEl.textContent = bits.join(" — ");
           noteEl.hidden = !bits.length;

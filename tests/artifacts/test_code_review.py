@@ -355,6 +355,9 @@ def test_admin_approve_anyway_needs_a_reason_and_is_bound_and_revocable(env, mon
     out = cr.admin_decide(pub, number=None, decision="approve", reason="false positive", admin_id="u2", repo=svc.repo)
     assert out["previous_state"] == "flagged" and out["state"] == "approved" and out["data_released"]
     assert out["reviewer"] == "admin:u2" and out["note"] == "false positive"
+    # The raw id stays on `reviewer`; `reviewer_display` resolves it to the
+    # admin's own name/email (seeded with no name, so it falls back to email).
+    assert out["reviewer_display"] == "b@example.com"
     assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
     out = cr.admin_decide(pub, number=1, decision="revoke", reason="new concern", admin_id="u2", repo=svc.repo)
     assert out["state"] == "needs_admin"

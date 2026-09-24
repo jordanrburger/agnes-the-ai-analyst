@@ -101,6 +101,8 @@ def test_viewer_mode_needs_an_approved_author_then_an_admin_decision(
     body = approved.json()
     assert body["state"] == "approved" and body["data_released"] is True and body["previous_state"] == "needs_admin"
     assert body["reviewer"].startswith("admin:")
+    # The raw id stays internal; the panel shows a name/email instead.
+    assert not body["reviewer_display"].startswith("admin:")
 
     from src.repositories import audit_repo
 

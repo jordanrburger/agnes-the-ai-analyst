@@ -275,6 +275,7 @@ def status(artifact: dict, number: int | None = None, repo: Any = None) -> dict:
 
     author_id = version_author(version) if version else None
     author_ok = is_approved_author(author_id)
+    reviewer = (version or {}).get("code_review_reviewer")
     return {
         "artifact_id": artifact["id"],
         "data_mode": artifact.get("data_mode") or "none",
@@ -285,7 +286,8 @@ def status(artifact: dict, number: int | None = None, repo: Any = None) -> dict:
         "author": {"user_id": author_id, "approved": author_ok, "group": AUTHORS_GROUP},
         "author_message": None if author_ok else AUTHOR_HOLD[1],
         "findings": list((version or {}).get("code_review_findings") or []),
-        "reviewer": (version or {}).get("code_review_reviewer"),
+        "reviewer": reviewer,
+        "reviewer_display": _reviewer_display(reviewer),
         "note": (version or {}).get("code_review_note"),
         "policy": (version or {}).get("code_review_policy"),
         "current_policy": POLICY_VERSION,
@@ -294,6 +296,22 @@ def status(artifact: dict, number: int | None = None, repo: Any = None) -> dict:
         "automatic": automatic,
         "message": HOLDS[state][1] if state in HOLDS else None,
     }
+
+
+def _reviewer_display(reviewer: str | None) -> str | None:
+    """``code_review_reviewer`` for people, not machines: an admin override
+    (``admin:<id>``) resolves to that user's name/email; the deterministic
+    scan and a model id (already human-readable) pass through unchanged."""
+    if not reviewer or not reviewer.startswith("admin:"):
+        return reviewer
+    admin_id = reviewer[len("admin:") :]
+    try:
+        from src.repositories import users_repo
+
+        row = users_repo().get_by_id(admin_id) or {}
+    except Exception:  # noqa: BLE001 - a label must never fail the status call
+        row = {}
+    return str(row.get("name") or row.get("email") or reviewer)
 
 
 def _iso(value: Any) -> str | None:
