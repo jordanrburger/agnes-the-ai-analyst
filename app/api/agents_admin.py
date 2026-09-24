@@ -45,8 +45,8 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
     agent_artifacts_repo,
-    agent_execution_profiles_repo,
     agent_credentials_repo,
+    agent_execution_profiles_repo,
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
@@ -385,6 +385,15 @@ def _serialize(
             info = owner_names.get(owner_id)
             if info:
                 out["owner_name"] = info.get("name") or info.get("email")
+            # TEAG-220: `(owner_user_id, slug)` is the only unique key on
+            # `agents.slug` (`AgentsRepository.get_by_slug`), so the real
+            # slug is meaningless outside its owner's namespace — a grantee
+            # who calls a runtime route (`/api/v1/agents/{slug}/...`) with it
+            # 404s. `get_runnable_by_slug` already falls back to treating a
+            # non-owner's `slug` argument as the target's id; report that id
+            # here under the same `slug` field so a caller who round-trips
+            # this listing into `agent_ask`/`/responses` actually resolves.
+            out["slug"] = out["id"]
     if uid is not None and auth is not None:
         # Additive projection (spec §5.7) — one function computes what the
         # web page's own `agentCard`/`agentCounts`/`ownedByHtml` JS derives
