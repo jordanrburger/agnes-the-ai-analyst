@@ -20,7 +20,8 @@ Design constraints:
   value can never close the ``<script>`` element.
 - Every flipped page keeps its Jinja twin at ``/_legacy<path>`` (registered in
   app/web/router.py, not here) so the parity gates have a reference rendering.
-- A missing bundle renders a visible ``role="alert"`` message, never a 500.
+- A missing, unreadable or malformed bundle manifest renders a visible
+  ``role="alert"`` message, never a 500.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Final
@@ -55,6 +57,10 @@ DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
 GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}
 CHROMES: Final = frozenset({"admin", "app"})
+
+# A dev-server value that is a plain http(s) origin (+ optional path). Nothing
+# in this character set is special to HTML or to a JS string literal.
+_DEV_SERVER_RE: Final = re.compile(r"^https?://[A-Za-z0-9._~-]+(?::\d+)?(?:/[A-Za-z0-9._~/-]*)?$")
 
 _MISSING_BUILD: Final = (
     '<p class="spa-missing" role="alert">The web application bundle is not built. '
@@ -158,29 +164,67 @@ def read_manifest(path: Path | None = None) -> dict[str, Any] | None:
     return manifest
 
 
+def _dev_server_base(dev_server: str) -> str | None:
+    """The dev server's asset base, or ``None`` when the value is not a plain URL.
+
+    The base is interpolated into a single-quoted JS string literal in the
+    refresh preamble below. HTML-escaping already neutralises the characters
+    that could end that literal or the ``<script>`` element, but a value that is
+    not an ordinary ``http(s)`` origin is a developer typo in every case — so
+    refuse it outright and let the visible notice say the dev server was ignored,
+    rather than resting the whole answer on one escape() call downstream.
+    """
+    url = dev_server.rstrip("/")
+    if not _DEV_SERVER_RE.match(url):
+        return None
+    return str(escape(url)) + SPA_PUBLIC_BASE
+
+
+def _entry_tags(entry: Any) -> Markup | None:
+    """Tags for one manifest entry, or ``None`` when its shape is not usable.
+
+    Valid JSON is not a valid manifest: an interrupted or hand-edited file can
+    hold an entry with no ``file``, or a ``css`` that is not a list of paths.
+    Every SPA page builds its tags from this, so a bad shape takes the same
+    fail-soft path as no build at all instead of raising on every request.
+    """
+    if not isinstance(entry, dict):
+        return None
+    file = entry.get("file")
+    css = entry.get("css", [])
+    if type(file) is not str or not file:
+        return None
+    if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
+        return None
+    tags = [f'<link rel="stylesheet" href="{SPA_PUBLIC_BASE}{escape(sheet)}">' for sheet in css]
+    tags.append(f'<script type="module" src="{SPA_PUBLIC_BASE}{escape(file)}"></script>')
+    return Markup("".join(tags))
+
+
 def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -> Markup:
     """``<link>``/``<script>`` tags for the bundle — dev server, built manifest, or a visible warning."""
     if dev_server:
-        base = str(escape(dev_server.rstrip("/"))) + SPA_PUBLIC_BASE
-        # The React refresh preamble must run before @vite/client (Vite's own rule).
-        return Markup(
-            '<script type="module">'
-            f"import RefreshRuntime from '{base}@react-refresh';"
-            "RefreshRuntime.injectIntoGlobalHook(window);"
-            "window.$RefreshReg$ = () => {};"
-            "window.$RefreshSig$ = () => (type) => type;"
-            "window.__vite_plugin_react_preamble_installed__ = true;"
-            "</script>"
-            f'<script type="module" src="{base}@vite/client"></script>'
-            f'<script type="module" src="{base}{SPA_ENTRY}"></script>'
-        )
-    entry = (manifest or {}).get(SPA_ENTRY)
-    if not entry:
-        log.warning("SPA bundle missing: no %s in %s", SPA_ENTRY, MANIFEST_PATH)
+        base = _dev_server_base(dev_server)
+        if base is None:
+            log.warning("%s is not a plain http(s) URL; ignoring it: %r", DEV_SERVER_ENV, dev_server)
+        else:
+            # The React refresh preamble must run before @vite/client (Vite's own rule).
+            return Markup(
+                '<script type="module">'
+                f"import RefreshRuntime from '{base}@react-refresh';"
+                "RefreshRuntime.injectIntoGlobalHook(window);"
+                "window.$RefreshReg$ = () => {};"
+                "window.$RefreshSig$ = () => (type) => type;"
+                "window.__vite_plugin_react_preamble_installed__ = true;"
+                "</script>"
+                f'<script type="module" src="{base}@vite/client"></script>'
+                f'<script type="module" src="{base}{SPA_ENTRY}"></script>'
+            )
+    tags = _entry_tags((manifest or {}).get(SPA_ENTRY))
+    if tags is None:
+        log.warning("SPA bundle missing: no usable %s in %s", SPA_ENTRY, MANIFEST_PATH)
         return Markup(_MISSING_BUILD)
-    tags = [f'<link rel="stylesheet" href="{SPA_PUBLIC_BASE}{escape(css)}">' for css in entry.get("css", [])]
-    tags.append(f'<script type="module" src="{SPA_PUBLIC_BASE}{escape(entry["file"])}"></script>')
-    return Markup("".join(tags))
+    return tags
 
 
 def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[SpaRoute]) -> dict[str, Any]:

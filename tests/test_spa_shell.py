@@ -118,10 +118,55 @@ def test_asset_tags_from_manifest() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"css": []}, id="no-file"),
+        pytest.param({"file": ""}, id="empty-file"),
+        pytest.param({"file": 3}, id="file-not-a-string"),
+        pytest.param("assets/main-abc.js", id="entry-not-an-object"),
+        pytest.param({"file": "assets/main-abc.js", "css": "assets/main-def.css"}, id="css-not-a-list"),
+        pytest.param({"file": "assets/main-abc.js", "css": [None]}, id="css-entry-not-a-string"),
+    ],
+)
+def test_asset_tags_malformed_entry_is_visible_alert(
+    entry: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A syntactically valid manifest can still be nonsense. Every SPA page builds
+    its tags from it, so a bad entry must take the same fail-soft path as no
+    build at all rather than raising on each request."""
+    with caplog.at_level(logging.WARNING):
+        html = str(spa.asset_tags({"src/main.tsx": entry}))
+    assert 'role="alert"' in html and "pnpm --dir web build" in html
+    assert caplog.text
+
+
 def test_asset_tags_dev_server_has_preamble_before_client() -> None:
     html = str(spa.asset_tags(None, dev_server="http://localhost:5173/"))
     assert html.index("@react-refresh") < html.index("@vite/client") < html.index("src/main.tsx")
     assert "http://localhost:5173/static/spa/@vite/client" in html
+
+
+@pytest.mark.parametrize(
+    "dev_server",
+    [
+        pytest.param("http://x'-alert(1)-'", id="apostrophe"),
+        pytest.param("http://x</script><img src=x onerror=alert(1)>", id="script-close"),
+        pytest.param('http://x"onload="alert(1)', id="double-quote"),
+        pytest.param("javascript:alert(1)", id="not-http"),
+    ],
+)
+def test_asset_tags_rejects_a_dev_server_that_is_not_a_plain_url(
+    dev_server: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The base is interpolated into a single-quoted JS string in the refresh
+    preamble. Escaping already neutralises it, but a value that is not an
+    ordinary http(s) origin is a typo either way — refuse it and say so."""
+    with caplog.at_level(logging.WARNING):
+        html = str(spa.asset_tags(None, dev_server=dev_server))
+    assert spa.DEV_SERVER_ENV in caplog.text
+    assert "alert(1)" not in html
+    assert 'role="alert"' in html
 
 
 def test_asset_tags_missing_bundle_is_visible_alert() -> None:
