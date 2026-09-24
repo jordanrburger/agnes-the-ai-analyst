@@ -26,9 +26,14 @@ and the trusted reader chrome (never the author's own script) is what shows
 the label. An AUTHORIZATION failure is the opposite case: the identity may no
 longer read what the query reads, so its previous rows are exactly what must
 stop being served — they are dropped, and the reason is recorded instead.
-Cached viewer rows are also re-checked against the viewer's current table
-access every time they are served, not only when they are refreshed. An
-empty result is a SUCCESS: zero rows is an answer.
+An access-policy failure counts as one: the query layer refuses rather than
+read unfiltered, so the rows the policy would now allow are unknown.
+Cached viewer rows are also re-checked every time they are served, not only
+when they are refreshed: against the viewer's current access to every table
+the statement reads (registry ids resolved by the query path's own matchers
+and stored with the result) and against the access-policy revision the rows
+were produced under. Rows a failed refresh carries forward keep their
+original expiry. An empty result is a SUCCESS: zero rows is an answer.
 
 Ordering, as everywhere in this subsystem: objects first, rows second, and
 the rows go in ONE transaction guarded by a fencing check
@@ -110,6 +115,8 @@ class LiveDataService:
         catalog_repo: Any = None,
         audience_check: Callable[[dict], bool] | None = None,
         table_access: Callable[[dict, str], bool] | None = None,
+        dependency_resolver: Callable[[str], list[str]] | None = None,
+        policy_fingerprint: Callable[[str, dict], str | None] | None = None,
     ) -> None:
         self.repo = repo
         self.data_repo = data_repo
@@ -126,6 +133,15 @@ class LiveDataService:
         #: ``(user, table_id) -> bool`` — defaults to
         #: :func:`src.rbac.can_access_table`, the check the query path runs.
         self._table_access = table_access
+        #: ``sql -> [registry id]`` — the tables a statement reads, raising
+        #: when any reference cannot be resolved; defaults to
+        #: :func:`app.api.query.resolve_table_dependencies` over
+        #: :attr:`catalog`, the execution path's own matchers.
+        self._dependency_resolver = dependency_resolver
+        #: ``(table_id, user) -> str | None`` — the access-policy revision a
+        #: viewer's rows of that table were filtered under; defaults to
+        #: :func:`src.access_policy.policy_fingerprint`.
+        self._policy_fingerprint = policy_fingerprint
 
     # -- collaborators resolved lazily so the service is constructible in a
     # test with no repository factory wired up -------------------------------
@@ -335,10 +351,12 @@ class LiveDataService:
             last = max(stamps) if stamps else None
         elif mode == "viewer" and viewer:
             cached = self._viewer_cached(artifact, viewer)
-            results = (cached or {}).get("results") or {}
-            if cached and any(
-                (res := results.get(name)) is None or res.get("error") for name in self.manifest(artifact).names
-            ):
+            manifest = self.manifest(artifact)
+            # Judged on what the viewer may be SERVED: a cached result that
+            # was withheld (access revoked, policy changed, rows expired) is
+            # as good as a failed one and must not hold the refresh back.
+            results = self._entitled(manifest, viewer, (cached or {}).get("results") or {}) if cached else {}
+            if cached and any((res := results.get(name)) is None or res.get("error") for name in manifest.names):
                 return None
             last = _aware_iso((cached or {}).get("refreshed_at"))
         if last is None:
@@ -515,9 +533,29 @@ class LiveDataService:
         # over a failure (same rule as shared mode's ``_current_rows``).
         prior_cache = self._viewer_cached(artifact, viewer) or {}
         previous = prior_cache.get("results") or {}
-        attempt = datetime.now(UTC).isoformat()
+        started = datetime.now(UTC)
+        attempt = started.isoformat()
+        # Rows are servable for as long as the cache entry that first held
+        # them. A failed refresh that carries them forward keeps THIS stamp,
+        # never a new one, so repeated failures cannot stretch their life.
+        ttl_s = _VIEWER_CACHE_CADENCES * self._interval(artifact)
+        expires_at = (started + timedelta(seconds=ttl_s)).isoformat()
         results: dict[str, Any] = {}
         for query in manifest.queries:
+            try:
+                # Before the run: see ``_dependencies``. A statement whose
+                # tables cannot be resolved caches nothing -- rows nobody can
+                # re-check must not be kept.
+                dependencies = self._dependencies(query.sql, viewer)
+            except Exception:
+                log.warning("artifacts: could not resolve the tables of viewer query %s of %s", query.name, pid)
+                results[query.name] = _viewer_carry_forward(
+                    None,
+                    None,
+                    "the tables this query reads could not be verified, so its rows are not kept",
+                    attempt,
+                )
+                continue
             try:
                 result = self._run(query, viewer)
                 entry = {
@@ -528,6 +566,8 @@ class LiveDataService:
                     "error": None,
                     "refreshed_at": attempt,
                     "last_attempt_at": attempt,
+                    "expires_at": expires_at,
+                    **dependencies,
                 }
                 # Same per-query cap as shared mode: the result is cached and
                 # returned whole, so an oversized one becomes that query's
@@ -541,7 +581,9 @@ class LiveDataService:
                 # time, so a warehouse outage shows stale data honestly rather
                 # than blanking the report. An authorization failure does the
                 # opposite: the viewer may no longer read these rows, so the
-                # cached ones are evicted and only the reason is kept.
+                # cached ones are evicted and only the reason is kept. An
+                # access-policy failure is one of those (the query layer
+                # refuses rather than read unfiltered), never transient.
                 carried = None if _is_authorization_failure(exc) else previous.get(query.name)
                 results[query.name] = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
                 continue
@@ -574,14 +616,12 @@ class LiveDataService:
             # failure then would have no last-good rows to carry forward.
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
-            self.cache.kv_set(
-                key,
-                json.dumps(payload, allow_nan=False),
-                ttl_s=_VIEWER_CACHE_CADENCES * self._interval(artifact),
-            )
+            self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
         return {
             "generation": 0,
-            "results": results,
+            # Carried-forward rows pass the same serve-time check as cached
+            # ones: a failed refresh is not a way around it.
+            "results": self._entitled(manifest, viewer, results),
             "refreshed_at": payload["refreshed_at"],
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": True,
@@ -717,25 +757,17 @@ class LiveDataService:
             )
 
     def _query_tables(self, sql: str) -> list[str]:
-        """The registered (and internal) tables a statement reads, by id.
+        """The registry ids a statement reads, resolved with the execution
+        path's own matchers (bare names, internal tables, ``bq``/``sf``/
+        ``kbc``/Databricks paths). Raises when a reference cannot be
+        resolved — which every caller treats as "not allowed", never as
+        "no dependencies"."""
+        resolver = self._dependency_resolver
+        if resolver is not None:
+            return list(resolver(sql))
+        from app.api.query import resolve_table_dependencies
 
-        Found with the query path's own reference test, matched on registry
-        id and display name the way its RBAC layers match them.
-        """
-        from app.api.query import _sql_reference_test
-        from connectors.internal.access import find_internal_refs
-
-        references = _sql_reference_test(sql.strip().lower())
-        found: list[str] = []
-        for row in self.catalog.list_all():
-            rid = str(row.get("id") or "")
-            name = str(row.get("name") or "")
-            if rid and (references(rid.lower()) or (name and references(name.lower()))):
-                found.append(rid)
-        for rid in find_internal_refs(sql):
-            if rid not in found:
-                found.append(rid)
-        return found
+        return resolve_table_dependencies(sql, catalog=self.catalog)
 
     def _can_read(self, viewer: dict, table_id: str) -> bool:
         check = self._table_access
@@ -745,16 +777,75 @@ class LiveDataService:
             check = can_access_table
         return bool(check(viewer, table_id))
 
+    def _policy_revision(self, table_id: str, viewer: dict) -> str | None:
+        """The access-policy revision ``viewer``'s rows of ``table_id`` are
+        filtered under: a hash of the table's policy SQL and the identity it
+        binds (email, live groups), ``None`` when no policy applies.
+
+        Any change to the policy body, or to the viewer's groups or email,
+        changes it — which is what retires rows a narrower policy (or a
+        narrower membership) would no longer produce.
+        """
+        if self._policy_fingerprint is not None:
+            return self._policy_fingerprint(table_id, viewer)
+        row = next((r for r in self.catalog.list_all() if str(r.get("id") or "") == table_id), None)
+        if row is None or not row.get("access_policy_sql"):
+            # No policy on the table (an internal table is not a registry row
+            # and carries none): nothing narrows the rows but the grant.
+            return None
+        from src.access_policy import policy_fingerprint
+
+        return policy_fingerprint(table_id, viewer)
+
+    def _dependencies(self, sql: str, viewer: dict) -> dict[str, Any]:
+        """What a viewer result's validity is bound to, taken BEFORE the query
+        runs: the tables it reads and the policy revision of each. Taken
+        before, not after, so a policy edited while the query ran leaves the
+        entry stamped with the OLD revision and the next serve refuses it."""
+        tables = self._query_tables(sql)
+        return {"tables": tables, "policies": {t: self._policy_revision(t, viewer) for t in tables}}
+
+    def _denial(self, query: Any, viewer: dict, result: dict) -> str | None:
+        """Why ``result`` (cached for ``viewer``) may not be served now, or
+        ``None`` when it may.
+
+        Checked on every serve: the tables resolved now AND the ones stored
+        at refresh (a registry edit must not shrink the set) must all still be
+        readable, the policy revision of each must be the one the rows were
+        produced under, and the rows must not be past their own expiry. An
+        entry with no stored dependencies, a statement whose tables cannot be
+        resolved, or a check that raises, all deny.
+        """
+        expires = _aware_iso(result.get("expires_at"))
+        if expires is None or expires <= datetime.now(UTC):
+            return "these rows expired before a refresh could replace them"
+        stored = result.get("tables")
+        if not isinstance(stored, list):
+            return "your access to this query's tables could not be verified"
+        tables = list(dict.fromkeys([*stored, *self._query_tables(query.sql)]))
+        for table_id in tables:
+            if not self._can_read(viewer, table_id):
+                from src.rbac import table_not_in_stack_message
+
+                return table_not_in_stack_message(table_id)
+        policies = result.get("policies") or {}
+        for table_id in tables:
+            if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
+                return "the access policy on this query's data changed; refresh to see what it allows now"
+        return None
+
     def _entitled(self, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:
-        """``results`` with every query the viewer may no longer run emptied.
+        """``results`` with every query the viewer may no longer be served emptied.
 
         Cached viewer rows were produced while the viewer could read the
-        tables; re-checking the tables at serve time is what keeps a revoked
-        grant (or a table leaving the viewer's stack) from being answered out
-        of the cache until it expires. A query whose tables are all still
-        readable passes through unchanged; a denied one keeps only the reason.
-        A table check that raises denies — an unknowable entitlement serves
-        nothing.
+        tables under a given access policy; re-checking both at serve time
+        (:meth:`_denial`) is what keeps a revoked grant, a table leaving the
+        viewer's stack, or a narrowed policy from being answered out of the
+        cache until it expires. A query that passes is unchanged; a denied
+        one keeps only the reason. A check that raises denies — an
+        unknowable entitlement serves nothing. A result that already holds no
+        rows (a query that never succeeded) has nothing to withhold and passes
+        through with its own error.
         """
         checked: dict[str, Any] = {}
         for name, result in results.items():
@@ -762,14 +853,11 @@ class LiveDataService:
             if query is None or not isinstance(result, dict):
                 checked[name] = result
                 continue
-            denied: str | None = None
+            if not result.get("rows") and result.get("refreshed_at") is None:
+                checked[name] = result
+                continue
             try:
-                for table_id in self._query_tables(query.sql):
-                    if not self._can_read(viewer, table_id):
-                        from src.rbac import table_not_in_stack_message
-
-                        denied = table_not_in_stack_message(table_id)
-                        break
+                denied = self._denial(query, viewer, result)
             except Exception:
                 log.warning("artifacts: could not re-check table access for query %s", name, exc_info=True)
                 denied = "your access to this query's tables could not be verified"
@@ -939,6 +1027,9 @@ class LiveDataService:
         """
         if isinstance(exc, ArtifactError):
             return exc.message[:500]
+        reason = _policy_reason(exc)
+        if reason is not None:
+            return f"an access policy on this query's data could not be applied ({reason}), so no rows are shown"
         detail = getattr(exc, "detail", None)
         return str(detail if detail is not None else exc)[:500]
 
@@ -989,15 +1080,32 @@ def _no_queries() -> ArtifactError:
     )
 
 
+def _policy_reason(exc: BaseException) -> str | None:
+    """The query layer's access-policy refusal reason, if ``exc`` is one.
+
+    Those arrive as ``HTTPException(detail={"reason": "policy_…", …})`` —
+    ``policy_error`` and ``policy_mapping_empty`` with status 500, because
+    the layer fails CLOSED rather than read the table unfiltered.
+    """
+    detail = getattr(exc, "detail", None)
+    reason = detail.get("reason") if isinstance(detail, dict) else None
+    return reason if isinstance(reason, str) and reason.startswith("policy_") else None
+
+
 def _is_authorization_failure(exc: BaseException) -> bool:
     """Whether a query failed because the identity may not read its data.
 
     The query path reports a denial as an HTTP 401/403 (a table outside the
     caller's stack, an unresolvable access-policy identity); an
-    :class:`ArtifactError` carries the same status. Everything else — a
-    warehouse outage, a timeout, a size cap — is transient for this purpose.
+    :class:`ArtifactError` carries the same status. An access-policy failure
+    (``policy_error``, ``policy_mapping_empty`` — a 500) is one too: the
+    rows the policy would now produce are unknown, so the previous ones are
+    exactly what must not keep being served. Everything else — a warehouse
+    outage, a timeout, a size cap — is transient for this purpose.
     """
     if isinstance(exc, PermissionError):
+        return True
+    if _policy_reason(exc) is not None:
         return True
     status = getattr(exc, "status_code", None)
     if status is None and isinstance(exc, ArtifactError):
@@ -1050,7 +1158,16 @@ def _json_cell(value: Any) -> Any:
 def _viewer_carry_forward(
     prior: dict | None, prior_refreshed_at: str | None, message: str, attempt: str | None
 ) -> dict:
-    """One failed viewer query: its prior cached result (if any) plus the error."""
+    """One failed viewer query: its prior cached result (if any) plus the error.
+
+    The prior rows keep what bound them — their tables, policy revisions and
+    ORIGINAL ``expires_at`` — so a failed refresh neither extends their life
+    nor detaches them from the serve-time re-check. Rows already past that
+    expiry are not carried at all.
+    """
+    expires = _aware_iso((prior or {}).get("expires_at"))
+    if prior and (expires is None or expires <= datetime.now(UTC)):
+        prior = None
     if not prior:
         return {
             "columns": [],
@@ -1075,6 +1192,9 @@ def _viewer_carry_forward(
         "error": message,
         "refreshed_at": refreshed_at,
         "last_attempt_at": attempt,
+        "expires_at": prior.get("expires_at"),
+        "tables": prior.get("tables"),
+        "policies": prior.get("policies"),
     }
 
 
