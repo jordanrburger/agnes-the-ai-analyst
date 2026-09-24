@@ -153,6 +153,16 @@
   .aa-group-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--ds-border); }
   .aa-group-name { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-secondary); }
   .aa-link { border: 0; background: none; padding: 0; color: var(--ds-primary); cursor: pointer; font: inherit; text-decoration: underline; }
+  /* Agnes tools: Approved block, search box, and the per-area <details>. */
+  .aa-appr-approved { margin-bottom: 14px; }
+  .aa-appr-search { margin-bottom: 10px; }
+  .aa-appr-group { margin-bottom: 8px; border: 1px solid var(--ds-border); border-radius: 10px; overflow: hidden; }
+  .aa-appr-group > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--ds-surface-sunken); }
+  .aa-appr-group > summary::-webkit-details-marker { display: none; }
+  .aa-appr-group > summary::before { content: '▸'; margin-right: 6px; color: var(--ds-text-muted); display: inline-block; transition: transform 0.15s ease; }
+  .aa-appr-group[open] > summary::before { transform: rotate(90deg); }
+  .aa-appr-area-meta { font-size: 12px; font-weight: 400; color: var(--ds-text-muted); }
+  .aa-appr-group > .ag-rows { padding: 8px 12px; }
   .aa-inline-form { margin-top: 8px; padding-top: 4px; border-top: 1px dashed var(--ds-border); }
   .aa-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
   .aa-table th { text-align: left; font-weight: 600; color: var(--ds-text-muted); padding: 4px 6px; border-bottom: 1px solid var(--ds-border); }

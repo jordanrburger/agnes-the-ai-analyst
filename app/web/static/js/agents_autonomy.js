@@ -83,7 +83,7 @@
       connErr: '',       // last connection-scope-edit failure, shown under the toggle list
       toolSource: {},    // passthrough tool_id -> source_id
       trig: { rows: null, err: null, form: blankTrigForm(), revealed: null, deliveries: {}, open: {} },
-      appr: { data: null, err: null, working: null, busy: false, msg: '' },
+      appr: { data: null, err: null, working: null, busy: false, msg: '', query: '', openAreas: {}, pageByArea: {} },
       cred: { rows: null, err: null, form: blankCredForm(), replace: null },
       exec: { data: null, err: null, form: null, busy: false, msg: '' },
       runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, moreErr: null, epoch: 0, detail: {} }
@@ -635,7 +635,38 @@
     '</div>';
   }
 
-  /* ── Unattended approvals ── */
+  /* ── Unattended approvals ──
+     MCP-source groups (short: one per connected source) render exactly as
+     before, above everything. What follows is the Agnes tools group, which
+     used to be one flat list: an "Approved" summary (every currently-
+     approved key of ANY kind — tool:/source:/agnes: — so the owner sees the
+     whole "what may it do alone" picture without piecing it together group
+     by group), a name filter, and the tools bucketed into named areas, each
+     a collapsible <details> paged 10-at-a-time so a large area does not
+     itself become the flat list this replaced. */
+  var APPR_PAGE = 10;
+
+  var APPR_AREAS = [
+    { name: 'Agents', test: function (n) { return /^agent_/.test(n); } },
+    { name: 'Semantic layer & metrics', test: function (n) { return /semantic|glossary|metric/i.test(n); } },
+    { name: 'Issues', test: function (n) { return /^issue_/.test(n) || n === 'report_issue'; } },
+    {
+      name: 'Library, store & skills',
+      test: function (n) {
+        return /^store_/.test(n) || /^library_/.test(n) || /^marketplace_/.test(n) ||
+          ['skills', 'chat_skills', 'contribute_skill', 'delete_contributed_skill', 'list_contributed_skills'].indexOf(n) >= 0;
+      }
+    },
+    { name: 'Stack', test: function (n) { return /^stack_/.test(n); } }
+  ];
+  // A single lookup, so a newly-added tool nobody has classified yet lands
+  // in "Other" and is still visible — never silently dropped.
+  function apprAreaOf(name) {
+    for (var i = 0; i < APPR_AREAS.length; i++) { if (APPR_AREAS[i].test(name)) return APPR_AREAS[i].name; }
+    return 'Other';
+  }
+  var APPR_AREA_ORDER = APPR_AREAS.map(function (a) { return a.name; }).concat(['Other']);
+
   function approvalGroups() {
     var groups = [], byName = {};
     (S.appr.data.available || []).forEach(function (item) {
@@ -653,6 +684,109 @@
     return groups;
   }
 
+  function apprItemRow(item, has, covered) {
+    var on = has(item.key);
+    return '<div class="ag-row">' +
+      '<div class="ag-row-body"><div class="ag-row-name">' + esc(item.label) +
+        (item.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
+      '</div></div>' +
+      '<button type="button" class="ag-tglbtn' + (on || covered ? ' on' : '') + '" data-aa-appr="' + esc(item.key) + '"' +
+        (covered ? ' disabled title="Covered by the source-wide approval"' : '') +
+        ' aria-pressed="' + (on || covered ? 'true' : 'false') + '" aria-label="Run ' + esc(item.label) + ' without asking in unattended runs">' +
+        (covered ? '✓ Via source' : on ? '✓ Without asking' : 'Asks') + '</button>' +
+    '</div>';
+  }
+
+  function mcpGroupHtml(g, has) {
+    var srcKey = g.sourceId ? 'source:' + g.sourceId : null;
+    var srcOn = srcKey && has(srcKey);
+    return '<div class="aa-group">' +
+      '<div class="aa-group-h"><span class="aa-group-name">' + esc(g.name) + '</span>' +
+        (srcKey
+          ? '<button type="button" class="ag-tglbtn' + (srcOn ? ' on' : '') + '" data-aa-appr="' + esc(srcKey) + '" aria-pressed="' + (srcOn ? 'true' : 'false') + '">' +
+              (srcOn ? '✓ All tools of this source' : 'All tools of this source') + '</button>'
+          : '') +
+      '</div>' +
+      g.items.map(function (item) { return apprItemRow(item, has, srcOn && item.kind === 'passthrough'); }).join('') +
+    '</div>';
+  }
+
+  /* Every key currently in `working` that resolves to something real and
+     reachable — an MCP tool, a whole MCP source, or an Agnes tool — so nothing
+     here needs its own group expanded to be seen. A key `working` still
+     carries but nothing resolves any more is stale and stays out of this
+     block (see the "N earlier approval(s)" note in `approvalsBody`). */
+  function apprApprovedBlock(groups, has) {
+    var resolved = {};
+    groups.forEach(function (g) {
+      g.items.forEach(function (item) {
+        resolved[item.key] = { label: item.label, source: g.kind === 'agnes' ? '' : g.name, mutating: !!item.mutating };
+      });
+      if (g.sourceId) resolved['source:' + g.sourceId] = { label: 'All tools of ' + g.name, source: '', mutating: false };
+    });
+    var items = [];
+    (S.appr.working || []).forEach(function (k) { if (resolved[k]) items.push({ key: k, r: resolved[k] }); });
+    if (!items.length) return '';
+    return '<div class="ag-sch-form aa-appr-approved">' +
+      '<h4>Approved (' + items.length + ')</h4>' +
+      items.map(function (it) {
+        return '<div class="ag-row">' +
+          '<div class="ag-row-body"><div class="ag-row-name">' + esc(it.r.label) +
+            (it.r.source ? ' <span class="ag-row-meta">' + esc(it.r.source) + '</span>' : '') +
+            (it.r.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
+          '</div></div>' +
+          '<button type="button" class="ag-tglbtn on" data-aa-appr="' + esc(it.key) + '" aria-pressed="true" ' +
+            'aria-label="Stop running ' + esc(it.r.label) + ' without asking">✓ Without asking</button>' +
+        '</div>';
+      }).join('') +
+    '</div>';
+  }
+
+  function apprAreaBlock(area, items, has, open, paged) {
+    var approved = items.filter(function (i) { return has(i.key); }).length;
+    var shown = paged ? items.slice(0, S.appr.pageByArea[area] || APPR_PAGE) : items;
+    var remaining = items.length - shown.length;
+    return '<details class="aa-appr-group"' + (open ? ' open' : '') + '>' +
+      '<summary data-aa-appr-area="' + esc(area) + '">' +
+        '<span class="aa-group-name">' + esc(area) + '</span>' +
+        '<span class="aa-appr-area-meta">' + items.length + ' tool' + (items.length === 1 ? '' : 's') +
+          (approved ? ' · ' + approved + ' approved' : '') + '</span>' +
+      '</summary>' +
+      '<div class="ag-rows">' +
+        shown.map(function (item) { return apprItemRow(item, has, false); }).join('') +
+        (remaining > 0 ? '<button type="button" class="aa-link" data-aa-appr-more="' + esc(area) + '">Show more (' + remaining + ' left)</button>' : '') +
+      '</div>' +
+    '</details>';
+  }
+
+  function apprAgnesToolsHtml(agnesGroup, has) {
+    if (!agnesGroup || !agnesGroup.items.length) return '';
+    var q = (S.appr.query || '').trim().toLowerCase();
+    var buckets = {};
+    agnesGroup.items.forEach(function (item) {
+      var area = apprAreaOf(item.label);
+      (buckets[area] || (buckets[area] = [])).push(item);
+    });
+    var order = APPR_AREA_ORDER.filter(function (a) { return buckets[a]; });
+
+    var search = '<label class="ag-field aa-appr-search"><span>Search Agnes tools</span>' +
+      '<input type="search" data-aa-appr-query value="' + esc(S.appr.query || '') +
+      '" placeholder="Filter by name…" aria-label="Filter Agnes tools by name"></label>';
+
+    var groupsHtml;
+    if (q) {
+      var matches = order.map(function (area) {
+        return { area: area, items: buckets[area].filter(function (i) { return i.label.toLowerCase().indexOf(q) >= 0; }) };
+      }).filter(function (m) { return m.items.length; });
+      groupsHtml = matches.length
+        ? matches.map(function (m) { return apprAreaBlock(m.area, m.items, has, true, false); }).join('')
+        : '<p class="ag-emptyrows">Nothing matches “' + esc(S.appr.query) + '”.</p>';
+    } else {
+      groupsHtml = order.map(function (area) { return apprAreaBlock(area, buckets[area], has, !!S.appr.openAreas[area], true); }).join('');
+    }
+    return '<div class="aa-appr-agnes"><h4>Agnes tools</h4>' + search + groupsHtml + '</div>';
+  }
+
   function approvalsBody() {
     var p = S.appr;
     if (p.err) return loadErrHtml(p.err, 'Unattended approvals');
@@ -660,39 +794,21 @@
     var working = p.working || [];
     var has = function (k) { return working.indexOf(k) >= 0; };
     var groups = approvalGroups();
+    var mcpGroups = groups.filter(function (g) { return g.kind !== 'agnes'; });
+    var agnesGroup = groups.filter(function (g) { return g.kind === 'agnes'; })[0] || null;
     var known = {};
     (p.data.available || []).forEach(function (i) { known[i.key] = 1; });
     groups.forEach(function (g) { if (g.sourceId) known['source:' + g.sourceId] = 1; });
     var stale = working.filter(function (k) { return !known[k]; });
     var dirty = JSON.stringify(working.slice().sort()) !== JSON.stringify((p.data.approvals || []).slice().sort());
 
-    var html = groups.length ? groups.map(function (g) {
-      var srcKey = g.sourceId ? 'source:' + g.sourceId : null;
-      var srcOn = srcKey && has(srcKey);
-      return '<div class="aa-group">' +
-        '<div class="aa-group-h"><span class="aa-group-name">' + esc(g.kind === 'agnes' ? 'Agnes tools' : g.name) + '</span>' +
-          (srcKey
-            ? '<button type="button" class="ag-tglbtn' + (srcOn ? ' on' : '') + '" data-aa-appr="' + esc(srcKey) + '" aria-pressed="' + (srcOn ? 'true' : 'false') + '">' +
-                (srcOn ? '✓ All tools of this source' : 'All tools of this source') + '</button>'
-            : '') +
-        '</div>' +
-        g.items.map(function (item) {
-          var on = has(item.key);
-          var covered = srcOn && item.kind === 'passthrough';
-          return '<div class="ag-row">' +
-            '<div class="ag-row-body"><div class="ag-row-name">' + esc(item.label) +
-              (item.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
-            '</div></div>' +
-            '<button type="button" class="ag-tglbtn' + (on || covered ? ' on' : '') + '" data-aa-appr="' + esc(item.key) + '"' +
-              (covered ? ' disabled title="Covered by the source-wide approval"' : '') +
-              ' aria-pressed="' + (on || covered ? 'true' : 'false') + '" aria-label="Run ' + esc(item.label) + ' without asking in unattended runs">' +
-              (covered ? '✓ Via source' : on ? '✓ Without asking' : 'Asks') + '</button>' +
-          '</div>';
-        }).join('') +
-      '</div>';
-    }).join('') : '<p class="ag-emptyrows">Nothing this agent can reach asks for approval.</p>';
+    var body = (!mcpGroups.length && (!agnesGroup || !agnesGroup.items.length))
+      ? '<p class="ag-emptyrows">Nothing this agent can reach asks for approval.</p>'
+      : mcpGroups.map(function (g) { return mcpGroupHtml(g, has); }).join('') +
+        apprApprovedBlock(groups, has) +
+        apprAgnesToolsHtml(agnesGroup, has);
 
-    return html +
+    return body +
       (stale.length
         ? '<p class="ag-hint aa-stale">' + stale.length + ' earlier approval' + (stale.length === 1 ? ' is' : 's are') +
           ' for tools this agent can no longer reach. They stay inert and are kept unless you clear them. ' +
@@ -705,6 +821,33 @@
       '</div>' +
       '<div class="ag-note">Approving never widens what the agent can reach — only whether an unattended run may use it without a card. ' +
         'A <strong>mutating</strong> MCP tool also needs an admin’s <code>allow_mutating</code> grant for this agent; without it the call is still refused.</div>';
+  }
+
+  function toggleApprArea(area) {
+    S.appr.openAreas[area] = !S.appr.openAreas[area];
+    refresh('approvals');
+  }
+
+  function showMoreApprArea(area) {
+    S.appr.pageByArea[area] = (S.appr.pageByArea[area] || APPR_PAGE) + APPR_PAGE;
+    refresh('approvals');
+  }
+
+  /* Typing re-renders the whole panel (grouping/paging depend on the query),
+     so the search input would otherwise lose focus and caret on every
+     keystroke — restore both across the refresh, the way a native control
+     never has to. */
+  function refreshApprovalsSearch() {
+    var el = document.querySelector('[data-aa-appr-query]');
+    var hadFocus = el && document.activeElement === el;
+    var pos = hadFocus && typeof el.selectionStart === 'number' ? el.selectionStart : null;
+    refresh('approvals');
+    if (!hadFocus) return;
+    var el2 = document.querySelector('[data-aa-appr-query]');
+    if (el2 && typeof el2.focus === 'function') {
+      el2.focus();
+      if (pos != null && typeof el2.setSelectionRange === 'function') el2.setSelectionRange(pos, pos);
+    }
   }
 
   /* ── Credentials ── */
@@ -1289,6 +1432,7 @@
   var CLICK_SEL = '[data-aa-trig-create],[data-aa-trig-toggle],[data-aa-trig-del],[data-aa-trig-rotate],' +
     '[data-aa-trig-deliv],[data-aa-copy-url],[data-aa-copy-secret],[data-aa-reveal-done],[data-aa-chip-add],' +
     '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-save],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
+    '[data-aa-appr-area],[data-aa-appr-more],' +
     '[data-aa-cred-kind],[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
     '[data-aa-conn-toggle],' +
     '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail]';
@@ -1321,6 +1465,8 @@
       S.appr.working = (S.appr.working || []).filter(function (k) { return known[k]; });
       refresh('approvals');
     }
+    else if (t.hasAttribute('data-aa-appr-area')) { ev.preventDefault(); toggleApprArea(at('data-aa-appr-area')); }
+    else if (t.hasAttribute('data-aa-appr-more')) showMoreApprArea(at('data-aa-appr-more'));
     else if (t.hasAttribute('data-aa-cred-kind')) { S.cred.form.kind = at('data-aa-cred-kind'); S.cred.form.err = ''; refresh('credentials'); }
     else if (t.hasAttribute('data-aa-cred-save')) saveNewCredential();
     else if (t.hasAttribute('data-aa-cred-replace')) toggleReplace(at('data-aa-cred-replace'));
@@ -1342,6 +1488,7 @@
     if ((v = el.getAttribute('data-aa-cred-field'))) { if (v !== 'host') S.cred.form[v] = el.value; return; }
     if ((v = el.getAttribute('data-aa-rep-field'))) { if (S.cred.replace) S.cred.replace[v] = el.value; return; }
     if ((v = el.getAttribute('data-aa-exec-field'))) { if (S.exec.form) S.exec.form[v] = el.value; return; }
+    if (el.hasAttribute('data-aa-appr-query')) { S.appr.query = el.value; refreshApprovalsSearch(); return; }
     if ((v = el.getAttribute('data-aa-chip-in'))) {
       var ct = chipTarget(v);
       if (ct) ct.holder[ct.draft] = el.value;

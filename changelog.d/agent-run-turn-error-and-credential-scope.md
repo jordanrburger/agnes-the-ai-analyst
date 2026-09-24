@@ -6,6 +6,12 @@
   tables, data packages, collections, memory domains, Slack channel
   bindings) is touched. Owner-only, and inert while `connections_mode` is
   `all`.
+- **Unattended approvals' ~80-tool Agnes list is grouped, searchable and
+  paged instead of one flat list.** MCP-source groups are unchanged; the
+  Agnes tools that follow now open with an "Approved" summary of every
+  currently-approved key (tool/source/Agnes), a name filter, and the rest
+  bucketed into collapsible areas (Agents, Semantic layer & metrics, Issues,
+  Library/store/skills, Stack, Other) shown 10 at a time with "Show more".
 
 ### Fixed
 - **A background agent run whose turn ended on an error is now `failed`, not

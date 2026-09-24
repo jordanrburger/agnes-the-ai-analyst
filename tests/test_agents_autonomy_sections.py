@@ -342,6 +342,70 @@ SCENARIOS = {
     },
 }
 
+# A spread of Agnes tool names covering every named area plus one the mapping
+# does not recognize (`whoami`) — proof an unclassified tool lands in Other
+# rather than disappearing. 12 `stack_*` tools push Stack over the 10-per-page
+# default so paging is exercised too.
+_AGNES_TOOLS = [
+    {"key": "agnes:agent_list", "label": "agent_list", "source": "agnes", "kind": "agnes", "mutating": False},
+    {"key": "agnes:agent_ask", "label": "agent_ask", "source": "agnes", "kind": "agnes", "mutating": True},
+    {"key": "agnes:semantic_search", "label": "semantic_search", "source": "agnes", "kind": "agnes", "mutating": False},
+    {"key": "agnes:glossary_get", "label": "glossary_get", "source": "agnes", "kind": "agnes", "mutating": False},
+    {"key": "agnes:issue_comment", "label": "issue_comment", "source": "agnes", "kind": "agnes", "mutating": True},
+    {"key": "agnes:report_issue", "label": "report_issue", "source": "agnes", "kind": "agnes", "mutating": True},
+    {"key": "agnes:store_search", "label": "store_search", "source": "agnes", "kind": "agnes", "mutating": False},
+    {"key": "agnes:skills", "label": "skills", "source": "agnes", "kind": "agnes", "mutating": False},
+    {"key": "agnes:whoami", "label": "whoami", "source": "agnes", "kind": "agnes", "mutating": False},
+] + [
+    {"key": f"agnes:stack_tool_{i}", "label": f"stack_tool_{i}", "source": "agnes", "kind": "agnes", "mutating": False}
+    for i in range(12)
+]
+_AGNES_WORKING = ["agnes:agent_list", "agnes:report_issue"]
+
+SCENARIOS["appr_groups"] = {
+    "agent": MINE,
+    "set": {
+        "appr.data": {"approvals": _AGNES_WORKING, "available": _AGNES_TOOLS},
+        "appr.working": _AGNES_WORKING,
+    },
+}
+SCENARIOS["appr_groups_open_issues"] = {
+    "agent": MINE,
+    "set": {
+        "appr.data": {"approvals": _AGNES_WORKING, "available": _AGNES_TOOLS},
+        "appr.working": _AGNES_WORKING,
+        "appr.openAreas": {"Issues": True},
+    },
+}
+SCENARIOS["appr_groups_query"] = {
+    "agent": MINE,
+    "set": {
+        "appr.data": {"approvals": _AGNES_WORKING, "available": _AGNES_TOOLS},
+        "appr.working": _AGNES_WORKING,
+        "appr.query": "stack_tool_1",
+    },
+}
+SCENARIOS["appr_groups_query_none"] = {
+    "agent": MINE,
+    "set": {
+        "appr.data": {"approvals": _AGNES_WORKING, "available": _AGNES_TOOLS},
+        "appr.working": _AGNES_WORKING,
+        "appr.query": "zzz-no-such-tool",
+    },
+}
+SCENARIOS["appr_groups_paged"] = {
+    "agent": MINE,
+    "set": {
+        "appr.data": {"approvals": _AGNES_WORKING, "available": _AGNES_TOOLS},
+        "appr.working": _AGNES_WORKING,
+        "appr.pageByArea": {"Stack": 20},
+    },
+}
+SCENARIOS["appr_groups_none_approved"] = {
+    "agent": MINE,
+    "set": {"appr.data": {"approvals": [], "available": _AGNES_TOOLS}, "appr.working": []},
+}
+
 
 @pytest.fixture(scope="module")
 def rendered(tmp_path_factory) -> dict:
@@ -460,6 +524,105 @@ class TestApprovals:
         assert "1 earlier approval is for tools this agent can no longer reach" in body
         # Unchanged working copy = nothing to save.
         assert re.search(r"data-aa-appr-save disabled", body)
+
+
+class TestApprovalsAgnesToolsGrouping:
+    """The ~80-Agnes-tool part of Unattended approvals, reworked from one
+    flat list into named, collapsible, paged areas (variant A + B search)."""
+
+    def test_unknown_tool_lands_in_other(self, rendered):
+        body = rendered["appr_groups"]["bodies"]["approvals"]
+        assert 'data-aa-appr-area="Other"' in body
+        assert "whoami" in body
+
+    def test_group_meta_shows_tool_and_approved_counts(self, rendered):
+        body = rendered["appr_groups"]["bodies"]["approvals"]
+        # Agents: agent_list (approved) + agent_ask (not).
+        assert "2 tools · 1 approved" in body
+        # Stack: 12 tools, none approved — no "· N approved" suffix.
+        assert "12 tools</span>" in body
+
+    def test_groups_are_collapsed_by_default(self, rendered):
+        body = rendered["appr_groups"]["bodies"]["approvals"]
+        assert re.search(r'<details class="aa-appr-group">\s*<summary data-aa-appr-area="Agents"', body)
+
+    def test_open_area_state_is_per_area_and_survives_rerender(self, rendered):
+        body = rendered["appr_groups_open_issues"]["bodies"]["approvals"]
+        assert re.search(r'<details class="aa-appr-group" open>\s*<summary data-aa-appr-area="Issues"', body)
+        # Agents was not opened — stays collapsed.
+        assert re.search(r'<details class="aa-appr-group">\s*<summary data-aa-appr-area="Agents"', body)
+
+    def test_toggle_is_wired_through_the_delegated_click_selector(self, module_src):
+        sel = module_src[module_src.index("var CLICK_SEL") : module_src.index(";", module_src.index("var CLICK_SEL"))]
+        assert "[data-aa-appr-area]" in sel
+        assert "[data-aa-appr-more]" in sel
+
+
+class TestApprovalsApprovedBlock:
+    def test_lists_every_approved_kind_at_the_top(self, rendered):
+        # "loaded" scenario: tool:t-comment approved (MCP), agnes:gone_tool
+        # approved but stale (excluded — it resolves to nothing any more).
+        body = rendered["loaded"]["bodies"]["approvals"]
+        assert "Approved (1)" in body
+        assert body.index("aa-appr-approved") < body.index("aa-appr-agnes")
+
+    def test_agnes_approvals_appear_in_the_block_too(self, rendered):
+        body = rendered["appr_groups"]["bodies"]["approvals"]
+        assert "Approved (2)" in body
+        assert "agent_list" in body and "report_issue" in body
+
+    def test_nothing_approved_renders_no_block(self, rendered):
+        body = rendered["appr_groups_none_approved"]["bodies"]["approvals"]
+        assert "aa-appr-approved" not in body
+
+
+class TestApprovalsSearch:
+    def test_query_filters_to_matching_groups_and_opens_them(self, rendered):
+        body = rendered["appr_groups_query"]["bodies"]["approvals"]
+        # "stack_tool_1" matches stack_tool_1, stack_tool_10, stack_tool_11.
+        assert "stack_tool_1<" in body
+        assert "stack_tool_10" in body and "stack_tool_11" in body
+        assert "stack_tool_2" not in body
+        # Non-matching groups vanish entirely rather than showing empty.
+        assert 'data-aa-appr-area="Agents"' not in body
+        assert re.search(r'<details class="aa-appr-group" open>\s*<summary data-aa-appr-area="Stack"', body)
+        # Search results are never paged.
+        assert "Show more" not in body
+
+    def test_no_matches_says_so(self, rendered):
+        body = rendered["appr_groups_query_none"]["bodies"]["approvals"]
+        assert "Nothing matches" in body
+
+    def test_search_box_is_present_only_when_there_are_agnes_tools(self, rendered):
+        assert "data-aa-appr-query" in rendered["appr_groups"]["bodies"]["approvals"]
+        # "conn_scoped" has no agnes-kind items in `available` at all.
+        assert "data-aa-appr-query" not in rendered["conn_scoped"]["bodies"]["approvals"]
+
+    def test_typing_refreshes_through_a_focus_preserving_helper(self, module_src):
+        assert "refreshApprovalsSearch" in module_src
+        fn = module_src[
+            module_src.index("function refreshApprovalsSearch") : module_src.index("function refreshApprovalsSearch")
+            + 700
+        ]
+        assert "el2.setSelectionRange(pos, pos)" in fn
+
+
+class TestApprovalsPaging:
+    def test_a_group_over_the_page_size_shows_ten_and_a_counter(self, rendered):
+        body = rendered["appr_groups"]["bodies"]["approvals"]
+        assert "Show more (2 left)" in body
+        assert "stack_tool_9" in body
+        assert "stack_tool_10" not in body
+
+    def test_show_more_reveals_the_rest(self, rendered):
+        body = rendered["appr_groups_paged"]["bodies"]["approvals"]
+        assert "stack_tool_11" in body
+        assert "Show more" not in body
+
+
+class TestApprovalsSavePayloadUnchanged:
+    def test_save_still_sends_the_working_list_verbatim(self, module_src):
+        assert "body: { approvals: p.working.slice() }" in module_src
 
 
 class TestCredentials:
