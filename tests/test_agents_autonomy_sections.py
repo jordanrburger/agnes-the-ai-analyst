@@ -434,6 +434,8 @@ class TestCredentials:
         body = rendered["loaded"]["bodies"]["credentials"]
         assert '<option value="src-lin">Linear</option>' in body
         assert '<option value="src-gh">GitHub MCP</option>' in body
+        # The list is derived from the passthrough tool listing — say so.
+        assert "Only sources with at least one tool you can use are listed." in body
 
 
 class TestExecution:

@@ -727,12 +727,15 @@
         target = '<p class="ag-row-desc aa-loading">Loading MCP sources…</p>';
       } else {
         var avail = S.sources.filter(function (s) { return !bound['mcp_source:' + s.id]; });
-        target = avail.length
+        // Sources come from the passthrough tool listing (no non-admin source
+        // listing exists), so a source with no usable tool cannot appear.
+        var srcHint = '<p class="ag-hint">Only sources with at least one tool you can use are listed.</p>';
+        target = (avail.length
           ? '<label class="ag-field"><span>MCP source</span><select data-aa-cred-field="source">' +
               '<option value="">Choose a source…</option>' +
               avail.map(function (s) { return '<option value="' + esc(s.id) + '"' + (f.source === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') +
             '</select></label>'
-          : '<p class="ag-emptyrows">No other MCP source you can reach is left to give this agent a credential for.</p>';
+          : '<p class="ag-emptyrows">No other MCP source you can reach is left to give this agent a credential for.</p>') + srcHint;
       }
     } else {
       target = '<label class="ag-field"><span>Host</span><select data-aa-cred-field="host"><option value="github.com" selected>github.com</option></select></label>' +
