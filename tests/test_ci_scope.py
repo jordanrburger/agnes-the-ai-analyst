@@ -191,3 +191,19 @@ def test_root_markdown_named_by_runtime_code_runs_full_suite(repo: Path, base: s
     scope, _, reason = decide(repo, base, head)
     assert scope == FULL
     assert "cli/init.py" in reason
+
+
+def test_generic_basename_in_runtime_code_does_not_escalate_tree_file(repo: Path, base: str) -> None:
+    # `app/tests/...` is excluded, so name a runtime file that holds the bare
+    # basename in an unrelated sense (an allowlist of workspace entries).
+    start = _commit(repo, {"cli/onboard.py": 'ALLOWED = {".git", "README.md"}\n'}, "cli")
+    head = _commit(repo, {"docs/README.md": "# index\n"}, "docs index")
+    assert decide(repo, start, head)[0] == DOCS
+
+
+def test_generic_basename_named_by_full_path_still_escalates(repo: Path, base: str) -> None:
+    start = _commit(repo, {"cli/help.py": 'INDEX = "docs/README.md"\n'}, "cli")
+    head = _commit(repo, {"docs/README.md": "# index\n"}, "docs index")
+    scope, _, reason = decide(repo, start, head)
+    assert scope == FULL
+    assert reason == "docs/README.md is read at runtime by cli/help.py"
