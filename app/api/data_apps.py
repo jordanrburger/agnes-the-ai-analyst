@@ -93,7 +93,14 @@ from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_re
 from src.data_apps.identity import data_identity_of
 from src.data_apps.packages import broad_share_risk, declared_package_ids_of
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, up_timeout
-from src.data_apps.spec import AGNES_INTERNAL_URL, RESERVED_SLUGS, SLUG_RE, build_config_json, build_container_spec
+from src.data_apps.spec import (
+    AGNES_INTERNAL_URL,
+    EGRESS_PROXY_URL,
+    RESERVED_SLUGS,
+    SLUG_RE,
+    build_config_json,
+    build_container_spec,
+)
 from src.repositories import access_token_repo, audit_repo, data_apps_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -186,6 +193,9 @@ _CONFIG_DEFAULTS = {
     # `src/data_apps/spec.py::build_container_spec`.
     "container_read_only": False,
     "container_pids_limit": 512,
+    # Where a hosted app's outbound traffic goes. The allowlist the proxy
+    # applies is static (`docker-compose.yml`); only the address is read here.
+    "egress_proxy_url": EGRESS_PROXY_URL,
     # Deploy-time exposure scan (#1946, `src/data_apps/deploy_check.py`) —
     # warn-first: `warn` surfaces findings alongside a deploy that still
     # runs, `block` refuses the deploy on any finding, `off` skips the scan
