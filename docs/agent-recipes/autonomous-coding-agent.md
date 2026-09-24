@@ -104,7 +104,9 @@ agnes agent scope set coder --connection <github-mcp-source-id> \
 ```
 
 New agents start with every scope mode `selected`, so list exactly the MCP
-sources (`--connection`) and skills (`--plugin`) it may use. Do not pin
+sources (`--connection`) and skills (`--plugin`) it may use. Do this with the
+CLI or the agent API: the builder page cannot add an MCP connection to an
+agent's scope, and steps 4 and 5 only offer sources that are already in it. Do not pin
 `--model` unless it matches the model the engine runs; a mismatch is refused
 by the broker as `403 model_not_allowed`. Set memory writes to **propose** in
 the builder (`/agents?open=<id>` → Knowledge) so a human approves everything
@@ -154,7 +156,9 @@ broker with `403 git_repo_not_allowed`.
 
 From now on every MCP call and every git operation of this agent uses these
 credentials. Your own web chat keeps using yours. Web UI: builder →
-**Credentials**.
+**Credentials**. The source picker lists only sources in the agent's
+connection scope and says how many it left out; a value is never shown again
+after saving, only **Replace** or **Remove**.
 
 ## 5. Owner: approve the write tools for unattended runs
 
@@ -173,7 +177,9 @@ agnes agent approvals set coder \
 `agnes:<name>` one Agnes MCP tool. An approval only skips the question; tool
 grants, `allow_mutating` and the agent's scope still apply. Plan approvals and
 clarifying questions are never auto-approved. Web UI: builder → **Unattended
-approvals**.
+approvals**, grouped by source with an **All tools of this source** toggle
+(each tool then shows *Via source*). The section also lists every Agnes tool
+that can ask for approval; approve only the few your prompt actually uses.
 
 ## 6. Owner: set the execution profile
 
@@ -218,9 +224,12 @@ agnes agent trigger create coder --name linear-comments --verifier linear \
 # paste the Linear signing secret, press Ctrl-D; the command prints fire_url
 ```
 
+The secret is shown once. In the builder, copy it and the fire URL, then
+confirm **I have stored it**; after that only **Rotate** shows a new one.
 Paste `fire_url` into the Linear webhook and save. Deliveries that do not
 match `--event` are answered `202 ignored`. A repeated delivery id starts no
-second run. A bad signature is `401` and is audited. Web UI: builder →
+second run. A bad signature is `401` and is audited, but it is not listed
+under the trigger's recent deliveries. Web UI: builder →
 **Triggers** (create, copy the fire URL, see recent deliveries, rotate the
 secret, enable or disable).
 
@@ -246,7 +255,9 @@ Follow [`retrospective-loop.md`](retrospective-loop.md). In short:
    throwaway `agnes`-verifier trigger and the `curl` example in
    [`agents.md`](../agents.md) → *Inbound triggers*.
 2. Watch the builder → **Runs**: the run appears with trigger `webhook`, its
-   status, cost and a link to the transcript.
+   status, cost and a link to the transcript. A turn the engine refused or
+   that hit a budget cap shows as `failed` with the error's kind, not as an
+   empty success; **Details** shows the prompt and the outcome.
 3. `agnes agent trigger deliveries coder linear-comments` shows every delivery
    and whether it was accepted, ignored, a duplicate or rejected.
 4. On the code host, the pull request and the pushes are authored by the bot
@@ -259,6 +270,7 @@ Follow [`retrospective-loop.md`](retrospective-loop.md). In short:
 | Fire URL answers `404` | Triggers are off (`agents.inbound_triggers.enabled`), the trigger is disabled, or the id is wrong. |
 | `401 bad_signature` | The secret on the trigger differs from the sender's. Rotate it with `agnes agent trigger rotate coder <name> --secret-stdin`. |
 | `401 stale_timestamp` | The instance clock is off by more than five minutes. |
+| The Credentials picker offers no MCP source | The source is not in the agent's connection scope. Add it with `agnes agent scope set coder --connection <source-id>` (step 3). |
 | The run says a tool call was denied | The tool is not approved (step 5), or its grant lacks `allow_mutating` (step 2). |
 | Git clone refused with `403 git_repo_not_allowed` | Add the repository to the git credential's `--allow-repo` list. |
 | Git clone refused with `403 git_credential_missing` | No `github.com` git credential on this agent (step 4). |
