@@ -32,7 +32,7 @@ Per-row view — every LLM call in the window, in order:
 ```sql
 SELECT created_at, workload, purpose, session_id, turn_id, agent_id,
        model_requested, model_response, input_tokens, output_tokens,
-       cache_read_tokens, cost_usd, latency_ms
+       cache_read_tokens, cache_creation_tokens, cost_usd, latency_ms
 FROM llm_calls
 WHERE user_id = '<user id>'
   AND created_at BETWEEN '<t0>' AND '<t1>'
@@ -55,8 +55,10 @@ one fictitious "turn":
 SELECT turn_id, min(created_at) AS started, max(agent_id) AS agent_id,
        max(workload) AS workload, count(*) AS calls,
        sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
-       sum(cache_read_tokens) AS cache_read_tokens, sum(cost_usd) AS cost_usd,
-       max(model_response) AS model
+       sum(cache_read_tokens) AS cache_read_tokens,
+       sum(cache_creation_tokens) AS cache_creation_tokens,
+       sum(cost_usd) AS cost_usd,
+       max(model_requested) AS model_requested, max(model_response) AS model_response
 FROM llm_calls
 WHERE user_id = '<user id>'
   AND created_at BETWEEN '<t0>' AND '<t1>'
@@ -75,15 +77,16 @@ anything else into the comparison.
 | Column | Desktop turn | Web turn | Meaning if they differ |
 |---|---|---|---|
 | `agent_id` | the named agent's id | the caller's default agent's id | **Hypothesis confirmed**: the two clients ran different agents. Both are non-NULL — a difference, not an absence. |
-| `model_response` | e.g. a larger model | a smaller one | the agents pin different models — part of the same cause |
-| `input_tokens` (per-row query, first row of the turn) | larger | smaller | the agent's system prompt / memory / skills are in play. Read this from the per-row query in §2, not from the grouped rollup — the rollup sums the whole turn, where later rows carry the accumulated transcript. |
-| `calls` | more | fewer | the agent used tools (catalog lookup, SQL) the plain chat did not |
+| `model_requested` | e.g. a larger model | a smaller one | a *lead*, not a verdict: the two turns asked for different models. `model_response` is what upstream answered with — a provider alias or fallback can make it differ from the request on both sides — so read `model_requested`, then confirm against the agents' own `model` field (step 4) before calling a pin the cause. |
+| `input_tokens` + `cache_read_tokens` + `cache_creation_tokens` (per-row query, first row of the turn) | larger | smaller | the agent's system prompt / memory / skills are in play. Compare the SUM of the three: a warm turn bills its cached prefix to the cache columns, so `input_tokens` alone makes the repeated turn look smaller than an identical cold one and reverses the finding. Read this from the per-row query in §2, not from the grouped rollup — the rollup sums the whole turn, where later rows carry the accumulated transcript. |
+| `calls` | more | fewer | more round trips to the model — often tools, but the ledger cannot say so: one completion can carry several tool calls and a completion can use none. Treat it as a prompt to look at the turn's transcript or its exported spans, which name the tools. |
 | `cache_read_tokens` | > 0 | 0 | the agent's prompt is cached — cheaper, not smarter |
 
 If `agent_id` **differs**, compare the two agents' definitions
 (`GET /api/v1/agents/{agent_id}` — the route takes the agent's id, which is
 exactly what the ledger gives you, not its slug): prompt, `model`, `scope`,
-`memory_write_mode`. If the two ids are the **same**, the agent profile is not
+`memory_write_mode`. That `model` field is the pin; the ledger's two model
+columns only record what was asked for and what came back. If the two ids are the **same**, the agent profile is not
 the cause and the rest of the table is where the answer is.
 
 ## 4. Confirm from the web side
