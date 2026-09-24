@@ -18,6 +18,7 @@ def _clean_env(monkeypatch):
         "AGNES_ARTIFACTS_HOST",
         "AGNES_ARTIFACTS_EXTERNAL_ACCESS",
         "AGNES_ARTIFACTS_OBJECT_STORE_BUCKET",
+        "AGNES_ARTIFACTS_CODE_REVIEW_ENABLED",
         "AGNES_ARTIFACTS_OBJECT_STORE_PREFIX",
         "AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV",
         "AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY_ENV",
@@ -40,6 +41,11 @@ def test_artifacts_config_defaults(monkeypatch):
         "summaries_llm_enabled": False,
         "summaries_suggest_per_minute": 10,
         "summaries_suggest_timeout_seconds": 60,
+        "code_review_enabled": True,
+        "code_review_model": None,
+        "code_review_timeout_seconds": 120,
+        "code_review_max_input_chars": 200_000,
+        "code_review_chunk_chars": 60_000,
     }
 
 
@@ -129,3 +135,27 @@ def test_artifacts_env_var_is_read_as_primary_name(monkeypatch):
     cfg = ic.artifacts_config()
     assert cfg["enabled"] is True
     assert cfg["host"] == "hub.example.com"
+
+
+def test_code_review_block_reads_yaml_env_and_refuses_nonsense(monkeypatch):
+    """``artifacts.code_review``: the viewer-data security review. On by
+    default; the env var wins; a zero/non-numeric bound falls back to the
+    default rather than disabling the check or its budget."""
+    block = {
+        "code_review": {
+            "enabled": False,
+            "model": " claude-sonnet-4-5 ",
+            "timeout_seconds": "0",
+            "max_input_chars": 50_000,
+            "chunk_chars": "abc",
+        }
+    }
+    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: block if k == ("artifacts",) else default)
+    cfg = ic.artifacts_config()
+    assert cfg["code_review_enabled"] is False
+    assert cfg["code_review_model"] == "claude-sonnet-4-5"
+    assert cfg["code_review_timeout_seconds"] == 120
+    assert cfg["code_review_max_input_chars"] == 50_000
+    assert cfg["code_review_chunk_chars"] == 60_000
+    monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "true")
+    assert ic.artifacts_config()["code_review_enabled"] is True

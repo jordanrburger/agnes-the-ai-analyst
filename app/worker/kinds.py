@@ -123,6 +123,14 @@ distribution mirror, and the api-role write conversions) map onto:
   ``artifacts.summaries.llm_enabled`` is on; the handler re-checks the switch
   and skips cleanly when it has been turned off since. Logic lives in
   ``src.artifacts.summaries.run_summarize_job``.
+- ``artifacts-code-review`` (LIGHT) — the security review ``viewer``-mode
+  live data waits for: a deterministic scan of one version's HTML/JS plus
+  (at most a few) server-side LLM calls. Enqueued by
+  ``src.artifacts.code_review.request_review`` (publish / head change /
+  switch to viewer / a reader's first data call / re-run). Never retried:
+  every failure is recorded on the version as ``error`` (fail closed) and
+  re-run by its owner or an admin. Logic lives in
+  ``src.artifacts.code_review.run_code_review_job``.
 - ``corpus-extraction``    (EXTRACTION — its own lane, spec §7.5 / §16
   step 7 of docs/superpowers/specs/2026-08-27-fact-graph-over-collections-
   design.md) — document extraction for one SharePoint connection. Off by
@@ -1411,6 +1419,13 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
+def _run_artifacts_code_review(payload: dict) -> dict:
+    """``artifacts-code-review`` — see ``src.artifacts.code_review.run_code_review_job``."""
+    from src.artifacts.code_review import run_code_review_job
+
+    return run_code_review_job(payload)
+
+
 def _artifacts_grace_seconds(payload: dict) -> int:
     """Resolve the reserved-version/reconcile grace window (Task 8, spec
     §6): an explicit ``payload["grace_seconds"]`` override first (used by
@@ -2269,6 +2284,19 @@ def register_all_kinds() -> None:
             # A provider hiccup clears in minutes; the job's max_attempts
             # (not an ever-growing backoff) is what gives up on a version.
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-code-review",
+            handler=_run_artifacts_code_review,
+            lane=LIGHT_LANE,
+            # A scan plus a few bounded LLM calls whose whole budget is
+            # ``artifacts.code_review.timeout_seconds`` (default 120 s).
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # No automatic retry: a failed review is recorded as ``error``
+            # (data held) and re-run on purpose, never looped on a provider.
+            retry_in_seconds=None,
         )
     )
     register_kind(

@@ -326,10 +326,28 @@ def test_sharing_beyond_the_backing_account_audience_cuts_the_data_off(client, s
 # -- viewer mode -----------------------------------------------------------
 
 
-def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack):
+def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, monkeypatch):
     share = stack["artifact"]["share_id"]
     stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
     stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    # The owner published the version and is an approved live-data author.
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+
+    # Viewer data waits for the version's security review: requested lazily
+    # on the first call, nothing runs meanwhile.
+    held = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
+    assert held.status_code == 409 and held.json()["error"] == "code_review_pending"
+    assert stack["runner"].calls == []
+    assert stack["repo"].get_version(stack["artifact"]["id"], 1)["code_review_state"] == "pending"
+    assert [row["kind"] for row in stack["jobs"].rows] == ["artifacts-code-review"]
+    manifest = client.get(f"/p/{share}/data", headers=_auth(stack)).json()
+    assert manifest["held"]["error"] == "code_review_pending" and manifest["can_refresh"] is False
+
+    from src.artifacts import code_review as cr
+
+    cr.admin_decide(
+        stack["artifact"], number=None, decision="approve", reason="checked by hand", admin_id=OWNER, repo=stack["repo"]
+    )
 
     # Before any run, the viewer's own result does not exist yet.
     empty = client.get(f"/p/{share}/data/revenue", headers=_auth(stack))
@@ -346,3 +364,18 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack):
 
     served = client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).json()
     assert served["rows"] == [[1]]
+
+
+def test_a_viewer_version_by_an_unapproved_author_is_held_even_when_reviewed(client, stack, monkeypatch):
+    share = stack["artifact"]["share_id"]
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    from src.artifacts import code_review as cr
+
+    cr.admin_decide(
+        stack["artifact"], number=None, decision="approve", reason="checked by hand", admin_id=OWNER, repo=stack["repo"]
+    )
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
+    response = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
+    assert response.status_code == 409 and response.json()["error"] == "viewer_data_author_not_approved"
+    assert stack["runner"].calls == []

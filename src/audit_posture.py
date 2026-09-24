@@ -830,6 +830,7 @@ POSTURE: dict[str, str] = {
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
+    "POST /api/artifacts/{artifact_id}/code-review/rerun": "artifact.code_review.rerun",
     # Comments — passage and document alike (migration 0156). Each handler
     # writes its own row (thread id, kind, version, size — never the body).
     "POST /api/artifacts/{artifact_id}/comments": "artifact.comment.create",
@@ -837,6 +838,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.status",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
+    "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
     # The automatic-summaries switch — one overlay leaf with its own route
     # because the `artifacts` section is not editable as a whole; the handler
     # writes the same row a server-config save does (with the diff).
@@ -1805,6 +1807,7 @@ READ_POSTURE: dict[str, str] = {
     # full write access to carries no additional read signal.
     "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/data-settings": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
     # The switch's state + the configured provider/model name (never a key).
@@ -2086,6 +2089,11 @@ JOB_POSTURE: dict[str, str] = {
     # Its LLM call lands in the `llm_calls` ledger; the audit trail needs
     # nothing beyond the generic `job.run` row.
     "artifacts-summarize": "job.run",
+    # The viewer-data security review: its handler writes the more specific
+    # `artifact.code_review.complete` row per verdict (a genuine second row,
+    # see "Names a more specific action" above); the model call lands in the
+    # `llm_calls` ledger.
+    "artifacts-code-review": "artifact.code_review.complete",
     "artifacts-refresh": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
@@ -2380,6 +2388,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
     "artifact_data_settings": "artifact.data_settings.update",
+    # Reads the review status; with `rerun=True` it self-calls the rerun
+    # route, whose own posture writes `artifact.code_review.rerun`.
+    "artifact_code_review": "artifact.read",
     "artifact_refresh": "artifact.data.refresh",
     "artifact_reads": "artifact.reads.read",
     "artifact_webhook_add": "artifact.webhook.create",
@@ -2388,6 +2399,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_set_summary": "artifact.version.summary.update",
     "artifact_suggest_summary": "artifact.version.summary.suggest",
     "admin_artifacts_audience": "artifact.audience.update",
+    "admin_artifacts_code_review": "artifact.code_review.override",
     # UI parity (wave 3, item 3) -- each tool self-calls the one REST route
     # the web UI's own control calls, so it declares that route's posture.
     # `artifact_settings` may also PUT `/visibility` first (its own

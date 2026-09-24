@@ -278,6 +278,14 @@
     var info = state();
     if (!info || info.mode === "none") { freshRow.hidden = true; return; }
     freshRow.hidden = false;
+    if (info.held) {
+      /* Per-reader data is held for this version (security check pending or
+         flagged, or its author not approved) — say why, offer nothing. */
+      freshLine.textContent = "Live data is not shown yet";
+      freshNote.textContent = info.held.message || "Live data is held for this version.";
+      refreshBtn.hidden = true;
+      return;
+    }
     freshLine.textContent = "Data as of " + ago(info.stale_seconds) +
       (info.refreshed_at ? " (" + info.refreshed_at + ")" : "") +
       (info.mode === "viewer" ? " — computed for you" : "");

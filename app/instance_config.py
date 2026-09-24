@@ -2930,6 +2930,7 @@ def artifacts_config() -> dict:
     """
     raw = dict(_artifacts_section(default={}) or {})
     _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
+    _code_review_raw = raw.get("code_review") if isinstance(raw.get("code_review"), dict) else {}
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -2949,7 +2950,21 @@ def artifacts_config() -> dict:
         # model budget in seconds.
         "summaries_suggest_per_minute": _positive_int(_summaries_raw.get("suggest_per_minute"), 10),
         "summaries_suggest_timeout_seconds": _positive_int(_summaries_raw.get("suggest_timeout_seconds"), 60),
+        # The security review a version needs before `viewer`-mode data
+        # reaches its script (src/artifacts/code_review.py). ON by default:
+        # switched off (or with no server-side model), viewer data waits for
+        # an admin to approve each version. The deterministic scan runs
+        # either way. `model` overrides the `ai:` block's model for this job
+        # only; the timeout is the whole review's budget (all chunks).
+        "code_review_enabled": coerce_flag_value(_code_review_raw.get("enabled"), default=True),
+        "code_review_model": str(_code_review_raw.get("model") or "").strip() or None,
+        "code_review_timeout_seconds": _positive_int(_code_review_raw.get("timeout_seconds"), 120),
+        "code_review_max_input_chars": _positive_int(_code_review_raw.get("max_input_chars"), 200_000),
+        "code_review_chunk_chars": _positive_int(_code_review_raw.get("chunk_chars"), 60_000),
     }
+    env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
+    if env_code_review is not None:
+        cfg["code_review_enabled"] = coerce_flag_value(env_code_review, default=True)
     env_summaries = _artifacts_env("SUMMARIES_LLM_ENABLED")
     if env_summaries is not None:
         cfg["summaries_llm_enabled"] = coerce_flag_value(env_summaries, default=False)

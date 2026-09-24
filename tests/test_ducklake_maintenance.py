@@ -153,6 +153,7 @@ class TestRegistration:
             "artifact-watch-deliver",
             "artifact-watch-relay",
             "artifacts-summarize",
+            "artifacts-code-review",
             "knowledge-packaging",
             "conversation-export",
             "session-facets",

@@ -199,6 +199,9 @@
         next_allowed_at: (manifest && manifest.next_allowed_at) || null,
         last_error: error,
         truncated: truncated,
+        /* `viewer` data held for this page: `{state, error, message}` —
+           awaiting / failed security check, or an unapproved author. */
+        held: (manifest && manifest.held) || null,
         queries: queries
       };
     },

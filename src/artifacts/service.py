@@ -400,6 +400,8 @@ class ArtifactsService:
                 self.repo.update_settings_in(conn, artifact_id, design_system_ref=design_system_ref)
         if not summary:
             self._enqueue_summary(artifact_id, number)
+        if state == "live":
+            self._request_code_review(artifact_id)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
 
     def head_summary(self, artifact: dict) -> dict:
@@ -435,6 +437,17 @@ class ArtifactsService:
             )
         except Exception:
             log.exception("artifacts: could not enqueue a summary for %s/v%s", artifact_id, number)
+
+    def _request_code_review(self, artifact_id: str) -> None:
+        """A ``viewer`` artifact's head gets the security review its viewer
+        data waits for (``src/artifacts/code_review.py``). Best-effort after
+        the commit, like the summary enqueue: the data routes request a
+        never-reviewed version lazily anyway, and hold its data until then."""
+        from src.artifacts.code_review import ensure_head_reviewed
+
+        artifact = self.repo.get(artifact_id)
+        if artifact is not None:
+            ensure_head_reviewed(artifact, repo=self.repo)
 
     def _abort_reserved(
         self, artifact_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None = None
@@ -690,6 +703,7 @@ class ArtifactsService:
             )
             self.repo.recompute_head(conn, artifact_id)
         self.notify_changed(artifact_id, "version")
+        self._request_code_review(artifact_id)
         return self._decorated(self._require(artifact_id))
 
     # ------------------------------------------------------------------
@@ -838,6 +852,12 @@ class ArtifactsService:
             self._refuse_if_trashed(artifact)
             effective_mode = patch.get("data_mode", artifact.get("data_mode") or "none")
             identity = patch.get("data_identity_user_id", artifact.get("data_identity_user_id"))
+            if effective_mode == "viewer" and (artifact.get("data_mode") or "none") != "viewer":
+                # Per-reader data hands each reader's rows to this artifact's
+                # script: only an approved author may switch it on.
+                from src.artifacts.viewer_authors import require_approved_author
+
+                require_approved_author(self._user_id(actor, required=False))
             if effective_mode == "shared":
                 if not identity:
                     raise InvalidContent(
@@ -846,6 +866,10 @@ class ArtifactsService:
                     )
                 self._require_audience_covers(artifact_id, identity)
             self.repo.set_data_settings(artifact_id, **patch)
+        if patch.get("data_mode") == "viewer":
+            # Viewer data reaches the author's script; it waits for the
+            # head version's security review (src/artifacts/code_review.py).
+            self._request_code_review(artifact_id)
         return self.data_settings(artifact_id)
 
     def _check_interval(self, value: Any) -> int:

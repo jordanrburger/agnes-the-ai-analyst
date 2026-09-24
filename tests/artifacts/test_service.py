@@ -1326,6 +1326,7 @@ def test_a_partial_data_settings_update_keeps_the_backing_account(
     monkeypatch.setattr(
         "src.repositories.users_repo", lambda: _FakeUsers({"svc_all": ["Sales", "Finance"]}), raising=False
     )
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
     svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
     settings = svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", remote_allowed=True)
     assert settings["data_identity_user_id"] == "svc_all" and settings["remote_allowed"] is True
@@ -1341,7 +1342,9 @@ def test_shared_data_without_a_backing_account_is_refused(svc, catalog):
     assert exc.value.code == "invalid_content"
 
 
-def test_the_viewer_mode_and_the_cadence_floor(svc, catalog):
+def test_the_viewer_mode_and_the_cadence_floor(svc, catalog, monkeypatch):
+    # u1 is an approved live-data author (the rule itself: test_code_review.py).
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
     pub = _create(svc, queries=_QUERIES)
     settings = svc.set_data_settings(
         actor=U1, artifact_id=pub["id"], data_mode="viewer", refresh_min_interval_s=120, remote_allowed=True

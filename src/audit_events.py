@@ -1848,6 +1848,23 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
     ),
+    "artifact.code_review.complete": AuditEvent(
+        "artifact.code_review.complete",
+        "system",
+        "The security review that viewer-mode live data waits for reached a verdict on one artifact version "
+        "(approved, flagged, needs_admin or error; reviewer = model id or 'scan').",
+    ),
+    "artifact.code_review.rerun": AuditEvent(
+        "artifact.code_review.rerun",
+        "mutation",
+        "An artifact Editor or an admin asked for a fresh security review of one version.",
+    ),
+    "artifact.code_review.override": AuditEvent(
+        "artifact.code_review.override",
+        "mutation",
+        "An admin approved a version's viewer-mode live data despite the security review ('approve anyway'), "
+        "or revoked an approval; the reason is stored on the version.",
+    ),
     "artifact.unlock": AuditEvent(
         "artifact.unlock",
         "auth",

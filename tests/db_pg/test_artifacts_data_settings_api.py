@@ -222,13 +222,18 @@ def test_main_origin_data_routes_refuse_outside_the_audience(state_backend, seed
     assert r2.json()["detail"]["error"] == "audience_exceeded"
 
 
-def test_get_data_shows_sql_to_editors_only(state_backend, seeded_app_both, fake_store):
+def test_get_data_shows_sql_to_editors_only(state_backend, seeded_app_both, fake_store, monkeypatch):
     # The detail page's Data table expands a query to its SQL; the SQL is
     # returned only to someone who may manage the artifact.
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     queries = [{"name": "one", "sql": "SELECT 1 AS x", "description": "A constant"}]
     pub = c.post("/api/artifacts", json={"markdown": "# Dash", "queries": queries}, headers=tok).json()
+    # Not an approved live-data author: viewer mode is refused, typed.
+    r = c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok)
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["error"] == "viewer_data_author_not_approved"
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
     r = c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok)
     assert r.status_code == 200, r.text
 

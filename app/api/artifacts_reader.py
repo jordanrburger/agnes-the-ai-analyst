@@ -1138,6 +1138,7 @@ def context() -> Response:
                 "artifact_share",
                 "artifact_set_summary",
                 "artifact_suggest_summary",
+                "artifact_code_review",
             ],
             "cli": "agnes artifact ... (every command takes an artifact id, a share id or the reader link)",
             "skill": "artifact-publisher",
@@ -2296,14 +2297,41 @@ def _data_json(payload: dict, status_code: int = 200) -> Response:
     return response
 
 
+def _viewer_hold(ctx: DataContext) -> dict | None:
+    """Why ``viewer`` data is held for the page this token was minted for, or
+    ``None`` when it may flow (``src/artifacts/code_review.py::viewer_hold``).
+
+    Keyed on the token's ``ver`` claim — the version the page was RENDERED
+    from, i.e. the script the rows would reach — not the head: an old
+    ``/v/{n}`` page runs old code. Re-checked on every call: the version's
+    publisher must still be an approved live-data author and the version's
+    security review must be ``approved`` and bound to its content. ``shared``
+    mode is unaffected (its rows are one service account's, the same for
+    every reader, and never the reader's own)."""
+    if (ctx.artifact.get("data_mode") or "none") != "viewer":
+        return None
+    from src.artifacts.code_review import viewer_hold
+
+    return viewer_hold(ctx.artifact, (ctx.claims or {}).get("ver"))
+
+
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
-    """What this document may ask for, and how fresh it currently is."""
-    manifest = live.manifest_for(ctx.artifact, viewer=ctx.user)
-    if ctx.user is None or view_as_refresh_refused(ctx.artifact, ctx.claims):
+    """What this document may ask for, and how fresh it currently is.
+
+    For a held ``viewer`` version the manifest still lists the queries (names
+    and descriptions, never rows) but carries none of this reader's cached
+    state — not even a row count — plus ``held`` with the reason the reader
+    chrome shows."""
+    hold = _viewer_hold(ctx)
+    manifest = live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
+    if hold or ctx.user is None or view_as_refresh_refused(ctx.artifact, ctx.claims):
         # A public-snapshot reader reads; it never refreshes. Nor does a
-        # view-as session on a shared snapshot (read-only by design).
+        # view-as session on a shared snapshot (read-only by design), nor a
+        # page whose viewer data is held.
         manifest["can_refresh"] = False
+        manifest["next_allowed_at"] = None if hold else manifest.get("next_allowed_at")
+    manifest["held"] = hold
     return _data_json(manifest)
 
 
@@ -2352,6 +2380,11 @@ def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Respo
     there is nothing cached: the result exists, it just has to be computed
     for THIS reader, and the helper knows to follow a 409 with a refresh.
     """
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
     snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
     if snapshot is None:
         if (ctx.artifact.get("data_mode") or "none") == "viewer":
@@ -2379,6 +2412,13 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
     if mode == "none":
         raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
     if mode == "viewer":
+        hold = _viewer_hold(ctx)
+        if hold:
+            # Refused BEFORE any query runs: a held version costs the
+            # warehouse nothing and produces no rows anywhere.
+            from src.artifacts.code_review import hold_error
+
+            raise hold_error(hold)
         return _data_json(live.refresh_viewer(ctx.artifact, viewer=ctx.user))
     from src.artifacts.live_data import shared_refresh_pending
 

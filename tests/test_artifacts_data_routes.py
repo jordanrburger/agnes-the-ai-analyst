@@ -161,8 +161,30 @@ def users() -> FakeUsers:
     return FakeUsers()
 
 
+class FakeReview:
+    """The viewer-data gate (``src/artifacts/code_review.py::viewer_hold``):
+    ``hold`` is what it answers; ``calls`` records the version it was asked
+    about. Released (``None``) by default — the gate's own rules are proven
+    in ``tests/artifacts/test_code_review.py``."""
+
+    def __init__(self) -> None:
+        self.hold: dict | None = None
+        self.calls: list = []
+
+    def __call__(self, artifact: dict, number, repo=None):
+        self.calls.append(number)
+        return self.hold
+
+
 @pytest.fixture
-def data_client(shared_app, artifacts_on, reader_state, live, users, tmp_path, monkeypatch) -> TestClient:
+def review(monkeypatch) -> FakeReview:
+    fake = FakeReview()
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", fake)
+    return fake
+
+
+@pytest.fixture
+def data_client(shared_app, artifacts_on, reader_state, live, users, review, tmp_path, monkeypatch) -> TestClient:
     """A reader-host client whose live-data service is the fake above."""
     from app.api import artifacts_reader
 
@@ -247,6 +269,59 @@ def test_viewer_mode_without_a_cached_result_asks_for_a_refresh(data_client, rea
     response = data_client.get(f"/p/{SHARE}/data/revenue", headers=_auth(token))
     assert response.status_code == 409
     assert response.json()["error"] == "refresh_required"
+
+
+# -- the viewer-data gate (security review + approved author) --------------
+
+_HOLDS = {
+    "pending": {"state": "pending", "error": "code_review_pending", "message": "after the check"},
+    "flagged": {"state": "flagged", "error": "code_review_flagged", "message": "flagged"},
+    "author": {
+        "state": "author_not_approved",
+        "error": "viewer_data_author_not_approved",
+        "message": "the author of this version is not approved for per-reader data",
+    },
+}
+
+
+def _viewer(reader_state, live) -> None:
+    live.mode = "viewer"
+    reader_state["artifact"]["data_mode"] = "viewer"
+
+
+@pytest.mark.parametrize("hold", ["pending", "flagged", "author"])
+def test_a_held_viewer_version_gets_no_rows_and_runs_no_query(data_client, reader_state, live, review, hold):
+    _viewer(reader_state, live)
+    review.hold = _HOLDS[hold]
+    token = _token(reader_state["artifact"], version_number=2)
+    snap = data_client.get(f"/p/{SHARE}/data/revenue", headers=_auth(token))
+    assert snap.status_code == 409 and snap.json()["error"] == _HOLDS[hold]["error"]
+    refresh = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert refresh.status_code == 409 and refresh.json()["error"] == _HOLDS[hold]["error"]
+    assert live.viewer_runs == []  # refused before any query ran
+    manifest = data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()
+    assert manifest["held"] == _HOLDS[hold]
+    assert manifest["can_refresh"] is False
+    assert manifest["viewer_id"] is None  # none of this reader's cached state
+    # The gate is asked about the version the PAGE was rendered from.
+    assert set(review.calls) == {2}
+
+
+def test_an_approved_viewer_version_serves_rows(data_client, reader_state, live, review):
+    _viewer(reader_state, live)
+    token = _token(reader_state["artifact"], version_number=1)
+    manifest = data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()
+    assert manifest["held"] is None and manifest["viewer_id"] == READER
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert response.status_code == 200 and response.json()["results"]["revenue"]["rows"] == [[7]]
+
+
+def test_shared_mode_never_consults_the_viewer_gate(data_client, reader_state, live, review):
+    review.hold = _HOLDS["flagged"]
+    token = _token(reader_state["artifact"])
+    assert data_client.get(f"/p/{SHARE}/data/revenue", headers=_auth(token)).status_code == 200
+    assert data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()["held"] is None
+    assert review.calls == []
 
 
 # -- refresh ---------------------------------------------------------------

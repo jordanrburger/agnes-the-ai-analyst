@@ -93,6 +93,7 @@ class TestRegisterAllKinds:
         "artifact-watch-deliver",
         "artifact-watch-relay",
         "artifacts-summarize",
+        "artifacts-code-review",
         "knowledge-packaging",
         "corpus-extraction",
         "corpus-extraction-shard",
