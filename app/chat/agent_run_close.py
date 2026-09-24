@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Optional
+from collections.abc import Callable
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,25 @@ def measured_cost_usd(agent_id: Optional[str], session_id: Optional[str]) -> Opt
     except Exception:
         logger.warning("could not price agent run for session %s (non-fatal)", session_id, exc_info=True)
         return None
+
+
+def close_run_with_outcome_fallback(close: Callable[..., Any], *args: Any, outcome: Any = None, **kwargs: Any) -> Any:
+    """Close a run, and never let its OUTCOME be the reason it stays open.
+
+    The outcome is the one column written from a model's output, and a value the
+    JSON column cannot take (Postgres rejects a NUL inside a string) fails the
+    whole UPDATE — and with it the terminal status, leaving a FINISHED run
+    parked non-terminal forever. A failed close that carried an outcome is
+    therefore retried once without it: the run is terminal, and its answer is
+    still in the summary and the session.
+    """
+    try:
+        return close(*args, outcome=outcome, **kwargs)
+    except Exception:
+        if outcome is None:
+            raise
+        logger.warning("could not store an outcome while closing an agent run; closing it without", exc_info=True)
+        return close(*args, outcome=None, **kwargs)
 
 
 def close_agent_run_for_job(
@@ -233,7 +253,8 @@ def close_agent_run_for_job(
         run_status, attention_reason = unattended_denial_outcome(result, run_status)
 
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
-        repo.close_by_job_id(
+        close_run_with_outcome_fallback(
+            repo.close_by_job_id,
             job["id"],
             run_status,
             summary=summarize_answer(result.get("answer")),

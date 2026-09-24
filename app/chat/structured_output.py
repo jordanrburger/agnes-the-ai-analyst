@@ -50,6 +50,18 @@ def _strip_fence(text: str) -> str:
     return (text or "").strip()
 
 
+def _loads(text: str) -> Any:
+    """``json.loads`` that refuses ``NaN`` / ``Infinity`` / ``-Infinity``. Python
+    accepts them, but they are not JSON: a parsed value carrying one cannot be
+    stored in a JSON column (Postgres rejects it), so an answer that contains one
+    is not valid JSON as far as anything downstream is concerned."""
+
+    def _refuse(constant: str) -> Any:
+        raise ValueError(f"the constant {constant} is not valid JSON")
+
+    return json.loads(text, parse_constant=_refuse)
+
+
 def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
     """Validate ``answer`` against ``response_format``.
 
@@ -90,12 +102,12 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     answer = strip_next_actions_block(strip_block(answer or ""))
 
     try:
-        parsed = json.loads((answer or "").strip())
-    except json.JSONDecodeError:
+        parsed = _loads((answer or "").strip())
+    except (ValueError, RecursionError):
         candidate = _strip_fence(answer)
         try:
-            parsed = json.loads(candidate)
-        except json.JSONDecodeError as exc:
+            parsed = _loads(candidate)
+        except (ValueError, RecursionError) as exc:
             return False, None, f"answer is not valid JSON: {exc}"
 
     try:

@@ -286,6 +286,35 @@ def test_responses_flagged_needs_attention_still_persists_the_validated_outcome(
     assert fake_repo.closed[0]["outcome"] == {"name": "Ada", "age": 30}
 
 
+def test_responses_an_outcome_the_store_refuses_still_closes_the_run(env, monkeypatch):
+    """The outcome is the one column written from model output. If the store
+    refuses it, the run must still close — without it — and the caller must
+    still get their answer."""
+    import app.api.agent_runtime as runtime
+
+    class _RefusingRepo(_FakeAgentRunsRepo):
+        def close_run(self, run_id, status, **kw):
+            if kw.get("outcome") is not None:
+                raise RuntimeError("cannot store this value")
+            return super().close_run(run_id, status, **kw)
+
+    fake_repo = _RefusingRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer='{"name": "Ada", "age": 30}')
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert r.json()["parsed"] == {"name": "Ada", "age": 30}
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["status"] == "succeeded"
+    assert fake_repo.closed[0]["outcome"] is None
+
+
 def test_responses_without_response_format_persists_no_outcome(env, monkeypatch):
     """No schema requested -> no outcome, ever — a bare text answer must
     never be manufactured into a structured outcome."""
@@ -630,3 +659,20 @@ def test_validate_reports_an_unresolvable_ref_as_a_verdict_not_a_crash():
     ok, parsed, err = validate("123", broken)
     assert ok is False and parsed is None
     assert "could not be evaluated" in err
+
+
+@pytest.mark.parametrize("answer", ["NaN", "Infinity", "-Infinity", '{"n": NaN}', "[1, Infinity]", "```json\nNaN\n```"])
+@pytest.mark.parametrize("schema", [{"type": "number"}, {}])
+def test_validate_refuses_the_non_standard_json_constants(answer, schema):
+    """Python's json.loads accepts NaN and Infinity, but they are not JSON: a
+    parsed value carrying one cannot be stored in a JSON column (Postgres rejects
+    it) and would strand the finished run, so the answer is not valid JSON."""
+    ok, parsed, err = validate(answer, {"type": "json_schema", "schema": schema})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_survives_an_answer_nested_past_the_recursion_limit():
+    ok, parsed, err = validate("[" * 5000 + "]" * 5000, {"type": "json_schema", "schema": {}})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err

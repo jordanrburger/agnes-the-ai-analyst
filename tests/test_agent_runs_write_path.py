@@ -658,6 +658,36 @@ class TestTheValidatedAnswerReachesOutcomeJson:
         assert calls[0]["attention_reason"]
         assert calls[0]["outcome"] == {"summary": "ok"}
 
+    def test_an_outcome_the_store_refuses_costs_the_run_its_outcome_not_its_status(self, monkeypatch):
+        """The outcome is written from model output; a value the JSON column
+        cannot take must never keep a finished run non-terminal."""
+        import src.repositories as repositories
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls: list[dict] = []
+
+        class RefusingRepo:
+            def close_by_job_id(self, job_id, status, **kw):
+                calls.append({"job_id": job_id, "status": status, **kw})
+                if kw.get("outcome") is not None:
+                    raise RuntimeError("cannot store this value")
+                return True
+
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: RefusingRepo())
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={
+                "answer": '{"a": 1}',
+                "session_id": "sess_1",
+                "usage": {},
+                "timed_out": False,
+                "parsed": {"a": 1},
+            },
+        )
+        assert [c["outcome"] for c in calls] == [{"a": 1}, None]
+        assert calls[-1]["status"] == "succeeded"
+
     def test_no_response_format_means_no_outcome(self, monkeypatch):
         """A run with no schema requested never sets result["parsed"] at
         all — a bare text answer must not be manufactured into an outcome."""

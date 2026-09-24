@@ -61,7 +61,7 @@ from app.auth.access import can_access, is_user_admin, require_agent_profiles_en
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.agent_run_close import measured_cost_usd, reconcile_run_with_job
+from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
@@ -490,7 +490,7 @@ def _close_sync_run(
     usage: dict[str, int],
     status_code: int,
     result_body: dict[str, Any],
-    outcome: dict[str, Any] | None = None,
+    outcome: Any = None,
 ) -> None:
     """Close the run for a synchronous turn that completed in-request.
 
@@ -516,6 +516,7 @@ def _close_sync_run(
     status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
     _run_repo_best_effort(
         "close_run",
+        close_run_with_outcome_fallback,
         agent_runs_repo().close_run,
         run_id,
         status,
