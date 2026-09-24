@@ -357,6 +357,17 @@ function onboardingEnabled() {
   return window._agOnboardingEnabled !== false;
 }
 
+// One receipt for this module's three "that happened" moments. Goes through
+// app.js's `window.appToast`, which is the app-wide toast and loads with the
+// rail on every page as a classic script. It used to call `window.showToast`,
+// which has never been defined anywhere — chat.js's showToast is a module-local
+// function — so all three were silent no-ops since they were written: the
+// menu closed, the record reset, and nothing on screen said so. (Verified in
+// the browser before this change, on /chat and on /library.)
+function toast(msg) {
+  if (window.appToast) window.appToast({ msg, kind: "ok" });
+}
+
 function renderJourneyPanel() {
   const el = document.getElementById("chat-journey");
   if (!el) return;
@@ -543,16 +554,16 @@ function renderJourneyPanel() {
         /* private mode — the card simply returns next load */
       }
       document.documentElement.setAttribute("data-journey-skipped", "1");
-      if (window.showToast) {
+      if (window.appToast) {
         // Two things this sentence has to get right, one from each side of the
         // merge that produced it. "Hidden", not "skipped": the click no longer
         // writes milestones, so claiming it skipped the work would be the same
-        // lie in words that the old behaviour told in data. And "the ? menu",
-        // not "your profile menu": the restart entry moved in the sidebar IA
-        // pass, and a toast naming the wrong menu is worse than one naming
-        // none — it sends the reader to open the account dropdown and find
-        // nothing there.
-        window.showToast("Onboarding hidden — bring it back from the ? menu", { type: "success" });
+        // lie in words that the old behaviour told in data. And "the Help
+        // menu", not "your profile menu": the restart entry moved in the
+        // sidebar IA pass, and a toast naming the wrong menu is worse than one
+        // naming none — it sends the reader to open the account dropdown and
+        // find nothing there.
+        toast("Onboarding hidden — bring it back from the Help menu");
       } else {
         finishAllBtn.textContent = "Hidden ✓";
         finishAllBtn.disabled = true;
@@ -648,7 +659,16 @@ function wireRestartOnboardingMenuItem() {
       wrap.classList.add("is-open");
     }
     if (gsToggle) gsToggle.setAttribute("aria-expanded", "true");
-    if (window.showToast) window.showToast("Onboarding restarted", { type: "success" });
+    if (wrap) {
+      toast("Onboarding restarted");
+    } else {
+      // No card to open: an admin whose instance still has setup left sees
+      // the "Finish setup" row in the slot instead (`_setup_pending`,
+      // _app_rail.html). The record IS reset — that is what they asked for —
+      // so the toast says when the checklist it re-armed will show up rather
+      // than announcing a restart with nothing on screen to prove it.
+      toast("Onboarding restarted — Getting started will appear once setup is finished");
+    }
   });
 }
 

@@ -93,3 +93,17 @@ def test_restart_reuses_the_existing_patch_journey_helper():
     js = _js()
     handler = js.split('el.querySelector("[data-journey-restart]")', 1)[1].split("});\n  }", 1)[0]
     assert "patchJourney({" in handler
+
+
+def test_restart_with_no_card_on_screen_says_when_it_will_appear():
+    """The Help menu's "Start over onboarding" is present for an admin whose
+    setup still holds the slot, so there is no Getting started card for the
+    reset to open. The record is reset all the same (that is the request), and
+    the feedback names the moment the re-armed checklist will show up, instead
+    of announcing a restart with nothing on screen to prove it."""
+    js = _js()
+    handler = js.split("function wireRestartOnboardingMenuItem()", 1)[1].split("\n}\n", 1)[0]
+    assert "restartJourney();" in handler
+    assert "Getting started will appear once setup is finished" in handler
+    # The plain confirmation stays for the case with a card to open.
+    assert '"Onboarding restarted"' in handler

@@ -26,6 +26,11 @@
 - **Support has one home: the Help row.** Its menu holds "Report a problem" and
   "My reports", then — behind a divider — "How Agnes works", "News" and "Start
   over onboarding".
+- **"Start over onboarding" is always in the Help menu** while onboarding is
+  on. It used to disappear for an admin whose instance still had setup left,
+  so the menu changed shape with who you were. Now it stays; if setup still
+  holds the sidebar slot, the reset happens and the confirmation says Getting
+  started will appear once setup is finished.
 - **"Report a problem" appears once.** It used to be both a rail row and an
   account-menu item, two doors onto the same dialog.
 - **The account menu is account and identity only** — Profile, Change password,

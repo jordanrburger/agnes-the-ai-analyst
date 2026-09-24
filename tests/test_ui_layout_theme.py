@@ -2344,9 +2344,14 @@ class TestRailChatsDestination:
         rail = _rail_now()
         assert 'class="rail-i rail-setup"' in rail
         assert 'id="railGetStarted"' not in rail, "both occupants are on screen at once"
-        # The satellites follow the card they act on, or they are dead controls:
-        # "Start over onboarding" would reset journey state and reveal nothing.
-        assert 'id="rail-restart-onboarding"' not in rail
+        # "Start over onboarding" stays in the Help menu even now, with no card
+        # to reveal: a menu that changes shape with who you are and how far
+        # setup has got reads as broken. The click is made honest instead
+        # (chat_onboarding.js resets the record and says when the checklist
+        # will appear), so the module that wires it must load here too.
+        assert 'id="rail-restart-onboarding"' in rail
+        page = web_client.get("/library", cookies=admin_cookie).text
+        assert "js/chat_onboarding.js" in page, "the entry renders but nothing wires it"
 
         # Setup done → the analyst checklist takes the slot. It is not lost,
         # which is the difference between sequencing the two and hiding one.

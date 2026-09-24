@@ -1069,24 +1069,29 @@
                role="menuitem" href="/news">News</a>
             {% endif %}
             {# "Start over onboarding" — the way back to the checklist once
-               the onboarding card has retired itself at 5/5, taking its own
+               the onboarding card has retired itself, taking its own
                "Start over" button with it.
 
-               Gates unchanged by the move (they were load-bearing, not
-               incidental): `can_chat` because the card is chat's;
-               `not _admin_page` because the analyst checklist is not an
-               admin's job and chat_onboarding.js — which owns this click —
-               is not loaded there, so the entry would reset journey state
-               and show nothing; `onboarding_enabled()` because with the
-               feature off there is no checklist to start over.
+               `can_chat` because the card is chat's; `not _admin_page`
+               because the analyst checklist is not an admin's job and
+               chat_onboarding.js — which owns this click — is not loaded
+               there, so the entry would reset journey state and show nothing;
+               `onboarding_enabled()` because with the feature off there is no
+               checklist to start over.
+
+               NOT gated on `_setup_pending`. It was, on the argument that while
+               setup holds the slot there is no card for the reset to reveal.
+               That made the Help menu change shape with who you are and how
+               far the instance has got — and a menu that changes shape reads
+               as broken to exactly the people who open it. So the entry is
+               always here while a checklist exists at all, and the click is
+               made honest instead: chat_onboarding.js resets the record and,
+               when there is no card on screen to open, says that Getting
+               started will appear once setup is finished.
 
                Still a <button> with no href: with the module absent it is
                inert rather than broken. #}
-            {# `not _setup_pending` for the same reason as the other gates: while
-               setup holds the slot the analyst card is not rendered, so this
-               would reset journey state and reveal nothing — the dead control
-               the gates above exist to prevent. #}
-            {% if can_chat and not _admin_page and onboarding_enabled() and not _setup_pending %}
+            {% if can_chat and not _admin_page and onboarding_enabled() %}
             <button type="button" class="rail-help-item" role="menuitem"
                     id="rail-restart-onboarding">Start over onboarding</button>
             {% endif %}
@@ -1580,8 +1585,15 @@
    card gone there is no #chat-journey to fill, so loading the module would
    fetch /api/chat/journey to paint nothing. `mountJourneyPanel` refuses on its
    own too (the flag is stamped in _app_scripts.html) — this just saves the
-   fetch. #}
-{% if can_chat and not _admin_page and onboarding_enabled() and not _setup_pending %}
+   fetch.
+
+   Same gate as the Help menu's "Start over onboarding", and deliberately not
+   narrower: this module is what wires that entry, so it has to load wherever
+   the entry renders — including for an admin whose setup still holds the
+   slot and who therefore has no card. One /api/chat/journey read on those
+   pages is the price of a menu entry that works; a menu entry that does
+   nothing was the bug. #}
+{% if can_chat and not _admin_page and onboarding_enabled() %}
 <script type="module">
   if (!document.body.classList.contains("chat-page-body")) {
     import("{{ static_url('js/chat_onboarding.js') }}")
