@@ -720,6 +720,8 @@ class TestToolRegistration:
             "design_system_get",
             "admin_artifacts_gc",
             "admin_artifacts_audience",
+            "artifact_code_review",
+            "admin_artifacts_code_review",
             # Wave 3 item 3: every Artifacts web-UI action on MCP too.
             "artifact_settings",
             "artifact_share_get",

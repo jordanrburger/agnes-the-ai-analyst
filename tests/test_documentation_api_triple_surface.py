@@ -374,6 +374,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     # names, so the row points at `artifact data` itself (real coverage is
     # this command's `--refresh` option plus the `artifact_refresh` MCP tool).
     "/api/artifacts/{artifact_id}/data/refresh": ("artifact data", "artifact_refresh"),
+    # The viewer-data security review: one CLI command / MCP tool reads the
+    # status and (`--rerun` / `rerun=True`) asks for a fresh check; the admin
+    # override is its own command and tool.
+    "/api/artifacts/{artifact_id}/code-review": ("artifact code-review", "artifact_code_review"),
+    "/api/artifacts/{artifact_id}/code-review/rerun": ("artifact code-review", "artifact_code_review"),
+    "/api/admin/artifacts/{artifact_id}/code-review": (
+        "admin artifacts code-review",
+        "admin_artifacts_code_review",
+    ),
     "/api/admin/service-accounts/{service_account_id}/artifact-audience": (
         "admin artifacts audience",
         "admin_artifacts_audience",

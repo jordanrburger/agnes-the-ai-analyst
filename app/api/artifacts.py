@@ -1014,4 +1014,62 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
     return {"job_id": job_id}
 
 
+# ---------------------------------------------------------------------------
+# the viewer-data security review (src/artifacts/code_review.py)
+# ---------------------------------------------------------------------------
+class CodeReviewRerun(BaseModel):
+    version: int | None = Field(default=None, ge=1)
+
+
+def _require_version_exists(pub: dict, version: int | None) -> None:
+    if version is None:
+        return
+    from src.repositories import artifacts_repo
+
+    row = artifacts_repo().get_version(pub["id"], int(version))
+    if row is None or row.get("state") != "live":
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": f"no live version {version}"})
+
+
+@router.get("/{artifact_id}/code-review")
+def get_code_review(version: int | None = Query(default=None, ge=1), ctx: Any = Depends(_require_manage)) -> dict:
+    """The security review ``viewer``-mode data waits for, for one version
+    (the head by default): state, findings, reviewer, the admin's note, and
+    whether the version's publisher is an approved live-data author. Editors
+    and admins — the reader page only says whether data is held."""
+    from src.artifacts import code_review
+
+    _user, pub, _level = ctx
+    _require_version_exists(pub, version)
+    return code_review.status(pub, version)
+
+
+@router.post("/{artifact_id}/code-review/rerun")
+def rerun_code_review(
+    body: CodeReviewRerun | None = None, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> dict:
+    """Ask for a fresh review. An Editor may re-run only a FAILED check
+    (``error``), one that never ran, or one stuck ``pending``; an admin may
+    re-run any state (``403 code_review_rerun_forbidden`` otherwise,
+    ``409 code_review_in_progress`` while one is running)."""
+    from app.auth.access import is_admin_session
+    from src.artifacts import code_review
+
+    user, pub, _level = ctx
+    number = body.version if body else None
+    _require_version_exists(pub, number)
+    as_admin = is_admin_session(user)
+    try:
+        out = code_review.rerun(pub, number=number, is_admin=as_admin)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.code_review.rerun",
+        resource=pub["id"],
+        params={"version": out["version"], "previous_state": out["previous_state"], "as_admin": as_admin},
+    )
+    return out
+
+
 __all__ = ["ArtifactCreate", "VersionSubmit", "WebhookCreate", "router"]

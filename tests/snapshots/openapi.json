@@ -2414,6 +2414,60 @@
         "title": "CloneConnectionBody",
         "type": "object"
       },
+      "CodeReviewDecisionBody": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "revoke"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "title": "CodeReviewDecisionBody",
+        "type": "object"
+      },
+      "CodeReviewRerun": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "CodeReviewRerun",
+        "type": "object"
+      },
       "ColumnMetadataItem": {
         "properties": {
           "basetype": {
@@ -22327,6 +22381,83 @@
           }
         },
         "summary": "Artifacts Usage",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/{artifact_id}/code-review": {
+      "post": {
+        "description": "An admin's decision on ONE version's viewer data (the head by\ndefault): ``approve`` releases it despite the security review (\"approve\nanyway\" \u2014 also the only way to release a version when no model is\nconfigured or the check is off), ``revoke`` holds it again. Bound to the\nversion's content; a reason is required and stored on the version. The\nversion's publisher must still be an approved live-data author for data\nto flow \u2014 that rule is not overridden here.",
+        "operationId": "decide_code_review_api_admin_artifacts__artifact_id__code_review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeReviewDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Decide Code Review Api Admin Artifacts  Artifact Id  Code Review Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Code Review",
         "tags": [
           "artifacts"
         ]
@@ -47793,6 +47924,156 @@
           }
         },
         "summary": "Update Artifact Settings",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/code-review": {
+      "get": {
+        "description": "The security review ``viewer``-mode data waits for, for one version\n(the head by default): state, findings, reviewer, the admin's note, and\nwhether the version's publisher is an approved live-data author. Editors\nand admins \u2014 the reader page only says whether data is held.",
+        "operationId": "get_code_review_api_artifacts__artifact_id__code_review_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Code Review Api Artifacts  Artifact Id  Code Review Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Code Review",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/code-review/rerun": {
+      "post": {
+        "description": "Ask for a fresh review. An Editor may re-run only a FAILED check\n(``error``), one that never ran, or one stuck ``pending``; an admin may\nre-run any state (``403 code_review_rerun_forbidden`` otherwise,\n``409 code_review_in_progress`` while one is running).",
+        "operationId": "rerun_code_review_api_artifacts__artifact_id__code_review_rerun_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CodeReviewRerun"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rerun Code Review Api Artifacts  Artifact Id  Code Review Rerun Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rerun Code Review",
         "tags": [
           "artifacts"
         ]

@@ -69,6 +69,8 @@ def test_artifact_tools_registered():
         "design_system_get",
         "admin_artifacts_gc",
         "admin_artifacts_audience",
+        "artifact_code_review",
+        "admin_artifacts_code_review",
     ):
         assert name in FOUNDATION_TOOL_NAMES
     for gone in (
@@ -976,6 +978,18 @@ def _call(fn_name: str, *args, responses: dict[str, Any] | None = None, **kwargs
 
 _ROUTE_CASES = [
     # (tool, args, kwargs, verb, url suffix, json body or None to skip)
+    # The viewer-data security review: status, re-run, admin override.
+    ("artifact_code_review", (REF,), {}, "get", "/api/artifacts/P1/code-review", None),
+    ("artifact_code_review", (REF,), {"version": 2}, "get", "/api/artifacts/P1/code-review?version=2", None),
+    ("artifact_code_review", (REF,), {"rerun": True}, "post", "/api/artifacts/P1/code-review/rerun", {"version": None}),
+    (
+        "admin_artifacts_code_review",
+        (REF, "approve", "false positive"),
+        {"version": 3},
+        "post",
+        "/api/admin/artifacts/P1/code-review",
+        {"decision": "approve", "reason": "false positive", "version": 3},
+    ),
     (
         "artifact_settings",
         (REF,),

@@ -1,5 +1,6 @@
-"""`agnes admin artifacts …` — usage, ownership transfer, GC trigger, and the
-service-account live-data audience (wave 2 Task 7).
+"""`agnes admin artifacts …` — usage, ownership transfer, GC trigger, the
+service-account live-data audience (wave 2 Task 7) and the viewer-data
+security review override (`code-review`).
 
 Thin wrappers over `app/api/artifacts_admin.py` (usage, transfer-ownership),
 `app/api/artifacts_gc.py` (gc), and
@@ -75,6 +76,34 @@ def transfer(
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"{artifact_id} now owned by {to}")
+
+
+@admin_artifacts_app.command("code-review")
+def code_review_decide(
+    artifact_id: str = typer.Argument(...),
+    approve: bool = typer.Option(False, "--approve", help="Release the version's viewer data despite the check"),
+    revoke: bool = typer.Option(False, "--revoke", help="Hold the version's viewer data again"),
+    reason: str = typer.Option(..., "--reason", help="Why (required; stored on the version)"),
+    version: int | None = typer.Option(None, "--version", help="Version number (default: the head)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Approve anyway, or revoke, one version's per-reader live data —
+    `POST /api/admin/artifacts/{id}/code-review`."""
+    if approve == revoke:
+        typer.echo("Error: pass exactly one of --approve / --revoke", err=True)
+        raise typer.Exit(2)
+    payload = {"decision": "approve" if approve else "revoke", "reason": reason, "version": version}
+    resp = api_post(f"{_BASE}/{artifact_id}/code-review", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(
+        f"{artifact_id} v{row.get('version')}: {row.get('previous_state') or 'none'} -> {row.get('state')} "
+        f"(data_released={row.get('data_released')})"
+    )
 
 
 @admin_artifacts_app.command("audience")

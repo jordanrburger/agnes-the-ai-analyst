@@ -4786,6 +4786,12 @@ KNOWN_UNTESTED = {
     "PUT /api/artifacts/{artifact_id}/data-settings",
     "GET /api/artifacts/{artifact_id}/data",
     "POST /api/artifacts/{artifact_id}/data/refresh",
+    # The viewer-data security review (needs a created artifact + version):
+    # tests/artifacts/test_code_review.py (state machine, gate, override) and
+    # tests/db_pg/test_artifact_code_review_api_pg.py (the three routes).
+    "GET /api/artifacts/{artifact_id}/code-review",
+    "POST /api/artifacts/{artifact_id}/code-review/rerun",
+    "POST /api/admin/artifacts/{artifact_id}/code-review",
     "GET /api/artifacts/{artifact_id}/reads",
     "GET /api/artifacts/{artifact_id}/webhooks",
     "POST /api/artifacts/{artifact_id}/webhooks",

@@ -1,4 +1,5 @@
-"""Artifacts admin surface — usage + transfer-ownership ONLY (spec §16).
+"""Artifacts admin surface — usage, transfer-ownership, the automatic-summary
+switch and the viewer-data security review override (spec §16).
 
 Task 8 adds the garbage-collection trigger in its own file
 (``app/api/artifacts_gc.py``) — do not add it here.
@@ -11,10 +12,10 @@ against tables that exist on both backends, so it never masks the 501).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.artifacts.access import human_id
 from app.auth.access import require_admin
@@ -72,6 +73,58 @@ def transfer_ownership(
         params={"new_owner_user_id": body.new_owner_user_id, "actor_is_admin": True},
     )
     return updated
+
+
+# ---------------------------------------------------------------------------
+# the viewer-data security review: "approve anyway" / revoke
+# ---------------------------------------------------------------------------
+
+
+class CodeReviewDecisionBody(BaseModel):
+    decision: Literal["approve", "revoke"]
+    reason: str = Field(min_length=1, max_length=1000)
+    version: int | None = Field(default=None, ge=1)
+
+
+@router.post("/{artifact_id}/code-review")
+def decide_code_review(
+    artifact_id: str, body: CodeReviewDecisionBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+) -> dict:
+    """An admin's decision on ONE version's viewer data (the head by
+    default): ``approve`` releases it despite the security review ("approve
+    anyway" — also the only way to release a version when no model is
+    configured or the check is off), ``revoke`` holds it again. Bound to the
+    version's content; a reason is required and stored on the version. The
+    version's publisher must still be an approved live-data author for data
+    to flow — that rule is not overridden here."""
+    from src.artifacts import code_review
+    from src.artifacts.errors import ArtifactError
+
+    pub = repo.get(artifact_id)
+    if pub is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+    try:
+        out = code_review.admin_decide(
+            pub, number=body.version, decision=body.decision, reason=body.reason, admin_id=human_id(user), repo=repo
+        )
+    except ArtifactError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    # The reason is stored on the version (shown on the detail page); the
+    # audit row carries its length, never its text (content stays out of
+    # `params`).
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.code_review.override",
+        resource=artifact_id,
+        params={
+            "version": out["version"],
+            "decision": body.decision,
+            "previous_state": out["previous_state"],
+            "reason_chars": len(body.reason.strip()),
+            "actor_is_admin": True,
+        },
+    )
+    return out
 
 
 # ---------------------------------------------------------------------------

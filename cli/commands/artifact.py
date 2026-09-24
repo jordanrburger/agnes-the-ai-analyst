@@ -1088,6 +1088,52 @@ def data(
         typer.echo(f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}")
 
 
+def _print_code_review(row: dict) -> None:
+    author = row.get("author") or {}
+    typer.echo(
+        f"v{row.get('version')} data_mode={row.get('data_mode')} review={row.get('state') or 'none'} "
+        f"data_released={row.get('data_released')} reviewer={row.get('reviewer') or '-'}"
+    )
+    typer.echo(
+        f"  author={author.get('user_id') or '-'} approved_author={author.get('approved')}"
+        + ("" if author.get("approved") else f' (an Admin adds them to "{author.get("group")}")')
+    )
+    if not row.get("automatic"):
+        typer.echo("  no automatic check on this instance: an Admin approves each version")
+    if row.get("note"):
+        typer.echo(f"  note: {row['note']}")
+    for finding in row.get("findings") or []:
+        typer.echo(
+            f"  [{finding.get('severity')}] {finding.get('where')}: {finding.get('why')}"
+            + (f" (trace: {finding['trace']})" if finding.get("trace") else "")
+        )
+
+
+@artifact_app.command("code-review")
+def code_review(
+    artifact_id: str = _ARTIFACT_REF,
+    version: int | None = typer.Option(None, "--version", help="Version number (default: the head)"),
+    rerun: bool = typer.Option(
+        False, "--rerun", help="Ask for a fresh check (Editors: only a failed one; admins: any)"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the security check "Each reader sees their own" live data waits
+    for — per version — and whether its author is an approved live-data
+    author; `--rerun` asks for a fresh check."""
+    if rerun:
+        resp = api_post(f"{_BASE}/{artifact_id}/code-review/rerun", json={"version": version})
+    else:
+        resp = api_get(f"{_BASE}/{artifact_id}/code-review", params={"version": version} if version else None)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    _print_code_review(row)
+
+
 @artifact_app.command("data-settings")
 def data_settings(
     artifact_id: str = _ARTIFACT_REF,

@@ -868,6 +868,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_get",
     "admin_artifacts_gc",
     "admin_artifacts_audience",
+    # The viewer-data security review: status/re-run, and the admin override.
+    "artifact_code_review",
+    "admin_artifacts_code_review",
     # UI parity (wave 3, item 3): every Artifacts web-UI action on MCP too.
     "artifact_settings",
     "artifact_share_get",
@@ -8275,6 +8278,71 @@ def register_foundation_tools(
             "post",
             f"/api/admin/artifacts/{artifact_id}/transfer-ownership",
             json={"new_owner_user_id": new_owner_user_id},
+        )
+
+    @tool(read_only=False, idempotent=False, title="Get or Re-run Artifact Code Review")
+    async def artifact_code_review(artifact_id: str, version: int | None = None, rerun: bool = False) -> dict:
+        """Read the security check that "Each reader sees their own" (viewer) live data waits for — Editors and admins.
+
+        In viewer mode each reader's own rows reach the artifact's script, so a
+        version's viewer data is served only once (1) its publisher is an
+        approved live-data author (an Admin adds them to the "Artifact
+        live-data authors" group; Admins always qualify) and (2) its code
+        passed the automatic check (a scan plus the server-side model) or an
+        admin approved it.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            version:     Version number; omit for the head.
+            rerun:       Ask for a fresh check. Editors may re-run only a failed
+                         (``error``) or stuck check; admins any state.
+
+        Returns ``{"version", "state" (pending|approved|flagged|needs_admin|
+        error|null), "data_released", "findings": [{severity, where, trace,
+        why, source}], "reviewer", "note", "automatic", "author": {user_id,
+        approved, group}, ...}``. Mirrors ``GET /api/artifacts/{id}/code-review``,
+        ``POST .../code-review/rerun`` and ``agnes artifact code-review
+        [--rerun]``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        if rerun:
+            return await _artifact_call(
+                "post", f"/api/artifacts/{artifact_id}/code-review/rerun", json={"version": version}
+            )
+        suffix = f"?version={int(version)}" if version is not None else ""
+        return await _artifact_call("get", f"/api/artifacts/{artifact_id}/code-review{suffix}")
+
+    @tool(read_only=False, idempotent=True, title="Update Artifact Viewer Data Approval (Admin)")
+    async def admin_artifacts_code_review(
+        artifact_id: str,
+        decision: Literal["approve", "revoke"],
+        reason: str,
+        version: int | None = None,
+    ) -> dict:
+        """Admin only: approve one version's per-reader live data despite its security check ("approve anyway"), or revoke an approval.
+
+        Also the only way to release a version when the instance has no
+        server-side model or the automatic check is switched off. The
+        decision is bound to that version's content; the reason is required
+        and stored on the version. It does NOT override the approved-author
+        rule — the version's publisher must still be in "Artifact live-data
+        authors" (or an Admin).
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            decision:    ``"approve"`` or ``"revoke"``.
+            reason:      Why (1-1000 characters).
+            version:     Version number; omit for the head.
+
+        Returns the version's review status plus ``previous_state``. Mirrors
+        ``POST /api/admin/artifacts/{id}/code-review`` and ``agnes admin
+        artifacts code-review --approve|--revoke --reason``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "post",
+            f"/api/admin/artifacts/{artifact_id}/code-review",
+            json={"decision": decision, "reason": reason, "version": version},
         )
 
     @tool(read_only=True)
