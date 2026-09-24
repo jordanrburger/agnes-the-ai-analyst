@@ -1,0 +1,464 @@
+"""Server-rendered summaries for ``/me/activity``: the "Your activity" strip
+and, behind the ``activity_leaderboard`` switch, the "A little friendly
+competition" community section.
+
+No new ``/api/*`` routes back this module deliberately — a new endpoint here
+would trip the triple-surface (REST×CLI×MCP) guard for a read that only ever
+needs to answer one page's own render, so both entry points below are called
+directly from ``app.web.router.me_activity_page`` and return template-ready
+dicts rather than JSON.
+
+**Identity.** Every read keys on ``users.id``, same rule as
+``app/services/usage_stats.py`` and ``app/api/me_stats.py``.
+
+**Governance.** Nothing here reads or returns prompt text, session titles, or
+a per-session row for anyone but the caller. The community section carries
+only the counts ``summary_active_days_by_user`` already aggregates per user —
+active days and sessions — plus display names and team labels. Counts are
+operational telemetry (``src/observability/content_policy.py`` draws exactly
+that line); there is no text to export, so ``observability.content_export``
+is not consulted here.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import Counter
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from app.services.usage_stats import period_start as _period_start
+from typing import Any
+
+from src.repositories import (
+    audit_repo,
+    usage_repo,
+    user_group_members_repo,
+    user_groups_repo,
+    users_repo,
+)
+
+logger = logging.getLogger(__name__)
+
+#: The only accepted ``?days=`` values for the period selector. This is a
+#: page query param, not a validated API contract, so an unrecognised or
+#: missing value silently falls back to :data:`DEFAULT_PERIOD_DAYS` rather
+#: than erroring the page.
+PERIOD_DAYS_CHOICES = (7, 30, 90)
+
+#: The four detail views of "The record behind the numbers" — one segmented
+#: control inside the card they switch, each a real URL (`?view=<key>`), so a
+#: view is bookmarkable and the back button works. Keys are stable wire
+#: values; the labels the page shows live in the template.
+ACTIVITY_VIEWS = ("sessions", "tokens", "queries", "sync")
+_LEGACY_VIEW_ALIASES = {"token": "tokens", "data": "queries", "syncs": "sync"}
+
+
+def resolve_activity_view(raw: str | None) -> str:
+    """Validate `?view=` (or the older `?tab=`) against the closed set; an
+    unknown value falls back to the first view rather than echoing caller text."""
+    key = (raw or "").strip().lower()
+    key = _LEGACY_VIEW_ALIASES.get(key, key)
+    return key if key in ACTIVITY_VIEWS else ACTIVITY_VIEWS[0]
+
+
+DEFAULT_PERIOD_DAYS = 30
+
+#: Active-day milestones shown in the "Your activity" strip, ascending.
+MILESTONES = (5, 10, 20)
+
+#: How many query-event rows to scan for "distinct data packages/tables
+#: read". Bounded rather than exhaustive — a heavier analyst undercounts
+#: slightly past this many queries in the window, which is an acceptable
+#: trade for not adding a dedicated aggregate read.
+_QUERY_EVENTS_SCAN_LIMIT = 500
+
+#: How many rows "Your go-to toolkit" lists per column (tools / data), and
+#: how many tool rows to read — the read is bounded so its LENGTH can stand
+#: as "tools explored" without a second aggregate.
+_TOOLKIT_TOP_N = 4
+_TOOLS_SCAN_LIMIT = 200
+
+#: Top-N cutoff for the community leaderboard. A tie AT the cutoff keeps
+#: every tied row (competition ranking — see ``_ranked``), so the rendered
+#: list can be slightly longer than this.
+_LEADERBOARD_TOP_N = 10
+
+
+#: Re-exported: the one window boundary every ``days`` read shares — see
+#: ``app.services.usage_stats.period_start``. Imported here so this module's
+#: callers (and tests) keep one name for it.
+period_start = _period_start
+
+
+def resolve_period_days(raw: str | None) -> int:
+    """Parse and validate ``?days=``, falling back to the default on
+    anything that isn't one of :data:`PERIOD_DAYS_CHOICES`."""
+    if raw is None:
+        return DEFAULT_PERIOD_DAYS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_PERIOD_DAYS
+    return value if value in PERIOD_DAYS_CHOICES else DEFAULT_PERIOD_DAYS
+
+
+def _tool_label(raw: str) -> str:
+    """A tool name a person would say. MCP tools arrive as
+    ``mcp__<server>__<tool>``; show ``<server> · <tool>``. Anything else
+    (``Read``, ``Bash``, a skill) is already a name."""
+    name = (raw or "").strip()
+    if name.startswith("mcp__"):
+        parts = [p for p in name.split("__")[1:] if p]
+        if len(parts) >= 2:
+            return f"{parts[0]} · {' '.join(parts[1:])}".replace("_", " ")
+        if parts:
+            return parts[0]
+    return name or "unknown tool"
+
+
+def _resource_label(raw: str) -> str:
+    """The audit trail's ``resource`` for a query — ``table:<id>[,<id>…]`` or
+    ``adhoc`` — as the thing the reader queried."""
+    res = (raw or "").strip()
+    if res == "adhoc":
+        return "Ad-hoc SQL"
+    if res.startswith("table:"):
+        return res[len("table:") :].replace(",", ", ")
+    return res
+
+
+def _distinct_tables(by_resource: Counter) -> set[str]:
+    """The table ids behind the audit trail's query ``resource`` values:
+    ``table:<id>[,<id>…]`` contributes each id, ``adhoc`` contributes
+    nothing, and any other value counts as one thing read."""
+    tables: set[str] = set()
+    for res in by_resource:
+        name = (res or "").strip()
+        if not name or name == "adhoc":
+            continue
+        if name.startswith("table:"):
+            tables.update(t.strip() for t in name[len("table:") :].split(",") if t.strip())
+        else:
+            tables.add(name)
+    return tables
+
+
+def _range_label(start: date, end: date) -> str:
+    """``24 Aug – 23 Sep 2026``, or ``1 – 23 Sep 2026`` inside one month."""
+    if start.year != end.year:
+        return f"{start.day} {start.strftime('%b %Y')} – {end.day} {end.strftime('%b %Y')}"
+    if start.month != end.month:
+        return f"{start.day} {start.strftime('%b')} – {end.day} {end.strftime('%b %Y')}"
+    return f"{start.day} – {end.day} {end.strftime('%b %Y')}"
+
+
+def _milestone_rows(active_days: int, period_days: int) -> list[dict]:
+    """One row per milestone in :data:`MILESTONES`: ``reached`` once active
+    days meets the threshold, ``remaining`` with the days still needed, or
+    ``too_far`` when the threshold cannot possibly be reached within the
+    selected period (e.g. 20 active days over a 7-day window) — the caller
+    is told to choose a longer range rather than shown a countdown that can
+    never finish."""
+    rows = []
+    for threshold in MILESTONES:
+        if threshold > period_days:
+            rows.append({"threshold": threshold, "state": "too_far", "remaining": None})
+        elif active_days >= threshold:
+            rows.append({"threshold": threshold, "state": "reached", "remaining": 0})
+        else:
+            rows.append({"threshold": threshold, "state": "remaining", "remaining": threshold - active_days})
+    return rows
+
+
+def build_activity_strip(user_id: str, period_days: int, username: str | None = None) -> dict:
+    """The caller's own "Your activity" strip for ``[now - period_days,
+    now)``: active days, sessions, the tools and data they reached for,
+    milestones, prompt counts and a per-day series.
+
+    ``username`` is the email local part — used only to find this account's
+    unprocessed uploads (the legacy collector writes under it). Every
+    aggregate here keys on ``user_id`` alone; a local part can be shared by
+    two accounts, so it is never a match key for another person's rows.
+
+    Best-effort like this page's existing ``last_session_upload_at``: a read
+    failure degrades to the all-zero shape rather than taking the page down.
+    """
+    since = period_start(period_days)
+
+    try:
+        rows = usage_repo().summary_active_days_by_user(since, user_id=user_id)
+    except Exception:
+        logger.warning("could not read summary_active_days_by_user for %s", user_id, exc_info=True)
+        rows = []
+    mine: dict[str, Any] = rows[0] if rows else {}
+    active_days = int(mine.get("active_days", 0) or 0)
+    sessions = int(mine.get("sessions", 0) or 0)
+    prompts = int(mine.get("prompts", 0) or 0)
+    prompted_sessions = int(mine.get("prompted_sessions", 0) or 0)
+    tools_used = int(mine.get("tools_used", 0) or 0)
+
+    distinct_resources = 0
+    resources_sampled = False
+    top_resources: list[dict[str, Any]] = []
+    try:
+        query_rows, _next_cursor = audit_repo().query(
+            user_id=user_id,
+            action_prefix="query.",
+            since=since,
+            limit=_QUERY_EVENTS_SCAN_LIMIT,
+        )
+        # The read is bounded (`_QUERY_EVENTS_SCAN_LIMIT`); when it fills up,
+        # the count is a sample of the newest queries and the card says so.
+        resources_sampled = len(query_rows) >= _QUERY_EVENTS_SCAN_LIMIT
+        by_resource = Counter(r.get("resource") for r in query_rows if r.get("resource"))
+        # "Distinct tables": a `table:a,b` target is two tables, `adhoc` is
+        # none — counting targets called a two-table join one table and an
+        # ad-hoc statement a table (review of #2756). The toolkit list
+        # below keeps the per-target counts, which is what it labels.
+        distinct_resources = len(_distinct_tables(by_resource))
+        top_resources = [
+            {"name": _resource_label(res), "count": n} for res, n in by_resource.most_common(_TOOLKIT_TOP_N)
+        ]
+    except Exception:
+        logger.warning("could not read query events for %s", user_id, exc_info=True)
+
+    # The tools the caller's sessions actually called, most used first. Read
+    # from the per-call event rows the usage processor writes, so — unlike the
+    # summed `distinct_tools` column — this IS a distinct count across the
+    # window, and its length is "tools explored".
+    top_tools: list[dict[str, Any]] = []
+    try:
+        # Match on the ACCOUNT only. The repository read also accepts a
+        # username, and matching the email local part would fold in another
+        # account that shares it (alice@a.example and alice@b.example on one
+        # instance) — a personal panel must never show someone else's tools
+        # (review of #2756). Passing the id in the username slot keeps
+        # the read to rows stamped with this account either way: the upload
+        # API's layout stamps `username` with the user id itself.
+        tool_rows = usage_repo().adoption_user_top_tools(since, user_id, user_id, limit=_TOOLS_SCAN_LIMIT)
+        top_tools = [{"name": _tool_label(r["tool_name"]), "count": int(r["invocations"])} for r in tool_rows]
+    except Exception:
+        logger.warning("could not read top tools for %s", user_id, exc_info=True)
+    tools_explored = len(top_tools)
+
+    # Sessions per calendar day across the whole period — the strip's
+    # sparkline. Bucketed here from the caller's own session rows (the same
+    # rows the Sessions view lists) so the picture and the table agree; every
+    # day in the range is present, zero or not, so gaps read as gaps.
+    daily: list[dict[str, Any]] = []
+    # Uploaded sessions the usage processor has not indexed yet. They are in
+    # the Sessions view already (`processed=False`), so the strip must not
+    # call the period empty while the record below lists one; it reports them
+    # as waiting rather than folding them into the processed counts, which
+    # would double-count the moment the processor catches up (Devin Review on
+    # #2756). Same scanner as the Sessions view, same UTC instants.
+    pending_sessions = 0
+    try:
+        from app.services import usage_stats
+
+        by_day: dict[str, dict[str, int]] = {}
+        processed_rows = usage_stats.sessions_for_user(user_id)
+        processed_names = {Path(str(r.get("session_file") or "")).name for r in processed_rows}
+        pending_sessions = sum(
+            1
+            for pend in usage_stats.pending_session_files(user_id, username or "", processed_names)
+            if pend["started_at"] >= since
+        )
+        for row in processed_rows:
+            started = row.get("started_at")
+            if started is None:
+                continue
+            if hasattr(started, "date"):
+                started_dt = started
+            else:
+                try:
+                    started_dt = datetime.fromisoformat(str(started))
+                except (TypeError, ValueError):
+                    continue
+            if started_dt.tzinfo is None:
+                started_dt = started_dt.replace(tzinfo=UTC)
+            if started_dt < since:
+                continue
+            key = started_dt.astimezone(UTC).date().isoformat()
+            bucket = by_day.setdefault(key, {"sessions": 0, "prompts": 0})
+            bucket["sessions"] += 1
+            bucket["prompts"] += int(row.get("user_messages") or 0)
+        today = datetime.now(UTC).date()
+        for offset in range(period_days - 1, -1, -1):
+            date_ = today - timedelta(days=offset)
+            day = date_.isoformat()
+            bucket = by_day.get(day, {})
+            daily.append(
+                {
+                    "day": day,
+                    # "21 Sep" — the label the chart's hover and axis show.
+                    "label": f"{date_.day} {date_.strftime('%b')}",
+                    "sessions": bucket.get("sessions", 0),
+                    "prompts": bucket.get("prompts", 0),
+                }
+            )
+    except Exception:
+        logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
+        daily = []
+
+    start_date = since.date()
+    end_date = datetime.now(UTC).date()
+    return {
+        "days": period_days,
+        "range_label": _range_label(start_date, end_date),
+        "active_days": active_days,
+        "sessions": sessions,
+        "pending_sessions": pending_sessions,
+        "daily": daily,
+        "tools_explored": tools_explored,
+        "top_tools": top_tools[:_TOOLKIT_TOP_N],
+        "top_resources": top_resources,
+        # `tools_used` sums each session's own distinct-tool count, so across a
+        # window it is NOT a distinct count — two sessions that each used the
+        # same three tools sum to six. Shown as a per-session average, which the
+        # summed column does support honestly.
+        "tools_per_session": round(tools_used / sessions, 1) if sessions else None,
+        "distinct_resources": distinct_resources,
+        "resources_sampled": resources_sampled,
+        "milestones": _milestone_rows(active_days, period_days),
+        "prompts": {
+            "total": prompts,
+            "prompted_sessions": prompted_sessions,
+            # Averaged over the sessions that contain a prompt, as the card says
+            # — a silent session would only water the figure down.
+            "per_session": round(prompts / prompted_sessions, 1) if prompted_sessions else None,
+        },
+    }
+
+
+def _display_name(info: dict | None, fallback_id: str) -> str:
+    """A display name, never a raw email when a name exists: the account's
+    ``name`` field, else the local part of its email, else the bare id (a
+    row the users table itself no longer has, which should not happen in
+    practice since every row here came from a real usage_session_summary
+    ``user_id``)."""
+    if info:
+        name = (info.get("name") or "").strip()
+        if name:
+            return name
+        email = info.get("email") or ""
+        if email:
+            return email.split("@")[0]
+    return fallback_id
+
+
+def _ranked(rows: list[dict]) -> list[dict]:
+    """Competition ranking (1224-style) over rows already sorted descending
+    by ``active_days``: equal active_days share one rank, and the next
+    distinct value's rank is its 1-based position in the sequence — so a
+    3-way tie for 1st is followed by rank 4, never rank 2."""
+    ranked = []
+    rank = 0
+    prev: Any = object()
+    for position, row in enumerate(rows, start=1):
+        if row["active_days"] != prev:
+            rank = position
+            prev = row["active_days"]
+        ranked.append({**row, "rank": rank})
+    return ranked
+
+
+def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, dict]) -> dict:
+    member_days = [activity_by_user.get(uid, {}).get("active_days", 0) for uid in member_ids]
+    members = len(member_ids)
+    active_members = sum(1 for d in member_days if d > 0)
+    return {
+        "name": name,
+        "members": members,
+        "active_members": active_members,
+        "avg_active_days": round(sum(member_days) / members, 1) if members else 0.0,
+        "participation_pct": round(active_members / members * 100) if members else 0,
+    }
+
+
+def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
+    """The "A little friendly competition" section: a top-10 leaderboard by
+    active days plus a per-team participation roll-up.
+
+    Returns ``None`` when the ``activity_leaderboard`` switch is off — the
+    caller must not render the section at all in that case, not even a
+    placeholder. Otherwise returns one of three states:
+
+    - ``"unavailable"`` — a read failed; no totals or rankings are shown.
+      Deliberately distinct from ``"empty"``: a read failure is not the same
+      claim as "no one has been active".
+    - ``"empty"`` — no user has any session in the selected period.
+    - ``"ready"`` — ``rows`` (the leaderboard, with the caller's own row
+      always present even when outside the top 10) and ``teams`` (every
+      non-system group's roll-up, plus a synthetic "No team" bucket for
+      anyone in zero groups).
+
+    Teams are the instance's non-system ``user_groups``; a person in several
+    groups counts toward each, and "No team" catches everyone in none.
+    """
+    from app.switches import switch_value
+
+    if not switch_value("activity_leaderboard"):
+        return None
+
+    since = period_start(period_days)
+    try:
+        rows = usage_repo().summary_active_days_by_user(since)
+        groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
+        members_by_group: dict[str, list[dict]] = {
+            g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups
+        }
+        all_users = users_repo().list_all()
+    except Exception:
+        logger.warning("could not build the activity leaderboard", exc_info=True)
+        return {"state": "unavailable", "rows": [], "teams": []}
+
+    if not rows:
+        return {"state": "empty", "rows": [], "teams": []}
+
+    info_by_id = {u["id"]: {"email": u.get("email"), "name": u.get("name")} for u in all_users}
+    activity_by_user = {r["user_id"]: r for r in rows}
+
+    teams_for_user: dict[str, list[str]] = {}
+    grouped_user_ids: set[str] = set()
+    for g in groups:
+        for m in members_by_group.get(g["id"], []):
+            teams_for_user.setdefault(m["id"], []).append(g["name"])
+            grouped_user_ids.add(m["id"])
+
+    ranked_all = _ranked(rows)  # rows arrive sorted DESC by active_days from the repo
+    top = [r for r in ranked_all if r["rank"] <= _LEADERBOARD_TOP_N]
+    top_ids = {r["user_id"] for r in top}
+
+    def _row_payload(r: dict) -> dict:
+        info = info_by_id.get(r["user_id"])
+        return {
+            "rank": r["rank"],
+            "user_id": r["user_id"],
+            "display_name": _display_name(info, r["user_id"]),
+            "team_label": ", ".join(teams_for_user.get(r["user_id"], [])) or "No team",
+            "active_days": r["active_days"],
+            "sessions": r["sessions"],
+            "is_me": r["user_id"] == current_user_id,
+        }
+
+    leaderboard_rows = [_row_payload(r) for r in top]
+    if current_user_id not in top_ids and current_user_id in activity_by_user:
+        mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
+        leaderboard_rows.append(_row_payload(mine))
+
+    team_rollup = [
+        _team_stats(g["name"], [m["id"] for m in members_by_group.get(g["id"], [])], activity_by_user)
+        for g in groups
+        if members_by_group.get(g["id"])
+    ]
+    no_team_ids = [u["id"] for u in all_users if u["id"] not in grouped_user_ids]
+    if no_team_ids:
+        team_rollup.append(_team_stats("No team", no_team_ids, activity_by_user))
+
+    return {
+        "state": "ready",
+        "rows": leaderboard_rows,
+        "teams": team_rollup,
+    }

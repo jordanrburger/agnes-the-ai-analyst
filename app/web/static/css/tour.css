@@ -378,7 +378,7 @@
   background: var(--ds-assistant-dark);
 }
 
-/* Final choice — "Finish onboarding" (primary) */
+/* Final choice — "Finish the tour" (primary) */
 .tour-btn-finish {
   background: var(--ds-assistant);
   color: var(--ds-text-inverse);

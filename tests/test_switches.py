@@ -287,6 +287,30 @@ class TestAclCadenceSwitches:
         assert sw.switch_value("acl_sync_interval_hours") == 2
 
 
+class TestActivityLeaderboardSwitch:
+    """/me/activity's cross-user leaderboard — off by default because it
+    names colleagues and teams (design 2026-09-23 §3.6)."""
+
+    def test_identity_and_default(self):
+        s = get_switch("activity_leaderboard")
+        assert s.config_keys == ("instance", "activity_leaderboard")
+        assert s.env_var == "AGNES_ACTIVITY_LEADERBOARD"
+        assert s.kind == "bool"
+        assert s.default is False
+        assert s.effect == "live"
+        assert s.editable is True
+        assert not s.lock_reason.strip()
+
+    def test_resolves_through_the_registry(self, monkeypatch):
+        import app.switches as sw
+
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
+        assert sw.switch_value("activity_leaderboard") is False
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        assert sw.switch_value("activity_leaderboard") is True
+
+
 class TestGetSwitch:
     def test_returns_the_entry(self):
         assert get_switch("chat").name == "chat"
@@ -387,6 +411,44 @@ class TestSwitchValueRefusesRuntimeViewSwitches:
         import app.switches as sw
 
         assert sw.switch_value("guardrails") is True
+
+
+class TestNamedBrowseDestinationsSwitch:
+    """`named_browse_destinations` — see `app/switches.py` and
+    `app/instance_config.py::get_named_browse_destinations_enabled`.
+    Behavioral coverage (rail rows, redirects, destination pages) lives in
+    `tests/test_rail_named_destinations.py`; this is the registry/resolution
+    contract every other switch here gets.
+    """
+
+    def test_registered_with_a_safe_default(self):
+        entry = get_switch("named_browse_destinations")
+        assert entry.kind == "bool"
+        assert entry.default is False
+        assert entry.env_var == "AGNES_NAMED_BROWSE_DESTINATIONS"
+        assert entry.config_keys == ("instance", "named_browse_destinations")
+
+    def test_default_when_nothing_set(self, monkeypatch):
+        import app.switches as sw
+
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
+        assert sw.switch_value("named_browse_destinations") is False
+
+    def test_env_wins_over_yaml(self, monkeypatch):
+        import app.switches as sw
+
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: False)
+        assert sw.switch_value("named_browse_destinations") is True
+
+    def test_getter_delegates_to_switch_value(self, monkeypatch):
+        from app.instance_config import get_named_browse_destinations_enabled
+
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
+        assert get_named_browse_destinations_enabled() is True
+        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "0")
+        assert get_named_browse_destinations_enabled() is False
 
 
 class TestBackwardCompatibility:
