@@ -4,7 +4,7 @@ Spec: docs/superpowers/specs/2026-09-15-publications-design.md §5.
 
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 these are brand-new app-state tables, so they get an Alembic revision
-(``0148_artifacts``) and no matching ``_vN_to_v(N+1)`` step in
+(``0153_artifacts``) and no matching ``_vN_to_v(N+1)`` step in
 ``src/db.py``, and their repositories
 (``src/repositories/artifacts_pg.py``,
 ``src/repositories/artifact_comments_pg.py``) have no DuckDB sibling.
@@ -105,7 +105,7 @@ class Artifact(Base):
     comments_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     reader_menu: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    # -- wave 2: live data, readership (migration 0149_artifacts_live_data) --
+    # -- wave 2: live data, readership (migration 0154_artifacts_live_data) --
     # ``data_mode`` is the switch the whole live-data feature hangs off; it
     # defaults to 'none' so every pre-existing artifact stays exactly as
     # published. ``data_identity_user_id`` is the service account 'shared'

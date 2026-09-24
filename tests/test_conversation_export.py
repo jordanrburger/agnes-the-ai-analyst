@@ -460,8 +460,25 @@ class TestFeedbackAndMemoryJoins:
                 "comment": "wrong number",
                 "created_at": "2026-01-01T10:05:00+00:00",
                 "updated_at": "2026-01-01T10:06:00+00:00",
+                # A row read before migration 0149 carries no `source`: a thumb.
+                "source": "user",
             }
         ]
+
+    def test_feedback_carries_its_source_so_an_external_outcome_is_distinguishable(self):
+        feedback = [
+            {
+                "turn_id": "t1",
+                "user_id": "external:pr_merged",
+                "verdict": "up",
+                "comment": "https://example.com/pr/1",
+                "source": "external_outcome",
+                "created_at": _dt("2026-01-01T10:05:00"),
+                "updated_at": _dt("2026-01-01T10:05:00"),
+            }
+        ]
+        record = build_conversation_record(_session(), [_msg()], None, feedback, [], content_mode="full")
+        assert record["feedback_json"][0]["source"] == "external_outcome"
 
     def test_feedback_without_an_updated_at_still_maps(self):
         """Not every caller's row carries it; the key is present as None."""

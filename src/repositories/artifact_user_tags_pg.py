@@ -4,7 +4,7 @@ PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
-the API). Schema: migration ``0151_artifact_user_tags``, model
+the API). Schema: migration ``0156_artifact_user_tags``, model
 ``src.models.artifacts.ArtifactUserTag``.
 
 A tag is a private label: every method takes the ``user_id`` whose labels

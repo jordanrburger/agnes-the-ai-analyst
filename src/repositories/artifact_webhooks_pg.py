@@ -4,7 +4,7 @@ PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
 raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
-the API). Schema: migration ``0149_artifacts_live_data``, model
+the API). Schema: migration ``0154_artifacts_live_data``, model
 ``src.models.artifacts.ArtifactWebhook``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
 

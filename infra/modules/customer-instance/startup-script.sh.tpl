@@ -1909,12 +1909,18 @@ docker pull "${kai_sandbox_image}" \
     || echo "WARN: could not pre-pull the kai sandbox image ${kai_sandbox_image}; the gateway pulls it on the first chat instead" >&2
 %{ endif ~}
 
+# HOST_BROKER_GIT_URL is the engine's `git` egress upstream (git broker for
+# agents, §D of the 2026-09-23 autonomous-coding-agents design). Unconditional:
+# the engine enables its insteadOf rewrite only for a session whose
+# `sandbox_profile` claim carries `git: true`, and Agnes sets that flag, and
+# mints the matching `git` ticket, only for an agent holding a git credential.
 cat > "$KAI_DIR/.env" <<KAIENVEOF
 HOST_MODULE=jwt
 HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET
 HOST_JWT_ISSUER=agnes
 HOST_JWT_AUDIENCE=kai-agent
 HOST_BROKER_LLM_URL=$SERVER_URL/api/broker/anthropic
+HOST_BROKER_GIT_URL=$SERVER_URL/api/broker/git
 HOST_BROKER_TICKET_URL=http://app:8000/api/kai/tickets
 HOST_WORKSPACE_URL=http://app:8000/api/kai/workspace
 %{ if kai_agent_broker_mcp_enabled ~}

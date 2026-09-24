@@ -95,6 +95,6 @@
 
 ### Internal
 - Postgres-only data layer under the A3 ratchet: Alembic revisions
-  `0148_artifacts` through `0156_artifact_comments_unified`, one
+  `0153_artifacts` through `0161_artifact_comments_unified`, one
   `ArtifactsService` owning every state transition so REST, the reader host,
   the CLI and MCP enforce the same rules and quotas.

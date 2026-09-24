@@ -344,6 +344,19 @@ class TestBuildActivityLeaderboard:
         assert ranks["u2"] == 1
         assert ranks["u3"] == 3  # next distinct value skips to its position
 
+    def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
+        """Twelve people tied at one active day all hold rank 1 — the board
+        draws twelve rows under a "top 10" heading, so it reports the count
+        for the heading to say so."""
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        day = datetime.now(UTC)
+        for i in range(12):
+            uid = f"t{i}"
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+            _seed_session(conn, session_file=f"{uid}.jsonl", username=f"{uid}@example.com", user_id=uid, started_at=day)
+        result = act.build_activity_leaderboard("t0", 30)
+        assert result["top_count"] == 12
+
     def test_caller_appears_even_when_outside_the_top_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         for i in range(11):
@@ -487,13 +500,34 @@ class TestMeActivityPageRendering:
             ("queries", "Data you read"),
             ("sync", "Workspace syncs"),
         ):
-            assert f'href="/me/activity?days=30&view={v}">{label}</a>' in record, v
+            assert f'href="/me/activity?days=30&view={v}#act-record">{label}</a>' in record, v
         assert "The record behind the numbers" in text
         # No account chrome left over from the profile-menu days (the rail's
         # own account menu still links the profile — that is chrome, not page).
         head = text.split('class="act-head"', 1)[1].split('class="activity-page"', 1)[0]
         assert "Your account" not in head
         assert 'href="/me/profile"' not in head
+
+    def test_chart_axis_does_not_repeat_the_max_as_its_midpoint(self, seeded_app):
+        """A busiest day of 1 put "1" at both the top and the half-height
+        tick ("1, 1, 0"). Half of an odd maximum is not a count, so the
+        middle tick is left blank then."""
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        _seed_session(
+            conn, session_file="ax.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC)
+        )
+        conn.close()
+        text = seeded_app["client"].get("/me/activity?days=7", headers=_auth(seeded_app["analyst_token"])).text
+        axis = text.split('id="act-chart-sessions"', 1)[1].split('class="act-chart__bars"', 1)[0]
+        assert "<span>1</span><span></span><span>0</span>" in axis
+
+    def test_view_links_land_on_the_record_card(self, seeded_app):
+        text = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"])).text
+        assert 'id="act-record"' in text
+        views = text.split('class="act-seg act-views"', 1)[1].split("</nav>", 1)[0]
+        assert views.count("#act-record\"") == views.count("<a ") > 0
 
     def test_strip_draws_a_sessions_per_day_chart_whose_bars_answer_on_hover(self, seeded_app):
         from src.db import get_system_db

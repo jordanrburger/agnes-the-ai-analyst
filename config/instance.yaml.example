@@ -1325,6 +1325,12 @@ chat:
   # enforces CHAT_SANDBOX_IMAGE_PREFIX, so a tag outside that prefix is
   # refused at create time.
   # docker_image: "agnes-chat-sandbox:latest"
+  # Per-template images for agent execution profiles (`sandbox_template`,
+  # see `agents.execution` below). A session whose agent picked a mapped
+  # template runs that image; everything else runs docker_image. Same
+  # CHAT_SANDBOX_IMAGE_PREFIX check applies to each entry.
+  # docker_images:
+  #   python-heavy: "agnes-chat-sandbox:heavy"
   # Docker network the sandbox joins. Must be one the Agnes app is also on,
   # or AGNES_SERVER won't resolve from inside the container.
   # docker_network: "agnes-apps"
@@ -2336,6 +2342,24 @@ studio:
   enabled: false
 
 
+# Agent execution profiles — the operator's bounds on what an agent's owner
+# may set per agent (GET|PUT /api/v1/agents/{agent_id}/execution-profile,
+# `agnes agent profile set`): sandbox template, extra egress hosts (kai
+# engine, E2B backend only), turn cap, per-tool timeout, per-run USD budget.
+# A value above a ceiling is refused (422); lowering a ceiling clamps saved
+# profiles at their next run. Postgres app-state only. Each template name
+# must map to an image in chat.docker_images (docker provider) and/or
+# KAI_SANDBOX_IMAGES (kai sandbox gateway) or be an E2B template the engine
+# allowlists. See docs/cloud-chat.md -> "Agent execution profiles".
+# agents:
+#   execution:
+#     allowed_templates: []          # e.g. ["python-heavy"]; empty = no template may be picked
+#     allowed_egress_hosts: []       # glob patterns, e.g. ["github.com", "*.github.com"]
+#     max_turns_ceiling: 200
+#     tool_timeout_s_ceiling: 3600
+#     run_budget_usd_ceiling: 50
+
+
 # --- SharePoint ACL mirroring (optional, gated by sharepoint.enabled above) ---
 # Mirrors source-system (SharePoint) permissions into Agnes — groups,
 # memberships, collection grants, broken-inheritance exclusions and
@@ -2607,3 +2631,28 @@ studio:
 #       since a renewal sweep that never runs costs the subscriptions
 #       themselves. An unparseable value falls back to the default rather
 #       than disabling the sweep.
+
+# ---------------------------------------------------------------------------
+# Agents — inbound webhook triggers
+# ---------------------------------------------------------------------------
+# An agent owner can create a TRIGGER (`agnes agent trigger create`, or
+# POST /api/v1/agents/{slug}/triggers) that lets an external system — a code
+# host, a ticket tracker, a script — start one unattended run of the agent by
+# POSTing a signed webhook to /api/v1/triggers/{trigger_id}/fire. The run
+# executes as the agent's OWNER.
+#
+# The fire endpoint answers WITHOUT a session credential: its only admission
+# control is the HMAC signature under the trigger's own secret (verifiers:
+# agnes, github, linear), plus a per-trigger hourly rate limit and delivery
+# dedupe. That is why it is off by default and needs an explicit opt-in here
+# (or AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1). While off, every fire URL
+# answers 404; owners can still create and manage triggers.
+#
+# Requirements when on: the Postgres app-state backend (the tables are
+# Postgres-only), AGNES_VAULT_KEY (the signing secrets are stored encrypted),
+# and AGNES_BASE_URL naming the public origin so the returned fire_url is
+# reachable by the sender. Setup guide: docs/agents.md -> "Inbound triggers".
+#
+# agents:
+#   inbound_triggers:
+#     enabled: false

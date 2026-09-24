@@ -2,7 +2,7 @@
 
 PG-ONLY, same posture as :mod:`src.repositories.artifacts_pg`: no DuckDB
 sibling, registered ``PG``-only, typed ``501`` on a DuckDB-backed instance.
-Schema: migration ``0148_artifacts``; spec
+Schema: migration ``0153_artifacts``; spec
 ``docs/superpowers/specs/2026-09-15-publications-design.md`` §12.
 
 A design system is a slug-addressed, versioned token/component bundle a

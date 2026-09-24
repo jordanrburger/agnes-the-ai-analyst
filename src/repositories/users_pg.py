@@ -440,7 +440,7 @@ class UsersPgRepository:
 
     # -----------------------------------------------------------------
     # Artifact audience on a service account (wave 2, migration
-    # 0149_artifacts_live_data) — PG-only (A3 ratchet), like every other
+    # 0154_artifacts_live_data) — PG-only (A3 ratchet), like every other
     # service-account method above. The DuckDB sibling raises the typed
     # RequiresPostgresBackend, which app/main.py turns into a clean 501.
     # -----------------------------------------------------------------

@@ -198,6 +198,8 @@ __all__ = [
     "agent_schedules_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
+    # Inbound agent triggers (0150_agent_triggers) — Postgres-only
+    "agent_triggers_repo",
     # Cross-domain semantic coverage (F4.1) — Postgres-only
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
@@ -244,6 +246,12 @@ __all__ = [
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
+    # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
+    "agent_tool_approvals_repo",
+    # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
+    "agent_execution_profiles_repo",
+    # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
+    "agent_credentials_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
@@ -742,6 +750,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_runs": {
         PG: ("src.repositories.agent_runs_pg", "AgentRunsPgRepository"),
     },
+    # Inbound agent triggers + their deliveries (0150_agent_triggers) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_triggers": {
+        PG: ("src.repositories.agent_triggers_pg", "AgentTriggersPgRepository"),
+    },
     # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY, the first entry
     # registered under the A3 PG-first ratchet. No DUCKDB key by design: the
     # DuckDB app-state backend is frozen, so resolving this on a DuckDB
@@ -853,7 +866,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
-    # (migration 0148_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state tables, no DuckDB backend.
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
@@ -865,7 +878,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
     # Artifacts wave 2 — live-data snapshots, readership and change webhooks
-    # (migration 0149_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
+    # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
     # brand-new app-state tables, no DuckDB backend.
     "artifact_data": {
         PG: ("src.repositories.artifact_data_pg", "ArtifactDataPgRepository"),
@@ -876,12 +889,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_webhooks": {
         PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
     },
-    # Personal artifact tags (migration 0151_artifact_user_tags) —
+    # Personal artifact tags (migration 0156_artifact_user_tags) —
     # POSTGRES-ONLY, A3 ratchet: brand-new app-state table, no DuckDB backend.
     "artifact_user_tags": {
         PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
     },
-    # Artifact watches (migration 0154_artifact_watches) — POSTGRES-ONLY,
+    # Artifact watches (migration 0159_artifact_watches) — POSTGRES-ONLY,
     # A3 ratchet: brand-new app-state table, no DuckDB backend.
     "artifact_watches": {
         PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
@@ -901,6 +914,23 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY under the A3 ratchet.
     "session_saved_views": {
         PG: ("src.repositories.session_saved_views_pg", "SessionSavedViewsPgRepository"),
+    },
+    # Unattended tool approvals per agent (0149_agent_tool_approvals) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_tool_approvals": {
+        PG: ("src.repositories.agent_tool_approvals_pg", "AgentToolApprovalsPgRepository"),
+    },
+    # Per-agent execution profiles (0151_agent_execution_profiles) —
+    # POSTGRES-ONLY under the A3 ratchet.
+    "agent_execution_profiles": {
+        PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
+    },
+    # Credentials an agent holds in its own right (0148_agent_credentials) —
+    # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
+    # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
+    # the management routes answer the typed 501.
+    "agent_credentials": {
+        PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
     },
     # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY under
     # the A3 ratchet, same as session_facets above. No DuckDB siblings.
@@ -1384,6 +1414,12 @@ def agent_runs_repo() -> Any:
     return _build("agent_runs")
 
 
+# Inbound agent triggers (0150_agent_triggers) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_triggers_repo() -> Any:
+    return _build("agent_triggers")
+
+
 # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def resource_source_tags_repo() -> Any:
@@ -1552,6 +1588,26 @@ def session_annotations_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def session_saved_views_repo() -> Any:
     return _build("session_saved_views")
+
+
+# Unattended tool approvals per agent (0149_agent_tool_approvals) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_tool_approvals_repo() -> Any:
+    return _build("agent_tool_approvals")
+
+
+# Per-agent execution profiles (0151_agent_execution_profiles) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; enforcement
+# points read it through app.agent_execution_policy.load_effective_profile,
+# which turns that into "no profile".
+def agent_execution_profiles_repo() -> Any:
+    return _build("agent_execution_profiles")
+
+
+# Credentials an agent holds in its own right (0148_agent_credentials) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_credentials_repo() -> Any:
+    return _build("agent_credentials")
 
 
 # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as

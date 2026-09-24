@@ -384,6 +384,11 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (app/api/sharepoint_webhooks.py). Mirrors app/main.py's
         # own _PUBLIC_API_PATHS.
         "/api/webhooks/sharepoint/{connection_id}",
+        # Inbound agent-trigger receiver — an external system is the caller,
+        # admitted by the trigger's HMAC signature, gated by
+        # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
+        # Mirrors app/main.py's own _PUBLIC_API_PATHS.
+        "/api/v1/triggers/{trigger_id}/fire",
     }
 )
 

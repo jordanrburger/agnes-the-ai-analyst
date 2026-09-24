@@ -149,6 +149,37 @@ def _current_caller_id() -> str | None:
     return str(sub) if sub else None
 
 
+def _current_caller_agent_id() -> str | None:
+    """The agent the current tool call runs for, for the agent credential
+    vault — ``None`` for every ordinary MCP client.
+
+    Only a token minted server-side for a chat session carries a
+    ``chat_session_id`` claim: the kai engine bridge (``/api/kai/mcp``) mints
+    one for a passthrough agent's owner. Resolution goes through the one
+    shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
+    passthrough uses, which also requires the token's subject to own the
+    session's agent. Restricted (agent-session) tokens stay refused on this
+    transport exactly as before — their synthetic ``sub`` owns no agent.
+    """
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    try:
+        from app.auth.jwt import verify_token
+
+        payload = verify_token(access.token) or {}
+    except Exception:
+        logger.exception("Streamable MCP: caller agent resolution failed")
+        return None
+    session_id = payload.get("chat_session_id")
+    sub = payload.get("sub")
+    if not session_id or not sub or payload.get("typ") == "agent_session":
+        return None
+    from app.api.mcp_policy import credential_agent_id
+
+    return credential_agent_id(str(sub), chat_session_id=str(session_id))
+
+
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
     return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=["read"])
 
@@ -664,7 +695,9 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
         return
     names: list[str] = []
     try:
-        names = register_passthrough_tools(mcp, caller_id_fn=_current_caller_id)
+        names = register_passthrough_tools(
+            mcp, caller_id_fn=_current_caller_id, caller_agent_fn=_current_caller_agent_id
+        )
         if names:
             logger.info("Streamable MCP: registered %d passthrough tools", len(names))
     except Exception:
@@ -674,7 +707,9 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
     # Pass the registered names so the filter's hide-set is fixed at install
     # time and a runtime grant-resolution error fails closed (see the helper).
     try:
-        install_grant_filtered_list_tools(mcp, caller_id_fn=_current_caller_id, passthrough_names=names)
+        install_grant_filtered_list_tools(
+            mcp, caller_id_fn=_current_caller_id, passthrough_names=names, caller_agent_fn=_current_caller_agent_id
+        )
     except Exception:
         logger.exception("Streamable MCP: grant-filtered tools/list install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,

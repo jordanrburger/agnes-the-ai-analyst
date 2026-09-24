@@ -1865,6 +1865,12 @@ async def classify_mcp_source(
         logger.exception("classify (list_tools) failed for source %s", source_id)
         raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
     proposals = mcp_classifier.classify_all(tool_infos)
+    # The upstream's own `readOnlyHint`, per tool (None = it said nothing):
+    # a registering client maps it onto `tool_registry.mutating` exactly as
+    # the web builder does (`mutating = read_only is not True`). Without it
+    # `agnes admin mcp source register-suggested` registered every tool —
+    # writes included — as non-mutating.
+    read_only_by_name = {t.name: getattr(t, "read_only", None) for t in tool_infos}
     _audit(
         conn,
         user["id"],
@@ -1880,6 +1886,7 @@ async def classify_mcp_source(
                 "reason": p.reason,
                 "description": p.description,
                 "input_schema": p.input_schema,
+                "read_only": read_only_by_name.get(p.name),
             }
             for p in proposals
         ]

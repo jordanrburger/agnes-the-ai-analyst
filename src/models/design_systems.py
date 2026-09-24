@@ -1,7 +1,7 @@
 """Design systems (Artifacts) — PG-ONLY (A3). Spec §12.
 
 Same posture as ``src/models/artifacts.py``: brand-new app-state tables,
-Alembic-only (``0148_artifacts``), no ``src/db.py`` ladder step, and a
+Alembic-only (``0153_artifacts``), no ``src/db.py`` ladder step, and a
 Postgres-only repository (``src/repositories/design_systems_pg.py``).
 """
 

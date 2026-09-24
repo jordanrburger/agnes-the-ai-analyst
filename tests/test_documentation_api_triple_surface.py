@@ -284,7 +284,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
     # Agent run history (agent-operations-surface design, wave 1).
     "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
-    "/api/v1/agents/{slug}/runs/{run_id}": ("agent run", "agent_run_get"),
+    # `agnes agent run` became a group (show | outcome) with §G; the bare
+    # `agnes agent run <slug> <run_id>` spelling still routes to `show`.
+    "/api/v1/agents/{slug}/runs/{run_id}": ("agent run show", "agent_run_get"),
+    # External outcomes (autonomous-coding-agents design §G).
+    "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
@@ -766,6 +770,13 @@ _AGENT_TOKENS_REASON = (
     "an agent must never be able to mint its own (or another agent's) PAT "
     "through a tool call."
 )
+_AGENT_CREDENTIALS_REASON = (
+    "agent credential vault (autonomous coding agents design §A) — reachable "
+    "via `agnes agent credential list|set|remove`. No MCP analogue by design: "
+    "credential provisioning stays human-witnessed. An agent must never be "
+    "able to store, rotate, remove or enumerate its own (or another agent's) "
+    "credentials through a tool call — the same posture as _AGENT_TOKENS_REASON."
+)
 _AGENT_JOBS_REASON = (
     "agent-runtime background-job poll (agent-api V1a) — reachable via "
     "`agnes agent ask`'s own polling loop after a 202 degrade, not a "
@@ -813,6 +824,17 @@ _AGENT_WEBHOOKS_REASON = (
     "registration — this is a standing-config exemption, not a landed-later "
     "gap."
 )
+_AGENT_TRIGGERS_REASON = (
+    "inbound agent triggers (autonomous-coding-agents design §C, "
+    "docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md) — "
+    "owner-scoped standing-config CRUD, reachable via `agnes agent trigger "
+    "list/create/delete/rotate/deliveries`. No MCP analogue by design: the "
+    "routes mint and return a signing secret exactly once and arm a public, "
+    "session-less entry point that starts UNATTENDED runs on the owner's "
+    "behalf — a human-witnessed action, the same self-service-authority-"
+    "widening class as _AGENT_SCHEDULES_REASON below."
+)
+
 _AGENT_SCHEDULES_REASON = (
     "scheduled agent runs (agent-schedules design, "
     "docs/superpowers/specs/2026-08-17-agent-schedules-design.md) — "
@@ -1529,6 +1551,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}": _AGENT_DETAIL_REASON,
     "/api/v1/agents/{agent_id}/scope": _AGENT_SCOPE_REASON,
     "/api/v1/agents/{agent_id}/tokens": _AGENT_TOKENS_REASON,
+    "/api/v1/agents/{agent_id}/credentials": _AGENT_CREDENTIALS_REASON,
+    "/api/v1/agents/{agent_id}/credentials/{kind}/{ref}": _AGENT_CREDENTIALS_REASON,
     "/api/v1/jobs/{job_id}": _AGENT_JOBS_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
@@ -1536,6 +1560,19 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": _AGENT_TRIGGERS_REASON,
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": _AGENT_TRIGGERS_REASON,
+    "/api/v1/triggers/{trigger_id}/fire": (
+        "public inbound agent-trigger receiver — system-to-system, admitted by the "
+        "delivery's HMAC signature under the trigger's own secret, never a "
+        "session/PAT; same webhook carve-out class as "
+        "/api/webhooks/sharepoint/{connection_id} and /api/slack/events "
+        "(CONTRIBUTING.md's standing 'health checks, webhooks, OAuth callbacks, "
+        "and internal/SSE routes' exemption). No analyst CLI/MCP analogue — the "
+        "external sender is the only caller."
+    ),
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
@@ -1547,6 +1584,34 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,
     "/api/v1/agents/{agent_id}/memories": _AGENT_MEMORY_ADMIN_REASON,
     "/api/v1/agents/{agent_id}/memories/{memory_id}": _AGENT_MEMORY_ADMIN_REASON,
+    # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
+    # design). CLI-reachable (`agnes agent approvals list|set|add|remove`),
+    # no MCP analogue, permanently: an approval lets the agent run a write
+    # tool with nobody watching, so it is a human-witnessed owner action —
+    # an agent's own tool call must never be able to grant itself one.
+    "/api/v1/agents/{agent_id}/tool-approvals": (
+        "owner-facing unattended tool approvals — which tools an agent may run "
+        "without asking in runs nobody is watching. Reachable via `agnes agent "
+        "approvals list/set/add/remove`; deliberately no MCP analogue: granting "
+        "an agent unattended write power must stay a human-witnessed action, "
+        "never something an agent's own tool call can reach (same posture as "
+        "_AGENT_SCOPE_REASON and _AGENT_MEMORY_ADMIN_REASON)"
+    ),
+    # Agent execution profile (2026-09-23 autonomous-coding-agents design
+    # section E). REST + CLI (`agnes agent profile show|set`); no MCP tool by
+    # design: the profile raises or lowers an agent's own turn, tool-timeout
+    # and per-run USD ceilings and its sandbox egress, which is the same
+    # self-service-authority-widening class _AGENT_SCOPE_REASON and
+    # _AGENT_TOKENS_REASON already keep human-witnessed (PUT requires an
+    # interactive session token; every PAT is refused).
+    "/api/v1/agents/{agent_id}/execution-profile": (
+        "agent execution profile (sandbox template, egress hosts, max turns, "
+        "tool timeout, per-run USD budget): REST + `agnes agent profile show|set`. "
+        "No MCP analogue by design -- an agent tool call that could raise its "
+        "own ceilings or widen its own egress is the self-service-authority-"
+        "widening class the scope and token routes already exempt; the write "
+        "requires an interactive session token"
+    ),
     # Outbound MCP OAuth sources (2026-07-30 spec §2, PR 1): CLI-reachable
     # (`agnes admin mcp source oauth-register` / `oauth-client`) but no MCP
     # analogue — one-time admin provisioning of Agnes's own OAuth client at
@@ -2548,6 +2613,16 @@ _EXEMPT: dict[str, str] = {
         "directly from /data-apps.git/<slug> with the credential "
         "`agnes app git-credential` / `data_app_git_credential` mints, and "
         "THAT pair carries the triple-surface contract."
+    ),
+    "/api/broker/git/{host}/{owner}/{repo}/{path}": (
+        "git broker for agents (§D of the 2026-09-23 autonomous-coding-agents "
+        "design): git smart-HTTP from an agent's sandbox to GitHub with the "
+        "agent's own credential injected server-side; ticket-gated (`git` / "
+        "`kai_git`, not user auth) like the other /api/broker/* routes. Its "
+        "consumer is the `git` binary inside the sandbox — a CLI or MCP wrapper "
+        "would have nothing to wrap. The credential it relays is managed via "
+        "/api/v1/agents/{agent_id}/credentials + `agnes agent credential`, "
+        "which carry the triple-surface contract (MCP exempt by design)."
     ),
     # reap-idle is a scheduler-triggered admin maintenance op (Task 9) —
     # mirrors the run-knowledge-digests/run-corporate-memory exemptions

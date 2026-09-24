@@ -760,6 +760,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_inbound_triggers",
+        config_keys=("agents", "inbound_triggers", "enabled"),
+        env_var="AGNES_AGENT_INBOUND_TRIGGERS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Deliberate security lock: this switch opens an endpoint that starts agent runs "
+            "without a session credential (admission is only each trigger's HMAC signature). "
+            "Turn it on in instance.yaml (agents.inbound_triggers.enabled) or via "
+            "AGNES_AGENT_INBOUND_TRIGGERS_ENABLED, not from the admin UI."
+        ),
+        description=(
+            "Inbound agent triggers — the public POST /api/v1/triggers/{trigger_id}/fire "
+            "endpoint that starts an unattended agent run from a signed webhook (agnes, "
+            "github or linear verifier). Off: every fire URL answers 404; owners can still "
+            "create and manage triggers. Needs the Postgres app-state backend."
+        ),
+    ),
+    Switch(
         name="access_policies",
         config_keys=("access_policies", "enabled"),
         env_var="AGNES_ACCESS_POLICIES_ENABLED",

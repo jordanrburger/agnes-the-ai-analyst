@@ -545,7 +545,7 @@ class UserRepository:
 
     # Artifact audience on a service account (wave 2) — PG-only for the same
     # reason as the three methods above: the column lives only in the
-    # Postgres schema (migration 0149_artifacts_live_data), and a service
+    # Postgres schema (migration 0154_artifacts_live_data), and a service
     # account cannot exist on this backend in the first place.
 
     def set_artifact_audience(self, user_id: str, group_ids: Optional[List[str]]) -> None:

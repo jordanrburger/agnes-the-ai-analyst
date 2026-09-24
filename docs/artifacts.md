@@ -673,7 +673,7 @@ own folders for keeping many artifacts in order. Nobody else sees them, the
 owner included. A tag is trimmed, lower-cased, 1-40 characters, at most 20
 per artifact per user (`400 invalid_tag` otherwise); tagging an artifact
 you cannot read is the usual `404 artifact_not_found`. Stored in
-`artifact_user_tags` (Postgres-only, migration `0151_artifact_user_tags`),
+`artifact_user_tags` (Postgres-only, migration `0156_artifact_user_tags`),
 which cascades away with the artifact or the account.
 
 - Web: the `+ tag` button on a row (autocompletes from your tags), `×` on a
@@ -698,7 +698,7 @@ show the **head** version's summary and keywords (`head_summary`,
 `head_keywords`, `head_summary_source` on `GET /api/artifacts` rows and on
 `GET /api/artifacts/{id}`); search covers them too. Stored on
 `artifact_versions` (`summary`, `keywords`, `summary_source` —
-Postgres-only, migration `0152_artifact_summaries`).
+Postgres-only, migration `0157_artifact_summaries`).
 
 - Publish: `summary` / `keywords` on `POST /api/artifacts`,
   `POST /api/artifacts/{id}/versions`; CLI `--summary TEXT` or
@@ -926,11 +926,11 @@ none); `PATCH /api/me/artifact-watch-channels/{id} {"is_default": true}`
 switches it; `GET /api/me/artifact-watch-channels` reports
 `default_channel_id`. Your first channel is your default automatically
 (column `artifact_watch_channels.is_default`, migration
-`0155_artifact_watch_default`, at most one per user).
+`0160_artifact_watch_default`, at most one per user).
 
 Two objects, both belonging to the watching user
 (`src/artifacts/watches.py`, Postgres-only tables `artifact_watch_channels`
-and `artifact_watches`, migration `0154_artifact_watches`):
+and `artifact_watches`, migration `0159_artifact_watches`):
 
 - A **channel** is where changes go, set up once and reused for every
   artifact you watch (at most `artifacts.limits.max_watch_channels_per_user`,
@@ -1125,7 +1125,7 @@ classified as their successors through `LEGACY_ALIASES`.
 **Storage and migration.** `artifact_comment_threads` (`selector`
 nullable, `title`, `status`, `addressed_in_version`, `status_note`,
 `status_by`, `status_at`) and `artifact_comment_replies` — Alembic
-`0156_artifact_comments_unified`, Postgres-only. That revision moved every
+`0161_artifact_comments_unified`, Postgres-only. That revision moved every
 earlier contribution into this one model: a resolved thread became
 `addressed` in the newest live version published after it and no later than
 the resolve (else `dismissed`, note "resolved"); every `artifact_feedback`

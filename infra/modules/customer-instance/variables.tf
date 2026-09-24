@@ -1431,7 +1431,7 @@ variable "kai_agent_env" {
     dispatcher_policies. NON-SENSITIVE values only: the map lands in Terraform
     state and on the VM in plaintext.
 
-    The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/
+    The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/HOST_BROKER_GIT_URL/
     HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL/E2B_API_KEY; the
     engine additionally requires from this map at minimum:
       HOST_AGENT_IDENTITY  — the agent's persona line (host copy)

@@ -50,6 +50,13 @@ COPY . .
 # Link the package itself (deps are already in the cached layer above).
 RUN VIRTUAL_ENV=/opt/venv uv pip install --no-deps -e .
 
+# The agnes CLI wheel the chat manager stages into every sandbox
+# (app/chat/sandbox_staging.py, served from /app/dist like the production
+# image). Without it an e2e sandbox has no `agnes` CLI and no importable
+# `app` package — the runner's relay, the stdio MCP server and the fake
+# agent's `__mcp_call__` all need one.
+RUN uv build --wheel --out-dir /app/dist
+
 # /data is the runtime data dir referenced by ChatRepository,
 # WorkdirManager, the analytics warehouse, and the sample-data loader.
 RUN mkdir -p /data/state /data/analytics /data/marketplaces /data/users
