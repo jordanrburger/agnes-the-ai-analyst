@@ -331,8 +331,15 @@ def session_matches_viewer(session_token: Optional[str], ticket: Optional["ViewA
     if session_token:
         from app.auth.jwt import verify_token
 
+        from app.auth.pat_resolver import GENERAL_AUTH_TOKEN_TYPES
+
         payload = verify_token(session_token) or {}
-        if str(payload.get("sub") or "") == ticket.viewer_user_id:
+        # A reader-host token (`pubview`/`artdata`, same signing key) names a
+        # user too, but it is not that user's session and binds nothing here.
+        if (
+            payload.get("typ") in GENERAL_AUTH_TOKEN_TYPES
+            and str(payload.get("sub") or "") == ticket.viewer_user_id
+        ):
             return True
 
     # The configured-identity fallback is reached whenever the session cookie

@@ -24,7 +24,16 @@ Two credentials are accepted, in this precedence:
    12 hours.
 2. ``Authorization: Bearer <PAT>`` — for the CLI and agents, resolved by the
    ordinary resolver. A PAT is explicit auth, so it wins nothing extra: the
-   same level derivation applies.
+   same level derivation applies. ONLY a ``typ="pat"`` token: a main-origin
+   session JWT, a restricted principal's token, and above all this host's own
+   ``artdata`` data token (which author JavaScript holds) are not reader
+   identities here, just as none of this host's tokens is an identity on the
+   main origin (``app.auth.pat_resolver.GENERAL_AUTH_TOKEN_TYPES``).
+
+Both are re-checked against the account on every request: a deactivated
+account, or one whose sessions were revoked after the cookie was minted
+(``users.session_revoked_before`` — logout, password change, admin revoke),
+attests nobody (:func:`live_session_user`).
 
 There is no third, "guest" credential: external sharing is a ``public`` link
 with an optional password, nothing else.
@@ -89,6 +98,17 @@ CSRF_FIELD = "csrf_token"
 #: Machine equivalent of the password gate.
 PASSWORD_HEADER = "x-artifact-password"
 
+#: Per-client-IP ceiling on password guesses, shared by EVERY path that
+#: verifies an artifact password — the unlock form and the
+#: :data:`PASSWORD_HEADER` alike (:func:`charge_password_attempt`). Read at
+#: call time, so a test can shrink it.
+PASSWORD_GUESS_LIMIT = "30/hour"
+
+#: Per-artifact hourly ceiling (spec §8.3). The IP limit is per source
+#: address; this one bounds a distributed attempt on ONE artifact, which
+#: rotating source addresses would otherwise walk straight past.
+UNLOCK_PER_ARTIFACT_PER_HOUR = 500
+
 #: The nonce cookie's life: long enough to sign in on the main origin, short
 #: enough that an abandoned flow does not leave a usable handle around.
 HANDOFF_NONCE_TTL_SECONDS = 5 * 60
@@ -128,6 +148,10 @@ class ReaderContext:
     #: The viewer session was minted during admin view-as: reads work as
     #: the viewed-as person, every write is refused (``view_as_read_only``).
     read_only: bool = False
+    #: What a data token minted for this context is bound to — the reader
+    #: session (or PAT) that authenticated the request. See
+    #: :func:`mint_data_token`.
+    binding: dict | None = None
 
     @property
     def share_id(self) -> str:
@@ -180,13 +204,21 @@ class PasswordChallenge(ReaderChallenge):
 
 @dataclass
 class OriginRefused(ReaderChallenge):
-    """A mutation whose ``Origin`` is ``null`` (spec §8.1, §21.7).
+    """A mutation from anywhere but this host's own pages (spec §8.1, §21.7).
 
     ``Origin: null`` is what a sandboxed iframe, a ``data:`` document and a
     cross-origin redirect chain all send. None of those is a reader acting
     deliberately on their own artifact, and every one of them is reachable
     from author-controlled content on this very host — so a write is never
     authorised under it, regardless of what credential came along.
+
+    Any OTHER origin is refused too (:func:`origin_allowed`): the reader
+    cookie is ``SameSite=Lax``, and "same site" includes every sibling
+    sub-domain of the parent domain — a data app, another tenant's page — so
+    SameSite alone does not keep a credentialed cross-origin POST out. And a
+    cookie-authenticated write with NO ``Origin`` at all is refused, because
+    every browser sends one on a non-GET request; only a cookie-less caller
+    (a PAT from the CLI) legitimately omits it.
     """
 
     detail: str = "origin_not_allowed"
@@ -220,6 +252,7 @@ class _Credentials:
     read_only: bool = False
     #: The browser holds a reader session that a view-as change made stale.
     stale: bool = False
+    binding: dict | None = None
 
 
 def view_as_read_only_error() -> Exception:
@@ -342,43 +375,114 @@ def _current_session(request: Request, host: str) -> Any:
     return read_viewer_claims(token, host) if token else None
 
 
+def account_usable(user: Any) -> bool:
+    """An account that may still be anyone's identity: it exists, it is
+    active, and it was not deactivated. The same rule the main origin's
+    resolver applies (``app.auth.pat_resolver``), plus ``deactivated_at``,
+    which the data-token path always checked."""
+    return user is not None and bool(user.get("active", True)) and not user.get("deactivated_at")
+
+
+def live_session_user(user_id: str, admin_id: str | None, issued_ms: int) -> dict | None:
+    """The user a reader session issued at ``issued_ms`` still attests, or ``None``.
+
+    One rule for every reader identity that rides on a session — the
+    ``pub_session`` cookie itself and every data token minted under it:
+
+    * the account it reads as must be usable (:func:`account_usable`);
+    * ``admin_id`` — the admin whose view-as governs the session (the viewer
+      behind a view-as session, or the subject of an ordinary one) — must not
+      have started or ended a view-as since (:func:`note_view_as_change`);
+    * the session's OWNER — the subject of an ordinary session, the admin
+      behind a view-as one — must be usable and must not have had their
+      sessions revoked after ``issued_ms`` (``session_revoked_before``, the
+      floor logout / password change / admin revoke move on the main
+      origin). A view-as session is the admin's session: it ends when the
+      admin signs out or is deactivated, not when the viewed-as person does.
+    """
+    from app.auth.pat_resolver import session_revoked
+    from src.repositories import users_repo
+
+    issued_s = int(issued_ms or 0) // 1000
+    repo = users_repo()
+    user = repo.get_by_id(user_id) if user_id else None
+    if not account_usable(user):
+        return None
+    if admin_id and _view_as_epoch_ms(admin_id) >= int(issued_ms or 0):
+        return None
+    owner = user
+    if admin_id and str(admin_id) != str(user_id):
+        owner = repo.get_by_id(admin_id)
+        if not account_usable(owner):
+            return None
+    if session_revoked(owner, issued_s):
+        return None
+    return user
+
+
+def _session_admin(session: Any) -> str | None:
+    return session.viewer_user_id if session.view_as else session.user_id
+
+
 def _viewer_user(request: Request, host: str) -> Any:
     """The user the ``pub_session`` cookie attests, if it is still current.
 
     Note what is NOT consulted: ``request.cookies["access_token"]``. See the
     module docstring — this is the single most important line in the file.
-    A session a view-as change made stale (:func:`session_is_stale`) attests
-    nobody: :func:`_credentials` sends that browser through the handoff.
+    A session a view-as change made stale (:func:`session_is_stale`), or one
+    whose account was deactivated or had its sessions revoked
+    (:func:`live_session_user`), attests nobody.
     """
     session = _current_session(request, host)
-    if session is None or session_is_stale(session):
+    if session is None:
         return None
-    from src.repositories import users_repo
-
-    return users_repo().get_by_id(session.user_id)
+    return live_session_user(session.user_id, _session_admin(session), session.issued_ms)
 
 
-def _pat_user(request: Request) -> Any:
-    """The user an ``Authorization: Bearer`` PAT resolves to, or ``None``."""
+def _pat_user(request: Request) -> tuple[Any, str | None]:
+    """``(user, jti)`` an ``Authorization: Bearer`` PAT resolves to, or ``(None, None)``.
+
+    A ``typ="pat"`` token only — see the module docstring. Everything else
+    that the shared signing key can produce is refused before the resolver
+    is asked, this host's own ``artdata`` data token first of all.
+    """
     header = request.headers.get("authorization") or ""
     if not header.lower().startswith("bearer "):
-        return None
+        return None, None
     token = header.split(" ", 1)[1].strip()
     if not token:
-        return None
+        return None, None
+    from app.auth.jwt import verify_token
     from app.auth.pat_resolver import resolve_token_to_user
 
+    payload = verify_token(token) or {}
+    if payload.get("typ") != "pat" or not payload.get("jti"):
+        return None, None
     user, _reason = resolve_token_to_user(None, token, request)
-    return user
+    if user is None or not isinstance(user, dict) or not account_usable(user):
+        return None, None
+    return user, str(payload["jti"])
 
 
 def _credentials(request: Request, artifact: dict) -> _Credentials:
     host = _artifacts_host()
     session = _current_session(request, host)
     user = _viewer_user(request, host)
-    read_only = user is not None and bool(session and session.view_as)
-    if user is None:
-        user = _pat_user(request)
+    binding: dict | None = None
+    read_only = False
+    if user is not None:
+        read_only = bool(session and session.view_as)
+        if session is not None:
+            binding = {
+                "sb": "cookie",
+                "sms": int(session.issued_ms or 0),
+                "sadm": _session_admin(session) or "",
+                "sexp": int(session.expires_s or 0),
+            }
+    else:
+        user, jti = _pat_user(request)
+        if user is not None:
+            binding = {"sb": "pat", "pjti": jti}
     if user is not None:
         level = reader_level(user, artifact)
         if level is None:
@@ -387,9 +491,96 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
             raise NotFound("no such artifact")
         from app.artifacts.access import human_id
 
-        return _Credentials(actor={"id": human_id(user), "level": level}, level=level, user=user, read_only=read_only)
+        return _Credentials(
+            actor={"id": human_id(user), "level": level},
+            level=level,
+            user=user,
+            read_only=read_only,
+            binding=binding,
+        )
 
     return _Credentials(stale=session is not None and session_is_stale(session))
+
+
+def origin_allowed(request: Request) -> bool:
+    """Whether ``Origin`` is exactly this reader host's own origin.
+
+    Parsed, not string-compared: the host must be ``artifacts.host`` and the
+    whole ``host[:port]`` must equal the request's own ``Host`` (the
+    middleware already matched that to ``artifacts.host``), the scheme https
+    — or the request's own scheme, for a plain-http local stack.
+    """
+    from urllib.parse import urlsplit
+
+    raw = (request.headers.get("origin") or "").strip().lower()
+    if not raw or raw == "null":
+        return False
+    try:
+        parts = urlsplit(raw)
+        hostname = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    if parts.path not in ("", "/") or parts.query or parts.fragment or parts.username or parts.password:
+        return False
+    if parts.scheme not in {"https", request.url.scheme}:
+        return False
+    host = _artifacts_host()
+    request_host = (request.headers.get("host") or "").strip().lower().rstrip(".")
+    return bool(host) and hostname == host and parts.netloc.rstrip(".") == request_host
+
+
+def require_own_origin(request: Request, *, cookie_authenticated: bool = True) -> None:
+    """Refuse a write that did not come from this host's own pages.
+
+    ``cookie_authenticated=False`` is the one relaxation: a caller carrying
+    no reader cookie (a PAT from the CLI) cannot be the victim of a forged
+    cross-site request, so an ABSENT ``Origin`` is accepted there — a present
+    one must still be this host's.
+    """
+    if (request.headers.get("origin") or "").strip():
+        if not origin_allowed(request):
+            raise OriginRefused()
+        return
+    if cookie_authenticated:
+        raise OriginRefused()
+
+
+def charge_password_attempt(request: Request, artifact_id: str) -> None:
+    """Charge ONE password verification to both attempt budgets.
+
+    Every path that runs Argon2 against an artifact password goes through
+    here BEFORE hashing — the unlock form and the :data:`PASSWORD_HEADER`
+    on any read — so there is one budget per client IP
+    (:data:`PASSWORD_GUESS_LIMIT`, on the shared slowapi storage, so it is
+    per-instance under a Redis coordination backend) and one per artifact
+    (:data:`UNLOCK_PER_ARTIFACT_PER_HOUR`, exact under concurrency in
+    ``artifact_counters``). The header path used to skip both, which made it
+    an unthrottled guessing and CPU-exhaustion endpoint.
+    """
+    from datetime import UTC, datetime
+
+    from app.auth.rate_limit import _client_ip_key, limiter
+    from src.artifacts.errors import QuotaExceeded
+    from src.repositories import artifacts_repo
+
+    if limiter.enabled:
+        from limits import parse
+
+        if not limiter.limiter.hit(parse(PASSWORD_GUESS_LIMIT), "artifact-password", _client_ip_key(request)):
+            raise QuotaExceeded(
+                "too many password attempts from this address",
+                hint="wait for the hour to roll over",
+            )
+
+    repo = artifacts_repo()
+    bucket = datetime.now(UTC).strftime("%Y-%m-%dT%H")
+    with repo.engine.begin() as conn:
+        used = repo.bump_counter(conn, "unlock", artifact_id, bucket)
+    if used > UNLOCK_PER_ARTIFACT_PER_HOUR:
+        raise QuotaExceeded(
+            "too many unlock attempts on this artifact in the last hour",
+            hint="wait for the hour to roll over",
+        )
 
 
 def _password_satisfied(request: Request, artifact: dict) -> bool:
@@ -401,7 +592,10 @@ def _password_satisfied(request: Request, artifact: dict) -> bool:
     if cookie and read_unlock_cookie(cookie, artifact["share_id"], epoch):
         return True
     supplied = request.headers.get(PASSWORD_HEADER) or ""
-    return bool(supplied) and verify_secret(artifact.get("password_hash") or "", supplied)
+    if not supplied:
+        return False
+    charge_password_attempt(request, str(artifact["id"]))
+    return verify_secret(artifact.get("password_hash") or "", supplied)
 
 
 def _handoff_location(share_id: str, nonce: str) -> str:
@@ -423,8 +617,8 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     from app.instance_config import artifacts_config
     from src.repositories import artifacts_repo
 
-    if request.method in _MUTATING and (request.headers.get("origin") or "").strip().lower() == "null":
-        raise OriginRefused()
+    if request.method in _MUTATING:
+        require_own_origin(request, cookie_authenticated=bool(request.cookies.get(VIEWER_COOKIE)))
 
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
@@ -477,6 +671,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
         level=credentials.level,
         unlocked=unlocked,
         read_only=credentials.read_only,
+        binding=credentials.binding,
     )
 
 
@@ -523,6 +718,7 @@ def mint_data_token(
     queries_hash: str | None = None,
     ttl_s: int = DATA_TOKEN_TTL_SECONDS,
     read_only: bool = False,
+    binding: dict | None = None,
 ) -> str:
     """The document's only credential (spec §2.3, §7).
 
@@ -543,7 +739,17 @@ def mint_data_token(
     ``read_only`` (claim ``vas``) marks a token minted for a view-as reader
     session: it reads, and :func:`verify_data_token` refuses it a shared
     refresh (:func:`view_as_refresh_refused`).
+
+    ``binding`` (claim ``bnd``, :attr:`ReaderContext.binding`) ties the token
+    to the credential that opened the page — the reader session (issued-at,
+    the admin whose view-as governs it, its expiry) or the PAT (its id).
+    :func:`verify_data_token` re-checks it on every call, so a view-as
+    change, a logout, a deactivation or a revoked PAT ends the token with the
+    session instead of 15 minutes later; and a cookie-bound token never
+    outlives its cookie. A token without a binding is refused.
     """
+    import time as _time
+
     from app.auth.jwt import create_access_token
 
     claims: dict[str, Any] = {
@@ -554,6 +760,11 @@ def mint_data_token(
     }
     if read_only:
         claims["vas"] = True
+    if binding:
+        claims["bnd"] = dict(binding)
+        session_exp = int(binding.get("sexp") or 0)
+        if session_exp:
+            ttl_s = max(1, min(int(ttl_s), session_exp - int(_time.time())))
     return create_access_token(
         str(user_id or ""),
         "",
@@ -642,6 +853,13 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
             "live data is for signed-in readers",
             hint="open the artifact while signed in to this Agnes instance",
         )
+    if not _binding_holds(claims, subject):
+        raise ArtifactError(
+            "invalid_data_token",
+            403,
+            "the reader session this data token was issued under has ended",
+            hint="reload the document to get a fresh token",
+        )
 
     level = reader_level(user, artifact)
     if not at_least(level, "read"):
@@ -653,6 +871,46 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
 
     require_audience(artifact, status_code=403)
     return DataContext(artifact=artifact, user=dict(user), level=str(level), claims=claims)
+
+
+def _binding_holds(claims: dict, subject: str) -> bool:
+    """Whether the credential a data token was minted under is still live.
+
+    ``cookie``: the reader session's own rule (:func:`live_session_user`) —
+    account usable, sessions not revoked since, no view-as change since —
+    plus the session's expiry. ``pat``: the PAT row still exists for this
+    subject, unrevoked and unexpired. Anything else, including no binding at
+    all, fails closed.
+    """
+    import time as _time
+
+    binding = claims.get("bnd")
+    if not isinstance(binding, dict):
+        return False
+    kind = binding.get("sb")
+    if kind == "cookie":
+        try:
+            issued_ms = int(binding.get("sms") or 0)
+            session_exp = int(binding.get("sexp") or 0)
+        except (TypeError, ValueError):
+            return False
+        if not issued_ms or (session_exp and _time.time() >= session_exp):
+            return False
+        admin = str(binding.get("sadm") or "") or None
+        return live_session_user(subject, admin, issued_ms) is not None
+    if kind == "pat":
+        from app.auth.pat_resolver import pat_is_expired
+        from src.repositories import access_token_repo
+
+        jti = str(binding.get("pjti") or "")
+        record = access_token_repo().get_by_id(jti) if jti else None
+        return (
+            record is not None
+            and str(record.get("user_id") or "") == subject
+            and record.get("revoked_at") is None
+            and not pat_is_expired(record)
+        )
+    return False
 
 
 def public_snapshot_allowed(artifact: dict) -> bool:
@@ -744,8 +1002,10 @@ __all__ = [
     "HANDOFF_CODE_TTL_SECONDS",
     "HANDOFF_NONCE_COOKIE",
     "HANDOFF_NONCE_TTL_SECONDS",
+    "PASSWORD_GUESS_LIMIT",
     "PASSWORD_HEADER",
     "UNLOCK_COOKIE_PREFIX",
+    "UNLOCK_PER_ARTIFACT_PER_HOUR",
     "VIEWER_COOKIE",
     "DataContext",
     "HandoffRequired",
@@ -754,11 +1014,16 @@ __all__ = [
     "PasswordChallenge",
     "ReaderChallenge",
     "ReaderContext",
+    "account_usable",
+    "charge_password_attempt",
     "csrf_ok",
+    "live_session_user",
     "mint_csrf",
     "mint_data_token",
     "note_view_as_change",
+    "origin_allowed",
     "reader_level",
+    "require_own_origin",
     "resolve_reader_context",
     "session_is_stale",
     "set_csrf_cookie",

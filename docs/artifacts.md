@@ -336,7 +336,19 @@ to exist and be active, level re-derived, the backing account's audience
 re-checked), so a rotated link, a changed sharing or visibility setting, a
 revoked grant, a deactivated account or a new query set cuts data off on
 the very next call rather than when the token happens to expire — the
-document simply reloads for a fresh token. The content
+document simply reloads for a fresh token. The token is also bound to the
+credential that opened the page (claim `bnd`): the reader session's
+issue time, expiry and the admin whose view-as governs it, or the PAT's id.
+A view-as change, a logout / session revocation, a deactivation of the
+reader or of the admin behind a view-as session, or a revoked PAT ends it on
+the next call, and it never outlives its session cookie. A token without a
+binding is refused. The data token — like the viewer cookie and the unlock
+cookie — is a reader-host credential only: the main origin's resolver
+accepts an allowlist of token types
+(`app/auth/pat_resolver.py::GENERAL_AUTH_TOKEN_TYPES`) and refuses all three,
+and the reader host accepts only a `typ="pat"` token as a Bearer, so author
+script holding its data token can do nothing with it but read that one
+artifact's data. The content
 document's CSP `connect-src` is loosened from `'none'` to the reader host's
 own origin for exactly this one channel. The helper exposes
 `Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
@@ -1396,12 +1408,16 @@ the same password. The detail page says so: an inert password shows a muted
 note in the *Who sees what* card, and "Set password" is offered only on a
 public artifact.
 
-**Password unlock.** `POST /unlock` checks `password_hash` under slowapi
-limits and sets `pub_unlock_<share_id>` (signed JWT, `epoch=
+**Password unlock.** `POST /unlock` checks `password_hash` and sets
+`pub_unlock_<share_id>` (signed JWT, `epoch=
 password_epoch`, 12 hours, `Path=/p/<share_id>`) — the epoch is checked on
 every request, so a password change or link rotation invalidates every
 existing unlock cookie by construction, not by a revocation list.
-`X-Artifact-Password` is the machine equivalent for CLI/agents. Owners,
+`X-Artifact-Password` is the machine equivalent for CLI/agents. Every
+password verification — the form and the header alike — is charged, before
+hashing, to one per-client-IP budget (30/hour) and one per-artifact budget
+(500/hour) (`reader_auth.charge_password_attempt`); a valid unlock cookie
+is not a verification and is not charged. Owners,
 Editors and Admins always skip the password — which is why an owner testing
 their own link sees no prompt; the detail page shows them a
 "Password-protected — you skip it as owner/manager; others must enter it" badge so this is not mistaken for the
@@ -1420,6 +1436,14 @@ numbers are blocked for every reader — and amber when anonymous readers of a
 public link will never see live numbers. Plain readers see the first two
 lines only.
 
+**Reader identity is re-checked on every request.** The viewer cookie,
+an embed code and every data token minted under a cookie resolve through
+`reader_auth.live_session_user`: the account must be active and not
+deactivated, and the session's owner (the reader, or the admin behind a
+view-as session) must not have had sessions revoked after the cookie was
+minted (`users.session_revoked_before`, the same floor the main origin
+checks). A failing check reads exactly like no cookie.
+
 **No guests.** There is no guest credential on the reader host (removed in
 migration `0156`): a request is either a signed-in reader (the handoff
 cookie or a PAT) or anonymous. People outside Agnes read through a public
@@ -1427,8 +1451,14 @@ link, optionally password-protected, and cannot comment. The gate is served with
 GATE_CSP`: same-origin script only, nothing inline, nothing external).
 
 **CSRF.** State-changing web POSTs on the reader host use the `pub_csrf`
-double-submit cookie; the cookie-authenticated reader routes (comments,
-unlock) never authorize a request whose `Origin` is `null`. The
+double-submit cookie, and every cookie-authenticated write (comments,
+unlock, sign-out) requires an `Origin` that is exactly the reader host's
+own (`reader_auth.origin_allowed`) — `null`, a sibling sub-domain and a
+missing `Origin` are all refused (`403 origin_not_allowed`), because the
+reader cookie is `SameSite=Lax` and "same site" includes every sibling
+sub-domain. A cookie-less caller (a PAT) may omit `Origin`. Comment bodies
+must be sent as `application/json` (`415` otherwise): `text/plain` needs no
+CORS preflight. The
 `/p/{s}/data*` routes are the one exception, by design: they read no cookie
 and are authorized only by the bearer data token, and the sandboxed document
 that calls them has an opaque origin, so `null` is what its own helper
