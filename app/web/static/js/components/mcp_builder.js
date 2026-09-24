@@ -348,15 +348,17 @@
         },
       });
     }
-    // Known here without a round trip: the id `registerTool` sent for a tool
-    // this builder created, the loaded row's own id for an edit.
-    var listers = listerTools();
-    var lister = listers[0];
-    if (savedId && lister && appsPanel.sourceId() !== savedId) {
-      appsPanel.setSource(savedId, listerToolId(lister.name),
-        listers.map(function (c) {
-          return { name: c.name, tool_id: listerToolId(c.name) };
-        }));
+    /* Known here without a round trip: the id `registerTool` sent for a tool
+       this builder created, the loaded row's own id for an edit. Stated on
+       every call rather than once, because the Tools toggles and a fresh
+       connection check change which listers are eligible after the panel was
+       pointed — and a lister the admin switched off must not stay the one that
+       Read goes through. The panel keeps its tool, and what it read, while the
+       tool is still offered. */
+    if (savedId) {
+      appsPanel.sync(savedId, listerTools().map(function (c) {
+        return { name: c.name, tool_id: listerToolId(c.name) };
+      }));
     }
     return appsPanel;
   }

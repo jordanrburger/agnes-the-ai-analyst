@@ -1061,3 +1061,88 @@ def test_editing_does_not_offer_a_lister_it_has_not_registered():
     assert res["probed"], "the harness never re-probed, so this measured nothing"
     assert not res["before"], "the section was offered with no lister registered"
     assert not res["after"], "the section was offered for a lister that is not registered yet"
+
+
+#: Two listers and something unrelated, all registered. Both listers are declared
+#: read-only, so they rank equal and the server's order decides: `get_data_apps`
+#: is the one the panel points at first.
+_TWO_LISTERS = (
+    "[{ tool_id: 's7.get_data_apps', original_name: 'get_data_apps', description: 'lists apps',"
+    " mutating: false, enabled: true },"
+    " { tool_id: 's7.list_data_apps', original_name: 'list_data_apps', description: 'lists apps too',"
+    " mutating: false, enabled: true },"
+    " { tool_id: 's7.search', original_name: 'search', description: 'find', mutating: false, enabled: true }]"
+)
+
+_READ_AND_REPORT = r"""
+  fire('click', { 'data-la-read': '1' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    toolPuts: CALLS.filter((c) => c.indexOf('PUT /api/admin/mcp-tools/') === 0),
+    materialize: (BODIES['POST /api/admin/mcp-sources/s7/materialize'] || [])[0] || null,
+  }));
+"""
+
+
+def test_switching_the_selected_lister_off_moves_the_read_to_the_next_one():
+    """The panel was pointed once, when the source got an id, and never again.
+    With two listers registered, switching the first one off in Tools left "Read
+    the app list" going through it: apps were cataloged from a tool the admin had
+    just turned off, while the section still offered the other one."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-tool': 'get_data_apps' });
+  for (let i = 0; i < 4; i++) await flush();
+"""
+            + _READ_AND_REPORT,
+            registered_tools=_TWO_LISTERS,
+        )
+    )
+    assert res["toolPuts"] == ["PUT /api/admin/mcp-tools/s7.list_data_apps"], (
+        f"Read went through a lister the admin had switched off: {res['toolPuts']}"
+    )
+    assert res["materialize"] == {"tool_id": "s7.list_data_apps", "lister": True}, res["materialize"]
+
+
+def test_a_fresh_check_that_no_longer_lists_the_selected_lister_moves_the_read():
+    """"Check again" re-probes the server and replaces the tool list. A lister
+    the server stopped listing is the same as one switched off."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  // The scripted probe answers `search` and `list_data_apps` — no `get_data_apps`.
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 10; i++) await flush();
+"""
+            + _READ_AND_REPORT,
+            registered_tools=_TWO_LISTERS,
+        )
+    )
+    assert res["materialize"] == {"tool_id": "s7.list_data_apps", "lister": True}, (
+        f"the read stayed on a tool the server no longer lists: {res['materialize']}"
+    )
+
+
+def test_a_lister_picked_in_the_chooser_survives_an_unrelated_toggle():
+    """The regression the obvious fix would introduce: pointing the panel at the
+    top-ranked lister on every change would replace the one the admin chose the
+    moment they touched anything else on the page."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('input', { 'data-la-lister': '1', value: 's7.list_data_apps' });
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { 'data-mcp-tool': 'search' });
+  for (let i = 0; i < 4; i++) await flush();
+"""
+            + _READ_AND_REPORT,
+            registered_tools=_TWO_LISTERS,
+        )
+    )
+    assert res["materialize"] == {"tool_id": "s7.list_data_apps", "lister": True}, (
+        f"the admin's pick was replaced by the top-ranked lister: {res['materialize']}"
+    )
