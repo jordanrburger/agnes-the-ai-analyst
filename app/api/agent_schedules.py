@@ -40,7 +40,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
-from app.chat.structured_output import schema_directive
+from app.chat.structured_output import response_format_error, schema_directive
 from src.repositories import (
     agent_runs_repo,
     agent_schedules_repo,
@@ -136,6 +136,15 @@ def _validate_prompt(prompt: str) -> str:
     return prompt
 
 
+def _validate_response_format(response_format: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    # A schedule fires unattended, so a format `validate()` can never satisfy
+    # would spend a paid turn on every tick — refuse it when it is saved.
+    error = response_format_error(response_format)
+    if error is not None:
+        raise _err(400, "invalid_response_format", error)
+    return response_format
+
+
 class CreateScheduleRequest(BaseModel):
     name: str
     schedule: str
@@ -147,7 +156,9 @@ class CreateScheduleRequest(BaseModel):
     #: validated answer can be persisted to `agent_runs.outcome_json` and
     #: read back by a LATER run of the same schedule. Postgres-only (A3
     #: ratchet): on a DuckDB-backed instance the repository refuses a
-    #: non-null value with the typed 501.
+    #: non-null value with the typed 501. Checked when saved (`400
+    #: invalid_response_format`). REST-only for now: `agnes agent schedule
+    #: add` has no `--response-format`, just as `agnes agent ask` has none.
     response_format: Optional[Dict[str, Any]] = None
 
 
@@ -195,6 +206,7 @@ async def create_schedule(
     name = _validate_name(payload.name)
     schedule = _validate_schedule(payload.schedule)
     prompt = _validate_prompt(payload.prompt)
+    response_format = _validate_response_format(payload.response_format)
 
     if repo.get_by_name(agent["id"], name) is not None:
         raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
@@ -208,7 +220,7 @@ async def create_schedule(
             schedule=schedule,
             prompt=prompt,
             enabled=payload.enabled,
-            response_format=payload.response_format,
+            response_format=response_format,
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
@@ -255,6 +267,8 @@ async def update_schedule(
         updates["schedule"] = _validate_schedule(updates["schedule"])
     if "prompt" in updates:
         updates["prompt"] = _validate_prompt(updates["prompt"])
+    if updates.get("response_format") is not None:  # an explicit null is a "clear"
+        updates["response_format"] = _validate_response_format(updates["response_format"])
 
     if updates:
         try:

@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
-from app.chat.structured_output import schema_directive, validate
+from app.chat.structured_output import response_format_error, schema_directive, validate
 
 # ---------------------------------------------------------------------------
 # structured_output.validate / schema_directive — pure unit tests
@@ -429,3 +429,50 @@ def test_background_job_timed_out_answer_skips_schema_validation(env, monkeypatc
     assert finished["result"]["timed_out"] is True
     assert finished["result"]["answer"] == ""
     assert "parsed" not in finished["result"]
+
+
+# ---------------------------------------------------------------------------
+# response_format_error — the up-front check for a format that is stored to run
+# later (an agent schedule), where a paid turn per tick makes late failure dear
+# ---------------------------------------------------------------------------
+
+
+def test_response_format_error_accepts_no_format_and_a_valid_json_schema():
+    assert response_format_error(None) is None
+    assert response_format_error(_RESPONSE_FORMAT) is None
+    # `{}` is a valid, match-anything JSON Schema, so it is a legitimate request.
+    assert response_format_error({"type": "json_schema", "schema": {}}) is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"type": "json_object"},
+        {"schema": _SCHEMA},
+        {"type": "json_schema"},
+        {"type": "json_schema", "schema": "not-an-object"},
+        {"type": "json_schema", "schema": ["not", "an", "object"]},
+    ],
+)
+def test_response_format_error_names_an_unusable_shape(bad):
+    assert response_format_error(bad)
+
+
+def test_response_format_error_rejects_a_schema_that_is_not_valid_json_schema():
+    message = response_format_error({"type": "json_schema", "schema": {"type": "not-a-type"}})
+    assert message and "not a valid JSON Schema" in message
+
+
+def test_response_format_error_agrees_with_what_validate_can_enforce():
+    """What the check lets through, `validate` reaches a verdict on the ANSWER
+    for; what it refuses, `validate` would only have called out after a paid
+    turn ("response_format schema is invalid")."""
+    assert response_format_error(_RESPONSE_FORMAT) is None
+    ok, _, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert ok and err is None
+
+    broken = {"type": "json_schema", "schema": {"type": "not-a-type"}}
+    assert response_format_error(broken) is not None
+    ok, _, err = validate('{"any": "thing"}', broken)
+    assert not ok and "schema is invalid" in err

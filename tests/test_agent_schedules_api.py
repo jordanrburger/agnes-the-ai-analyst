@@ -284,6 +284,40 @@ def test_patch_schedule_with_a_null_response_format_is_accepted_on_duckdb(owner_
     assert resp.json()["response_format"] is None
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"type": "json_schema", "schema": {"type": "not-a-type"}},
+        {"type": "json_object"},
+        {"type": "json_schema"},
+        {},
+    ],
+)
+def test_create_schedule_with_an_unusable_response_format_is_a_400(owner_client, bad):
+    """A schedule fires unattended: a format `validate()` can never satisfy would
+    spend a paid turn on every tick, so it is refused when saved (Devin Review on
+    #2760) — before the backend is consulted, so this holds on DuckDB and PG."""
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules",
+        json={**_VALID_PAYLOAD, "response_format": bad},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "invalid_response_format"
+    assert owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"] == []
+
+
+def test_patch_schedule_with_an_unusable_response_format_is_a_400_and_changes_nothing(owner_client):
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
+        json={"prompt": "changed", "response_format": {"type": "json_schema", "schema": {"type": "not-a-type"}}},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "invalid_response_format"
+    unchanged = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    assert unchanged["prompt"] == _VALID_PAYLOAD["prompt"]
+
+
 # ---------------------------------------------------------------------------
 # GET — list
 # ---------------------------------------------------------------------------

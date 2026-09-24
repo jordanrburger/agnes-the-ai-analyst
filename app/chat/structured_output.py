@@ -108,6 +108,33 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     return True, parsed, None
 
 
+def response_format_error(response_format: Optional[dict]) -> Optional[str]:
+    """Why ``response_format`` cannot be honoured, or ``None`` when it can.
+
+    :func:`validate` is deliberately lenient: anything but a ``json_schema``
+    request passes straight through, and a broken schema only surfaces AFTER
+    the turn has run and been paid for. That is fine for a one-off call, whose
+    caller sees the failure at once; it is not for a request stored to fire
+    unattended on a cadence (an agent schedule), where the same mistake would
+    spend a turn on every tick. Such callers check the format here, when it is
+    saved. ``None`` means no structured output was requested, which is fine.
+    """
+    if response_format is None:
+        return None
+    if response_format.get("type") != "json_schema":
+        return 'response_format.type must be "json_schema"'
+    schema = response_format.get("schema")
+    if not isinstance(schema, dict):
+        return "response_format.schema must be a JSON Schema object"
+    try:
+        # The same class jsonschema.validate() picks for this schema, so this
+        # accepts exactly what validate() can later enforce.
+        jsonschema.validators.validator_for(schema).check_schema(schema)
+    except jsonschema.SchemaError as exc:
+        return f"response_format.schema is not a valid JSON Schema: {exc.message}"
+    return None
+
+
 def schema_directive(response_format: dict) -> str:
     """Build the prompt-steering directive appended to the caller's input
     when ``response_format`` is a ``json_schema`` request — see the module
