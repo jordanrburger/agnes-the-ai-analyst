@@ -3250,7 +3250,7 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
     return None
 
 
-def _databricks_attach_views_available(sql_lower: str) -> bool:
+def _databricks_attach_views_available(sql_lower: str, rows: list[dict] | None = None) -> bool:
     """True when DuckDB can resolve this statement's Databricks tables itself.
 
     That is only the case on an instance where the operator opted into the
@@ -3260,15 +3260,19 @@ def _databricks_attach_views_available(sql_lower: str) -> bool:
     the honest test — the config flag says what was *intended*, the view says
     what actually got built (the extension may have failed to install, the
     ATTACH may have been refused by the host allowlist).
+
+    ``rows`` is the registry the caller already holds (the dependency
+    resolver's injected catalog); ``None`` reads the live registry.
     """
     try:
         from src.repositories import table_registry_repo
 
-        rows = [
-            r
-            for r in table_registry_repo().list_by_source("databricks")
-            if (r.get("query_mode") or "") == "remote" and r.get("name")
-        ]
+        source = (
+            table_registry_repo().list_by_source("databricks")
+            if rows is None
+            else [r for r in rows if (r.get("source_type") or "") == "databricks"]
+        )
+        rows = [r for r in source if (r.get("query_mode") or "") == "remote" and r.get("name")]
         masked = mask_backticks(sql_lower)
         referenced = [str(r["name"]) for r in rows if _name_reference_re(str(r["name"]).lower()).search(masked)]
         if not referenced:
@@ -3485,7 +3489,7 @@ def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
     ``catalog`` is the table registry (defaults to ``table_registry_repo()``);
     injected so a caller that already holds one resolves against it.
     """
-    from src.remote_engines import referenced_remote_rows_among
+    from src.remote_engines import referenced_remote_rows_among, references_non_engine_tables_among
 
     repo = catalog if catalog is not None else table_registry_repo()
     text = _strip_trailing_semicolon_outside_comments(sql.strip())
@@ -3535,7 +3539,18 @@ def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
             raise UnresolvedTableDependency(f"kbc.{bucket}.{table}")
         add(row.get("id"))
 
-    if "databricks" in referenced_remote_rows_among(text, text_lower, rows):
+    # Mirror `_databricks_remote_plan`'s route choice exactly. A Databricks
+    # statement that also names a table the warehouse cannot see runs on
+    # local DuckDB when the Unity Catalog ATTACH built a master view for every
+    # Databricks row it names; then it resolves like any local statement (the
+    # registry-name pass above already holds both sides' ids, and the
+    # qualified-reference check below still fails closed on anything else).
+    # Without those views execution refuses it, and the Databricks-only
+    # resolution below raises for the foreign table -- the same answer.
+    databricks_on_warehouse = "databricks" in referenced_remote_rows_among(text, text_lower, rows)
+    if databricks_on_warehouse and references_non_engine_tables_among(text_lower, "databricks", rows):
+        databricks_on_warehouse = not _databricks_attach_views_available(text_lower, rows)
+    if databricks_on_warehouse:
         # The statement ships to the warehouse whole, and the Databricks gate
         # refuses every reference it cannot map -- warehouse-native qualified
         # names included -- so its resolution is complete on its own.

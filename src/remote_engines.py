@@ -437,7 +437,13 @@ def references_non_engine_tables(sql_lower: str, engine_source_type: str) -> Lis
         rows = table_registry_repo().list_all()
     except Exception:  # pragma: no cover - registry outage surfaces upstream
         return []
+    return references_non_engine_tables_among(sql_lower, engine_source_type, rows)
 
+
+def references_non_engine_tables_among(sql_lower: str, engine_source_type: str, rows: List[dict]) -> List[str]:
+    """:func:`references_non_engine_tables` over registry rows the caller
+    already holds -- so a caller re-deriving execution's route (the artifacts
+    dependency resolver) applies the SAME rule to its own catalog."""
     masked = mask_backticks(sql_lower)
     hits: List[str] = []
     for r in rows:

@@ -126,6 +126,58 @@ def test_physical_paths_resolve_to_their_registry_ids(registry, sql, expected):
     assert sorted(resolve_table_dependencies(sql, catalog=registry)) == sorted(expected)
 
 
+class _FakeAnalytics:
+    """The analytics catalog as ``_databricks_attach_views_available`` sees it."""
+
+    def __init__(self, views: list[str]) -> None:
+        self._views = views
+
+    def execute(self, _sql: str):
+        return self
+
+    def fetchall(self) -> list[tuple[str]]:
+        return [(v,) for v in self._views]
+
+
+@pytest.fixture
+def uc_attach(monkeypatch, registry):
+    """Unity Catalog ATTACH on: DuckDB holds a master view per Databricks
+    remote row, so execution runs a mixed join locally (round-3 review #2)."""
+
+    def install(views: list[str]) -> None:
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: _FakeAnalytics(views))
+        monkeypatch.setattr("src.repositories.table_registry_repo", lambda: registry)
+
+    return install
+
+
+def test_a_databricks_attach_join_with_a_local_table_resolves_both_ids(registry, uc_attach):
+    uc_attach(["sales_view", "orders"])
+    sql = "SELECT * FROM sales_view JOIN orders USING (id)"
+    assert sorted(resolve_table_dependencies(sql, catalog=registry)) == ["dbx_sales", "orders"]
+
+
+def test_a_databricks_join_with_a_local_table_without_attach_fails_closed(registry, uc_attach):
+    # No master view for the Databricks row: execution refuses the statement
+    # (`remote_cross_source_unsupported`), so the resolver must not vouch for it.
+    uc_attach(["orders"])
+    with pytest.raises(UnresolvedTableDependency):
+        resolve_table_dependencies("SELECT * FROM sales_view JOIN orders USING (id)", catalog=registry)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM sales_view JOIN orders USING (id) JOIN main.hr.payroll USING (id)",
+        "SELECT * FROM sales_view JOIN orders USING (id) JOIN some_source.secret USING (id)",
+    ],
+)
+def test_an_unknown_reference_in_a_databricks_attach_join_still_fails_closed(registry, uc_attach, sql):
+    uc_attach(["sales_view", "orders"])
+    with pytest.raises(UnresolvedTableDependency):
+        resolve_table_dependencies(sql, catalog=registry)
+
+
 @pytest.mark.parametrize(
     "sql",
     [
