@@ -17,6 +17,14 @@
   compose services only and leaves existing app containers where they were. Either way the
   socket-holding sidecar is off both bridges.
 
+- **BREAKING** A hosted data app's outbound traffic is now HTTP and HTTPS only. The egress
+  proxy speaks `CONNECT` and absolute-form HTTP, and the app's bridge has no other route
+  out, so a raw TCP client — a Postgres, MySQL, Redis or Mongo driver, an SMTP send —
+  cannot reach outside the instance. HTTP-based sources are unaffected, which includes
+  Agnes's own API and the REST APIs of BigQuery, Snowflake and Databricks. An app that
+  connects to an external database directly stops working at its next deploy; point it at
+  the data through Agnes, or keep it off this platform.
+
 ### Fixed
 - The apps-runner now creates an app's network with `internal` set, and refuses to start an
   app on an existing same-named network that is not internal. Creating it as a plain bridge

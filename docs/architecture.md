@@ -949,7 +949,17 @@ image installs dependencies from PyPI/npm at boot, so a narrow one breaks
 apps — and static: how it should be configured is an open decision, not
 something this change settled. The proxy denies the cloud metadata endpoints
 and the private ranges whatever the allowlist says, which is what keeps the
-rest of the deployment out of reach. `apps-runner`, which holds the Docker
+rest of the deployment out of reach.
+
+**Egress is HTTP and HTTPS only.** The proxy speaks `CONNECT` and
+absolute-form HTTP; a raw TCP client does not use `HTTP_PROXY` and the bridge
+offers no other route, so a database driver, an SMTP send or any other
+non-HTTP socket cannot leave the instance. That is a deliberate limit, not an
+oversight: what a hosted app is for is the data Agnes already holds, reached
+over `AGNES_INTERNAL_URL`, and the analytics warehouses worth reaching
+directly (BigQuery, Snowflake, Databricks) all speak REST. An app that needs
+a direct database connection does not belong on this platform as it
+stands. `apps-runner`, which holds the Docker
 socket, is on neither bridge; `app` is, because ingress addresses the container
 by name. Which bridge an existing app lands on depends on
 whether its container is RECREATED: a deploy recreates it, and so does a wake
