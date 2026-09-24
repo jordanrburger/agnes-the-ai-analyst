@@ -88,7 +88,7 @@ from app.chat.kai_engine_files import (
     fetch_engine_listing,
     open_engine_download,
 )
-from app.chat.workdir import WORKSPACE_LINK_ENTRIES, _safe_email_dir
+from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES, _safe_email_dir
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src.object_store import object_store
@@ -195,7 +195,12 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #: dot-directories for the same reason, so a deliverable under ``.claude/``
 #: was never going to be reachable there either. The workspace prompt now
 #: tells the agent to write deliverables to ``outputs/`` instead.
-_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
+#:
+#: ``uploads`` is symlinked the same way (``WORKSPACE_LINK_ENTRIES``) so the
+#: link resolves, but it is what the USER handed in, not a bundled template —
+#: excluding it here made an uploaded file invisible in the Files drawer even
+#: though ``POST /api/chat/uploads`` had written it successfully (TEAG-211).
+_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES) - {UPLOADS_DIRNAME}
 
 #: Deliverables live here by convention (the workspace prompt says so, and the
 #: agent-API harvest scans the same directory). Sorted ahead of everything

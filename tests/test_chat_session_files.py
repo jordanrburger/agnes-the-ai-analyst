@@ -237,6 +237,27 @@ def test_list_excludes_the_workspace_template(client: TestClient, session_dir: P
     )
 
 
+def test_list_includes_uploaded_files_unlike_the_template(client: TestClient, session_dir: Path) -> None:
+    """``uploads/`` is symlinked into every session dir the same way
+    ``.claude``/``scaffolds`` are (``WORKSPACE_LINK_ENTRIES``), so it used to
+    be swept into the same top-level exclusion as those operator-bundled
+    template trees — even though a user's own upload is not a template
+    (TEAG-211). `POST /api/chat/uploads` writes there, and the Files drawer
+    said "No files here yet" for a file that really existed, because the
+    walk skipped the whole directory before ever looking inside it."""
+    ws = session_dir.resolve().parent.parent / "workspace"
+    (ws / "uploads").mkdir(parents=True, exist_ok=True)
+    (ws / "uploads" / "deck.pptx").write_bytes(b"uploaded bytes")
+    link = session_dir / "uploads"
+    if not link.exists():
+        link.symlink_to(ws / "uploads")
+
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    assert resp.status_code == 200
+    paths = {f["path"] for f in resp.json()["files"]}
+    assert "uploads/deck.pptx" in paths, f"uploaded file missing from listing: {sorted(paths)}"
+
+
 def test_outputs_sort_ahead_of_other_session_files(client: TestClient, session_dir: Path) -> None:
     """`outputs/` is where the prompt tells the agent to leave deliverables, so
     it leads the list even when incidental scratch is newer."""
@@ -248,7 +269,7 @@ def test_outputs_sort_ahead_of_other_session_files(client: TestClient, session_d
     os.utime(deliverable, (1_000_000_000, 1_000_000_000))  # deliberately OLDER
 
     files = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]
-    assert [f["path"] for f in files][0] == "outputs/report.docx"
+    assert next(f["path"] for f in files) == "outputs/report.docx"
 
 
 def test_list_sorted_by_mtime_desc(client: TestClient, session_dir: Path) -> None:

@@ -68,7 +68,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from app.chat.workdir import WORKSPACE_LINK_ENTRIES
+from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
 
 logger = logging.getLogger(__name__)
 
@@ -117,8 +117,10 @@ _CHUNK_BYTES = 64 * 1024
 #:
 #: Derived from the same source of truth as the host side rather than
 #: re-typed, so a new template entry cannot be filtered on one surface and
-#: leak on the other.
-_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
+#: leak on the other. ``uploads`` is excluded from THIS set the same way the
+#: host side excludes it (TEAG-211): it is symlinked in for the same reason
+#: the template entries are, but it is what the user uploaded, not a template.
+_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES) - {UPLOADS_DIRNAME}
 
 
 class EngineFilesUnavailable(Exception):
