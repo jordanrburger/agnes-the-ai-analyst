@@ -34,13 +34,29 @@ class SupportSecretBody(BaseModel):
     value: str
 
 
+class SupportSecretStatus(BaseModel):
+    """One support secret's presence and source. Never its value."""
+
+    name: str
+    source: str
+    has_value: bool
+    usable: bool
+
+
+class SupportSecretsStatus(BaseModel):
+    """What ``GET /api/admin/support-secrets`` answers."""
+
+    secrets: list[SupportSecretStatus]
+    min_length: int
+
+
 def _require_known(name: str) -> None:
     if name not in support_config.SECRET_NAMES:
         raise HTTPException(status_code=400, detail="unknown_support_secret")
 
 
-@router.get("/support-secrets")
-async def list_support_secrets(user: dict = Depends(require_admin)):
+@router.get("/support-secrets", response_model=SupportSecretsStatus)
+async def list_support_secrets(user: dict = Depends(require_admin)) -> SupportSecretsStatus:
     """Presence/source status for the two support secrets. Never a value.
 
     ``usable`` is whether the resolved value clears the length floor: an
@@ -57,10 +73,10 @@ async def list_support_secrets(user: dict = Depends(require_admin)):
             # AGNES_VAULT_KEY) resolves as unset. Report it as the unusable
             # vault row it is, so the card offers Clear instead of hiding it.
             source, usable = "vault", False
-        out.append({"name": name, "source": source, "has_value": source != "unset", "usable": usable})
+        out.append(SupportSecretStatus(name=name, source=source, has_value=source != "unset", usable=usable))
     # NEVER a value: this endpoint only ever reports presence/source.
     log_safe(user_id=user.get("id"), action="support.secret.read", resource="support_secrets")
-    return {"secrets": out, "min_length": support_config.MIN_SECRET_LENGTH}
+    return SupportSecretsStatus(secrets=out, min_length=support_config.MIN_SECRET_LENGTH)
 
 
 @router.put("/support-secrets/{name}", status_code=204)
