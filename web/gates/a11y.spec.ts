@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { loadManifest, loadSpaRoutes } from './lib/manifest'
 import type { PageEntry } from './lib/manifest'
-import { installClock, gotoSettled, runSeed } from './lib/render'
+import { installClock, installReturningReader, gotoSettled, runSeed } from './lib/render'
 import {
   A11Y_TAGS,
   RECORD,
@@ -30,6 +30,7 @@ async function auditPage(page: Page, entry: PageEntry, path: string) {
   // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
   // regions from the accessibility tree and would silently exclude them from the axe audit.
   await installClock(page, entry, manifest)
+  await installReturningReader(page)
   await gotoSettled(page, path, entry)
 
   // `setLegacyMode` is load-bearing, not a compatibility knob. The default

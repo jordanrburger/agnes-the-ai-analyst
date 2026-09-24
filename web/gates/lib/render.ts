@@ -29,6 +29,32 @@ export async function installClock(
   await page.clock.install({ time: GATE_CLOCK })
 }
 
+/** Pages already told the onboarding tours have been seen — once per page, before any navigation. */
+const returning = new WeakSet<Page>()
+
+/** Render every page as a reader who has been here before.
+ *
+ *  The onboarding coach-marks auto-launch once per browser profile, gated on
+ *  `localStorage['agnes.tour.<id>.seen']` (app/web/static/js/tour.js). A gate context is brand new
+ *  on every run, so the FIRST render of a page gets the popover and the second — same context, flag
+ *  now written — does not: the selftest reported /agents as a page that does not render
+ *  deterministically, and which of the two renders the a11y audit saw depended on what else had run
+ *  first. Neither is a finding about the page.
+ *
+ *  The shim answers for the seen flags and delegates everything else, rather than writing flags for
+ *  a fixed list of tour ids: the ids live in tour.js's `TOURS`, and a list duplicated here would go
+ *  stale silently — the new tour's popover would just start appearing in captures again. */
+export async function installReturningReader(page: Page): Promise<void> {
+  if (returning.has(page)) return
+  returning.add(page)
+  await page.addInitScript(() => {
+    const real = Storage.prototype.getItem
+    Storage.prototype.getItem = function (key: string): string | null {
+      return /^agnes\.tour\..+\.seen$/.test(key) ? '1' : real.call(this, key)
+    }
+  })
+}
+
 /** Hide the masked regions (global + per-page selectors) on every navigation of this page.
  *  PARITY ONLY: `visibility:hidden` removes a region from the accessibility tree, so masking before
  *  axe would silently drop it from the audit — the a11y gate calls `installClock`, never this. */
@@ -63,6 +89,7 @@ export async function applyMasks(page: Page, entry: PageEntry, manifest: Manifes
  *  comparison share one page, and they share one `entry`, so the masks are the same too). */
 export async function preparePage(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
   await installClock(page, entry, manifest)
+  await installReturningReader(page)
   await applyMasks(page, entry, manifest)
 }
 
