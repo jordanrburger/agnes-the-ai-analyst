@@ -77,20 +77,34 @@ Register each MCP server once, discover its tools, and grant them to the
 owner's group. Mutating tools need `--allow-mutating`, or every write the
 agent attempts is refused server-side even when it is pre-approved.
 
+A source name must be a safe SQL identifier (letters, digits and
+underscores), so `github_mcp`, not `github-mcp` (`400` otherwise).
+
 ```bash
-agnes admin mcp source add github-mcp --transport http \
+agnes admin mcp source add github_mcp --transport http \
     --url https://mcp.example.com/github --auth-method bearer
-agnes admin mcp source add linear-mcp --transport http \
+agnes admin mcp source add linear_mcp --transport http \
     --url https://mcp.example.com/linear --auth-method bearer
 
-agnes admin mcp source introspect github-mcp          # what tools/list returns
-agnes admin mcp source register-suggested github-mcp  # register them as passthrough tools
-agnes admin mcp source register-suggested linear-mcp
+agnes admin mcp source introspect github_mcp          # what tools/list returns, MUTATING per readOnlyHint
+agnes admin mcp source register-suggested github_mcp --include-mutating   # register them as passthrough tools
+agnes admin mcp source register-suggested linear_mcp --include-mutating
 
 agnes admin mcp tool list --json | jq '.[] | {tool_id, exposed_name, mutating}'
 agnes admin mcp tool grant <tool_id> --group <owner-group-id> --allow-mutating   # per write tool
-agnes admin mcp source grant linear-mcp --group <owner-group-id>                 # read tools in bulk
+agnes admin mcp source grant github_mcp --group <owner-group-id>                 # read tools in bulk
+agnes admin mcp source grant linear_mcp --group <owner-group-id>
 ```
+
+Without `--include-mutating`, `register-suggested` skips every write-named
+tool (`create_pull_request`, `update_*`, …), and the agent has nothing to
+open a pull request with. `mutating` follows the server's own
+`readOnlyHint`: only a tool the server declares read-only is registered as a
+read. A declared write is registered `mutating`, and so is a tool the server
+does not annotate. This catches writes the name heuristic misses, such as
+Linear's `save_comment`. Re-running the command leaves tools that are
+already registered alone. A bulk `source grant` covers only the read tools
+and says how many writes it left out.
 
 A shared secret on the source (`agnes admin mcp source set-secret`) is
 optional; the agent will bring its own in step 4. Web UI: `/admin/mcp-sources`.
@@ -181,7 +195,22 @@ agnes agent approvals set coder \
 `tool:<id>` approves one tool, `source:<id>` every tool of one source,
 `agnes:<name>` one Agnes MCP tool. An approval only skips the question; tool
 grants, `allow_mutating` and the agent's scope still apply. Plan approvals and
-clarifying questions are never auto-approved. Web UI: builder → **Unattended
+clarifying questions are never auto-approved.
+
+On the native runner (the docker or E2B chat provider), **every** call to a
+passthrough MCP tool asks for approval, reads included. The sandbox cannot
+see a passthrough tool's annotations, so it treats every such tool as a
+write. An unattended run therefore needs its reads approved too:
+`source:<id>` for a source whose tools it only reads and writes to on
+purpose (as with Linear above), or one `tool:<id>` per read tool it uses
+(`get_issue`, `list_pull_requests`, …). The kai engine asks only for tools
+that are not declared read-only.
+
+Shell commands the workspace hook flags (recursive force delete, `git push
+--force`, piping a download into a shell, destructive SQL) also ask. They
+cannot be approved in advance, so an unattended run is always refused them.
+Keep them out of the prompt's workflow: clone into a fresh directory rather
+than `rm -rf` an old one, and push new commits rather than force-pushing. Web UI: builder → **Unattended
 approvals**, grouped by source with an **All tools of this source** toggle
 (each tool then shows *Via source*). The section also lists every Agnes tool
 that can ask for approval; approve only the few your prompt actually uses.
@@ -263,8 +292,12 @@ Follow [`retrospective-loop.md`](retrospective-loop.md). In short:
    status, cost and a link to the transcript. A turn the engine refused or
    that hit a budget cap shows as `failed` with the error's kind, not as an
    empty success; **Details** shows the prompt and the outcome.
-3. `agnes agent trigger deliveries coder linear-comments` shows every delivery
-   and whether it was accepted, ignored, a duplicate or rejected.
+3. `agnes agent trigger deliveries coder linear-comments` shows one row per
+   delivery id and whether it was accepted (with its run), ignored (outside
+   `--event`) or rate limited. A replay of an id already accepted is answered
+   `202 {"status": "duplicate", "run_id": <the first run>}`. It starts no run
+   and adds no row. A bad signature (`401`) is audited
+   (`agent_trigger.rejected`) and is not listed.
 4. On the code host, the pull request and the pushes are authored by the bot
    identity, not by you.
 
@@ -276,7 +309,9 @@ Follow [`retrospective-loop.md`](retrospective-loop.md). In short:
 | `401 bad_signature` | The secret on the trigger differs from the sender's. Rotate it with `agnes agent trigger rotate coder <name> --secret-stdin`. |
 | `401 stale_timestamp` | The instance clock is off by more than five minutes. |
 | The Credentials picker offers no MCP source | The source is not in the agent's connection scope. Fix it in place: builder → **Credentials** → **Connections in scope** → *Add to scope* for that source (it preserves the rest of the scope). Or re-run step 3's `agnes agent scope set` with every connection and plugin the agent should keep plus this source: `scope set` replaces the whole scope, so listing only the new source drops the rest. |
-| The run says a tool call was denied | The tool is not approved (step 5), or its grant lacks `allow_mutating` (step 2). |
+| The run says a tool call was denied | The tool is not approved (step 5), or its grant lacks `allow_mutating` (step 2). On the native runner this covers passthrough **read** tools too (step 5). |
+| A shell command was denied in an unattended run | The workspace hook asks for it (for example `rm -rf`, `git push --force`, `curl … \| sh`), and nobody is watching to approve it. Change the workflow in the prompt (step 5). |
+| `register-suggested` registered no `create_*` / `update_*` tool | Add `--include-mutating` (step 2). |
 | Git clone refused with `403 git_repo_not_allowed` | Add the repository to the git credential's `--allow-repo` list. |
 | Git clone refused with `403 git_credential_missing` | No `github.com` git credential on this agent (step 4). |
 | The PR is authored by the owner | The MCP source has no agent credential for this agent (step 4). The call fell back to the owner's credential. |
