@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
+from app.chat.persistence import ChatRepository
 from src.initial_workspace import (
     TemplateStatus,
     initialize_default_workspace,
     initialize_workspace_from_template,
     read_sentinel_server_url,
 )
-
-from app.chat.persistence import ChatRepository
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +142,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
 
 
-def _reconcile_marketplace_tree(ws: Path, export: "Callable[[Path], list[str]]") -> list[str]:
+def _reconcile_marketplace_tree(ws: Path, export: Callable[[Path], list[str]]) -> list[str]:
     """Put the caller's whole marketplace in the workspace; return plugin names.
 
     Not just skills. A plugin ships agents, slash commands, hooks and MCP
@@ -171,7 +171,7 @@ def _reconcile_marketplace_tree(ws: Path, export: "Callable[[Path], list[str]]")
     return names
 
 
-def _enable_stack_plugins(ws: Path, names: "list[str]") -> None:
+def _enable_stack_plugins(ws: Path, names: list[str]) -> None:
     """Write `enabledPlugins` for the stack into the workspace settings.
 
     `claude plugin install --scope user` records the install in the CLI's own
@@ -299,11 +299,11 @@ class WorkdirManager:
         server_url: str,
         agnes_version: str,
         get_marketplace_sha: Callable[[], str],
-        get_template_status: Callable[[], Optional[TemplateStatus]],
-        fetch_template_zip: Optional[Callable[[], bytes]] = None,
-        render_workspace_prompt: Optional[Callable[[str], Optional[str]]] = None,
-        export_marketplace: Optional[Callable[[str, Path], "list[str]"]] = None,
-        materialize_memory_rules: Optional[Callable[[str, Path], int]] = None,
+        get_template_status: Callable[[], TemplateStatus | None],
+        fetch_template_zip: Callable[[], bytes] | None = None,
+        render_workspace_prompt: Callable[[str], str | None] | None = None,
+        export_marketplace: Callable[[str, Path], list[str]] | None = None,
+        materialize_memory_rules: Callable[[str, Path], int] | None = None,
         marketplace_sha_debounce_seconds: int = 0,
     ) -> None:
         self._data_dir = data_dir
@@ -346,7 +346,7 @@ class WorkdirManager:
         # how often the (potentially-slow) SHA source is consulted; this
         # caches the last value plus the monotonic timestamp it was read.
         self._sha_debounce_seconds = marketplace_sha_debounce_seconds
-        self._cached_sha: Optional[str] = None
+        self._cached_sha: str | None = None
         self._cached_sha_at: float = 0.0
 
     def _user_root(self, user_email: str) -> Path:
@@ -494,7 +494,7 @@ class WorkdirManager:
         except Exception:
             logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
 
-    def run_init(self, user_email: str, workspace: Optional[Path] = None) -> None:
+    def run_init(self, user_email: str, workspace: Path | None = None) -> None:
         ws = workspace or self.user_workspace(user_email)
         status = self._get_template_status()
         template_sha = None
@@ -555,7 +555,7 @@ class WorkdirManager:
         chat_id: str,
         *,
         include_personal_override: bool = True,
-        profile: "ChatProfile | None" = None,
+        profile: ChatProfile | None = None,
     ) -> Path:
         """Prepare a regular per-user session directory.
 
@@ -615,9 +615,24 @@ class WorkdirManager:
         return sdir
 
     @staticmethod
-    def _materialize_profile(sdir: Path, ws: Path, profile: "ChatProfile") -> None:
+    def _materialize_profile(sdir: Path, ws: Path, profile: ChatProfile) -> None:
         """Copy the workspace ``.claude`` into ``sdir`` and overlay the profile
-        persona + knowledge skill, without mutating the shared workspace."""
+        persona + knowledge skill, without mutating the shared workspace.
+
+        The workspace's own ``skills/`` is left behind. A profile replaces the
+        persona but used to inherit every skill the analyst workspace ships,
+        and those are written for a chat USER, not for an author: the
+        `agnes-web-guide` skill advertises itself as the thing to load
+        "whenever a chat user asks ... how to do something in the UI", which
+        is the exact shape of the sentence an owner opens a builder with. Seen
+        live on the agent builder — "I need an agent that writes hi to me
+        every day" was answered with directions to the Agents page, a list of
+        the owner's other empty drafts and a mermaid diagram, with
+        `agent_builder_propose` never called and the configuration panel left
+        empty. The persona's "You LEAD" lost to a guide whose whole job is to
+        send the reader somewhere else. A profiled session therefore carries
+        exactly one skill: its own.
+        """
         import shutil
 
         claude_dst = sdir / ".claude"
@@ -627,7 +642,12 @@ class WorkdirManager:
             shutil.rmtree(claude_dst)
         claude_src = ws / ".claude"
         if claude_src.exists():
-            shutil.copytree(claude_src, claude_dst)
+            # Only the top-level `skills/` is dropped — settings, hooks and the
+            # session's memory rules are configuration, not a competing voice.
+            def _skip_workspace_skills(src: str, names: list[str]) -> set[str]:
+                return {"skills"} if Path(src) == claude_src else set()
+
+            shutil.copytree(claude_src, claude_dst, ignore=_skip_workspace_skills)
         else:
             claude_dst.mkdir(parents=True, exist_ok=True)
         (sdir / "CLAUDE.md").write_text(profile.claude_md, encoding="utf-8")
@@ -635,7 +655,7 @@ class WorkdirManager:
         skill_dir.mkdir(parents=True, exist_ok=True)
         (skill_dir / "SKILL.md").write_text(profile.skill_body, encoding="utf-8")
 
-    def override_session_memory_rules(self, sdir: Path, user_email: str, files: "dict[str, str]") -> int:
+    def override_session_memory_rules(self, sdir: Path, user_email: str, files: dict[str, str]) -> int:
         """Replace the `km_*.md` set inside ONE session's own ``.claude``.
 
         The workspace-level convergence writes the USER's corporate memory, and
@@ -751,7 +771,7 @@ class WorkdirManager:
         self,
         chat_id: str,
         participant_emails: list[str],
-        intersection: "dict[str, frozenset[str]]",
+        intersection: dict[str, frozenset[str]],
     ) -> Path:
         """Fresh co-session workspace. NO symlinks to any personal workspace,
         NO CLAUDE.local.md in any form, fresh empty memory/, shared work/.

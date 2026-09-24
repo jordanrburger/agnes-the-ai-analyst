@@ -73,7 +73,6 @@ KNOWN_DIRECT_LOG_CALLERS = frozenset(
         "app/api/admin_usage.py",
         "app/api/admin_usage_summary.py",
         "app/api/admin_user_sessions.py",
-        "app/api/agent_memory.py",
         "app/api/agent_schedules.py",
         "app/api/agents_admin.py",
         "app/api/authoring_suggestions.py",

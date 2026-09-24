@@ -30,8 +30,6 @@ analytics connection is opened.
 import contextlib
 import hashlib
 import logging
-
-from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
 import os
 import threading
 from collections.abc import Iterator
@@ -53,6 +51,7 @@ from src.orchestrator_security import (
 from src.parquet_publish import partition_dir_supersedes_flat, retire_superseded_parquet
 from src.remote_attach_gate import RemoteAttachGate
 from src.sql_ident import quote_ident
+from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
 
 logger = logging.getLogger(__name__)
 
@@ -126,10 +125,10 @@ def _capture_orchestrator_exception(exc: BaseException, **props) -> None:
 # orchestrator and the extractors share the same regex (#81 Group D).
 # The local names are kept as aliases so existing call sites need no
 # rename — they import from a single source of truth now.
-from src.identifier_validation import (  # noqa: E402
-    _SAFE_IDENTIFIER,  # noqa: F401  (re-exported for any historical caller)
+from src.identifier_validation import (
+    _SAFE_IDENTIFIER,
 )
-from src.identifier_validation import (  # noqa: E402
+from src.identifier_validation import (
     validate_identifier as _validate_identifier,
 )
 
@@ -1728,7 +1727,24 @@ class SyncOrchestrator:
                 from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
 
                 token = resolve_snowflake_token_for_token_env(token_env)
-            if not token:
+                if not token:
+                    token = resolve_remote_attach_token(token_env)
+            elif token_env and extension == "keboola":
+                # #2624/#2711 (Devin review — BUG + SEC): shared with the
+                # read-only query path's replay of the same row
+                # (`src.db._reattach_remote_extensions`), so the two can
+                # never drift apart on which credential a Keboola alias
+                # resolves to. For a connection-scoped alias
+                # (`kbc_<connection_id>`) this DELIBERATELY does not fall
+                # through to the generic env/named-secret resolver below —
+                # every Keboola `_remote_attach` row shares the same literal
+                # `token_env`, so a fallback would silently ATTACH a named
+                # connection's URL with the GLOBAL project's token (CWE-668)
+                # instead of skipping the ATTACH.
+                from connectors.keboola.remote_attach import resolve_keboola_attach_token
+
+                token = resolve_keboola_attach_token(alias, token_env, fallback=resolve_remote_attach_token)
+            elif token_env:
                 token = resolve_remote_attach_token(token_env)
             if token_env and not token:
                 logger.warning("Remote attach %s: token_env %s not resolvable, skipping", alias, token_env)
@@ -1890,7 +1906,7 @@ class SyncOrchestrator:
             # Backend-aware: write sync_state through the factory (Postgres on
             # a PG instance) so /dashboard's factory-backed reads see it.
             from src.repositories import sync_state_repo, table_registry_repo
-            from src.sync_state_key import resolve_sync_state_key_for_row
+            from src.sync_state_key import resolve_sync_state_key_and_kind
 
             extracts_dir = _get_extracts_dir()
             repo = sync_state_repo()
@@ -1918,7 +1934,13 @@ class SyncOrchestrator:
                 # src.sync_state_key) — the parquet filename below is a
                 # SEPARATE, unrelated convention (still `table_name`) and
                 # stays untouched.
-                sync_key = resolve_sync_state_key_for_row(table_name, registry_by_name.get(table_name))
+                # #2606: `sync_key` alone cannot say which of its two
+                # meanings it carries — a registry id, or this table's bare
+                # name via the fallback — and the two collide when one
+                # table's name equals another's id. `sync_kind` is that
+                # provenance, persisted alongside the key so no reader has
+                # to guess (see src.sync_state_key).
+                sync_key, sync_kind = resolve_sync_state_key_and_kind(table_name, registry_by_name.get(table_name))
                 pq_path = extracts_dir / source_name / "data" / f"{table_name}.parquet"
                 table_dir = extracts_dir / source_name / "data" / table_name
                 file_hash = ""
@@ -2012,6 +2034,12 @@ class SyncOrchestrator:
                                 f"Corrupt parquet {pq_path} for table {table_name!r} in "
                                 f"source {source_name!r} — missing/invalid PAR1 magic; "
                                 f"not (re)published this pass. See #1364.",
+                                # #2606: this is the one `set_error` in this loop
+                                # that can CREATE the row — it `continue`s before
+                                # `update_sync` below — so it is the one that has
+                                # to carry the key's provenance. The later ones all
+                                # run after `update_sync` has already stamped it.
+                                key_kind=sync_kind,
                             )
                             continue
                         h = hashlib.md5()
@@ -2047,6 +2075,7 @@ class SyncOrchestrator:
                     file_size_bytes=out_size,
                     hash=file_hash,
                     parts=parts,
+                    key_kind=sync_kind,
                 )
                 if dir_wins:
                     # #1339, reclaim half — ONLY in the direction where the
@@ -2085,8 +2114,7 @@ class SyncOrchestrator:
                         # a frozen entry for a corrupt file is not
                         # (2026-09-08 review finding).
                         reason = (
-                            f"{len(rejected)} partition file(s) failed verification this pass "
-                            f"(first: {rejected[0]})"
+                            f"{len(rejected)} partition file(s) failed verification this pass (first: {rejected[0]})"
                             if rejected
                             else "the directory published nothing this pass"
                         )
@@ -2184,7 +2212,7 @@ class SyncOrchestrator:
         """
         try:
             from src.repositories import sync_state_repo, table_registry_repo
-            from src.sync_state_key import resolve_sync_state_key_for_row
+            from src.sync_state_key import resolve_sync_state_key_and_kind
 
             # Materialized rows own their last_sync (see _update_sync_state):
             # the fallback fires exactly when `_meta` is missing — e.g. a
@@ -2199,7 +2227,7 @@ class SyncOrchestrator:
             # second lookup. `table_id` (the parameter) stays the parquet
             # filename stem used for the view lookup right below; only the
             # sync_state write key changes.
-            sync_key = resolve_sync_state_key_for_row(table_id, registry_row)
+            sync_key, sync_kind = resolve_sync_state_key_and_kind(table_id, registry_row)
 
             h = hashlib.md5()
             with open(parquet_path, "rb") as f:
@@ -2212,6 +2240,7 @@ class SyncOrchestrator:
                 file_size_bytes=parquet_path.stat().st_size,
                 hash=h.hexdigest(),
                 bump_last_sync=not is_materialized,
+                key_kind=sync_kind,
             )
         except Exception as e:
             logger.warning(

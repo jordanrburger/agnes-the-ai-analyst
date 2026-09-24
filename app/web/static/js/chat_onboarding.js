@@ -76,7 +76,7 @@ const CONNECT_TOUR = "connect";
 const STEP_META = {
   first_asked: {
     label: "Ask your first question",
-    why: "Start from your real goal so Agnes can shape onboarding around what you need.",
+    why: `Start from your real goal so ${brandShort()} can shape onboarding around what you need.`,
     // Reachable from every rail page, not just /chat: the checklist is mounted
     // on all of them (mountJourneyPanel), and a step with no destination was a
     // dead row anywhere else — the one row a newcomer is most likely to click.
@@ -94,7 +94,7 @@ const STEP_META = {
   // something of your own. Rendered in STEP_KEYS order, not this one.
   explored_stack: {
     label: "Explore your Library",
-    why: "Your Library holds everything Agnes can read: what your organization shares with you, plus what you add.",
+    why: `Your Library holds everything ${brandShort()} can read: what your organization shares with you, plus what you add.`,
     href: "/library",
     // Deliberately NO tour hand-off. The welcome tour's `library` card lives on
     // /chat and rings the rail's Library NAV ITEM — correct inside a
@@ -108,7 +108,7 @@ const STEP_META = {
   },
   stack_setup_done: {
     label: "Put knowledge in your stack",
-    why: "Your stack is what Agnes actually draws on — it needs the right company knowledge in it to answer usefully.",
+    why: `Your stack is what ${brandShort()} actually draws on — it needs the right company knowledge in it to answer usefully.`,
     href: "/library",
     tour: { id: WELCOME_TOUR, step: "in-stack" },
   },
@@ -133,13 +133,13 @@ const STEP_META = {
   // The canonical home for the setting stays /me/profile#notifications — this is
   // a signpost to it, not a second implementation.
   use_anywhere: {
-    label: "Take Agnes to your tools",
-    why: "Reuse the same trusted company context in Claude Code, Cursor, and VS Code — and pick where Agnes reaches you when a long run finishes.",
+    label: `Take ${brandShort()} to your tools`,
+    why: `Reuse the same trusted company context in Claude Code, Cursor, and VS Code — and pick where ${brandShort()} reaches you when a long run finishes.`,
     href: "/how-it-works#connect",
     tour: { id: CONNECT_TOUR, step: "connect" },
     sub: {
       href: "/me/profile#notifications",
-      label: "Choose where Agnes reaches you",
+      label: `Choose where ${brandShort()} reaches you`,
       doneLabel: "Telegram connected ✓",
       // Only rendered where the operator actually configured the channel —
       // see subActionHtml. Every other sub-action renders unconditionally.
@@ -625,20 +625,21 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_R;
 // with "Agnes" the moment /api/chat/journey resolves.
 //
 // The seam is a data attribute on `#railGetStarted` — the element this module
-// already writes into, and the ancestor of the popover mount (`#chat-journey`),
-// so one attribute covers every branded string below with nothing to keep in
-// sync. Falls back to "Agnes", the same default the template declares, for a
-// DOM without the rail.
+// already writes into, and the ancestor of the popover mount (`#chat-journey`)
+// — with `window._agBrandShort` (stamped by base_ds.html, see tour.js) as a
+// second source for strings that need the brand before the rail card exists
+// at all: STEP_META below is a module-level object literal evaluated once at
+// import time, well before this module writes anything into the rail. Falls
+// back to "Agnes", the same default the template declares, when neither is
+// available.
 //
-// NOT yet branded, and out of this seam's reach: the step labels/`why` copy,
-// the first-visit greeting and the sub-action labels in this file, plus the
-// prose in chat.js / tour.js / chat_dashboard.js / identity.js / chats_page.js.
-// Those are pre-existing literals rather than a server-rendered value being
-// overwritten, and reaching them needs a window-level stamp (like
-// `window._agTelegramBot` in base_ds.html) rather than this element.
+// Still NOT branded, and out of either seam's reach: the prose in chat.js /
+// chat_dashboard.js / identity.js / chats_page.js — pre-existing literals
+// nothing here rewrites, and reaching them needs the same window-level stamp
+// applied at each of those call sites (#2596 fixed tour.js and this file).
 function brandShort() {
   const el = document.getElementById("railGetStarted");
-  return (el && el.dataset.brandShort) || "Agnes";
+  return (el && el.dataset.brandShort) || window._agBrandShort || "Agnes";
 }
 
 function updateGetStartedIndicator(done, total, complete) {
@@ -708,7 +709,7 @@ function wireRefreshListener() {
 function greetOnce(synced) {
   if (journey.onboarded) return;
   hooks.renderAssistant(
-    "Hi, I'm **Agnes** `icon:hand` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.",
+    `Hi, I'm **${brandShort()}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`,
   );
   if (synced === false) {
     hooks.renderAssistant(
@@ -1112,7 +1113,13 @@ function reasonFor(item) {
 // (the files were already taken off the composer on the first pass) and, for
 // an attachment-only prompt, resubmitted an empty string that the send guard
 // silently dropped.
-async function maybeShowGapResolver(text, composedText = text) {
+// `bubble` is the optimistic user bubble chat.js drew for this prompt before
+// handing the turn over: it rides with THIS card and goes back into the
+// resubmit as the echo, so each card sends its own text against its own
+// bubble however many cards are open at once (review on #2701, rounds
+// 12-13) — a failed resend then marks that bubble "Not sent" instead of
+// drawing the text a second time, or marking another card's bubble.
+async function maybeShowGapResolver(text, composedText = text, bubble = null) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1181,7 +1188,7 @@ async function maybeShowGapResolver(text, composedText = text) {
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(composedText);
+    hooks.resubmit(composedText, bubble);
   });
 
   return true;
@@ -1358,7 +1365,7 @@ export async function mountJourneyPanel() {
 // message actually due to be sent — attachments merged in, uploads already
 // awaited — and is only ever needed for the gap-resolver's resubmit, which
 // must not re-consume the composer's (already-taken) attachments.
-export async function onUserMessage(text, { synced, composedText } = {}) {
+export async function onUserMessage(text, { synced, composedText, bubble } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1366,7 +1373,7 @@ export async function onUserMessage(text, { synced, composedText } = {}) {
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text, composedText);
+  return maybeShowGapResolver(text, composedText, bubble);
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the

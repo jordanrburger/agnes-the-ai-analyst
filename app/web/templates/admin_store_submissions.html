@@ -345,7 +345,7 @@
             {%- endif -%}
           </td>
           <td><code style="font-size:11px;">{{ s.version[:12] if s.version else "" }}</code></td>
-          <td><span class="badge {{ s.status }}">{{ s.status }}</span></td>
+          <td><span class="badge {{ s.status }}" title="{{ s.status }}">{{ s.status_label or s.status }}</span></td>
           <td class="vis" style="white-space: nowrap;"
               {%- if s.entity_visibility_status %} title="visibility_status: {{ s.entity_visibility_status }}"{% endif %}>
             {%- if s.entity_visibility_label -%}

@@ -22,8 +22,8 @@ linter, no JS tests. Measured on `main` at 7ab7f1c0a:
 |---|---|
 | Lines under `app/web` | ~201 000 |
 | `app/web/router.py` | 15 755 lines, 134 web routes |
-| API routes | 699 (113 declare `response_model=`, 326 return bare `dict`) |
-| Templates | 141 (80 pure server-rendered, 61 fetch JSON client-side) |
+| `/api/` routes | 703 — the liveness census is the inventory of record; the typing split (113 declare `response_model=`, 326 return a bare `dict`) was measured on the analysis snapshot, which had 699 |
+| Templates | 164 files (census); the rendering split (80 pure server-rendered, 61 fetch JSON client-side) covers the 141 page templates of the analysis snapshot, i.e. excluding `_*` partials and `macros/` |
 | `innerHTML` assignments | 797 |
 | Duplicated helpers | `esc` ×30, `toast` ×18, `api` ×15, `escapeHtml` ×12, `openModal`/`closeModal` ×10 |
 | Chat client | `chat.js`, ~4 600 lines over a WebSocket |
@@ -165,7 +165,10 @@ Each contract has one owner file, one validator, and one CI guard:
   values), `route` and `routes` (the server-owned SPA route list). The brand
   token map is **not** in the JSON: the shell emits it as CSS (`--ds-*` under
   `#agnes-spa`), so the bundle reads tokens exactly the way every Jinja page
-  does. The SPA never fetches its own bootstrap.
+  does — and only when an operator brand is active or the instance theme is
+  `paper`. The bundled default brand is generated from the paper theme, so on
+  an explicit `blue`/`navy`/`dark` the SPA inherits the theme's variables
+  instead of being repainted paper. The SPA never fetches its own bootstrap.
 - Missing manifest (Node not run, Python-only test lane) renders the shared
   `failed` state panel instead of a 500; Python tests never need Node.
 - Dev: `AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the
@@ -291,8 +294,12 @@ Therefore, in Phases 3–5:
 
 ## 11. Gates
 
-All gates run in CI on the e2e compose stack (`docker-compose.e2e.yml`) and
-locally against `uvicorn` on `:8000`.
+All gates run against one environment, identically in CI and locally: a
+dev-mode `uvicorn` started by `web/gates/serve.sh` (`LOCAL_DEV_MODE=1`, a
+fresh `DATA_DIR`, every off-by-default page switch on, port
+`AGNES_GATES_PORT`, default `8000`). The e2e compose stack is not involved —
+the gates test rendering, not deployment, and a compose build would put
+Docker on the critical path of every PR.
 
 - **Visual parity** (Playwright + pixelmatch). Two modes. `selftest` renders
   the same page twice with a fixed clock, `reducedMotion`, and masked dynamic
@@ -323,7 +330,9 @@ locally against `uvicorn` on `:8000`.
 ## 12. Security
 
 - **XSS.** React escapes by default; `dangerouslySetInnerHTML` is lint-banned
-  except in one `Markdown` component that wraps the existing sanitiser path.
+  except in one `Markdown` component that wraps the existing sanitiser path —
+  enforced by `no-restricted-syntax` in `web/eslint.config.js` (Plan C Task 4),
+  with `src/components/Markdown.tsx` as the one file-level exemption.
   Each migrated page retires its share of the 797 `innerHTML` sites.
 - **CSRF.** Unchanged cookie model: `access_token` cookie + `web_csrf` cookie +
   `X-CSRF-Token` header. The SPA's `openapi-fetch` client adds the header from

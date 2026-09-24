@@ -42,7 +42,7 @@ from src.models.fact_collection_stats import (
 )
 from src.models.facts import Claim, Correction, Edge, Fact, FactAlias, FactAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
-from src.models.issue_reports import IssueComment, IssueReport
+from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
     KnowledgeContradiction,
@@ -97,7 +97,15 @@ from src.models.semantic import DataPackageSemanticModel, SemanticModel, Semanti
 from src.models.semantic_coverage import ResourceSourceTag
 from src.models.semantic_feedback import SemanticFeedback
 from src.models.semantic_health_mutes import SemanticHealthMute
+from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_saved_views import SessionSavedView
+from src.models.session_topics import (
+    SessionFacetEmbedding,
+    SessionTopic,
+    SessionTopicAssignment,
+    SessionTopicRun,
+)
 from src.models.share_requests import ShareRequest
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
@@ -176,6 +184,7 @@ __all__ = [
     "IngestRun",
     "InstanceTemplate",
     "IssueComment",
+    "IssueCommentAttachment",
     "IssueReport",
     "Job",
     "KnowledgeContradiction",
@@ -216,8 +225,14 @@ __all__ = [
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",
+    "SessionAnnotation",
     "SessionFacet",
+    "SessionFacetEmbedding",
     "SessionProcessorState",
+    "SessionSavedView",
+    "SessionTopic",
+    "SessionTopicAssignment",
+    "SessionTopicRun",
     "SetupToken",
     "ShareRequest",
     "SharepointConnectionState",

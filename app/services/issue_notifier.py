@@ -44,7 +44,12 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     base = public_base_url.rstrip("/")
     ctx = row.get("context_json") or {}
     who = row.get("created_by_email") or row.get("created_by") or "unknown"
-    lines = [f"New issue #{row['number']} ({row.get('kind', 'bug')}) from {who}", str(row.get("title", "")).strip()]
+    # No `kind` in the headline: no caller sends one any more, so the column's
+    # `NOT NULL DEFAULT 'bug'` made the parenthetical read "(bug)" on every
+    # message — a classification nobody chose, in the one place an operator
+    # would read it as one. The tracker's own category, applied at triage, is
+    # what classifies a report now; it does not exist yet when this fires.
+    lines = [f"New issue #{row['number']} from {who}", str(row.get("title", "")).strip()]
     excerpt = _excerpt(row.get("body"))
     if excerpt:
         lines.append(f"> {excerpt}")
@@ -61,7 +66,24 @@ def build_text(row: dict, *, public_base_url: str) -> str:
         lines.append("  ·  ".join(meta))
     if row.get("screenshot_path"):
         lines.append(f"Screenshot: {base}/api/issues/{row['id']}/screenshot  (login required)")
-    lines.append(f"Show: agnes admin issue show {row['number']}")
+    # Both routes on one line, so the message gains a link without gaining a
+    # line: the operator reading this in Slack is one click from the queue,
+    # the one reading it in a terminal still has the command (#2640).
+    # `?report=` is local Agnes routing — the repository resolves the number
+    # as readily as the `iss_` id — so the link is as good on an instance
+    # with no support tracker configured.
+    #
+    # Marked `(admin)` for the same reason the screenshot line says `(login
+    # required)`: this is a team channel, and neither route answers an
+    # arbitrary reader. `/admin/issues` is `Depends(require_admin)` outright.
+    # `agnes admin issue show` is not — it resolves the caller's OWN report,
+    # or any report for an admin (`app/api/issues.py::_owned_or_admin`) — but
+    # the person reading a mirrored report is almost never its reporter, so
+    # without the `Admin` group the two ends are a 403 page and a 404. Saying
+    # so before the click is cheaper than a wall after it.
+    lines.append(
+        f"Show: {base}/admin/issues?report={row['number']}  ·  agnes admin issue show {row['number']}  (admin)"
+    )
     return "\n".join(lines)
 
 

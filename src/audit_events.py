@@ -141,6 +141,9 @@ CATALOG: dict[str, AuditEvent] = {
     "admin_elevation_paused": AuditEvent(
         "admin_elevation_paused", "system", "A sensitive admin action was paused pending elevation."
     ),
+    "admin_elevation_resumed": AuditEvent(
+        "admin_elevation_resumed", "system", "An admin resumed their elevated (god-mode) authority."
+    ),
     "agent_schedules.run_due.tick": AuditEvent(
         "agent_schedules.run_due.tick", "system", "The due-agent-schedules scheduler tick ran."
     ),
@@ -191,6 +194,11 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin triggered a conversation-facet pass from /admin/session-analysis. "
         "Cataloged rather than exempt because it spends money — one LLM call per "
         "conversation in the batch — so who started it and when is worth keeping.",
+    ),
+    "session_topics_refit": AuditEvent(
+        "session_topics_refit",
+        "mutation",
+        "An admin enqueued a session-analysis topic refit from /admin/session-analysis.",
     ),
     "run_audit_prune": AuditEvent("run_audit_prune", "system", "The scheduled audit-log retention prune ran."),
     "run_blocked_purge": AuditEvent("run_blocked_purge", "system", "The scheduled blocked-content purge ran."),
@@ -253,6 +261,16 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.split": AuditEvent("facts.split", "mutation", "A fact-graph node was split."),
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
+    ),
+    "agent_prompt.bind": AuditEvent(
+        "agent_prompt.bind",
+        "mutation",
+        "An agent's system prompt was bound to a template-repo file.",
+    ),
+    "agent_prompt.unbind": AuditEvent(
+        "agent_prompt.unbind",
+        "mutation",
+        "An agent's system-prompt git binding was removed.",
     ),
     "initial_workspace.applied": AuditEvent(
         "initial_workspace.applied", "mutation", "An initial-workspace override was applied to a client."
@@ -509,6 +527,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.session.delete": AuditEvent(
         "agent.session.delete", "mutation", "A multi-turn agent-API session was deleted (archived)."
+    ),
+    "agent.session.approval": AuditEvent(
+        "agent.session.approval", "mutation", "An approval card on an agent-API session was answered."
+    ),
+    "agent.session.question": AuditEvent(
+        "agent.session.question", "mutation", "A question card on an agent-API session was answered or dismissed."
     ),
     "agent.webhook.create": AuditEvent("agent.webhook.create", "mutation", "An outbound agent webhook was registered."),
     "agent.webhook.delete": AuditEvent("agent.webhook.delete", "mutation", "An outbound agent webhook was deleted."),
@@ -1086,6 +1110,16 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.event_received": AuditEvent(
         "slack.event_received", "system", "A Slack Events API callback was received and dispatched."
     ),
+    "library.membership_added": AuditEvent(
+        "library.membership_added",
+        "mutation",
+        "A caller added a Library row to their agents' stack through the unified Library surface.",
+    ),
+    "library.membership_removed": AuditEvent(
+        "library.membership_removed",
+        "mutation",
+        "A caller removed a Library row from their agents' stack through the unified Library surface.",
+    ),
     "stack.artefact_remove": AuditEvent(
         "stack.artefact_remove", "mutation", "A knowledge artifact was removed from a caller's stack."
     ),
@@ -1150,6 +1184,34 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
+    ),
+    "admin.session_annotated": AuditEvent(
+        "admin.session_annotated",
+        "mutation",
+        "An admin recorded a human judgment on a session (tags, note, review state, rating).",
+    ),
+    "admin.session_view_saved": AuditEvent(
+        "admin.session_view_saved",
+        "mutation",
+        "An admin saved a named filter set on the sessions browser.",
+    ),
+    "admin.session_view_deleted": AuditEvent(
+        "admin.session_view_deleted",
+        "mutation",
+        "An admin deleted a saved sessions-browser view.",
+    ),
+    "admin.session_annotation_cleared": AuditEvent(
+        "admin.session_annotation_cleared",
+        "mutation",
+        "An admin removed a session's annotation entirely — distinct from clearing its fields, "
+        "which leaves a row saying somebody looked and decided nothing.",
+    ),
+    "admin.sessions_search": AuditEvent(
+        "admin.sessions_search",
+        "read",
+        "An admin searched session transcripts from the session browser. Distinct "
+        "from `admin.sessions_browse` because this one READS conversation text off "
+        "disk and returns snippets of it, rather than only the summary counters.",
     ),
     "admin.agents_browse": AuditEvent(
         "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
@@ -1293,6 +1355,31 @@ CATALOG: dict[str, AuditEvent] = {
         "A hosted data app's data identity (owner|viewer — whose grants it "
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
+    ),
+    "data_app.set_data_package_ids": AuditEvent(
+        "data_app.set_data_package_ids",
+        "mutation",
+        "A linked data app's declared data_package_ids (which data package(s) "
+        "it's built on) were set by its owner or an Admin, via PATCH/CLI/MCP. "
+        "IDs only, never expanded package contents — see issue #2554.",
+    ),
+    "data_app.broad_share_risk_on_deploy": AuditEvent(
+        "data_app.broad_share_risk_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids on a data app that "
+        "was ALREADY broadly shared while still in 'owner' data identity — "
+        "the exact risky state the sharing endpoint's confirm_broad_share "
+        "guard exists to catch, reached here with no interactive caller to "
+        "confirm. Visibility-only; the deploy is not blocked. See issue #2554.",
+    ),
+    "data_app.missing_package_grant_on_deploy": AuditEvent(
+        "data_app.missing_package_grant_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids that one or more of "
+        "the app's existing sharing audience has no grant on — independent "
+        "of data_identity (owner or viewer), a recipient with no grant on a "
+        "declared package has no standing to reach it through this app. "
+        "Visibility-only; the deploy is not blocked. Devin Review on #2599.",
     ),
     # App-owned tables (data-apps write-back path, task C) —
     # src/data_apps/tables_service.py.
@@ -1618,7 +1705,20 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.comment_upload": AuditEvent(
+        "issue.comment_upload", "mutation", "A file was attached to an issue comment"
+    ),
+    "issue.comment_upload_delete": AuditEvent(
+        "issue.comment_upload_delete",
+        "mutation",
+        "The uploader deleted a file on their own issue comment before it reached the support tracker",
+    ),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.external_filed": AuditEvent(
+        "issue.external_filed",
+        "mutation",
+        "An issue report was mirrored to the external support tracker and is now owned by it",
+    ),
     "issue.external_unlinked": AuditEvent(
         "issue.external_unlinked",
         "mutation",

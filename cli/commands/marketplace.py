@@ -20,7 +20,9 @@ import typer
 
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json
 
-marketplace_app = typer.Typer(help="Browse and manage your Agnes marketplace stack")
+marketplace_app = typer.Typer(
+    help="Browse and manage your Agnes marketplace stack — see also `agnes library` for the unified view"
+)
 
 
 def _parse_id(item_id: str) -> tuple[str, str, str]:

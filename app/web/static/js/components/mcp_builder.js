@@ -670,7 +670,9 @@
   }
 
   function done() {
-    if (saving) return;
+    // Not while the apps panel is reading or saving a mapping: its rows are the
+    // previous read's and a save can re-key them. `publish()` refuses too.
+    if (saving || panel().state().busy) return;
     var leave = function () {
       window.location.href = '/admin/mcp-sources/' + encodeURIComponent(savedId);
     };
@@ -1189,7 +1191,7 @@
             (saving ? 'Saving…' : 'Save changes') + '</button>'
           : registered
           ? '<button type="button" class="cc-btn cc-btn--primary" id="mcp-done"' +
-            (saving ? ' disabled' : '') + '>' + (saving ? 'Sharing…' : 'Done') + '</button>'
+            (saving || panel().state().busy ? ' disabled' : '') + '>' + (saving ? 'Sharing…' : 'Done') + '</button>'
           : '<button type="button" class="cc-btn cc-btn--primary" id="mcp-save"' +
             (canSave() && !saving ? '' : ' disabled title="' + esc(saveBlocker() || 'Saving…') + '"') + '>' +
             (saving ? 'Registering…' : esc(registerLabel())) + '</button>',

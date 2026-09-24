@@ -548,6 +548,26 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
+    def test_a_forwarded_send_records_the_accepted_id_and_returns_the_row(self, two_gateways, monkeypatch):
+        """Devin Review on #2701: the same-process dedup fallback the claim
+        fails open to must be recorded after a successful forward exactly as
+        after a local persist, and the persisted row id comes back."""
+        mgr_a, mgr_b = two_gateways
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, _handle_a = await _spawn_owned_session(mgr_a)
+
+            _as_gateway(monkeypatch, "gw-b")
+            message_id = await mgr_b.send_user_message(chat_id, "forwarded hello", client_msg_id="submit-fw-1")
+            assert message_id, "the forwarded path returns the persisted row id"
+            assert (chat_id, "submit-fw-1") in mgr_b._accepted_msg_ids
+
+            _as_gateway(monkeypatch, "gw-a")
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
     def test_coordination_unavailable_on_forward_raises_clean_error(self, two_gateways, monkeypatch):
         """A coordination-backend blip in the publish path must surface as
         a clean, specific InboundPublishFailed — not a crash, and not a
