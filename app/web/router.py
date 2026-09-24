@@ -19,6 +19,7 @@ import jinja2
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from app.api.me_debug import (
     _decoded_claims,
@@ -260,6 +261,50 @@ def _store_display_name(name: str | None) -> str:
 
 
 templates.env.filters["store_display_name"] = _store_display_name
+
+
+_SVG_ID_RE = re.compile(r"""\bid\s*=\s*(["'])([^"']+)\1""")
+
+
+def _svg_scope(svg: str | None, scope: str) -> Markup:
+    """Suffix every ``id`` an operator-supplied inline SVG declares, and every
+    reference to it (``url(#id)``, ``href="#id"``), with *scope*.
+
+    The instance's brand mark renders at more than one site on one page (the
+    chat hero and the rail's collapsed strip), and a document holds one
+    element per id: a ``fill="url(#grad)"`` in the visible copy resolved to
+    the gradient inside the HIDDEN copy and painted nothing. Scoping per site
+    keeps each copy self-contained without giving up inline SVG (an ``<img>``
+    would lose ``currentColor``). Trusted-operator markup, same as the ``safe``
+    it replaces — this only renames, never sanitises.
+    """
+    if not svg:
+        return Markup("")
+    # Only ids something in the markup points at: those are the ones a
+    # duplicate breaks, and leaving the rest alone keeps e.g. a root `id` an
+    # operator's own CSS might target.
+    referenced = set(re.findall(r"""url\(\s*["']?#([^"')\s]+)""", svg))
+    referenced |= set(re.findall(r"""\bhref\s*=\s*["']#([^"']+)["']""", svg))
+    ids = {m.group(2) for m in _SVG_ID_RE.finditer(svg)} & referenced
+    if not ids:
+        return Markup(svg)
+    suffix = f"--{scope}"
+    alt = "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
+    out = re.sub(
+        rf"""(\bid\s*=\s*["'])({alt})(["'])""",
+        lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
+        svg,
+    )
+    out = re.sub(rf"""(url\(\s*["']?#)({alt})(["']?\s*\))""", lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}", out)
+    out = re.sub(
+        rf"""(\bhref\s*=\s*["']#)({alt})(["'])""",
+        lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
+        out,
+    )
+    return Markup(out)
+
+
+templates.env.filters["svg_scope"] = _svg_scope
 
 
 _EXTERNAL_URL_PREFIXES: Final = ("http://", "https://", "//", "data:")
@@ -729,7 +774,7 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
 }
 
 
-def _detail_back(kind: str, href: str, label: str) -> dict[str, str]:
+def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None = None) -> dict[str, str]:
     """Resolve a detail page's back link.
 
     Always the /library section for the kind (see `_RAIL_DETAIL_BACK`),
@@ -761,6 +806,15 @@ def _detail_back(kind: str, href: str, label: str) -> dict[str, str]:
             return {"href": "/data-packages", "label": "Data packages"}
         dest = section_owner(kind)
         if dest is not None:
+            # A Marketplace item knows which trust tab lists it; a bare
+            # /marketplace opens Verified, so a Community item's back link
+            # must name its tab or it strands the reader on the other half.
+            if marketplace_tab and marketplace_tab in dest.tabs:
+                tab_label = dest.tab_labels.get(marketplace_tab, marketplace_tab).lower()
+                return {
+                    "href": f"{dest.href}?tab={marketplace_tab}",
+                    "label": rail[1].replace("All ", f"All {tab_label} ", 1),
+                }
             return {"href": dest.href, "label": rail[1]}
     return {"href": rail[0], "label": rail[1]}
 
@@ -2663,9 +2717,10 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
     if section == "memory_domain":
         return RedirectResponse(url="/memory", status_code=302)
     if section in ("skill", "plugin", "agent"):
-        # Marketplace groups these by section on its own; the Library-era
-        # parameter would only ride along unread.
-        return RedirectResponse(url="/marketplace", status_code=302)
+        # Marketplace renders through the same `_render_library`, which reads
+        # `?section=` to open and scroll to that band — so carry it across
+        # rather than landing the reader on the whole shelf.
+        return RedirectResponse(url=f"/marketplace?section={section}", status_code=302)
     if (qp.get("scope") or "") == "available":
         return RedirectResponse(url="/marketplace", status_code=302)
     # The skill/plugin builders hand off to `/library?new=<id>` to reveal the
@@ -3032,6 +3087,16 @@ async def _render_library(
         if _new_id and not request.query_params.get("tab"):
             for _tab_key, _rows in _by_trust_tab.items():
                 if any(c.get("id") == _new_id for c in _rows):
+                    _trust_tab = _tab_key
+                    break
+        # Same for a band hand-off (`?section=skill`, e.g. the old Library
+        # band's redirect): that band showed BOTH halves, so land on a tab
+        # that actually has rows of it — Verified first, Community when only
+        # Community does — rather than on an empty Verified band.
+        _sec = request.query_params.get("section") or ""
+        if _sec and not _new_id and not request.query_params.get("tab"):
+            for _tab_key, _rows in _by_trust_tab.items():
+                if any(c.get("type_key") == _sec for c in _rows):
                     _trust_tab = _tab_key
                     break
         destination_tabs = [
@@ -7606,8 +7671,19 @@ async def marketplace_flea_detail(
 
     entity_owner_label = _resolve_owner_display(entity["owner_user_id"]) or entity.get("owner_username") or "Someone"
 
+    # Which Marketplace trust tab lists this entity — the same split
+    # `_render_library` draws (organization publisher or verified → Verified,
+    # everything else → Community), so the back link returns to that tab.
+    marketplace_tab = (
+        "verified"
+        if (entity.get("publisher_kind") or "user") == "organization"
+        or (entity.get("verification_state") or "none") == "verified"
+        else "community"
+    )
+
     common = dict(
         source="flea",
+        marketplace_tab=marketplace_tab,
         entity=entity,
         entity_id=entity_id,
         is_owner=is_owner,

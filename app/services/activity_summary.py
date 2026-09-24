@@ -460,5 +460,9 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     return {
         "state": "ready",
         "rows": leaderboard_rows,
+        # How many people the top ranks hold. Ties share a rank, so "the top
+        # 10" can be more than ten people — the heading says so rather than
+        # promising ten rows and drawing fourteen.
+        "top_count": len(top),
         "teams": team_rollup,
     }

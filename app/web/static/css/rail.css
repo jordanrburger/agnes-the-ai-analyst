@@ -1923,6 +1923,20 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
                     visibility 0s linear var(--rail-peek-text-out);
     }
 
+    /* ...except the ROW labels' `visibility`. `visibility: hidden` also drops
+       an element from the accessibility tree, so in the collapsed strip every
+       row's link had no name at all for a screen reader browsing the page —
+       only a keyboard focus (which peeks the rail open) restored them. The
+       label is the row's one source for its name (no `aria-label` copy — see
+       the strip-only rule below), so it stays `visible` and the strip hides it
+       by `opacity: 0` alone: it is already squeezed to ~zero width and clipped
+       by its own `overflow: hidden`, and it sits inside its own link, so it
+       can neither show nor take a click that is not the row's. The peek still
+       fades it in by opacity, exactly as before. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {
+        visibility: visible;
+    }
+
     /* ...and back, peeked open — ONE rule for the same list the hide above
        carries, because there is now one mechanism and no reason for the
        conversation region, the one-line labels and the two-line labels to be
