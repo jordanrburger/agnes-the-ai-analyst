@@ -291,6 +291,7 @@ def test_patch_schedule_with_a_null_response_format_is_accepted_on_duckdb(owner_
         {"type": "json_object"},
         {"type": "json_schema"},
         {},
+        {"type": "json_schema", "schema": {"properties": {"x": {"$ref": "#/$defs/missing"}}}},
     ],
 )
 def test_create_schedule_with_an_unusable_response_format_is_a_400(owner_client, bad):

@@ -773,6 +773,13 @@ async def _create_agent_response_impl(
                     # this is never persisted as a *coincidentally* empty
                     # outcome. A validation FAILURE (`ok` is False) must
                     # never persist the raw/invalid shape either.
+                    #
+                    # A wait that timed out with a partial answer in hand is
+                    # served above, but it is not the turn's FINAL answer — the
+                    # turn is still generating server-side — so it is never
+                    # recorded as the run's outcome (the worker skips validation
+                    # on timed-out legs for the same reason).
+                    persist_outcome = response_format is not None and ok and not run_result.get("timed_out")
                     _close_sync_run(
                         run_id,
                         agent,
@@ -780,7 +787,7 @@ async def _create_agent_response_impl(
                         usage,
                         status_code,
                         result_body,
-                        outcome=parsed if response_format is not None and ok else None,
+                        outcome=parsed if persist_outcome else None,
                     )
 
     response.status_code = status_code

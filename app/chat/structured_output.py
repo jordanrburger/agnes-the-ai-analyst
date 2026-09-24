@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any, Optional, Tuple
+from urllib.parse import unquote
 
 import jsonschema
 
@@ -104,8 +105,58 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
         return False, None, f"answer does not match schema: {exc.message}"
     except jsonschema.SchemaError as exc:
         return False, None, f"response_format schema is invalid: {exc.message}"
+    except Exception as exc:
+        # jsonschema could not evaluate the schema at all — in practice an
+        # unresolvable `$ref`, which it reports with its own wrapped
+        # referencing error. That is the SCHEMA's fault, not the answer's, and
+        # it has to come back as a verdict: letting it escape fails the whole
+        # job with a bare traceback after the turn was already paid for.
+        return False, None, f"response_format schema could not be evaluated: {str(exc)[:300]}"
 
     return True, parsed, None
+
+
+#: Keywords whose value is DATA (an instance), not a subschema: a literal
+#: ``{"$ref": ...}`` inside one is not a reference.
+_DATA_KEYWORDS = frozenset({"enum", "const", "default", "examples"})
+
+
+def _collect_refs(node: Any, refs: list[str], anchors: set[str]) -> None:
+    """Gather every ``$ref`` (and every declared ``$anchor``) under ``node``."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in _DATA_KEYWORDS:
+                continue
+            if key == "$ref" and isinstance(value, str):
+                refs.append(value)
+            elif key == "$anchor" and isinstance(value, str):
+                anchors.add(value)
+            else:
+                _collect_refs(value, refs, anchors)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_refs(item, refs, anchors)
+
+
+def _ref_resolves_locally(root: dict, ref: str, anchors: set[str]) -> bool:
+    """Whether ``ref`` points at something INSIDE ``root``: ``#``, a ``#/...``
+    JSON Pointer that exists, or ``#name`` for a declared ``$anchor``. Anything
+    else — a URL, a relative file — names a document this schema cannot
+    supply, and jsonschema will not fetch it."""
+    if ref == "#":
+        return True
+    if not ref.startswith("#/"):
+        return ref.startswith("#") and ref[1:] in anchors
+    node: Any = root
+    for token in ref[2:].split("/"):
+        token = unquote(token).replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict) and token in node:
+            node = node[token]
+        elif isinstance(node, list) and token.isdigit() and int(token) < len(node):
+            node = node[int(token)]
+        else:
+            return False
+    return True
 
 
 def response_format_error(response_format: Optional[dict]) -> Optional[str]:
@@ -118,6 +169,11 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     unattended on a cadence (an agent schedule), where the same mistake would
     spend a turn on every tick. Such callers check the format here, when it is
     saved. ``None`` means no structured output was requested, which is fine.
+
+    Beyond the shape and the JSON Schema itself, every ``$ref`` has to resolve
+    INSIDE the schema (a local ``#/...`` pointer or a declared ``$anchor``):
+    ``check_schema`` verifies syntax only and never looks a reference up, so a
+    dangling one would otherwise fail every scheduled run at validation time.
     """
     if response_format is None:
         return None
@@ -130,8 +186,19 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
         # The same class jsonschema.validate() picks for this schema, so this
         # accepts exactly what validate() can later enforce.
         jsonschema.validators.validator_for(schema).check_schema(schema)
+        refs: list[str] = []
+        anchors: set[str] = set()
+        _collect_refs(schema, refs, anchors)
     except jsonschema.SchemaError as exc:
         return f"response_format.schema is not a valid JSON Schema: {exc.message}"
+    except RecursionError:
+        return "response_format.schema is nested too deeply"
+    for ref in refs:
+        if not _ref_resolves_locally(schema, ref, anchors):
+            return (
+                "response_format.schema has a $ref that does not resolve inside the schema "
+                f"(only local '#/...' references are supported): {ref[:200]}"
+            )
     return None
 
 

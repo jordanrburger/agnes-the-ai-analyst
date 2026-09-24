@@ -230,6 +230,29 @@ def test_responses_matching_schema_persists_the_outcome(env, monkeypatch):
     assert fake_repo.closed[0]["outcome"] == {"name": "Ada", "age": 30}
 
 
+def test_responses_timed_out_partial_answer_persists_no_outcome(env, monkeypatch):
+    """A wait that timed out with a parseable partial answer in hand is served,
+    but the turn is still generating server-side: it is not the FINAL answer, so
+    it must not become the run's outcome (the worker skips validation on
+    timed-out legs for the same reason)."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer='{"name": "Ada", "age": 30}', timed_out=True)
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert r.json()["parsed"] == {"name": "Ada", "age": 30}  # still served to the caller
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["outcome"] is None
+
+
 def test_responses_without_response_format_persists_no_outcome(env, monkeypatch):
     """No schema requested -> no outcome, ever — a bare text answer must
     never be manufactured into a structured outcome."""
@@ -476,3 +499,52 @@ def test_response_format_error_agrees_with_what_validate_can_enforce():
     assert response_format_error(broken) is not None
     ok, _, err = validate('{"any": "thing"}', broken)
     assert not ok and "schema is invalid" in err
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "#/$defs/missing",  # a definition that is not there
+        "#/$defs/a/properties/nope",  # a pointer that runs off the end
+        "https://example.com/schema.json",  # remote: jsonschema will not fetch it
+        "other.json",  # a relative file
+        "#nowhere",  # an anchor nobody declared
+    ],
+)
+def test_response_format_error_rejects_a_ref_that_does_not_resolve_inside_the_schema(ref):
+    schema = {"type": "object", "$defs": {"a": {"type": "integer"}}, "properties": {"x": {"$ref": ref}}}
+    message = response_format_error({"type": "json_schema", "schema": schema})
+    assert message and "$ref" in message
+
+
+def test_response_format_error_accepts_refs_that_resolve_inside_the_schema():
+    schema = {
+        "type": "object",
+        "$defs": {
+            "n": {"type": "integer"},
+            "tag": {"$anchor": "tag", "type": "string"},
+            "a~b/c": {"type": "null"},
+            "a b": {"type": "boolean"},
+        },
+        "properties": {
+            "count": {"$ref": "#/$defs/n"},
+            "label": {"$ref": "#tag"},
+            "odd": {"$ref": "#/$defs/a~0b~1c"},
+            "spaced": {"$ref": "#/$defs/a%20b"},
+            "self": {"$ref": "#"},
+            "list": {"items": {"$ref": "#/$defs/n"}},
+            # A literal `$ref` inside data is not a reference.
+            "literal": {"const": {"$ref": "not-a-reference"}},
+        },
+    }
+    assert response_format_error({"type": "json_schema", "schema": schema}) is None
+
+
+def test_validate_reports_an_unresolvable_ref_as_a_verdict_not_a_crash():
+    """A schema that slipped past the save-time check (or a direct call, which is
+    not checked up front) must not escape validate() as an exception — that would
+    fail the whole job after the turn was paid for."""
+    broken = {"type": "json_schema", "schema": {"$ref": "#/$defs/missing"}}
+    ok, parsed, err = validate("123", broken)
+    assert ok is False and parsed is None
+    assert "could not be evaluated" in err

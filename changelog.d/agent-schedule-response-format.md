@@ -1,6 +1,6 @@
 ### Added
 
-- Agent schedules (`POST`/`PATCH /api/v1/agents/{slug}/schedules`) accept a `response_format` JSON Schema, the same structured-output request `POST /api/v1/agents/{slug}/responses` already supports, and a scheduled run's prompt gets the same JSON directive appended that the direct call adds. The format is checked when it is saved (`400 invalid_response_format`), so a recurring schedule cannot spend a turn on every tick on a schema that can never validate. Postgres-only (A3 ratchet): a DuckDB-backed instance refuses a non-null `response_format` on write with a typed `501 requires_postgres_backend` rather than silently dropping it.
+- Agent schedules (`POST`/`PATCH /api/v1/agents/{slug}/schedules`) accept a `response_format` JSON Schema, the same structured-output request `POST /api/v1/agents/{slug}/responses` already supports, and a scheduled run's prompt gets the same JSON directive appended that the direct call adds. The format is checked when it is saved (`400 invalid_response_format`: a wrong `type`, a schema that is not valid JSON Schema, or a `$ref` that does not resolve inside it), so a recurring schedule cannot spend a turn on every tick on a schema that can never validate. `validate` also reports a schema jsonschema cannot evaluate as a validation failure instead of raising after the turn was paid for. Postgres-only (A3 ratchet): a DuckDB-backed instance refuses a non-null `response_format` on write with a typed `501 requires_postgres_backend` rather than silently dropping it.
 
 ### Fixed
 
