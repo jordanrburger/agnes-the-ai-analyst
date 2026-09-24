@@ -676,3 +676,19 @@ def test_validate_survives_an_answer_nested_past_the_recursion_limit():
     ok, parsed, err = validate("[" * 5000 + "]" * 5000, {"type": "json_schema", "schema": {}})
     assert ok is False and parsed is None
     assert "not valid JSON" in err
+
+
+@pytest.mark.parametrize("answer", ["1e999", "-1e999", "1E999", '{"n": 1e999}', "[1, 2e400]", "```json\n1e999\n```"])
+@pytest.mark.parametrize("schema", [{"type": "number"}, {}])
+def test_validate_refuses_a_number_that_overflows_to_infinity(answer, schema):
+    """`1e999` is spelled like a number but Python turns it into infinity — the
+    same unstorable, unserialisable value as the literal `Infinity`."""
+    ok, parsed, err = validate(answer, {"type": "json_schema", "schema": schema})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_still_accepts_ordinary_floats():
+    ok, parsed, err = validate("[1.5, 1e10, -2.25e-3, 0.0]", {"type": "json_schema", "schema": {}})
+    assert ok and err is None
+    assert parsed == [1.5, 1e10, -0.00225, 0.0]

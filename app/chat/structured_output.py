@@ -24,6 +24,7 @@ Callers (`app/api/agent_runtime.py`'s `/responses`, `app/worker/kinds.py`'s
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any, Optional, Tuple
 
@@ -51,7 +52,8 @@ def _strip_fence(text: str) -> str:
 
 
 def _loads(text: str) -> Any:
-    """``json.loads`` that refuses ``NaN`` / ``Infinity`` / ``-Infinity``. Python
+    """``json.loads`` that refuses ``NaN`` / ``Infinity`` / ``-Infinity`` and numbers
+    that overflow to them (``1e999``). Python
     accepts them, but they are not JSON: a parsed value carrying one cannot be
     stored in a JSON column (Postgres rejects it), so an answer that contains one
     is not valid JSON as far as anything downstream is concerned."""
@@ -59,7 +61,15 @@ def _loads(text: str) -> Any:
     def _refuse(constant: str) -> Any:
         raise ValueError(f"the constant {constant} is not valid JSON")
 
-    return json.loads(text, parse_constant=_refuse)
+    def _finite(number: str) -> float:
+        # `1e999` is spelled like a number but overflows to infinity — the same
+        # unstorable value by another route.
+        value = float(number)
+        if not math.isfinite(value):
+            raise ValueError(f"the number {number} does not fit a JSON number")
+        return value
+
+    return json.loads(text, parse_constant=_refuse, parse_float=_finite)
 
 
 def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
