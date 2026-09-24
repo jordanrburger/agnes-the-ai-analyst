@@ -567,7 +567,21 @@ def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos
     """Two tabs of one reader refresh at once: the run that STARTED later wins
     even if the earlier one finishes last."""
     pub = _artifact(svc, repos, mode="viewer")
-    newer = {"refreshed_at": "2999-01-01T00:00:00+00:00", "results": {"revenue": {"rows": [[42]]}}}
+    # Shaped as a real run writes it: rows plus the validity bindings every
+    # cached result carries (its tables, their policy revision, its expiry).
+    # An entry without them is withheld on serve, by design.
+    newer = {
+        "refreshed_at": "2999-01-01T00:00:00+00:00",
+        "results": {
+            "revenue": {
+                "rows": [[42]],
+                "refreshed_at": "2999-01-01T00:00:00+00:00",
+                "expires_at": "2999-01-02T00:00:00+00:00",
+                "tables": ["orders"],
+                "policies": {"orders": None},
+            }
+        },
+    }
     calls = {"n": 0}
 
     def cached(artifact, viewer):

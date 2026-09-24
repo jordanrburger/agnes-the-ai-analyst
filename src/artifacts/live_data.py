@@ -566,13 +566,15 @@ class LiveDataService:
                     "error": None,
                     "refreshed_at": attempt,
                     "last_attempt_at": attempt,
-                    "expires_at": expires_at,
-                    **dependencies,
                 }
                 # Same per-query cap as shared mode: the result is cached and
                 # returned whole, so an oversized one becomes that query's
-                # error before it is held, cached or returned.
+                # error before it is held, cached or returned. Measured on the
+                # result itself, before the validity bindings below are added:
+                # those are bookkeeping, and the cap must mean the same result
+                # size in both modes whatever tables a query happens to read.
                 self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
+                entry.update(expires_at=expires_at, **dependencies)
             except Exception as exc:
                 message = self._error_text(exc)
                 log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
