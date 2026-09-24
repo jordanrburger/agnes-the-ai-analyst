@@ -8,9 +8,8 @@
   account block shows your email rather than repeating your role, with the role
   as a chip beside your name.
 - **Help is a visible row** above the account block, with an icon, a label and a
-  `›` chevron. It opens on hover as well as click, so the nested items are
-  demonstrated rather than advertised, and its menu opens beside the row at both
-  rail widths.
+  `›` chevron. It opens on click, like the account menu beside it, and its menu
+  opens beside the row at both rail widths.
 - **Your setup progress is an ordinary row.** It was a two-line tinted card
   whose checklist floated above the column, covering your conversations; it is
   now a single-line row on the same ladder as Library and Agents, and its
@@ -31,6 +30,10 @@
   so the menu changed shape with who you were. Now it stays; if setup still
   holds the sidebar slot, the reset happens and the confirmation says Getting
   started will appear once setup is finished.
+- **The account menu opens beside the sidebar**, like Help and Getting started,
+  instead of upward over your conversations.
+- **Conversation titles get the whole row.** The row's "⋮" menu no longer
+  reserves its width while invisible; it appears over the row's end on hover.
 - **"Report a problem" appears once.** It used to be both a rail row and an
   account-menu item, two doors onto the same dialog.
 - **The account menu is account and identity only** — Profile, Change password,

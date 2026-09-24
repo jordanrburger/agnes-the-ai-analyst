@@ -1464,32 +1464,23 @@ class TestRailHelpMenuAndAccountMenu:
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
 
-    def test_help_opens_on_hover_and_says_it_has_nested_items(self, web_client, admin_cookie, monkeypatch):
-        """A row that silently holds six items is not obviously a menu. Two
-        things fix that: a `›` chevron, and opening on hover so the nesting is
-        demonstrated rather than advertised.
+    def test_help_says_it_has_nested_items_and_opens_only_on_click(self, web_client, admin_cookie, monkeypatch):
+        """A row that silently holds six items is not obviously a menu: the `›`
+        chevron is what says so.
 
-        Hover opening is opt-in per surface and Help is the ONLY one that gets
-        it. The account menu deliberately does not: it holds Logout, and a menu
-        containing a destructive-ish action should not appear because a pointer
-        passed over it."""
+        It does NOT open on hover. It did for one build, and in real use the
+        hover moved keyboard focus into the menu whenever the pointer crossed
+        the row, closed when the pointer crossed the Admin row on its way to
+        the items, and made Help behave unlike the two disclosures beside it.
+        No rail menu opens on hover — the account menu never did (it holds
+        Logout), and Help now matches it."""
         self._enable_chat(web_client, monkeypatch)
         rail = self._rail(web_client, admin_cookie)
         assert 'class="rail-help-chev"' in rail, "the submenu affordance is missing"
 
         js = Path("app/web/static/js/rail_menu.js").read_text()
-        assert "hoverOpen: true" in js
-        help_block = js.split('getElementById("railHelpMenu")', 1)[1].split("});", 1)[0]
-        assert "hoverOpen" in help_block, "hover opening belongs to the Help surface"
-        user_block = js.split('getElementById("userMenu")', 1)[1].split("});", 1)[0]
-        assert "hoverOpen" not in user_block, "the account menu must not open on hover — it holds Logout"
-
-        # Asymmetric intent delays: slower to close than to open, so the
-        # diagonal from the row to the panel does not shut it mid-travel.
-        hover = js.split("if (opts.hoverOpen)", 1)[1]
-        opens = int(hover.split("setOpen(true, false); }, ", 1)[1].split(")", 1)[0])
-        closes = int(hover.split("setOpen(false, false); }, ", 1)[1].split(")", 1)[0])
-        assert closes > opens, "closing must be lazier than opening, or the travel closes the menu"
+        assert "hoverOpen" not in js, "hover opening is back on a rail menu"
+        assert "mouseenter" not in js, "a rail menu listens to the pointer entering it"
 
     def test_nothing_behind_an_open_menu_may_open_itself(self, web_client):
         """A real overlap, not a precaution.

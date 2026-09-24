@@ -251,60 +251,14 @@
       }
     });
 
-    /* ── Hover opening ───────────────────────────────────────────────────
-     * Opt-in per surface, and only for the Help row: it is the one whose
-     * contents a caller browses rather than aims at, and "obvious that there
-     * are nested items here" is something a hover demonstrates better than any
-     * glyph can. The account menu deliberately does NOT get this — it holds
-     * Logout, and a menu containing a destructive-ish action should not appear
-     * because a pointer passed over it.
-     *
-     * Both delays are intent filters, and they are asymmetric on purpose. ~160ms
-     * to open, so a pointer travelling THROUGH the row on its way to the
-     * account block does not flash a menu at it. ~260ms to close, so the
-     * diagonal from the row to the panel — which briefly leaves both — does not
-     * shut it in the caller's face. A CLICK pins: once pinned, leaving does
-     * not close, and only Escape, an outside click or a second click does. */
-    if (opts.hoverOpen) {
-      var openTimer = null;
-      var closeTimer = null;
-      var pinned = false;
-
-      var clearTimers = function () {
-        if (openTimer) { clearTimeout(openTimer); openTimer = null; }
-        if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
-      };
-
-      var enter = function () {
-        clearTimers();
-        if (surface.isOpen()) return;
-        openTimer = setTimeout(function () { setOpen(true, false); }, 160);
-      };
-      var leave = function () {
-        clearTimers();
-        if (pinned || !surface.isOpen()) return;
-        closeTimer = setTimeout(function () { setOpen(false, false); }, 260);
-      };
-
-      root.addEventListener("mouseenter", enter);
-      root.addEventListener("mouseleave", leave);
-      // The panel is a child of `root`, so mouseenter/leave on the wrapper
-      // already covers the travel between row and panel — but only because the
-      // panel is positioned INSIDE it. Guard the assumption rather than rely on
-      // it silently: if the panel is ever re-parented, this keeps working.
-      panel.addEventListener("mouseenter", clearTimers);
-      panel.addEventListener("mouseleave", leave);
-
-      trigger.addEventListener("click", function () { pinned = surface.isOpen(); });
-      surface.onClosed = function () { pinned = false; clearTimers(); };
-
-      // A pointer that never leaves (the menu closed under it by Escape or by
-      // an outside click) must not be treated as still hovering.
-      document.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") { pinned = false; clearTimers(); }
-      });
-    }
-
+    /* No hover opening, for any surface. Help had it for one build, on the
+     * argument that a hover demonstrates nested items better than a glyph.
+     * Tested with real use it did three things wrong: it moved keyboard focus
+     * into the menu whenever the pointer crossed the row (yanking it out of
+     * the composer), it closed the moment the pointer crossed into the Admin
+     * row above on its way to the items, and it made Help behave unlike the two
+     * disclosures beside it, which open on click. The chevron carries the
+     * "there is more here" promise on its own. */
     openSurfaces.push(surface);
     return surface;
   }
@@ -445,8 +399,6 @@
       trigger: document.getElementById("railHelpTrigger"),
       panel: document.getElementById("railHelpPanel"),
       roving: true,
-      // See the note on hover opening: Help browses, the account menu aims.
-      hoverOpen: true,
     });
 
     /* ── The account menu ──

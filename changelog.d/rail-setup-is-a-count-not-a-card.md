@@ -3,7 +3,8 @@
 - Admin onboarding and member onboarding are now separate experiences rather
   than the member one plus an extra card. The sidebar carries whichever job is
   yours: an admin whose instance still needs setting up sees "Finish setup" and
-  how many steps are left; everyone else sees the "Getting started" checklist.
+  how many steps are left — in the collapsed sidebar too, as a small numeral
+  beside the icon; everyone else sees the "Getting started" checklist.
   When setup completes the slot hands over to Getting started, which is the
   honest order — the checklist opens with "ask your first question", and on an
   instance with nothing connected that is advice that cannot succeed.

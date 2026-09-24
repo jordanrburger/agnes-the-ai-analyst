@@ -574,10 +574,13 @@ html[data-ui-layout="rail"] .rail-i:focus-visible {
    spend the accent budget the COLOUR RULE at the top of this file exists to
    protect. This is information, not a destination.
 
-   It is a child of `.rail-i`, so the collapsed strip hides it with every other
-   label and the row's `aria-label` carries it instead. A badge on a 56px icon
-   reads as an unread notification, which is a different promise from "your
-   instance is not finished yet". */
+   It stays visible in the collapsed strip, as a small numeral at the row's
+   top-right corner (the icon-mode rule below). It hid with the labels for one
+   build, on the worry that a badge on a 56px icon reads as unread mail — but
+   the strip is how every admin page opens, so the one thing this row exists
+   to say was invisible exactly where an admin spends their time. Neutral
+   grey, never the accent, is what keeps it from reading as a notification.
+   The row's `aria-label` carries the same number in a sentence. */
 html[data-ui-layout="rail"] .rail-i-count {
     flex: 0 0 auto;
     min-width: 18px;
@@ -1199,7 +1202,21 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-pin-flag svg {
 /* Row overflow trigger ("⋮") — one control for Pin/Rename/Delete, replacing the
    inline icon buttons that each cost width in a ~250px column. Hidden until the
    row is hovered or the control focused, and held open while its menu is. */
+/* The row menu OVERLAYS the row's trailing edge instead of reserving 22px
+   of every row for a button that is invisible until hover — with the pin flag
+   that left titles 159px of a 221px row and a third of the column empty. On
+   hover/focus the label yields the space (below), so the ellipsis moves under
+   the button rather than the button covering letters. */
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] { position: relative; }
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:hover .cloud-chat-list-label,
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:focus-within .cloud-chat-list-label {
+    padding-right: 24px;
+}
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
     flex-shrink: 0;
     opacity: 0;
     display: inline-flex;
@@ -1589,7 +1606,9 @@ html[data-ui-layout="rail"] .rail-user-role {
     padding: 1px 6px;
     border-radius: var(--ds-radius-pill);
     background: var(--ds-surface-sunken);
-    color: var(--ds-text-muted);
+    /* `-secondary`, not `-muted`: at 10px on the sunken surface the muted ink
+       measured 4.08:1 (axe), under the 4.5 small text needs. */
+    color: var(--ds-text-secondary);
     font-size: 10px;
     font-weight: 600;
     letter-spacing: .02em;
@@ -1640,16 +1659,21 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-btn {
     cursor: pointer;
 }
 
-/* User pop-up opens UP from the bottom row instead of down from the
-   header — same panel classes, repositioned. */
+/* The account menu opens BESIDE the column, growing upward from its row —
+   the same geometry as the Help menu one row up and the Getting started
+   panel between them. It opened upward IN PLACE for a long time, which put
+   224px of menu over the conversation list; once its two neighbours had
+   moved off the column, it was the one disclosure still covering the rail's
+   own content. Same panel classes, repositioned. */
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-panel {
     position: absolute;
-    bottom: calc(100% + 8px);
-    left: 0;
+    left: calc(100% + 6px);
     right: auto;
+    bottom: -6px;
     top: auto;
-    width: 224px;
-    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.14);
+    width: 240px;
+    box-shadow: var(--ds-shadow-lg);
+    z-index: var(--rail-z-popover);
 }
 
 /* ── Onboarding row + its popover ─────────────────────────────────────
@@ -2354,7 +2378,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-full,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-count,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
@@ -2618,6 +2641,34 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
 
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo { padding-left: 4.5px; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i { padding-left: 10.5px; }
+    /* The setup count in the strip: taken out of the flex flow (the hidden
+       label still occupies it) and anchored to the row's trailing edge, at
+       mid-height, beside the icon. It stays anchored that way while the strip
+       peeks open — only the offset and size travel, both interpolable — so no
+       discrete property flips on the first frame of the peek
+       (tests/test_web_admin_nav.py::test_nothing_discrete_flips_on_peek). At
+       240px the anchor lands where the inline pill sits in the expanded rail. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i { position: relative; }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-count {
+        position: absolute;
+        right: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        min-width: 15px;
+        padding: 0 4px;
+        font-size: 10px;
+        line-height: 15px;
+        transition: right var(--ds-motion-fast) var(--ds-ease-standard),
+                    font-size var(--ds-motion-fast) var(--ds-ease-standard);
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i-count,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-i-count {
+        right: 11px;
+        min-width: 18px;
+        padding: 1px 6px;
+        font-size: 11px;
+        line-height: 16px;
+    }
     /* 19.5 - 32/2. It was 1.5px for a 36px avatar; the identity-block pass
        brought it to 32, and a value left at the old size parks the one round
        thing in the strip 2px left of nine icons stacked above it. */
@@ -2940,6 +2991,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         right: auto;
         bottom: 0;
         width: 248px;
+    }
+    /* The account menu flies out the same way, at the same left edge. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-menu .app-user-menu-panel {
+        left: calc(100% + 14px);
+        right: auto;
+        bottom: 0;
     }
 
     /* ── The chat flyout ────────────────────────────────────────────────────
@@ -3308,7 +3365,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        still fading (and still stepping `visibility` behind it). */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-count,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
@@ -3574,10 +3630,13 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-collapse-toggle,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-title,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-sub {
         display: none;
     }
+    /* NOT `.rail-getstarted-title`. Hidden, the launcher was a bare ring between
+       Help and the avatar, and a bare ring in a toolbar reads as a spinner. The
+       title is two words; the progress sentence (`-sub`) is what the bar has no
+       room for. */
     /* NOT `.rail-setupchain`. The admin setup chain shares the onboarding
        launcher's anatomy — a `.rail-i` toggle with the progress ring, the
        step list inside the same `.rail-getstarted-panel` popover — so it
@@ -3636,6 +3695,8 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-menu .app-user-menu-panel {
         bottom: auto;
         top: calc(100% + 8px);
+        left: auto;
+        right: 0;
     }
 
     /* The Help row — ahead of the onboarding slot (`.rail-setup` at the

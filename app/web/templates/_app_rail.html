@@ -1422,8 +1422,13 @@
            gesture. (That is not a hypothetical: it is what this attribute was
            added to fix.) #}
         <div class="app-user-menu rail-user-menu" id="userMenu" data-rail-menu-wired>
+            {# `aria-label`, because the visible text is not always there: the topbar
+               hides `.rail-user-txt` with display:none, which took the button's
+               name with it and left a screen reader with an unnamed menu button
+               (axe `button-name`). The label restates what the block shows —
+               who you are and, for an admin, that you are one. #}
             <button type="button" class="app-user-menu-trigger rail-user" id="userMenuTrigger"
-                   
+                    aria-label="Account — {{ session.user.name or session.user.email }}{% if session.user.is_admin and 'member' not in dev_preview_on %}, admin{% endif %}"
                     aria-haspopup="menu" aria-expanded="false" aria-controls="userMenuPanel">
                 {% if session.user.picture %}
                 <img src="{{ session.user.picture }}" alt="" class="app-avatar-img">
