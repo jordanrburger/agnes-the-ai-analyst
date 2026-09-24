@@ -217,6 +217,21 @@ def test_a_signed_body_that_is_not_json_is_an_invalid_payload():
         core.verify_delivery("github", SECRET, _github_headers(body), body, now=NOW)
 
 
+@pytest.mark.parametrize("body", [b"", b"   \n\t", b"[1, 2]", b'"text"', b"42", b"null", b"true"])
+def test_a_signed_body_that_is_not_a_json_object_is_an_invalid_payload(body):
+    """A correctly signed EMPTY body used to parse as ``{}`` and fire the
+    agent with an empty payload; arrays and scalars reached the template as
+    non-objects. Both are refused as ``invalid_payload`` — after the
+    signature check, never before."""
+    with pytest.raises(core.InvalidPayload):
+        core.verify_delivery("github", SECRET, _github_headers(body), body, now=NOW)
+
+
+def test_an_unsigned_empty_body_is_still_a_signature_failure():
+    with pytest.raises(core.DeliveryRejected):
+        core.verify_delivery("github", SECRET, {"X-Hub-Signature-256": "sha256=00"}, b"", now=NOW)
+
+
 def test_an_unknown_verifier_is_refused():
     with pytest.raises(ValueError):
         core.verify_delivery("gitlab", SECRET, {}, b"{}", now=NOW)

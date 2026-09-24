@@ -524,7 +524,7 @@ async def fire_trigger(trigger_id: str, request: Request):
         )
         raise _err(401, exc.reason, message)
     except core.InvalidPayload:
-        raise _err(400, "invalid_payload", "body must be a JSON document")
+        raise _err(400, "invalid_payload", "body must be a non-empty JSON object")
 
     now = datetime.now(UTC)
     _prune_old_deliveries(now)

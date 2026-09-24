@@ -355,6 +355,15 @@ class TestFire:
         assert r.status_code == 413
         assert _jobs(env) == []
 
+    @pytest.mark.parametrize("raw", [b"", b"  ", b"[]"])
+    def test_a_signed_empty_or_non_object_body_is_400(self, trig_env, raw):
+        env = trig_env
+        t = _created(env)
+        r = _agnes_fire(env, t, raw=raw)
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["code"] == "invalid_payload"
+        assert _jobs(env) == []
+
     def test_a_filtered_out_event_is_ignored(self, trig_env):
         env = trig_env
         t = _created(env, event_filter=["ticket.updated"])

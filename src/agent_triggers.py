@@ -140,13 +140,21 @@ def _within_window(ts_seconds: float, now: float) -> bool:
     return abs(now - ts_seconds) <= TIMESTAMP_TOLERANCE_S
 
 
-def _parse_json(body: bytes) -> Any:
+def _parse_json(body: bytes) -> dict[str, Any]:
+    """The delivery's payload — always a JSON object. An empty or
+    whitespace-only body is refused rather than read as ``{}`` (a signed
+    empty delivery would otherwise fire the agent with nothing to act on),
+    and so is any top-level array or scalar: templates address the payload by
+    key, and every supported sender posts an object."""
     if not body.strip():
-        return {}
+        raise InvalidPayload("body is empty")
     try:
-        return json.loads(body)
+        payload = json.loads(body)
     except (ValueError, UnicodeDecodeError) as exc:
         raise InvalidPayload("body is not valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise InvalidPayload("body must be a JSON object")
+    return payload
 
 
 def normalize_delivery_id(raw: str | None, body: bytes) -> str:
