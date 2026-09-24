@@ -32,8 +32,8 @@ class FakeExtractor:
         self.error = error
         self.calls = []
 
-    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None):
-        self.calls.append({"prompt": prompt, "system": system, "schema": json_schema})
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        self.calls.append({"prompt": prompt, "system": system, "schema": json_schema, "timeout_s": timeout_s})
         if self.error:
             raise self.error
         return self.payload
@@ -95,7 +95,7 @@ def test_call_is_tagged_for_the_llm_cost_ledger():
     seen = {}
 
     class ContextSniffingExtractor(FakeExtractor):
-        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None):
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
             from src.observability.llm_context import current_llm_context
 
             ctx = current_llm_context()
@@ -112,6 +112,18 @@ def test_llm_error_is_wrapped_so_the_driver_can_retry():
     fake = FakeExtractor(error=LLMError("boom"))
     with pytest.raises(FacetExtractionError):
         extract_facets(_record(), fake, model="m1")
+
+
+def test_timeout_s_is_forwarded_to_the_extractor():
+    fake = FakeExtractor()
+    extract_facets(_record(), fake, model="m1", timeout_s=42.0)
+    assert fake.calls[0]["timeout_s"] == 42.0
+
+
+def test_timeout_s_omitted_reaches_the_extractor_as_none():
+    fake = FakeExtractor()
+    extract_facets(_record(), fake, model="m1")
+    assert fake.calls[0]["timeout_s"] is None
 
 
 def test_unknown_category_is_coerced_to_other():
@@ -179,6 +191,8 @@ def test_to_row_keys_are_stable():
         "user_sentiment",
         "task_success_confidence",
         "explicit_feedback",
+        "llm_failure_type",
+        "llm_failure_detail",
         "task_succeeded",
         "failure_type",
         "failure_category",

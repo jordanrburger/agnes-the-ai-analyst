@@ -39,8 +39,10 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.secrets import persist_overlay_token
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.initial_workspace import (
     TemplateValidationError,
+    blob_sha,
     build_zip,
     delete_template_dir,
     list_template_files,
@@ -583,27 +585,7 @@ def _do_sync(conn: duckdb.DuckDBPyConnection, user_id: Optional[str]) -> dict:
     # admin UI red-banners this block when `ok=false`.
     render_dry_run = _compute_render_dry_run()
 
-    # Slice 2 (#622): surface (never silently) which bound prompts the new
-    # commit moved. Git-mode prompts re-read the repo file live, so what they
-    # SERVE is never stale — but their stored base_sha baseline drifts, and the
-    # operator wants to know the bound file moved under them. Best-effort; a
-    # probe failure must never block the sync.
-    diverged_prompts: list[str] = []
-    try:
-        from src.initial_workspace import blob_sha
-        from src.repositories import claude_md_template_repo, welcome_template_repo
-
-        for kind, repo in (
-            ("install", welcome_template_repo()),
-            ("workspace", claude_md_template_repo()),
-        ):
-            m = repo.get_meta()
-            gp = m.get("git_path")
-            if m.get("source_mode") == "git" and gp:
-                if blob_sha(gp) != m.get("base_sha"):
-                    diverged_prompts.append(kind)
-    except Exception:
-        logger.exception("initial-workspace: divergence probe after sync failed")
+    diverged_prompts = _compute_diverged_prompts()
 
     _audit(
         conn,
@@ -946,7 +928,7 @@ async def analyst_zip(
         # tooling that parses `{"detail": "..."}` doesn't silently break.
         if "text/html" in request.headers.get("accept", ""):
             return RedirectResponse(url="/login?next=/api/initial-workspace.zip", status_code=302)
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
+        raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
 
     section = _read_section()
     if not section.get("url"):
@@ -1025,3 +1007,50 @@ async def analyst_applied(
         },
     )
     return {"status": "ok"}
+
+
+def _bound_agent_prompts() -> list[dict]:
+    """Indirection point for tests; also keeps the repo import local."""
+    from src.repositories import agent_prompt_bindings_repo
+
+    return agent_prompt_bindings_repo().list_bound()
+
+
+def _compute_diverged_prompts() -> list[str]:
+    """Which bound prompts the incoming commit moved (#622 Slice 2, extended
+    2026-09-21 to agent prompts).
+
+    Git-mode prompts re-read the repo file live, so what they SERVE is never
+    stale — but their stored base_sha baseline drifts, and the operator wants
+    to know the bound file moved under them.
+
+    Best-effort in TWO independent blocks: enumerating agent bindings is a
+    database query where the two fixed repo reads were not, so a bindings
+    outage must not cost the operator the fixed-prompt report — nor block the
+    sync, which is what the callers rely on.
+    """
+    from src.repositories import claude_md_template_repo, welcome_template_repo
+
+    diverged: list[str] = []
+
+    try:
+        for kind, repo in (
+            ("install", welcome_template_repo()),
+            ("workspace", claude_md_template_repo()),
+        ):
+            m = repo.get_meta()
+            gp = m.get("git_path")
+            if m.get("source_mode") == "git" and gp:
+                if blob_sha(gp) != m.get("base_sha"):
+                    diverged.append(kind)
+    except Exception:
+        logger.exception("initial-workspace: divergence probe (managed prompts) failed")
+
+    try:
+        for row in _bound_agent_prompts():
+            if blob_sha(row["git_path"]) != row.get("base_sha"):
+                diverged.append(f"agent:{row['agent_id']}")
+    except Exception:
+        logger.exception("initial-workspace: divergence probe (agent prompts) failed")
+
+    return diverged

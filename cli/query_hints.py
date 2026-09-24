@@ -21,10 +21,14 @@ import re
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 
 __all__ = [
+    "chat_session_not_found_hint",
+    "collection_name_conflict_hint",
     "column_not_found_hint",
     "facts_not_found_hint",
+    "library_not_found_hint",
     "missing_table",
     "policied_auto_snapshot_skip_hint",
+    "policied_table_snapshot_hint",
     "remote_table_hint",
     "row_scope_note",
     "row_scope_note_from_header",
@@ -70,6 +74,36 @@ def remote_table_hint(table: str, *, surface: str = "cli") -> str:
     )
 
 
+def policied_table_snapshot_hint(table: str, *, surface: str = "cli", policied: bool = True) -> str:
+    """Hint for a table that just flipped to `server_only` and dropped out of
+    `agnes pull`'s auto-sync -- printed by `agnes pull` (cli/commands/pull.py)
+    when `PullResult.server_only_removed` names it.
+
+    `agnes snapshot create` already runs the policy through `/api/v2/scan`
+    (app/api/v2_scan.py) for local/materialized AND remote tables alike --
+    this is not a new access path, only a nudge that it exists now that the
+    raw-parquet auto-sync is gone for this table.
+
+    `server_only` alone does not mean a policy is attached -- a registry
+    table can be globally `server_only` with no policy at all, or a package
+    can simply be unsubscribed for this analyst. `policied` (from
+    `PullResult.server_only_policied`) gates the wording: calling an
+    unpolicied fetch "policy-applied" would claim `/api/v2/scan` filters rows
+    it does not (Devin review, PR #2519).
+    """
+    filtered_copy = "your own filtered, policy-applied copy" if policied else "your own copy"
+    if surface == "mcp":
+        return (
+            f"`{table}` is now server_only -- it will not auto-sync via pull. "
+            f"Use the snapshot tool to fetch {filtered_copy}."
+        )
+    return (
+        f"`{table}` is now server_only -- agnes pull will not download its raw "
+        f"parquet anymore. Fetch {filtered_copy} instead:\n"
+        f'  agnes snapshot create {table} --where "<predicate>" --ttl 4h'
+    )
+
+
 def issue_not_found_hint() -> str:
     """Hint for a `404 issue_not_found` from `agnes issue show|comment` (or the
     `get_issue`/`issue_comment` MCP tools). Deliberately one wording for both
@@ -78,6 +112,40 @@ def issue_not_found_hint() -> str:
     `_owned_or_admin`) — so a hint can never be used to probe for an id's
     existence."""
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
+
+
+def library_not_found_hint() -> str:
+    """Hint for a `404 not_found` from `agnes library show|add|remove` (spec
+    §5.2). One wording for both causes — the kind is wrong, or the id names
+    something this caller cannot reach — so the hint can never be used to
+    probe for an id's existence."""
+    return "Not found. List what you can reach: agnes library list"
+
+
+def collection_name_conflict_hint(name: str, slug: str) -> str:
+    """Hint for a `409 collection_slug_conflict` from `POST /api/collections`
+    (`app/api/collections.py::create_collection` — a bare string `detail`,
+    not the typed `{"error","message"}` shape, so this is entirely a
+    client-side classification; see `agnes library upload`, task-11
+    review I-2).
+
+    `agnes library upload` defaults the collection name to the uploaded
+    file's own (extension-stripped) name, so re-uploading the same
+    basename twice is the single most likely real-world trigger of this
+    conflict — worth a real hint, not a raw slug string."""
+    return (
+        f"You already have a Library item named '{name}' (slug '{slug}'). "
+        "Retry with `--as <other name>`, or find the existing one: "
+        f"agnes library list --query {name!r}"
+    )
+
+
+def chat_session_not_found_hint() -> str:
+    """Hint for a `404` from `agnes chat sessions <verb> <id>` /
+    `agnes chat transcript <id>` (spec §5.3). The routes answer 404 for both
+    a wrong id and someone else's conversation, never 403 — so this wording
+    covers both without confirming which."""
+    return "Not found. List your conversations: agnes chat sessions"
 
 
 def sharepoint_connection_not_found_hint(connection_id: str) -> str:

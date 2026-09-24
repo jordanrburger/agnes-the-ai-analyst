@@ -505,9 +505,13 @@ class TestSessionParsing:
 
         turns = parse_session(SESSIONS_DIR / "correction_churn_metric.jsonl")
         assert len(turns) == 4
-        assert turns[0]["role"] == "assistant"
-        assert turns[1]["role"] == "user"
-        assert "wrong" in turns[1]["content"].lower()
+        # The fixtures carry the shape production writes — role and content
+        # live under ``message``, never at the top level. See
+        # tests/test_verification_detector_turn_parsing.py for why that
+        # distinction is load-bearing.
+        assert turns[0]["message"]["role"] == "assistant"
+        assert turns[1]["message"]["role"] == "user"
+        assert "wrong" in turns[1]["message"]["content"].lower()
 
     def test_parse_empty_file(self, tmp_path):
         from services.session_pipeline.lib import parse_jsonl as parse_session
@@ -1597,9 +1601,17 @@ class TestDetectorWiresContradictionDetection:
         from services.session_pipeline.lib import compute_file_hash
         from src.repositories.session_processor_state import SessionProcessorStateRepository
 
+        from services.session_processors.verification import VERIFICATION_PROCESSOR_VERSION
+
         state_repo = SessionProcessorStateRepository(conn)
         h = compute_file_hash(session_dir / "s.jsonl")
-        assert state_repo.is_processed("verification", "alice/s.jsonl", h) is True
+        # The processor declares a version, so the state row stores it
+        # alongside the content hash — ask with the same version the runner
+        # wrote, or a versioned row reads as unprocessed.
+        assert (
+            state_repo.is_processed("verification", "alice/s.jsonl", h, version=VERIFICATION_PROCESSOR_VERSION)
+            is True
+        )
         conn.close()
 
 

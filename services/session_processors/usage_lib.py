@@ -254,8 +254,23 @@ def iter_events(turns: list[dict]) -> Iterator[ParsedEvent]:
             if isinstance(content, str):
                 text_parts = [content]
             elif isinstance(content, list):
+                # A block's ``text`` is whatever ``json.loads`` produced —
+                # session jsonl carries no schema, and an uploaded transcript
+                # may hold ``{"type": "text", "text": 42}``. Scanning a
+                # non-string one raises inside ``COMMAND_NAME_RE.findall``
+                # below, and ``run_processor`` leaves a session that raised
+                # unmarked: one malformed block would re-wedge this file on
+                # every scheduler tick, forever. Drop it, scan the rest.
+                #
+                # TODO: this is ``services.session_pipeline.lib``
+                # ``.flatten_text_content`` open-coded; call it once #2720
+                # lands it on main. A join is safe here — COMMAND_NAME_RE
+                # matches no newline, so it can neither span nor lose a
+                # block boundary.
                 text_parts = [
-                    item.get("text", "") for item in content if isinstance(item, dict) and item.get("type") == "text"
+                    item["text"]
+                    for item in content
+                    if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
                 ]
             else:
                 text_parts = []

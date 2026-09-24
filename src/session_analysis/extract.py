@@ -153,6 +153,13 @@ class Facets:
             "user_sentiment": llm.user_sentiment,
             "task_success_confidence": llm.task_success_confidence,
             "explicit_feedback": llm.explicit_feedback,
+            # The model's own failure verdict, kept beside the reconciled one
+            # below rather than replaced by it: reconciliation overwrites
+            # `failure_type`/`failure_detail` with whichever rule won, and the
+            # late-feedback sweep re-applies Rule 1 to a stored row with no
+            # LLM call, so it needs what the MODEL said preserved somewhere.
+            "llm_failure_type": llm.failure_type,
+            "llm_failure_detail": llm.failure_detail,
             # reconciled — these WIN over the llm's own fields of the same name
             "task_succeeded": rec_.task_succeeded,
             "failure_type": rec_.failure_type,
@@ -174,12 +181,17 @@ def extract_facets(
     extractor: StructuredExtractor,
     *,
     model: str,
+    timeout_s: float | None = None,
 ) -> Facets:
     """Deterministic facets, then one LLM call, then reconciliation.
 
     Raises :class:`FacetExtractionError` when the LLM call fails or returns a
     non-dict. Deterministic facets are computed first so a future caller can
     choose to store them alone when the LLM is unavailable.
+
+    ``timeout_s`` is forwarded to the extractor unchanged (see
+    :class:`connectors.llm.base.StructuredExtractor`) — this module makes no
+    decision about the budget itself, only relays what the driver computed.
     """
     deterministic = compute_deterministic(record)
     prompt = build_prompt(record, deterministic)
@@ -201,6 +213,7 @@ def extract_facets(
                 json_schema=FACET_SCHEMA,
                 schema_name="conversation_facets",
                 system=SYSTEM_PROMPT,
+                timeout_s=timeout_s,
             )
     except LLMError as exc:
         raise FacetExtractionError(f"facet extraction failed for {record.source}/{record.thread_id}") from exc

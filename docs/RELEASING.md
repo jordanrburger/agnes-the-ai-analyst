@@ -153,8 +153,7 @@ bot credential in *The approval is automatic too* is configured:
 | Step | Who |
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
-| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists |
-| Approve the cut PR | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
+| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
 | Merge it | the merge queue, as soon as the approval lands |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
 
@@ -169,7 +168,8 @@ repair path.
 
 **Two releases at once.** Firing automatically makes overlap possible where a
 hand-dispatched workflow made it unlikely, so two details exist for it. The
-concurrency group is keyed **per release** (`inputs.tag || github.sha`), never
+concurrency group is keyed **per release** (`tag-release-${{ needs.detect.outputs.tag }}`,
+the version being tagged, on the job rather than the workflow), never
 workflow-wide: an Actions group holds one running and one pending run and a
 new run *replaces* the pending one, so a single group would let an unrelated
 `pyproject.toml` push evict a queued release, which would then never be tagged
@@ -362,8 +362,11 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
 build (`:stable`, `:stable-YYYY.MM.N`) — no extra step needed for the image.
-The semver tag + GitHub Release are **not** created automatically on merge;
-the cut PR's body carries the exact command to run afterward:
+The semver tag + GitHub Release are created automatically as well:
+`tag-release.yml` fires on the push to `main` that changed
+`pyproject.toml`'s version (its `detect` job proves the version moved — see
+§ What is automatic, and the one step that is not). If that run ever fails,
+the repair is the manual dispatch the cut PR's body also carries:
 
 ```bash
 gh workflow run tag-release.yml -f tag=vX.Y.Z
@@ -374,10 +377,7 @@ after merging the cut PR, as long as nothing else merged in between.)
 `tag-release.yml` validates the tag against `pyproject.toml` and the
 `CHANGELOG.md` section at the target commit before creating anything
 server-side; re-dispatching is safe (see the workflow's own comments for the
-repair semantics). This is a deliberate choice over tag-on-merge automation:
-a merge-commit-triggered auto-tag would need to re-derive "is this push a
-cut" from the diff to avoid tagging every `main` push — more moving parts
-than a copy-pasteable command in a PR body a human is already reading. The
+repair semantics). The
 rest of the post-merge sequence (rollback-on-smoke-fail, manual rollback,
 weekly pruning) is unchanged — see below.
 
@@ -500,8 +500,11 @@ writes that field, there is no drift to reconcile and no need to cross-check
   is not a required check either, but its clean verdict is what supplies the
   approving review an organization member's PR needs to enter the queue (see
   § Landing PRs through the merge queue).
-- **`enforce_admins: true`** in branch protection means `--admin` flag on
-  `gh pr merge` does NOT bypass. Don't try; just fix the underlying block.
+- **`--admin` is not a general escape hatch.** Only members of the `internal`
+  team can bypass the ruleset (`gh pr merge --admin` or the "bypass rules"
+  checkbox — see § Landing PRs through the merge queue for when that is
+  legitimate); for everyone else the flag does nothing, so fix the underlying
+  block instead.
 - **A cut PR's CI needs one click before it can merge.** See § A cut PR
   arrives with its CI unapproved below.
 - **`lint-workflows.yml` is advisory.** Triggered on changes to
@@ -725,7 +728,7 @@ the on-VM Postgres side-car.
 
 **Auto-rollback on smoke failure.** On `main` pushes, after `:stable` is
 published, the `smoke-test` job pulls the just-built image and runs
-`scripts/ops/post-deploy-smoke-test.sh` inside a docker-compose stack. If
+`scripts/smoke-test.sh` against a docker-compose stack. If
 that job fails, the `rollback-on-smoke-fail` job calls the reusable
 `rollback.yml` workflow (see below) which re-points `:stable` and `:rapid`
 to the previous known-good build, marks the failed image as `:deprecated-*`,
@@ -780,7 +783,7 @@ follows is the tag its `AGNES_TAG` names — nothing else on the VM records it:
 | Channel | Pin (`image_tag`) | Upgrades |
 |---|---|---|
 | rapid | `rapid` | every `main` merge, within ~5 min |
-| daily | `daily` | once a day, at 05:00 UTC |
+| daily | `daily` | once a day, at 03:00 UTC |
 
 `:stable` is the older name of the rapid channel and still moves with it on
 every `main` merge (both tags are pushed by `release.yml`, and `rollback.yml`
@@ -801,15 +804,15 @@ Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
 older name `standard`) or a CalVer tag, never `rapid`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
-plus the Artifact Registry mirror when configured) at the digest `:rapid` holds at
-that moment (midnight in New York under EST, 01:00 under EDT). Nothing
-changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
-(self-healing included) and sees a new `:daily` digest once a day. A build
-that `rollback.yml` reverts before 05:00 UTC never reaches daily instances. A
-build still in its smoke test at 05:00 UTC can be promoted before it is
-rolled back; revert `:daily` as shown below.
+plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
+at that moment, 03:00 UTC — 05:00 CEST / 04:00 CET. Nothing changes on the VM:
+`agnes-auto-upgrade.sh` keeps its 5-minute tick (self-healing included) and
+sees a new `:daily` digest once a day. A build that `rollback.yml` reverts
+before 03:00 UTC never reaches daily instances. A build still in its smoke test
+at 03:00 UTC can be promoted before it is rolled back; revert `:daily` as shown
+below.
 
-**Promote now** instead of waiting for 05:00 UTC:
+**Promote now** instead of waiting for 03:00 UTC:
 
 ```bash
 gh workflow run promote-daily.yml \
@@ -905,11 +908,43 @@ is published as `infra-vMAJOR.MINOR.PATCH` git tags (separate from app CalVer
 tags). Bump on any module-API change; downstream infra repos pin to the tag in
 their `source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-v1.X.Y"`.
 
-After merging a module change to `main`:
+After merging a module change to `main`, publish the tag with the script —
+never `git tag` by hand:
+
 ```bash
-git tag infra-vX.Y.Z origin/main
-git push origin infra-vX.Y.Z
+scripts/release-infra-module.sh infra-vX.Y.Z          # --dry-run to rehearse
 ```
+
+Or run the **Release infra module** workflow (`workflow_dispatch`), which wraps
+the same script.
+
+The tag it creates points at a commit whose tree holds *only* `infra/modules`,
+so a consumer that adds `&depth=1` fetches ~600 KB instead of cloning the
+repository (measured: 11 s against 148 s). Every module keeps its original path
+inside that tree — `customer-instance` and `cloud-pg` ship together, because
+`cloud-pg`'s README has consumers pin both to the same tag — so a pin without
+`&depth=1` resolves exactly as before. Existing consumers need no change, and
+adopting the flag is per-repo and optional:
+
+```hcl
+source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-vX.Y.Z&depth=1"
+```
+
+The published commit carries its source commit as parent, so `git log infra-vX.Y.Z`
+still shows where the module came from.
+
+Because that tree holds only the module, it carries no `.github/workflows`, and
+GitHub reads a tag push's workflows from the tagged commit — so pushing the tag
+starts no workflow run at all. Propagation is therefore asked for by name:
+`propagate-infra-tag.yml` takes a `workflow_dispatch` with the tag, the workflow
+dispatches it after the push, and the script does the same when `gh` is
+available (otherwise it prints the command).
+
+The workflow needs the **`INFRA_TAG_PUSH_TOKEN`** repository secret (fine-grained
+PAT with `Contents:write` **and** `Actions:write` on this repo). `GITHUB_TOKEN`
+would work for neither half: GitHub starts no workflow run from an event a
+`GITHUB_TOKEN` created, which covers both the tag push and the dispatch. Without
+the secret the workflow refuses and the local script remains the way to publish.
 
 ### Replacing a VM after a startup-script change
 

@@ -362,8 +362,25 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "number": "Human id shown as #N.",
             "title": "One-line summary as typed by the reporter.",
             "body": "What happened, as typed by the reporter (may be empty).",
-            "kind": "bug | wrong_answer | request | question | other.",
-            "status": "open | resolved.",
+            "kind": (
+                "Legacy classification, effectively always 'bug': no reporting surface offers a "
+                "picker any more, so nothing sets it except a programmatic caller. Use "
+                "external_category for what a report actually is."
+            ),
+            "external_key": (
+                "The support tracker's own key (e.g. the ticket id), set once the outbound filing "
+                "lands. NULL means no ticket exists yet — never assume one from the row alone."
+            ),
+            "external_category": (
+                "How the support tracker classified it at triage. NULL = no verdict yet: filed "
+                "but not triaged, or older than the tracker sending categories at all. It is not "
+                "a default, so do not substitute one."
+            ),
+            "status": (
+                "open | awaiting_customer | resolved. awaiting_customer is set by the support "
+                "tracker and means support is waiting on the reporter, not the other way round; "
+                "it is not resolved, so count it with open when asking what is outstanding."
+            ),
             "created_by": "Reporter's user id (the row filter).",
             "created_by_email": "Reporter's email for display.",
             "source_surface": "web | cli | mcp — where the report was filed from.",
@@ -397,7 +414,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "issue_owner_id": "Reporter's user id, copied from the issue (the row filter).",
             "author_id": "Who wrote it (user id).",
             "author_email": "Who wrote it (email).",
-            "author_kind": "reporter | admin.",
+            "author_kind": (
+                "reporter | admin | support. reporter filed the issue; admin is another user "
+                "of this instance; support wrote it on the external support tracker and it "
+                "was synced in (those rows have no author_id or author_email)."
+            ),
             "body": "The comment text.",
             "created_at": "When it was written.",
         },

@@ -145,7 +145,7 @@ Unified web server for UI + REST API.
 | `app/main.py` | FastAPI app setup, router registration, startup hooks |
 | `app/api/` | REST API endpoints (sync, data, catalog, admin, auth, query, memory, etc.) |
 | `app/auth/` | Authentication — router, dependencies, PAT resolver, group sync |
-| `app/auth/providers/` | Auth providers: Google OAuth, email magic link, password |
+| `app/auth/providers/` | Auth providers: Google OAuth, Microsoft Entra ID, Keboola, generic SSO, email magic link, password |
 | `app/web/` | HTML dashboard routes + Jinja2 templates |
 | `app/resource_types.py` | `ResourceType` StrEnum + `RESOURCE_TYPES` registry for RBAC |
 
@@ -158,7 +158,7 @@ Each connector produces an `extract.duckdb` following a standard contract.
 | `connectors/keboola/` | Batch pull | DuckDB Keboola extension → parquet files |
 | `connectors/bigquery/` | Remote attach | DuckDB BQ extension → views to BigQuery |
 | `connectors/jira/` | Real-time push | Webhooks → incremental parquet updates |
-| `connectors/llm/` | LLM routing | OpenAI-compatible API client |
+| `connectors/llm/` | LLM routing | Provider-agnostic structured-extraction client (Anthropic native, OpenAI-compatible, Vertex) |
 
 #### extract.duckdb Contract
 
@@ -175,10 +175,10 @@ The `_meta` table (required):
 CREATE TABLE _meta (
     table_name   VARCHAR,
     description  VARCHAR,
-    rows         INTEGER,
-    size_bytes   INTEGER,
+    rows         BIGINT,
+    size_bytes   BIGINT,
     extracted_at TIMESTAMP,
-    query_mode   VARCHAR   -- 'local' or 'remote'
+    query_mode   VARCHAR   -- 'local' | 'remote' | 'materialized'
 );
 ```
 
@@ -196,7 +196,7 @@ The SyncOrchestrator scans `/data/extracts/*/extract.duckdb`, ATTACHes each into
 
 ### 4. CLI (`cli/`)
 
-Command-line tool `da` for sync, query, and admin operations.
+Command-line tool `agnes` for sync, query, and admin operations.
 
 | Command | Role |
 |---------|------|
@@ -236,6 +236,12 @@ Self-contained services with own `__main__.py`, run via Docker Compose profiles.
 | `services/telegram_bot/` | Telegram notification bot + dispatch (opt-in, `--profile full`) |
 | `services/corporate_memory/` | AI knowledge aggregation from analyst sessions |
 | `services/session_collector/` | Claude Code session metadata collector |
+| `services/session_pipeline/`, `services/session_processors/` | Session ingestion pipeline + per-corpus processors (facets, …) |
+| `services/slack_bot/` | Slack chat surface (Socket Mode client, imported in-process by `app/main.py`) |
+| `services/teams_bot/` | Microsoft Teams Bot Framework signature verification only — no Teams route wired yet |
+| `services/apps_runner/` | Hosted data-apps sidecar (the only process holding the Docker socket; `--profile apps`) |
+| `services/egress_proxy/` | Sandbox egress allowlist proxy |
+| `services/verification_detector/`, `services/kai_engine_stub/` | Verification-request detector; local stub of the chat engine for dev |
 
 ### 7. Configuration (`config/`)
 
@@ -276,7 +282,7 @@ FastAPI app + templates
 
 ## Security Model
 
-- **Authentication**: Google OAuth, email magic link, password, PAT, desktop JWT
+- **Authentication**: Google OAuth, Microsoft Entra ID, Keboola, generic SSO, email magic link, password, PAT, desktop JWT
 - **Authorization**: Two-layer RBAC — Admin user-group (god mode) + resource-level grants
 - **Session cookies**: Signed via Starlette SessionMiddleware (secret from `SESSION_SECRET`)
 - **Bootstrap**: `SEED_ADMIN_EMAIL` env var seeds first admin at deploy time

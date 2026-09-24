@@ -129,7 +129,15 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 - `/admin/activity` — the audit log; also the cross-source "what failed
   today?" view.
 - `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time).
-- `/admin/sessions` — analyst (CLI) session transcripts.
+- `/admin/sessions` — session transcripts, with tokens, cost and the
+  session-analysis Outcome per session, and filters for surface (Claude Code
+  vs exported web chat) and outcome. The Outcome chip opens the full analysis;
+  it needs the Postgres app-state backend and is hidden without it. The search
+  box reads the transcripts themselves (and the analysis summaries), on demand
+  and bounded — it says how much of the window it actually read. The Review
+  column is the human side: tags, a note, a reviewed/needs-review state and a
+  good/bad call, with a queue fed by the analysis pipeline's own flags. A
+  filter set can be saved by name and re-applied from the Saved view control.
 - `/admin/chat` — web-chat session transcripts.
 - `/admin/adoption` — adoption overview per user.
 - `/admin/session-analysis` — conversation facet analysis: task categories,

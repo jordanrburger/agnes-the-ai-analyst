@@ -52,13 +52,13 @@ The orchestrator scans `/data/extracts/*/extract.duckdb`, attaches each into `an
 | Mode | Distribution | Sources | Use when |
 |------|--------------|---------|----------|
 | **Batch pull** (`local`) | Parquet on disk, scheduled | Keboola | Source has a native bulk-export and the table fits on disk |
-| **Materialized SQL** (`materialized`) | Parquet on disk, scheduled query | BigQuery, Keboola | Source table is too large to mirror as-is; you want a curated subset / aggregate on disk |
-| **Remote attach** (`remote`) | View only, no download | BigQuery | Table is too large to materialize; latency cost of remote query is acceptable |
+| **Materialized SQL** (`materialized`) | Parquet on disk, scheduled query | BigQuery, Keboola, Databricks, Snowflake | Source table is too large to mirror as-is; you want a curated subset / aggregate on disk |
+| **Remote attach** (`remote`) | View only, no download | BigQuery, Databricks, Snowflake | Table is too large to materialize; latency cost of remote query is acceptable |
 | **Real-time push** | Incremental parquet | Jira | Source is event-driven and you need sub-minute freshness |
 
 The first three modes are what `agnes pull` distributes to analysts. The fourth is server-side only — analysts query Jira data through the same `agnes pull`-distributed parquets.
 
-Admins manage per-source registrations through the `/admin/tables` UI (per-connector tabs for BigQuery / Keboola / Jira) or the `agnes admin register-table` CLI; per-row "Manage access" deep-links to `/admin/access` for granting tables to user groups via `resource_grants(group, ResourceType.TABLE, table_id)`.
+Admins manage per-source registrations through the `/admin/tables` UI (per-connector tabs for BigQuery / Keboola / Jira) or the `agnes admin register-table` CLI; per-row "Manage access" deep-links to `/admin/access` for granting tables to user groups via `resource_grants(group, ResourceType.TABLE, table_id)` (server-side query access; distribution to laptops goes through data packages — see *Admin: which tables auto-sync to whom* below).
 
 Analysts get a closed loop with Claude Code: `agnes init` writes `<workspace>/.claude/settings.json` with a SessionStart hook (a detached `agnes update --quiet` that converges the CLI, workspace, plugins and pulls fresh RBAC-filtered parquets) and a SessionEnd hook (`agnes push --quiet`) so every session starts current and ends with the session log uploaded back.
 
@@ -115,9 +115,9 @@ Hooks live at workspace level so they only fire in this analyst workspace, not i
 The auto-sync set per analyst is the intersection of:
 
 1. Tables with `query_mode IN ('local', 'materialized')` — these have parquets on disk and end up in the manifest
-2. Tables granted to one of the analyst's groups via `resource_grants(group, ResourceType.TABLE, table_id)` (see [`docs/RBAC.md`](docs/RBAC.md))
+2. Tables that belong to a **data package** granted to one of the analyst's groups (`resource_grants(group, 'data_package', <package-id>)`, see [`docs/RBAC.md`](docs/RBAC.md)). A direct per-table grant (`ResourceType.TABLE`) still controls who may *query* a table server-side, but no longer puts it in anyone's manifest.
 
-To enroll a new table for auto-sync, register it (or update its `query_mode`) and grant it to the relevant groups in `/admin/access`. New analysts get the same set on their next `agnes pull`.
+To enroll a new table for auto-sync, register it (or update its `query_mode`), add it to a data package (`agnes admin data-package add-table`) and grant the package to the relevant groups as **required** in `/admin/access` (`agnes admin grant create <group> data_package <package-id> --requirement required`). Required packages are always downloaded; an `available` grant (the default) puts the package in the stack — queryable server-side — but its tables are only pulled locally once the analyst subscribes with `agnes stack add data_package <package-id>`. New analysts get the same required set on their next `agnes pull`.
 
 For BigQuery, register a `query_mode='materialized'` table with a SQL body:
 
@@ -126,7 +126,7 @@ agnes admin register-table orders_90d \
     --source-type bigquery \
     --query-mode materialized \
     --query @docs/queries/orders_90d.sql \
-    --schedule "every 6h"
+    --sync-schedule "every 6h"
 ```
 
 The scheduler runs the query through the DuckDB BigQuery extension on each tick that's due, writes the result as a parquet, and the analyst picks it up on the next `agnes pull`. Cost guardrail: `data_source.bigquery.max_bytes_per_materialize` (default 10 GiB) — operations exceeding the BQ dry-run estimate are skipped.
@@ -138,7 +138,7 @@ The scheduler runs the query through the DuckDB BigQuery extension on each tick 
 python3 -m venv .venv && source .venv/bin/activate
 
 # Install dependencies
-uv pip install ".[dev,server]"
+uv pip install ".[dev,server,extraction,session-analysis]"
 
 # Run FastAPI locally with hot reload
 uvicorn app.main:app --reload
@@ -160,12 +160,15 @@ pytest tests/ connectors/ -v                         # everything, ~12 min
 ├── app/                    # FastAPI application
 │   ├── main.py             # App setup, router registration
 │   ├── api/                # REST API (sync, data, catalog, admin, auth)
-│   ├── auth/               # Auth providers (Google OAuth, email magic link, desktop JWT)
+│   ├── auth/               # Auth providers (Google, Microsoft, Keboola, generic SSO, email magic link, password, desktop JWT)
 │   └── web/                # HTML dashboard routes
 ├── connectors/             # Data source connectors (extract.duckdb contract)
 │   ├── keboola/            # Keboola: extractor.py (DuckDB extension) + client.py (fallback)
 │   ├── bigquery/           # BigQuery: extractor.py (remote-only via DuckDB BQ extension)
-│   └── jira/               # Jira: webhook + incremental parquet → extract.duckdb
+│   ├── jira/               # Jira: webhook + incremental parquet → extract.duckdb
+│   ├── databricks/         # Databricks: SQL-warehouse materialization + per-query remote execution
+│   ├── snowflake/          # Snowflake: materialized extracts + per-query remote execution
+│   └── sharepoint/, mcp/, internal/, llm/  # documents, universal MCP, self-telemetry, LLM extraction client
 ├── cli/                    # CLI tool (`agnes pull`, `agnes query`, `agnes admin`)
 ├── services/               # Standalone services (scheduler, telegram_bot, apps_runner sidecar, etc.)
 ├── scripts/                # Utility + migration scripts

@@ -72,6 +72,7 @@ const toasts = [];
 const handlers = {};
 let _uploadStatus = 200;
 let _uploadDetail = "nope";
+let _uploadDeliveryWarning = null;
 let _overlayOpen = false;
 
 // Stand-ins for chat_errors.js's real requestErrorCopy/requestErrorTone
@@ -161,7 +162,7 @@ async function fetch(url, opts) {
     ok: _uploadStatus === 200,
     status: _uploadStatus,
     json: async () => (_uploadStatus === 200
-      ? { workspace_path: "uploads/" + name, filename: name }
+      ? { workspace_path: "uploads/" + name, filename: name, delivery_warning: _uploadDeliveryWarning }
       : { detail: _uploadDetail }),
   };
 }
@@ -322,6 +323,99 @@ def test_pasted_image_uploads_and_becomes_a_ready_attachment():
     assert out["ready"][0] in out["text"]
     # take() empties the strip in the same tick the composer clears.
     assert out["stripHiddenAfterTake"] is True
+
+
+# ---------------------------------------------------------------------------
+# delivery_warning — a file too big for a running engine sandbox (TEAG-95)
+# ---------------------------------------------------------------------------
+
+
+def test_delivery_warning_from_server_renders_next_to_the_chip():
+    """The server (app/api/chat_uploads.py) decided this file cannot reach an
+    already-running engine-backed sandbox and said so in the response; the
+    client must show it BEFORE the message is sent, not leave the only
+    surface to the agent's own after-the-fact note."""
+    out = _run("""
+      (async () => {
+        _uploadDeliveryWarning = "This file is larger than 640 KB. If you're "
+          + "adding it to a conversation that's already running, it can't "
+          + "reach the sandbox there — start a new conversation to use it.";
+        paste([png]);
+        const taken = ChatAttachments.take();
+        await ChatAttachments.settle(taken);
+        ChatAttachments.restore(taken);
+        const note = strip.kids.find((k) => k.className === "cloud-chat-attachment-delivery-warning");
+        console.log(JSON.stringify({
+          chips: strip.kids.length,
+          noteText: note ? note.textContent : null,
+        }));
+      })();
+    """)
+    assert out["chips"] == 2, "the chip and its warning note are both in the strip"
+    assert out["noteText"] == (
+        "This file is larger than 640 KB. If you're adding it to a conversation "
+        "that's already running, it can't reach the sandbox there — start a "
+        "new conversation to use it."
+    )
+
+
+def test_a_send_that_beats_the_upload_still_shows_the_delivery_warning():
+    """Devin Review on #2697: submit takes the chips synchronously, so a
+    warning that lands after take() had no strip to render into and the turn
+    went out silently. settle() now says it, once, before the send."""
+    out = _run("""
+      (async () => {
+        _uploadDeliveryWarning = "This file is larger than 640 KB. Start a new conversation to use it.";
+        paste([png]);
+        const taken = ChatAttachments.take();       // the send beat the upload
+        const { ready } = await ChatAttachments.settle(taken);
+        console.log(JSON.stringify({ ready: ready.length, toasts }));
+      })();
+    """)
+    assert out["ready"] == 1
+    assert [t for t in out["toasts"] if t[1] == "warn"] == [
+        ["This file is larger than 640 KB. Start a new conversation to use it.", "warn"]
+    ], out["toasts"]
+
+
+def test_a_warning_already_shown_under_the_chip_is_not_toasted_again():
+    """The common order — the upload finished, the note rendered under the
+    chip, the reader saw it, then pressed send — must not repeat it."""
+    out = _run("""
+      (async () => {
+        _uploadDeliveryWarning = "This file is larger than 640 KB. Start a new conversation to use it.";
+        paste([png]);
+        let tries = 0;
+        while (!strip.kids.some((k) => k.className === "cloud-chat-attachment-delivery-warning") && tries++ < 50) {
+          await new Promise((r) => setTimeout(r, 1));
+        }
+        const shown = strip.kids.some((k) => k.className === "cloud-chat-attachment-delivery-warning");
+        const taken = ChatAttachments.take();
+        await ChatAttachments.settle(taken);
+        console.log(JSON.stringify({ shown, toasts }));
+      })();
+    """)
+    assert out["shown"] is True, "precondition: the note rendered under the chip before the send"
+    assert [t for t in out["toasts"] if t[1] == "warn"] == [], out["toasts"]
+
+
+def test_no_delivery_warning_note_for_an_ordinary_upload():
+    """The common case — a small file, or the docker provider — renders no
+    note; `delivery_warning` is additive and absent by default."""
+    out = _run("""
+      (async () => {
+        paste([png]);
+        const taken = ChatAttachments.take();
+        await ChatAttachments.settle(taken);
+        ChatAttachments.restore(taken);
+        console.log(JSON.stringify({
+          chips: strip.kids.length,
+          hasNote: strip.kids.some((k) => k.className === "cloud-chat-attachment-delivery-warning"),
+        }));
+      })();
+    """)
+    assert out["chips"] == 1
+    assert out["hasNote"] is False
 
 
 def test_clipboard_carrying_text_too_keeps_the_text():

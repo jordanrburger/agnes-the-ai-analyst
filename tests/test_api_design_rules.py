@@ -241,6 +241,12 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # call retries. An admin has to see WHICH, and a bodyless 204 cannot
         # say. response_model=SubscriptionTeardownResult.
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
+        # Library membership remove returns the row's authoritative,
+        # post-removal `access` block (spec §5.2: "never the request's own
+        # optimistic guess") — the same reason `agnes library remove` prints
+        # the resulting state rather than a bare confirmation. A bodyless
+        # 204 cannot report that.
+        "/api/library/{kind}/{item_id}/membership",
     }
 )
 
@@ -295,6 +301,10 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/auth/logout",
         # Subscription upsert — sets per-table enabled flags, not a pure create
         "/api/sync/table-subscriptions",
+        # Saved-view upsert — saving a name that already exists REPLACES that
+        # view (two identical names in a dropdown are worse than an
+        # overwrite), so the same call is as often an edit as a create.
+        "/api/admin/sessions/views",
         # Auth flows — 200 is conventional for token/session responses
         "/auth/email/verify",
         "/auth/password/reset",
@@ -430,6 +440,7 @@ def test_admin_mutating_endpoints_all_require_admin():
     it without explicit security sign-off.
     """
     from fastapi.routing import APIRoute
+
     from app.auth.access import require_admin, require_admin_all_surface
     from app.main import create_app
 

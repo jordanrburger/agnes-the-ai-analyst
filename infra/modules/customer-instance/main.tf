@@ -219,6 +219,34 @@ locals {
     var.kai_agent_e2b_key_secret,
   ])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets))) : toset([])
 
+  # What each VM's startup script receives as `runtime_secret_env`: the
+  # module-wide map plus the instance's own, the latter winning.
+  merged_runtime_secret_env = {
+    for inst in local.all_instances :
+    inst.name => merge(var.runtime_secret_env, inst.runtime_secret_env)
+  }
+
+  # Per-VM additions to runtime_secret_env: the secret names that appear on
+  # some instance's own map and nowhere else this module already grants.
+  # Subtracting here rather than teaching every other set about this one
+  # keeps the dependency one-directional — the sets below are computed
+  # without knowing per-VM maps exist, so adding one can never turn an
+  # existing grant into the duplicate (project, secret, role, member)
+  # binding that errors the apply with "already exists".
+  per_vm_runtime_secret_env_keys = setsubtract(
+    toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])),
+    setunion(
+      toset(keys(var.runtime_secret_env)),
+      toset(keys(var.runtime_secret_env_multiline)),
+      toset(var.runtime_secrets),
+      local.dispatcher_secrets,
+      local.kai_agent_secrets,
+      local.per_instance_oauth_secrets,
+      local.otlp_secrets,
+      local.datadog_secrets,
+    ),
+  )
+
   # Opt-in OTLP export: the per-VM headers secret, granted only for the VMs
   # that name one. Secrets already granted through the runtime maps,
   # runtime_secrets, the dispatcher, the engine or the OAuth clients are
@@ -452,6 +480,18 @@ resource "google_secret_manager_secret_iam_member" "vm_runtime_env" {
   for_each  = var.runtime_secret_env
   project   = var.gcp_project_id
   secret_id = each.key
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.vm.email}"
+}
+
+# Same grant for secret names that only a per-VM `runtime_secret_env` map
+# names. The shared VM SA means the grant is module-wide even though the
+# .env line is not — per-VM scopes which instance HOLDS the value, not which
+# one could read it (see the OAuth note below).
+resource "google_secret_manager_secret_iam_member" "vm_runtime_env_per_vm" {
+  for_each  = local.per_vm_runtime_secret_env_keys
+  project   = var.gcp_project_id
+  secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
@@ -735,7 +775,7 @@ resource "google_compute_instance" "vm" {
 
   boot_disk {
     initialize_params {
-      image = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+      image = var.boot_image
       size  = each.value.disk_size_gb
       type  = "pd-ssd"
     }
@@ -799,15 +839,30 @@ resource "google_compute_instance" "vm" {
     # 2026-08) — the app-visible value rides `instance_branding_b64`'s
     # `data_source.type` first-boot seed instead. See
     # `instance_data_source_map` above.
-    data_source                     = var.data_source
-    keboola_stack_url               = var.keboola_stack_url
+    data_source       = var.data_source
+    keboola_stack_url = var.keboola_stack_url
+    # #2515 credential-endpoint egress. Assembled here rather than in the
+    # shell so "which leaves are pinned" is reviewable in the plan diff, and
+    # so an instance with no `keboola_stack_url` renders an empty string
+    # (= nothing pinned) instead of three locks pointing at "".
+    config_endpoint_locks = join(",", compact(concat(
+      var.pin_keboola_endpoints && var.keboola_stack_url != "" ? [
+        "data_source.keboola.stack_url=${var.keboola_stack_url}",
+        "auth.keboola.stack_url=${var.keboola_stack_url}",
+        "auth.keboola.oauth_host=${var.keboola_stack_url}",
+      ] : [],
+      [var.config_endpoint_locks],
+    )))
+    llm_base_url_host_allowlist     = var.llm_base_url_host_allowlist
     seed_admin_email                = var.seed_admin_email
     seed_admin_password             = var.enable_seed_password ? var.seed_admin_password : ""
     role                            = each.value.role
     oauth_client_id_secret_name     = try(local.per_vm_oauth[each.value.name].id, "")
     oauth_client_secret_secret_name = try(local.per_vm_oauth[each.value.name].secret, "")
-    runtime_secret_env              = var.runtime_secret_env
-    runtime_secret_env_multiline    = var.runtime_secret_env_multiline
+    # Per-VM entries win, by secret name AND by destination env var — see
+    # local.merged_runtime_secret_env for why the second half is not free.
+    runtime_secret_env           = local.merged_runtime_secret_env[each.value.name]
+    runtime_secret_env_multiline = var.runtime_secret_env_multiline
     # home_route / studio_enabled are likewise NOT forwarded as separate
     # template vars (D1, 2026-08) — see the theme note above; both
     # ride instance_branding_b64 now.
@@ -986,6 +1041,23 @@ resource "google_compute_instance" "vm" {
       condition     = each.value.kai_sandbox_warm_pool >= 0 && each.value.kai_sandbox_warm_pool <= 64 && floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool
       error_message = "kai_sandbox_warm_pool on instance ${each.value.name} must be a whole number of containers between zero and 64 — the gateway reads anything outside that range as 0 and runs no pool at all."
     }
+
+    # Two secrets may not target one env var on the same VM. The plain and
+    # multiline maps write into one .env namespace, and the fetch block names
+    # its shell variables after the destination — so the later fetch wins and
+    # both emitted lines carry it, ordered by the secret names rather than by
+    # any stated precedence. Refused rather than resolved: neither has a
+    # defensible winner.
+    precondition {
+      condition = length(concat(
+        values(local.merged_runtime_secret_env[each.value.name]),
+        values(var.runtime_secret_env_multiline),
+        )) == length(distinct(concat(
+          values(local.merged_runtime_secret_env[each.value.name]),
+          values(var.runtime_secret_env_multiline),
+      )))
+      error_message = "Two secrets target the same env var on instance ${each.value.name}. runtime_secret_env (module-wide + per-VM) and runtime_secret_env_multiline share one .env namespace, so every destination across all three must be distinct."
+    }
   }
 
   # Ensure VM SA has read access to required secrets BEFORE the VM boots — otherwise
@@ -995,6 +1067,13 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm_session,
     google_secret_manager_secret_iam_member.vm_runtime,
     google_secret_manager_secret_iam_member.vm_runtime_env,
+    google_secret_manager_secret_iam_member.vm_runtime_env_per_vm,
+    # Both can OWN the grant for a secret a per-VM plain map also names:
+    # per_vm_runtime_secret_env_keys subtracts them to avoid a duplicate
+    # binding, so without these the VM waits for an empty collection and the
+    # plain fetch loop can 403 into an empty value.
+    google_secret_manager_secret_iam_member.vm_runtime_env_multiline,
+    google_secret_manager_secret_iam_member.vm_otlp,
     google_secret_manager_secret_iam_member.vm_oauth,
     google_secret_manager_secret_iam_member.vm_dispatcher,
     google_secret_manager_secret_iam_member.vm_kai_agent,

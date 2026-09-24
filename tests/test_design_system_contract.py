@@ -1871,3 +1871,224 @@ def test_a_table_wrap_gives_firefox_a_scrollbar_it_can_see():
         "scrollbar-width must not be declared ungated — Chrome would drop the "
         "::-webkit-* rules and go back to an overlay bar"
     )
+
+
+# ── Every stylesheet closes what it opens ────────────────────────────────
+#
+# CSS has no parse error. A rule whose `}` is missing swallows everything
+# after it into its own declaration block, and the browser drops the lot in
+# silence: `issue_pages.css` lost its `.iss-md th` brace while that rule was
+# the last in the file (harmless — the parser closes at EOF), and the next
+# PR appended 100 lines of reply-box styling behind it. The reply box shipped
+# with CodeMirror's bare defaults — monospace, no padding, no border — and
+# nothing failed. This is the guard that would have caught it.
+#
+# What is asserted is the SWALLOW, not the brace count: a later append can
+# restore the balance while leaving every rule in between inside a
+# declaration block, so counting alone goes green on the same bug. A rule
+# opened inside another rule is the failure itself, whether the file balances
+# or not.
+
+_OWN_STYLESHEETS = sorted((STATIC / "css").glob("*.css")) + [STATIC / "style-custom.css"]
+
+
+def _scan_braces(css: str) -> dict:
+    """`{"depth", "swallowed", "underflowed"}` for one stylesheet.
+
+    `swallowed` is every `(line, selector, enclosing_selector)` where a rule
+    opens inside a *declaration* block — an at-rule body (`@media`,
+    `@supports`) holds rules by definition and is transparent here.
+    Comments and quoted strings are skipped, so a brace in prose or in
+    `content: "}"` is not a brace.
+    """
+    swallowed: list[tuple[int, str, str]] = []
+    stack: list[str] = []
+    underflowed = False
+    depth = line = 0
+    buf = ""
+    quote = ""
+    i, n = 0, len(css)
+    while i < n:
+        ch = css[i]
+        if ch == "\n":
+            line += 1
+        if quote:
+            buf += ch
+            if ch == "\\":
+                buf += css[i + 1 : i + 2]
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+            buf += ch
+        elif css.startswith("/*", i):
+            end = css.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            line += css.count("\n", i, end)
+            i = end
+            continue
+        elif ch == "{":
+            selector = buf.strip()
+            buf = ""
+            if stack and not stack[-1].startswith("@"):
+                swallowed.append((line + 1, selector, stack[-1]))
+            stack.append(selector)
+            depth += 1
+        elif ch == ";":
+            # A `;` ends a declaration, so what follows starts a selector.
+            # Without this a swallowed rule is reported with the enclosing
+            # rule's declarations glued to the front of its name.
+            buf = ""
+        elif ch == "}":
+            buf = ""
+            if stack:
+                stack.pop()
+            depth -= 1
+            if depth < 0:
+                underflowed = True
+        else:
+            buf += ch
+        i += 1
+    return {"depth": depth, "swallowed": swallowed, "underflowed": underflowed}
+
+
+def _blank(m: re.Match) -> str:
+    """Whatever matched, as spaces. Blanking rather than deleting is what
+    keeps a reported line number pointing where the editor does."""
+    return re.sub(r"[^\n]", " ", m.group(0))
+
+
+_JINJA_COMMENT_RE = re.compile(r"\{#.*?#\}", re.DOTALL)
+_JINJA_TAG_RE = re.compile(r"\{%.*?%\}|\{\{.*?\}\}", re.DOTALL)
+_SCRIPT_RE = re.compile(r"<script\b.*?</script\s*>", re.DOTALL | re.IGNORECASE)
+_STYLE_RE = re.compile(r"<style[^>]*>(.*?)</style\s*>", re.DOTALL | re.IGNORECASE)
+
+
+def _template_style_blocks(text: str) -> list[str]:
+    """Every `<style>` body in one template, with Jinja blanked out.
+
+    `{% … %}`, `{{ … }}` and `{# … #}` are braces to a brace scanner and are
+    not CSS, so they are replaced by spaces — spaces, not removed, so a line
+    number still points where the editor does. Jinja comments and `<script>`
+    bodies go first, because both can contain the text `<style>` (skills.html's
+    head comment does, and it is what a naive extractor trips on).
+    """
+    text = _SCRIPT_RE.sub(_blank, _JINJA_COMMENT_RE.sub(_blank, text))
+    blocks = []
+    for m in _STYLE_RE.finditer(text):
+        # Carry the newlines before the block along, so a reported line number
+        # is the one the template's own editor shows rather than an offset
+        # into the block.
+        lead = "\n" * text.count("\n", 0, m.start(1))
+        blocks.append(lead + _JINJA_TAG_RE.sub(_blank, m.group(1)))
+    return blocks
+
+
+def _swallow_sources() -> list[tuple[str, str]]:
+    """`(label, css)` for everything this guard covers: the stylesheet files,
+    and every `<style>` block in a template. The blocks are not an afterthought
+    — `{% block head_extra %}` is where CLAUDE.md puts a page's own CSS, so
+    they carry the identical failure mode and several run past 1000 lines."""
+    sources = [(str(p), p.read_text(encoding="utf-8")) for p in _OWN_STYLESHEETS]
+    for path in _all_html():
+        for n, css in enumerate(_template_style_blocks(path.read_text(encoding="utf-8")), 1):
+            sources.append((f"{path} <style> #{n}", css))
+    return sources
+
+
+@pytest.mark.parametrize("label,css", _swallow_sources(), ids=lambda v: v if "<" in v or v.endswith(".css") else "")
+def test_stylesheet_rules_are_never_swallowed(label: str, css: str) -> None:
+    scan = _scan_braces(css)
+    if scan["swallowed"]:
+        line, selector, enclosing = scan["swallowed"][0]
+        raise AssertionError(
+            f"{label}:{line} — `{selector}` opens inside `{enclosing}`'s "
+            f"declaration block, so it and everything after it are dropped in "
+            f"silence. Almost always a missing `}}` on the enclosing rule. "
+            f"(If a sheet ever means to use CSS nesting, this guard has to "
+            f"learn the difference first — none does today.)"
+        )
+    assert not scan["underflowed"], (
+        f"{label} closes a brace it never opened; the rules around it are not "
+        f"nested the way they read."
+    )
+    assert scan["depth"] == 0, (
+        f"{label} ends at brace depth {scan['depth']}, not 0 — a rule is left "
+        f"open at the end of the file."
+    )
+
+
+def test_swallow_guard_catches_what_counting_misses() -> None:
+    """The guard is worth only what it detects, so prove it on both shapes:
+    the one that shipped (a dropped `}`, net-unbalanced) and the one a later
+    append turns it into (net-balanced, still swallowed)."""
+    dropped = ".a {\n  color: red;\n\n.b {\n  color: blue;\n}\n"
+    assert _scan_braces(dropped)["depth"] == 1
+    assert [s[1] for s in _scan_braces(dropped)["swallowed"]] == [".b"]
+
+    # The same bug after something else closed the count: green under any
+    # brace-counting check, still every rule inside `.a`.
+    rebalanced = dropped + "}\n.c {\n  color: green;\n}\n"
+    assert _scan_braces(rebalanced)["depth"] == 0
+    assert [s[1] for s in _scan_braces(rebalanced)["swallowed"]] == [".b"]
+
+    fixed = ".a {\n  color: red;\n}\n.b {\n  color: blue;\n}\n"
+    assert _scan_braces(fixed) == {"depth": 0, "swallowed": [], "underflowed": False}
+
+    # An at-rule body holds rules, so a rule inside one is not swallowed.
+    media = "@media (min-width: 40em) {\n  .a { color: red; }\n}\n"
+    assert _scan_braces(media)["swallowed"] == []
+
+    # A brace inside a comment or a string is not a brace.
+    assert _scan_braces('.a { content: "}"; }')["depth"] == 0
+    assert _scan_braces("/* } */ .a { color: red; }")["depth"] == 0
+    assert _scan_braces(".a { color: red; }}")["underflowed"] is True
+
+
+def test_template_style_extraction_survives_jinja_and_script() -> None:
+    """The template half of the guard is only as good as what it hands the
+    scanner, and both of these shapes exist in this tree today."""
+    # `{{ … }}` is two opening braces to a brace scanner and is not CSS.
+    tpl = "<style>\n  .a { width: {{ w }}px; }\n</style>"
+    assert _scan_braces(_template_style_blocks(tpl)[0])["depth"] == 0
+
+    # The literal text `<style>` inside a Jinja comment is not a style block.
+    # skills.html's head comment says "What stays in the <style> below …".
+    tpl = "{# see the <style> below #}\n<style>\n  .a { color: red; }\n</style>"
+    assert len(_template_style_blocks(tpl)) == 1
+
+    # Blanking rather than deleting keeps the line numbers honest.
+    tpl = "<style>\n{% if x %}\n{% endif %}\n.a {\n  color: red;\n.b { color: blue; }\n</style>"
+    swallowed = _scan_braces(_template_style_blocks(tpl)[0])["swallowed"]
+    assert [(line, sel) for line, sel, _ in swallowed] == [(6, ".b")], (
+        "line 6 is `.b` in the TEMPLATE, counting the `<style>` line itself"
+    )
+
+
+def test_issue_editor_reads_the_drawer_field_it_is_mounted_in() -> None:
+    """`.iss-editor` carries no copy of the field's padding or font size: it
+    reads `--ds-field-*` off the `.ds-drawer__field` it is mounted inside
+    (issue_editor.js inserts the view as the textarea's sibling). Both halves
+    of that are load-bearing, and neither is visible from the other file — a
+    reply box whose `min-height` lost its token collapses to one line."""
+    drawer = (STATIC / "css" / "drawer.css").read_text(encoding="utf-8")
+    declares = _css_rules_in_context(drawer)
+    field = [body for _, sel, body in declares if sel == ".ds-drawer__field"]
+    assert field, "drawer.css no longer has a `.ds-drawer__field` rule"
+    for token in ("--ds-field-pad", "--ds-field-pad-y", "--ds-field-font-size"):
+        assert any(f"{token}:" in body for body in field), (
+            f"`{token}` must be declared on `.ds-drawer__field` — "
+            f"issue_pages.css reads it for the reply editor's box"
+        )
+
+    # And the reply textarea is rendered through the macro that wraps it in
+    # that field, which is what puts the editor inside one.
+    drawer_tpl = (TEMPLATES / "_issue_detail_drawer.html").read_text(encoding="utf-8")
+    assert 'ds.drawer_field(id="iss-comment-body"' in drawer_tpl, (
+        "the reply box must stay a `ds.drawer_field`; mounted anywhere else "
+        "the editor loses the --ds-field-* values it sizes itself from"
+    )
+    macro = (TEMPLATES / "_components.html").read_text(encoding="utf-8")
+    assert 'class="ds-drawer__field' in macro, "drawer_field no longer emits .ds-drawer__field"

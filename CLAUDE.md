@@ -35,7 +35,12 @@ Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/
 │   ├── keboola/            # Keboola: extractor.py (DuckDB extension) + client.py (fallback)
 │   ├── bigquery/           # BigQuery: extractor.py (remote-only via DuckDB BQ extension)
 │   ├── jira/               # Jira: webhook + incremental parquet → extract.duckdb
-│   └── databricks/         # Databricks: SQL-warehouse materialization, per-query remote execution, UC metric-view sync
+│   ├── databricks/         # Databricks: SQL-warehouse materialization, per-query remote execution, UC metric-view sync
+│   ├── snowflake/          # Snowflake: materialized extracts + per-query remote execution (DuckDB community extension)
+│   ├── sharepoint/         # SharePoint: document crawl + ACL sync (rows describe documents, not tables)
+│   ├── mcp/                # Universal MCP connector: ingests data from any external MCP server
+│   ├── internal/           # Agnes serving its own telemetry tables through the same query plumbing
+│   └── llm/                # Provider-agnostic structured-extraction LLM client (Anthropic, OpenAI-compatible, Vertex)
 ├── cli/                    # CLI tool (`agnes pull`, `agnes query`, `agnes admin`)
 ├── app/auth/               # Authentication (FastAPI-based providers)
 ├── services/               # Standalone services (scheduler, telegram_bot, apps_runner sidecar, etc.)
@@ -126,7 +131,20 @@ What stops the orphan existing is the connector side: every
 `rebuild_from_registry` disarms the row (`src/remote_attach_cleanup.py`) on its
 nothing-to-build branches rather than returning `skipped` with the file
 untouched. Nothing deletes the extract directory or an existing `sync_state`
-row — this change withholds rather than deletes; see #2606.
+row — this change withholds rather than deletes.
+
+A `sync_state` row an earlier rebuild already wrote is therefore still on
+disk, and telling it apart from a live table's used to be impossible:
+`sync_state.table_id` holds a `table_registry.id` OR a bare table name, with
+nothing recording which, so an orphan keyed by a name that equals a live
+table's id resolved onto that table on every reader. `sync_state.key_kind`
+(#2606) is that provenance — `'id'` / `'name'` / `'unknown'`, written by the
+one resolver that decides the key (`src/sync_state_key.py`) and honoured by
+the one helper every reader resolves through. Postgres-only under the A3
+ratchet; an `'unknown'` row, which is every row on the DuckDB app-state
+backend, keeps the legacy id-first/name-second resolution until its next sync
+stamps it. A name-keyed row no registry row backs is an orphan, and an orphan
+is not manifested and not mirrored.
 
 Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
 
@@ -208,9 +226,17 @@ five ordered rules — explicit user feedback outranks a recorded error, which
 outranks everything inferred from the transcript — and stores which rule won
 on every row, so a surprising verdict is always traceable. Storage
 (`session_facets`, Postgres-only under the A3 ratchet) is cached on
-`(source, thread_id, conversation_end)` so a conversation is billed one LLM
+`(source, thread_id, conversation_end, prompt_version)` so a conversation is billed one LLM
 call only when it actually changes; off by default via
-`session_analysis.enabled`. Full reference: [`docs/session-analysis.md`](docs/session-analysis.md).
+`session_analysis.enabled`. A second increment layers leaf-topic clustering
+on top, in four more Postgres-only tables (migration `0146`): an hourly
+`session-topics-assign` LIGHT-lane job embeds distilled facet text (never raw
+transcripts) and assigns it to the active KMeans run. It job-chains a
+`session-topics-fit` refit under a fixed idempotency key, rather than cron,
+when the run goes stale or drifts, and both are gated separately
+(`session_analysis.clustering.enabled`) behind the `agnes[embeddings]` extra
+(the `-rich` image) for the embedding model and scikit-learn. Full reference:
+[`docs/session-analysis.md`](docs/session-analysis.md).
 
 ## Configuration
 
@@ -224,7 +250,8 @@ Table definitions: DuckDB `table_registry` table in `system.duckdb`.
 # Setup
 python3 -m venv .venv && source .venv/bin/activate
 # `extraction` + `session-analysis` are not optional for the test lanes: the
-# image installs them, so without them ~31 tests fail locally with
+# image installs both and CI's test shards install `dev server extraction`
+# (`.github/workflows/ci.yml`), so without them tests fail locally with
 # `extraction_dependencies_missing` while CI is green.
 uv pip install ".[dev,server,extraction,session-analysis]"
 # Changed a dependency in pyproject.toml? Re-lock and commit uv.lock — the
@@ -233,6 +260,27 @@ uv lock
 
 # Run FastAPI locally
 uvicorn app.main:app --reload
+
+# A DOCUMENTATION-ONLY change needs no lane at all. Run the cheap guards that
+# actually cover docs and stop there — they finish in seconds:
+#   python3 scripts/verify_syncmap.py
+#   .venv/bin/pytest tests/test_changelog_integrity.py tests/test_document_links.py \
+#                    tests/test_ci_docs_only_change.py -q
+# A lane over prose buys nothing CI is not about to compute, and on a shared
+# host it is actively harmful: an over-parallelised lane produces phantom
+# failures that cost more to disprove than the run was worth.
+#
+# What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
+# pull request or merge-queue entry as markdown-only when every changed path is
+# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
+# `changelog.d/`. Such a diff skips the 16-job matrix and `docker-build` and
+# runs only the `docs-tests` job: the test files whose string literals name the
+# changed tree (or a `*.md` glob), plus the fixed doc guards. Anything else
+# runs the full suite: a non-markdown file under `docs/` or `.claude/`, a
+# markdown file that non-test Python code names (`docs/api-reference.md` is
+# rendered by the web and CLI, root `CLAUDE.md`/`README.md` are named too),
+# and every push to `main`. `release.yml` keeps its own, older
+# rule (`scripts/ci/docs_only_change.py`) for whether to build an image.
 
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
 # tests are CI's job on every push (see CONTRIBUTING.md → "Test lanes").
@@ -477,12 +525,14 @@ Agnes ingests admin-registered Claude Code marketplaces (git repos cloned nightl
 
 Full reference — ingestion, the served endpoint, RBAC filtering, user registration inside Claude Code: [`docs/marketplace.md`](docs/marketplace.md). Content-authoring side (`marketplace-metadata.json`): [`docs/curated-marketplace-format.md`](docs/curated-marketplace-format.md).
 
+The unified Library ([`docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md`](docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md) §5.1-§5.2) sits above the marketplace, stack and store: `app/library_model.py::build_library_model` is the single derivation the `/library` page, `GET /api/library*`, and `agnes library list|show|add|remove|upload` all call, so a row's name, owner, sharing and access state can never disagree across surfaces — see [`docs/cli-library.md`](docs/cli-library.md).
+
 ## Access control
 
 Two layers, no role hierarchy:
 
 - `user_groups` — named groups. `Admin` (god-mode short-circuit on every authorization check) and `Everyone` (auto-membership) are seeded as `is_system=TRUE`.
-- `user_group_members` — `(user_id, group_id, source)`; `source` segregates writers so Google's nightly sync doesn't clobber admin-added members.
+- `user_group_members` — `(user_id, group_id, source)`; `source` segregates writers so the sign-in-time Google/Microsoft group sync doesn't clobber admin-added members.
 - `resource_grants` — generic `(group, resource_type, resource_id)` triples for any entity-scoped grant.
 
 Gate endpoints with `Depends(require_admin)` (app-level mutations) or `Depends(require_resource_access(ResourceType.X, "{path}"))` (entity-scoped), both from `app.auth.access`. Add a resource type by extending the `ResourceType` `StrEnum` and registering a `ResourceTypeSpec` (with a `list_blocks` projection delegate) in `app/resource_types.py` — no DB migration.
@@ -499,7 +549,7 @@ New connector = `connectors/<name>/extractor.py` producing `extract.duckdb + dat
 ### Authentication
 Auth providers in `app/auth/` (FastAPI-based):
 - **Google**: OAuth via Google (Workspace group memberships pulled at sign-in — see [`docs/auth-groups.md`](docs/auth-groups.md) for the GCP setup checklist + the `security` label gotcha)
-- **Microsoft**: OAuth via Microsoft Entra ID, single-tenant *enforced* — the reserved `common`/`organizations`/`consumers` endpoints are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/memberOf`, `source='microsoft_sync'`) mirrors Google's, gated off by default (`auth.microsoft.group_sync_enabled`); a tenant is not an identity boundary on its own, so pin `auth.allowed_domain` (see [`docs/auth-microsoft-oauth.md`](docs/auth-microsoft-oauth.md))
+- **Microsoft**: OAuth via Microsoft Entra ID, single-tenant *enforced* — the reserved `common`/`organizations`/`consumers` endpoints are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`) mirrors Google's, gated off by default (`auth.microsoft.group_sync_enabled`); a tenant is not an identity boundary on its own, so pin `auth.allowed_domain` (see [`docs/auth-microsoft-oauth.md`](docs/auth-microsoft-oauth.md))
 - **Email**: magic link (itsdangerous token)
 - **Keboola**: OAuth via the Keboola stack (project-bound; optional `X-StorageApi-Token` header auth for existing users, switch-gated)
 - **Desktop**: JWT for API
@@ -533,7 +583,7 @@ A hosted app can also declare **app-owned tables** and append rows to them (`agn
 ### Connector Pattern
 - **Keboola**: `connectors/keboola/extractor.py` uses the DuckDB Keboola extension, falls back to `client.py` (legacy Storage API wrapper).
 - **BigQuery**: `connectors/bigquery/extractor.py` uses the DuckDB BQ extension (remote-only, no download).
-- **Jira**: `connectors/jira/webhook.py` → `incremental_transform.py` → `extract_init.py` updates `_meta`.
+- **Jira**: `app/api/jira_webhooks.py` → `connectors/jira/service.py` → `incremental_transform.py` → `extract_init.py` updates `_meta`.
 - **Databricks**: `connectors/databricks/extractor.py` materializes registered SQL on a SQL warehouse (Statement Execution API → Arrow → parquet, no SDK); `remote.py` ships an analyst's statement to the warehouse per query for `query_mode='remote'` rows; `attach.py` + `extract_init.py` optionally ATTACH Unity Catalog into DuckDB (`uc_catalog`/`delta`, opt-in, experimental) so remote rows can be JOINed locally; `semantic_layer.py` mirrors Unity Catalog metric views into `metric_definitions` (`source='databricks_semantic_layer'`, scoped prune per workspace).
 
 ### LLM cost accounting (`src/llm_pricing.py`)
@@ -546,7 +596,7 @@ surfaces share ONE definition of a chargeable token via `budget_tokens()`:
 `input + output + cache_creation`, cache reads excluded. The chat path
 records all four kinds per message (`chat_messages.cache_read_tokens` /
 `cache_creation_tokens`, PG-only, migration `0092`), which is what makes
-`GET /api/admin/telemetry/chat-cost` (`agnes admin usage chat-cost`) a
+`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`; `usage` is a deprecated alias) a
 measurement rather than a model — see
 [`docs/observability.md`](docs/observability.md) → *Chat cost*. The same
 message row carries the turn's LLM latency as the secret broker measured
@@ -606,7 +656,7 @@ the right tool:
 | Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane impacted` → `--lane fast` → `/agnes-review`. The full suite is CI's job on the push. Fix and re-run each gate until it passes. |
 | Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
-| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, vendor-agnostic, scope discipline). Routes to the `agnes-conventions` playbooks. |
+| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
@@ -615,7 +665,7 @@ the right tool:
 `agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`
 + `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
 `agnes-decomposer` + `agnes-integrator` (the build team),
-`agnes-releaser` (release).
+`agnes-releaser` (release), `agnes-e2e-tester` (E2E/smoke verification).
 
 **Commands** (`.claude/commands/`): `/agnes-review`, `/agnes-build`.
 
@@ -665,8 +715,8 @@ closed vocabulary, never left undeclared — enforced by
 `tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, and
 `tests/test_audit_read_posture.py`.
 
-### Vendor-agnostic public repo — no customer-specific content
-This repo is the public source-available distribution. **Nothing customer-specific belongs in code, config defaults, comments, docs, commit messages, or PR titles/bodies** — no specific deployments or brands, cloud project IDs, internal hostnames, runbook paths, internal SA emails, or cross-references to private repos. Frame motivations abstractly ("behind a TLS-terminating reverse proxy"); use placeholders in examples (`example.com`, `<your-host>`, `<install-dir>`). Customer-specific automation lives in the private infra repos that *consume* this repo. Before opening a PR, scan the diff and PR body for customer-specific tokens.
+### Customer-specific content stays out of what ships
+The GitHub repository is private, so docs, PRs, commits and planning material may name Keboola's own private repositories (`keboola/agnes-fleet`, the infra repos) and Linear issues. What still matters is what ships: the Docker image is built from this repo and runs on every customer's instance, and the code is licensed source-available (PolyForm Small Business). Everything `.dockerignore` does not exclude reaches every customer — code, comments, config defaults, templates, and root-level files such as `README.md`, `CLAUDE.md` and `CHANGELOG.md` (and therefore every `changelog.d/` fragment). **Nothing that identifies one customer belongs there**: no customer or deployment names or brands, cloud project IDs, internal hostnames, service-account emails, instance slugs, or secrets. Frame motivations abstractly ("behind a TLS-terminating reverse proxy") and use placeholders (`example.com`, `<your-host>`, `<instance>`). `docs/`, `dev_docs/`, `.claude/`, `infra/`, `tests/` and `.github/` are excluded from the image: they may name internal systems and private repositories, but a specific customer instance is still written `<instance>` and no secret ever appears. Customer-specific automation lives in the private infra repos that *consume* this repo. Before opening a PR, scan the diff of shipped files for customer-specific tokens.
 
 ### Command & search UX standard
 Every user-facing read/find surface (CLI command, MCP tool, web search box)

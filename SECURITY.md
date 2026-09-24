@@ -22,9 +22,9 @@ detail to reproduce. We aim to acknowledge within a few business days.
 
 ## Supported versions
 
-Agnes is pre-1.0 and released continuously. Security fixes land on `main` and
+Agnes is released continuously. Security fixes land on `main` and
 ship in the next release (the `:stable` image tag and the corresponding
-`v0.X.Y` tag); older releases do not receive backports. Self-hosted operators
+`vX.Y.Z` tag); older releases do not receive backports. Self-hosted operators
 should track `:stable`.
 
 ## Scope
@@ -222,21 +222,24 @@ it — but within it, it acts as the user.
 Inside the sandbox the agent runs with `permission_mode="bypassPermissions"` and
 the full tool set (`app/chat/runner.py`). A subset of its calls does take a
 human-in-the-loop confirmation: under the `docker` provider an in-process
-`PreToolUse` gate suspends the call and raises an approval card for a Bash
+`PreToolUse` gate sees every tool call and routes it through one table
+(`_BUILTIN_GATES`), suspending the call and raising an approval card for a Bash
 command the workspace hook flags `ask` (recursive deletes, force pushes,
-`agnes admin …` and `agnes app …` mutations) and for any MCP tool not on the
-runner's read-only allowlist; under the `kai-agent` provider the engine raises
-its own approval events onto the same card. Everything else runs unasked, and
-there is still no allow/deny tool list. The other in-turn limits are a per-turn
-tool-call budget and an idle watchdog.
+`agnes admin …` and `agnes app …` mutations), for any MCP tool not on the
+runner's read-only allowlist, for `ExitPlanMode` — always, so an agent cannot
+approve its own plan — and for any builtin the table does not classify; under
+the `kai-agent` provider the engine raises its own approval events onto the same
+card. Everything else runs unasked, and there is still no allow/deny tool list.
+The other in-turn limits are a per-turn tool-call budget and an idle watchdog.
 
 Three scoping caveats, all deliberate:
 
 - **The gate is only as armed as the SDK allows.** Where the installed
   `claude-agent-sdk` supports no `PreToolUse` hook at all, nothing is
-  registered and every tool call — Bash and MCP — runs unasked; the runner logs
-  it loudly. Where the SDK's `HookMatcher` takes no `timeout`, the gate cannot
-  block safely and instead DENIES what it would have asked about.
+  registered and every tool call runs unasked; the runner logs it loudly. Where
+  the SDK's `HookMatcher` takes no `timeout`, the gate cannot block safely and
+  instead DENIES what it would have asked about — and refuses `EnterPlanMode`
+  outright, so the agent is not trapped in a mode whose exit is denied.
 - **It gates tool calls, not outcomes.** The same mutation reached another way
   — `curl` at the in-sandbox relay with the session's scoped ticket — never
   passes the gate. The server's own RBAC still applies; the confirmation does
@@ -296,8 +299,10 @@ authority. The feature is **off by default**.
 
 ### Audit is not tamper-evident
 
-`audit_log` is a plain table: no hash chain, no signatures, no append-only
-constraint, and no retention/pruning job. Audit writes are best-effort — a failure
+`audit_log` is a plain table: no hash chain, no signatures, and no append-only
+constraint; retention is a daily scheduler job (`audit-prune`,
+`audit.retention_days`, default 365) that deletes old rows, not an integrity
+control. Audit writes are best-effort — a failure
 is swallowed rather than blocking the audited action. Agent tool-call arguments
 are hashed, not stored. Vault *reads* are not audited.
 
@@ -315,8 +320,9 @@ until it expires (default 15 minutes).
 
 ### Supply chain
 
-Dependencies are declared as ranges; the published image resolves them at build
-time rather than installing from the lockfile. There is **no image signing, no
+Dependencies are declared as ranges in `pyproject.toml` and pinned in `uv.lock`;
+the published image installs from the lockfile (`scripts/ci/install-from-lock.sh`),
+so what CI tested is what ships. There is **no image signing, no
 provenance attestation, and no SBOM**; operators verify by image digest. The
 release pipeline runs a smoke test with automatic rollback, but that is a
 correctness gate, not an integrity one.
@@ -359,6 +365,16 @@ Agnes secures what it controls; the rest is yours.
   admin credential.
 - **Set `AGNES_REMOTE_ATTACH_HOST_ALLOWLIST`** if you run connectors that attach
   to remote hosts with a stored token.
+- **Set `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`** if you run `ai.provider:
+  openai_compat`. The resolved `ai.api_key` is sent to `ai.base_url` as a bearer
+  token, and both are admin-editable; the allowlist is default-closed, so an
+  instance on the shipped `ai.provider: anthropic` needs nothing.
+- **Pin your credential endpoints with `AGNES_CONFIG_ENDPOINT_LOCKS`.** The
+  Keboola stack/OAuth URLs and the Databricks workspace host are where a
+  server-held credential is sent, and they are editable in the admin config
+  editor. Where the value is fixed by the deployment, pin it
+  (`<dotted.key.path>=<value>`, comma-separated) — the pinned value is what the
+  runtime uses and the field becomes read-only.
 - **Pin marketplace refs** for repositories outside your control.
 - **Encrypt the disk** hosting `DATA_DIR` and your database, and decide
   deliberately whether analysts may hold plaintext parquet on laptops.
