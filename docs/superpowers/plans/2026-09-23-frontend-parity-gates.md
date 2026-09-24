@@ -1417,6 +1417,17 @@ Mark the route `spa: true` in `web/spa-routes.json`. The legacy mode then
 compares it to `/_legacy<path>`. The per-page `maxDiffRatio` is measured on
 the first green run and committed with a `reason` naming what differs
 (sub-pixel table rounding, say). It is never raised afterwards.
+
+Then register the mirror: an entry in `web/mirrors.json` naming both heads and
+every CSS/JS file the two share (SPA plan, Task 8). The gate proves the two
+renderings match *today*; the registry is what tells the next agent — the one
+editing one of those shared files a month from now — that a second head exists.
+Both ends come off together in Phase 6, when the Jinja template is deleted.
+
+A page that was BUILT in React has no twin: `"legacy": false` in
+`web/spa-routes.json`, no `/_legacy` entry in this manifest, and parity mode
+does not apply to it. It is still gated — a11y and its own tests — just not
+against a prior rendering that never existed.
 ```
 
 - [ ] **Step 2: Index line, sync-map rows, changelog**

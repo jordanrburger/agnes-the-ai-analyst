@@ -1,0 +1,528 @@
+"""``web/gates/serve.sh`` starts the server the gates measure, or nothing at all.
+
+Project: Agnes — platform for analyzing structured data with extraction,
+  facts, and semantic search; operates offline, in-app.
+Module: tests/test_gates_serve_script.py
+Deps:   pytest, web/gates/serve.sh
+Tested: —
+
+Key responsibilities:
+- ``start`` refuses a port that already answers, instead of adopting whatever
+  server is there.
+- ``start`` fails as soon as its own uvicorn exits, rather than polling for 90 s
+  or reporting a stranger's server as ready.
+- The pid, log and data paths are per-port, so two sessions on two ports neither
+  read each other's state nor delete each other's database.
+- A server that is alive is not therefore ready: an unhealthy one is reported,
+  never adopted, and one that never becomes healthy is not left running.
+- A live pid and a healthy port are two facts about possibly two different
+  processes; ``start`` reports a server only when they are about the same one.
+- Every health probe is bounded, so a listener that never answers fails the
+  command instead of hanging it past any timeout.
+- ``stop`` signals only a process it can identify as its own uvicorn: a pidfile
+  outlives the process it names, and pid numbers are reused.
+- Two concurrent ``start`` calls on one port do not both reach the wipe: the
+  checks are reservations, not observations, so the second is refused with the
+  first session's data directory still whole.
+- The recursive delete is reachable only for this script's own data directory,
+  and the port it is named after has to be a number.
+- A relative ``AGNES_GATES_DATA_DIR`` names ONE directory: the one that gets
+  wiped is the one the server is handed, even though the two are read from
+  different working directories.
+
+Design constraints:
+- No uvicorn: the script resolves it from ``$VIRTUAL_ENV/bin/uvicorn`` first, so
+  a stub there exercises the failure paths in under a second.
+- Always an ephemeral port and a temporary ``AGNES_GATES_DATA_DIR``, so a real
+  gate server running on this machine is untouched.
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+SERVE = REPO / "web" / "gates" / "serve.sh"
+# Same lookup the script gets: `run_start` hands it a fixed PATH, so a machine without lsof
+# there is one where serve.sh cannot tell who owns a port and the test has nothing to assert.
+LSOF = next((p for p in ("/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof") if Path(p).exists()), None)
+
+
+class _Health(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:  # BaseHTTPRequestHandler's own spelling
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"status":"ok"}')
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def occupied_port():
+    """A port held by a server that answers /api/health — someone else's Agnes, in effect."""
+    server = HTTPServer(("127.0.0.1", 0), _Health)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+class _Stall(BaseHTTPRequestHandler):
+    """Accepts the request and never answers it — an HTTP listener, not a working server."""
+
+    release = threading.Event()
+
+    def do_GET(self) -> None:  # BaseHTTPRequestHandler's own spelling
+        self.release.wait(120)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def stalled_port():
+    """A port held by a server that accepts /api/health and then goes quiet."""
+    _Stall.release.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Stall)
+    server.daemon_threads = True  # a blocked handler must not hold the interpreter at exit
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        _Stall.release.set()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def live_pid():
+    """A process that is alive and serves nothing: what a wedged or dispossessed server looks like."""
+    proc = subprocess.Popen(["/bin/sh", "-c", "exec sleep 120"])
+    try:
+        yield proc.pid
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+@pytest.fixture
+def planted_pidfile():
+    """Write a pid into the per-port pidfile, the way an earlier `start` would have left it."""
+    written: list[Path] = []
+
+    def plant(port: int, pid: int) -> Path:
+        out = REPO / "web" / "gates" / "output"
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"uvicorn-{port}.pid"
+        path.write_text(f"{pid}\n")
+        written.append(path)
+        return path
+
+    yield plant
+    for path in written:
+        path.unlink(missing_ok=True)
+
+
+@pytest.fixture
+def planted_lock():
+    """Plant the per-port start lock, the way a `start` still in flight holds it."""
+    planted: list[Path] = []
+
+    def plant(port: int, pid: int) -> Path:
+        out = REPO / "web" / "gates" / "output"
+        lock = out / f"start-{port}.lock"
+        lock.mkdir(parents=True, exist_ok=True)
+        (lock / "pid").write_text(f"{pid}\n")
+        planted.append(lock)
+        return lock
+
+    yield plant
+    for lock in planted:
+        (lock / "pid").unlink(missing_ok=True)
+        if lock.exists():
+            lock.rmdir()
+
+
+@pytest.fixture
+def dead_pid() -> int:
+    """A pid number nothing holds: what a `start` killed mid-sequence leaves in its lock."""
+    proc = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+    proc.wait()
+    return proc.pid
+
+
+@pytest.fixture
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@pytest.fixture
+def stub_venv(tmp_path) -> Path:
+    """A virtualenv whose `uvicorn` exits immediately, like a real one whose bind failed."""
+    binder = tmp_path / "venv" / "bin"
+    binder.mkdir(parents=True)
+    uvicorn = binder / "uvicorn"
+    uvicorn.write_text("#!/bin/sh\necho 'ERROR: [Errno 48] Address already in use' >&2\nexit 1\n")
+    uvicorn.chmod(0o755)
+    return binder.parent
+
+
+@pytest.fixture
+def idle_venv(tmp_path) -> Path:
+    """A virtualenv whose `uvicorn` stays alive forever without ever binding the port."""
+    binder = tmp_path / "idle-venv" / "bin"
+    binder.mkdir(parents=True)
+    uvicorn = binder / "uvicorn"
+    uvicorn.write_text('#!/bin/sh\necho $$ > "$AGNES_TEST_STUB_PIDFILE"\nexec sleep 120\n')
+    uvicorn.chmod(0o755)
+    return binder.parent
+
+
+@pytest.fixture
+def recording_venv(tmp_path) -> Path:
+    """A stub uvicorn that records the DATA_DIR it was handed, and where it was standing.
+
+    A relative DATA_DIR means nothing on its own — only the directory it resolves against
+    makes it a location — so the stub reports both and the test resolves them the way the
+    server would.
+    """
+    binder = tmp_path / "recording-venv" / "bin"
+    binder.mkdir(parents=True)
+    uvicorn = binder / "uvicorn"
+    uvicorn.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n%s\\n" "$PWD" "$DATA_DIR" >"$AGNES_TEST_STUB_RECORD"\n'
+        "echo 'ERROR: [Errno 48] Address already in use' >&2\n"
+        "exit 1\n"
+    )
+    uvicorn.chmod(0o755)
+    return binder.parent
+
+
+def run_start(
+    port: int | str,
+    tmp_path: Path,
+    venv: Path | None = None,
+    *,
+    data_dir: bool = True,
+    extra: dict[str, str] | None = None,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess:
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": str(tmp_path),
+        "AGNES_GATES_PORT": str(port),
+    }
+    if data_dir:
+        env["AGNES_GATES_DATA_DIR"] = str(tmp_path / "data")
+    if extra:
+        env.update(extra)
+    if venv is not None:
+        env["VIRTUAL_ENV"] = str(venv)
+    return subprocess.run(
+        [str(SERVE), "start"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        cwd=str(cwd or REPO),
+        check=False,
+    )
+
+
+def test_start_refuses_a_port_someone_else_is_serving(occupied_port, tmp_path) -> None:
+    """Adopting the server that is already there is the worst outcome available.
+
+    The gates would then measure a developer's own instance — its data, its switches, its
+    session — and report green about a server this script never configured. Every other
+    failure here is loud; this one is silent and wrong.
+    """
+    result = run_start(occupied_port, tmp_path)
+    assert result.returncode != 0, (
+        f"serve.sh start accepted a port that was already answering:\n{result.stdout}{result.stderr}"
+    )
+    combined = result.stdout + result.stderr
+    assert "AGNES_GATES_PORT" in combined, combined
+    assert "ready" not in result.stdout, result.stdout
+
+
+def test_start_fails_as_soon_as_its_own_server_exits(free_port, tmp_path, stub_venv) -> None:
+    """A uvicorn that died must not cost 90 s of polling before anyone hears about it."""
+    started = time.monotonic()
+    result = run_start(free_port, tmp_path, venv=stub_venv)
+    elapsed = time.monotonic() - started
+    assert result.returncode != 0, result.stdout
+    assert elapsed < 60, f"took {elapsed:.0f}s to notice its own server had exited"
+    combined = result.stdout + result.stderr
+    assert "Address already in use" in combined, f"the server's own log is what says why:\n{combined}"
+
+
+def test_pid_and_log_files_are_per_port(free_port, tmp_path, stub_venv) -> None:
+    """Two sessions on two ports share one output directory; they must not share one pidfile.
+
+    With a single pidfile the second session's `start` sees the first session's live pid,
+    reports "already running", and leaves its own port with nothing on it.
+    """
+    out = REPO / "web" / "gates" / "output"
+    # Asserted against what THIS run writes, not against the directory being clean: the
+    # output directory is gitignored working state, and a checkout that ran the old
+    # script still has its unsuffixed files lying there.
+    before = {p.name: p.stat().st_mtime_ns for p in out.glob("uvicorn.*")} if out.exists() else {}
+    run_start(free_port, tmp_path, venv=stub_venv)
+    assert (out / f"uvicorn-{free_port}.log").exists(), sorted(p.name for p in out.glob("uvicorn*"))
+    after = {p.name: p.stat().st_mtime_ns for p in out.glob("uvicorn.*")}
+    assert after == before, (
+        f"start wrote a path that does not name its port: {sorted(set(after) - set(before)) or sorted(after)}"
+    )
+
+
+def test_each_port_gets_its_own_data_directory(free_port, tmp_path, stub_venv) -> None:
+    """The per-port pidfile is worth nothing if the second session wipes the first one's database.
+
+    ``start`` deletes its data directory to put both sides of a comparison in the same empty
+    state. With one default path for every port that delete lands on a server that is still
+    running — the documented two-session workflow, being destructive.
+    """
+    out = REPO / "web" / "gates" / "output"
+    live = out / "data"
+    live.mkdir(parents=True, exist_ok=True)
+    sentinel = live / "another-sessions.duckdb"
+    sentinel.write_text("in use")
+
+    run_start(free_port, tmp_path, venv=stub_venv, data_dir=False)
+
+    assert sentinel.exists(), "start deleted the data directory of a server running on another port"
+    assert (out / f"data-{free_port}").is_dir(), sorted(p.name for p in out.glob("data*"))
+
+
+def test_a_live_but_unhealthy_server_is_never_reported_as_ready(free_port, tmp_path, live_pid, planted_pidfile) -> None:
+    """`running` means a pid is alive, which is not the same as the gates having a server.
+
+    A start that timed out, or a server wedged after binding, leaves exactly this state: the
+    next `start` takes the short-circuit, prints "already running" and exits 0, and the gates
+    then measure something that never answered /api/health.
+    """
+    planted_pidfile(free_port, live_pid)
+    result = run_start(free_port, tmp_path)
+    assert result.returncode != 0, f"reported a server that answers nothing as usable:\n{result.stdout}"
+    assert "stop" in (result.stdout + result.stderr), result.stdout + result.stderr
+
+
+@pytest.mark.skipif(LSOF is None, reason="without lsof the script cannot tell which process owns the port")
+def test_start_refuses_a_port_its_own_pid_does_not_own(occupied_port, tmp_path, live_pid, planted_pidfile) -> None:
+    """A live pid and a healthy port are two facts, and they can be about two different processes.
+
+    `running` asks only whether the recorded pid still exists; `healthy` asks only whether SOME
+    server answers the port. A gate server that is alive but has lost its port, next to a
+    developer's own instance that took it, satisfies both — and the short-circuit then hands the
+    gates that instance to measure while reporting our own pid as the server.
+    """
+    planted_pidfile(occupied_port, live_pid)
+    result = run_start(occupied_port, tmp_path)
+    assert result.returncode != 0, f"adopted a server that merely answers the port:\n{result.stdout}{result.stderr}"
+    combined = result.stdout + result.stderr
+    assert str(live_pid) in combined, f"the refusal must name the pid it was told to trust:\n{combined}"
+
+
+def test_a_stalled_health_endpoint_cannot_hang_start(stalled_port, tmp_path, live_pid, planted_pidfile) -> None:
+    """The timeout counts iterations of a loop whose probe has no deadline of its own.
+
+    A listener that accepts the connection and never answers blocks curl indefinitely, so neither
+    the readiness timeout nor the cleanup it guards can ever be reached: `start` hangs rather than
+    failing, which is the one outcome a gate runner cannot recover from on its own.
+    """
+    planted_pidfile(stalled_port, live_pid)
+    started = time.monotonic()
+    result = run_start(stalled_port, tmp_path, extra={"AGNES_GATES_READY_TIMEOUT": "3"})
+    elapsed = time.monotonic() - started
+    assert result.returncode != 0, result.stdout
+    assert elapsed < 60, f"the health probe blocked for {elapsed:.0f}s with no deadline"
+
+
+def test_a_server_that_never_becomes_healthy_is_not_left_running(free_port, tmp_path, idle_venv) -> None:
+    """Timing out and walking away is what creates the live-but-unhealthy state above."""
+    stub_pidfile = tmp_path / "stub.pid"
+    result = run_start(
+        free_port,
+        tmp_path,
+        venv=idle_venv,
+        extra={"AGNES_TEST_STUB_PIDFILE": str(stub_pidfile), "AGNES_GATES_READY_TIMEOUT": "3"},
+    )
+    assert result.returncode != 0, result.stdout
+    pid = int(stub_pidfile.read_text().strip())
+    time.sleep(0.5)
+    with pytest.raises(OSError):
+        os.kill(pid, 0)  # reaped, not orphaned
+    assert not (REPO / "web" / "gates" / "output" / f"uvicorn-{free_port}.pid").exists()
+
+
+def run_serve(command: str, port: int, tmp_path: Path) -> subprocess.CompletedProcess:
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": str(tmp_path),
+        "AGNES_GATES_PORT": str(port),
+        "AGNES_GATES_DATA_DIR": str(tmp_path / "data"),
+    }
+    return subprocess.run(
+        [str(SERVE), command], capture_output=True, text=True, timeout=60, env=env, cwd=str(REPO), check=False
+    )
+
+
+def test_stop_never_signals_a_pid_it_did_not_start(free_port, tmp_path, live_pid, planted_pidfile) -> None:
+    """A pid number outlives the process that held it, and the next owner is a stranger.
+
+    A gates server that exits without running `stop` leaves its pidfile behind. Pid numbers wrap,
+    so that number is eventually handed to an unrelated process on the developer's machine — and
+    `stop`, which CI runs unconditionally in cleanup, would then kill it. Liveness is not identity:
+    the only evidence that a pid is ours is that it is running our uvicorn on our port.
+    """
+    pidfile = planted_pidfile(free_port, live_pid)
+
+    result = run_serve("stop", free_port, tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    os.kill(live_pid, 0)  # raises ProcessLookupError if `stop` killed the stranger
+    assert not pidfile.exists(), "a stale pidfile must still be cleaned up, or `start` stays blocked"
+    assert "stopped" not in result.stdout, result.stdout
+    assert "stale" in (result.stdout + result.stderr), result.stdout + result.stderr
+
+
+def test_start_refuses_a_port_that_is_not_a_number(tmp_path) -> None:
+    """The port is a path fragment as much as it is a port.
+
+    It names the pidfile, the log and the data directory ``start`` deletes, so a value that
+    is not a number has to stop the run before anything is built out of it — there is no
+    reading of ``$OUT/data-$PORT`` under which a non-numeric ``$PORT`` is the directory this
+    script meant to recurse into.
+    """
+    result = run_start("8000/../../..", tmp_path)
+    assert result.returncode != 0, f"serve.sh accepted a non-numeric port:\n{result.stdout}{result.stderr}"
+    combined = result.stdout + result.stderr
+    assert "AGNES_GATES_PORT" in combined, combined
+    assert "ready" not in result.stdout, result.stdout
+
+
+def test_start_never_deletes_a_data_directory_it_did_not_create(free_port, tmp_path, stub_venv) -> None:
+    """``AGNES_GATES_DATA_DIR`` moves the server's state; it must not move the ``rm -rf``.
+
+    ``start`` wipes its data directory on every run. The variable exists so a session can put
+    that state somewhere else, and the paths a mistake reaches for — a home directory, a real
+    ``DATA_DIR``, a typo — are exactly the ones whose contents nobody wants deleted. A
+    directory this script did not create is one it refuses to empty.
+    """
+    theirs = tmp_path / "somebody-elses-state"
+    theirs.mkdir()
+    sentinel = theirs / "real.duckdb"
+    sentinel.write_text("not the gates'")
+
+    result = run_start(free_port, tmp_path, venv=stub_venv, data_dir=False, extra={"AGNES_GATES_DATA_DIR": str(theirs)})
+
+    assert sentinel.exists(), "start deleted a data directory it had never created"
+    assert result.returncode != 0, result.stdout
+    assert "AGNES_GATES_DATA_DIR" in result.stdout + result.stderr, result.stderr
+
+
+def test_a_directory_start_created_is_reset_without_complaint(free_port, tmp_path, stub_venv) -> None:
+    """The guard is about provenance, not about being empty: its own directory stays reusable."""
+    ours = tmp_path / "gate-state"
+    run_start(free_port, tmp_path, venv=stub_venv, data_dir=False, extra={"AGNES_GATES_DATA_DIR": str(ours)})
+    assert (ours / ".agnes-gate-data").exists(), sorted(p.name for p in ours.iterdir())
+    leftover = ours / "system.duckdb"
+    leftover.write_text("from the last run")
+
+    result = run_start(free_port, tmp_path, venv=stub_venv, data_dir=False, extra={"AGNES_GATES_DATA_DIR": str(ours)})
+
+    assert not leftover.exists(), "start left the previous run's state in place"
+    assert "AGNES_GATES_DATA_DIR" not in result.stderr, f"refused its own directory:\n{result.stderr}"
+
+
+def test_a_second_start_on_one_port_cannot_wipe_the_first_ones_data(
+    free_port, tmp_path, live_pid, planted_lock
+) -> None:
+    """``running`` and ``port_busy`` are checks, not reservations.
+
+    Two ``start`` calls on one port can both pass them — neither server is up yet — and both
+    then reach the wipe, each deleting the directory the other is filling. The second one has
+    to be refused while the first one's data is still whole, which is only true if the port is
+    reserved across the whole sequence rather than merely observed at the top of it.
+    """
+    planted_lock(free_port, live_pid)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / ".agnes-gate-data").touch()
+    sentinel = data / "system.duckdb"
+    sentinel.write_text("the first start is still writing this")
+
+    result = run_start(free_port, tmp_path)
+
+    assert sentinel.exists(), "a concurrent start wiped the data directory of the start already in flight"
+    assert result.returncode != 0, result.stdout
+    assert str(live_pid) in result.stdout + result.stderr, "the refusal must name who holds the port"
+
+
+def test_a_start_lock_left_by_a_dead_process_is_taken_over(
+    free_port, tmp_path, stub_venv, dead_pid, planted_lock
+) -> None:
+    """A lock is a reservation for the length of a start, not a tombstone.
+
+    A ``start`` killed between taking the lock and releasing it leaves the directory behind;
+    if that counted as held, the port could never be started again without a hand-deleted
+    lock — a worse failure than the race the lock exists to prevent.
+    """
+    planted_lock(free_port, dead_pid)
+
+    result = run_start(free_port, tmp_path, venv=stub_venv)
+
+    combined = result.stdout + result.stderr
+    assert "already starting" not in combined, f"refused on a lock nobody holds:\n{combined}"
+    assert "Address already in use" in combined, f"the start never got as far as its own uvicorn:\n{combined}"
+
+
+def test_a_relative_data_dir_names_one_directory_not_two(free_port, tmp_path, recording_venv) -> None:
+    """The directory `start` wipes must be the directory the server then writes to.
+
+    `AGNES_GATES_DATA_DIR` is read from two working directories: `reset_data` runs in the
+    caller's, while the uvicorn subshell `cd`s to the repository root before passing it on as
+    `DATA_DIR`. A relative value therefore used to resolve to two different places — `start`
+    would wipe and stamp one while the server wrote to the other, so the state that is supposed
+    to be empty on every run accumulated instead, and the marker guard protected a directory
+    nothing was using.
+    """
+    record = tmp_path / "record"
+    run_start(
+        free_port,
+        tmp_path,
+        venv=recording_venv,
+        data_dir=False,
+        cwd=tmp_path,
+        extra={"AGNES_GATES_DATA_DIR": "gate-data", "AGNES_TEST_STUB_RECORD": str(record)},
+    )
+
+    assert record.exists(), "the stub uvicorn never ran, so the script never got as far as handing it a DATA_DIR"
+    server_cwd, server_data = record.read_text().splitlines()
+    served = Path(server_cwd, server_data).resolve()
+    wiped = (tmp_path / "gate-data").resolve()
+
+    assert (wiped / ".agnes-gate-data").exists(), (
+        f"`start` did not initialize {wiped}, the directory a relative override names from {tmp_path}"
+    )
+    assert served == wiped, (
+        f"`start` prepared {wiped} but handed the server {served} — a relative "
+        "AGNES_GATES_DATA_DIR resolved against two different working directories"
+    )

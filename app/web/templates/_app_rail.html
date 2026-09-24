@@ -69,7 +69,7 @@
 {% import "macros/_agnes_orb.html" as agnes_orb %}
 {% import "macros/_state.html" as state %}
 {% if session.user %}
-{% set _path = request.url.path %}
+{% set _path = chrome_path(request.url.path) %}
 {# Collapsed vs. expanded rail width is a PERSISTED USER PREFERENCE
    (localStorage `agnes.rail.collapsed`), honored on EVERY rail page —
    admin included — not derived from the request path. `_admin_page` here
