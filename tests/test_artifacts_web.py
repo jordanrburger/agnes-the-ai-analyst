@@ -493,6 +493,12 @@ def test_data_mode_is_three_plain_language_choices(web_client, owner_headers, fa
         assert label in text
     # The jargon the PO flagged is gone from the choices.
     assert "Shared — one backing account for every reader" not in text
+    # Per-reader data says up front that it is gated, and the page carries the
+    # security-check panel (shown by the page script in viewer mode). The
+    # owner here is not an admin: no "Approve anyway" controls.
+    assert "Only authors an Admin approved may choose this" in text
+    assert 'id="pd-review"' in text and 'id="pd-review-rerun"' in text
+    assert 'id="pd-review-approve"' not in text
 
 
 def test_data_panel_explains_a_missing_backing_account(web_client, owner_headers, fake_service, monkeypatch):

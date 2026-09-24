@@ -1185,6 +1185,7 @@
       const summaryEl = $("pd-data-summary");
       const dotEl = $("pd-data-status-dot");
       const tbody = $("pd-data-queries-tbody");
+      let reloadReview = null;
 
       function currentMode() {
         const on = radios.filter(function (r) { return r.checked; })[0];
@@ -1359,6 +1360,7 @@
           }
           toast("success", "Data settings saved");
           await loadManifest();
+          if (reloadReview) reloadReview();
         } finally {
           setBusy(saveBtn, false, "Save data settings");
         }
@@ -1390,6 +1392,105 @@
       });
 
       loadManifest();
+      reloadReview = codeReview();
+
+      // ── The security check per-reader ("viewer") data waits for ───────
+      function codeReview() {
+        const box = $("pd-review");
+        if (!box) return null;
+        const isAdmin = box.dataset.admin === "1";
+        const summary = $("pd-review-summary");
+        const dot = $("pd-review-dot");
+        const authorEl = $("pd-review-author");
+        const noteEl = $("pd-review-note");
+        const list = $("pd-review-findings");
+        const rerunBtn = $("pd-review-rerun");
+        const reviewErr = $("pd-review-err");
+        const reason = $("pd-review-reason");
+        const STATES = {
+          pending: "Checking this version — readers' data appears once the check passes.",
+          approved: "Approved — readers see their own data.",
+          flagged: "Held — the check found a way this version's script could send readers' data off the page.",
+          needs_admin: "Held until an Admin approves this version.",
+          error: "Held — the check could not finish. Re-run it.",
+        };
+
+        function render(body) {
+          box.hidden = !body.applies;
+          const state = body.state;
+          summary.textContent = state ? (STATES[state] || state) : "Not checked yet — it starts when readers open this version.";
+          if (!body.automatic && state !== "approved") {
+            summary.textContent += " This instance has no automatic check (no server-side model, or the check is switched off), so an Admin approves each version.";
+          }
+          dot.classList.toggle("is-fresh", !!body.data_released);
+          dot.classList.toggle("is-failed", state === "flagged" || state === "error" || !(body.author && body.author.approved));
+          const author = body.author || {};
+          authorEl.textContent = author.approved
+            ? "Author of v" + body.version + ": approved for per-reader data."
+            : "Held: the author of v" + body.version + " is not approved for per-reader data — an Admin adds them to the “" + author.group + "” group in Admin → Access.";
+          const bits = [];
+          if (body.reviewer) bits.push("Checked by " + body.reviewer + (body.reviewed_at ? " at " + body.reviewed_at : ""));
+          if (body.note) bits.push(body.note);
+          noteEl.textContent = bits.join(" — ");
+          noteEl.hidden = !bits.length;
+          list.replaceChildren();
+          (body.findings || []).forEach(function (f) {
+            const li = document.createElement("li");
+            li.appendChild(document.createTextNode("[" + f.severity + "] " + (f.where || "") + ": " + (f.why || "")));
+            if (f.trace) li.appendChild(el("span", "pd-review__trace", f.trace));
+            list.appendChild(li);
+          });
+          list.hidden = !list.children.length;
+          // Editors re-run only a failed / never-run check; an Admin any.
+          rerunBtn.hidden = !(isAdmin || !state || state === "error");
+          sectionStatus("pd-data", body.data_released ? "Each reader sees their own · data released"
+            : "Each reader sees their own · data held");
+        }
+
+        async function load() {
+          const res = await fetch(base + "/code-review", { credentials: "same-origin" });
+          if (!res.ok) { showErr(reviewErr, await errorMessage(res, "Could not load the security check")); return; }
+          clearErr(reviewErr);
+          render(await res.json());
+        }
+
+        rerunBtn.addEventListener("click", async function () {
+          clearErr(reviewErr);
+          setBusy(rerunBtn, true, "Requesting…");
+          try {
+            const res = await postJSON(base + "/code-review/rerun", {});
+            if (!res.ok) { showErr(reviewErr, await errorMessage(res, "Could not re-run the check")); return; }
+            render(await res.json());
+          } finally {
+            setBusy(rerunBtn, false, "Re-run check");
+          }
+        });
+
+        function decide(decision, btn, label) {
+          btn.addEventListener("click", async function () {
+            clearErr(reviewErr);
+            const text = (reason.value || "").trim();
+            if (!text) { showErr(reviewErr, "Write the reason first — it is stored on the version."); return; }
+            setBusy(btn, true, "Saving…");
+            try {
+              const res = await postJSON("/api/admin/artifacts/" + encodeURIComponent(pubId) + "/code-review",
+                { decision: decision, reason: text });
+              if (!res.ok) { showErr(reviewErr, await errorMessage(res, "Could not save the decision")); return; }
+              reason.value = "";
+              render(await res.json());
+              toast("success", decision === "approve" ? "Approved for readers' data" : "Approval revoked");
+            } finally {
+              setBusy(btn, false, label);
+            }
+          });
+        }
+        if (isAdmin && $("pd-review-approve")) {
+          decide("approve", $("pd-review-approve"), "Approve anyway");
+          decide("revoke", $("pd-review-revoke"), "Revoke approval");
+        }
+        load();
+        return load;
+      }
     })();
 
     // ── Access analytics (wave 2 Task 5) ──────────────────────────────────

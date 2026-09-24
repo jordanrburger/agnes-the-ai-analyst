@@ -193,6 +193,17 @@
   .pd-status__dot.is-fresh { background: var(--ds-accent-success-ink); }
   .pd-status__dot.is-failed { background: var(--ds-accent-danger-ink); }
   .pd-cell-err { color: var(--ds-accent-danger-ink); font-size: 12.5px; }
+  /* ── Data: the security check per-reader data waits for ─────────────── */
+  .pd-review { margin: 18px 0 0; padding: 12px 14px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface-dim); }
+  .pd-review[hidden] { display: none; }
+  .pd-review h4 { margin: 0 0 6px; font-size: 14px; }
+  .pd-review .pd-status { margin: 8px 0; }
+  .pd-review__findings { margin: 6px 0 10px; padding-left: 18px; font-size: 12.5px; line-height: 1.5; color: var(--ds-text-secondary); }
+  .pd-review__findings[hidden] { display: none; }
+  .pd-review__trace { display: block; font-family: var(--ds-font-mono); font-size: 12px; color: var(--ds-text-muted); }
+  .pd-review__admin { display: grid; gap: 8px; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px dashed var(--ds-border); }
+  .pd-review__admin textarea { width: 100%; min-height: 56px; font: inherit; font-size: 13px; }
+  .pd-review__actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
   /* ── Access analytics: four read-outs, then the per-reader table ───── */
   .pd-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 4px 0 16px; }
@@ -829,7 +840,8 @@
         <input type="radio" name="pd-data-mode" value="viewer"{% if _mode == 'viewer' %} checked{% endif %}>
         <span class="pd-mode__title">Each reader sees their own</span>
         <span class="pd-mode__desc">Runs as the person reading, with their own access. Two readers
-          may see different numbers.</span>
+          may see different numbers. Only authors an Admin approved may choose this, and each
+          version's code is security-checked before readers' data appears.</span>
       </label>
     </div>
   </fieldset>
@@ -862,6 +874,35 @@
       <thead><tr><th>Query</th><th>Description</th><th class="num">Rows</th><th>Refreshed</th><th>Last error</th></tr></thead>
       <tbody id="pd-data-queries-tbody"><tr><td colspan="5">Loading…</td></tr></tbody>
     </table>
+  </div>
+
+  {#- The security check "Each reader sees their own" waits for (filled by
+      js/artifacts.js from `GET …/code-review`). Shown in viewer mode only:
+      shared data is one service account's and never reaches a reader's own
+      rows. An Admin also gets "Approve anyway" / "Revoke" with a reason. -#}
+  <div class="pd-review" id="pd-review" data-admin="{{ '1' if is_page_admin else '0' }}"{% if _mode != 'viewer' %} hidden{% endif %}>
+    <h4>Security check for per-reader data</h4>
+    <p class="pd-note">Each reader's own rows reach this artifact's script, so their data appears only
+      for a version whose author an Admin approved for per-reader data and whose code passed an
+      automatic security check (or that an Admin approved).</p>
+    <div class="pd-status"><span class="pd-status__dot" id="pd-review-dot"></span><span id="pd-review-summary">Loading…</span></div>
+    <p class="pd-note" id="pd-review-author"></p>
+    <p class="pd-note" id="pd-review-note" hidden></p>
+    <ul class="pd-review__findings" id="pd-review-findings" hidden></ul>
+    <div class="pd-review__actions">
+      {{ ds.button('Re-run check', variant='secondary', size='sm', id='pd-review-rerun') }}
+    </div>
+    {% if is_page_admin %}
+    <div class="pd-review__admin" id="pd-review-admin">
+      <label for="pd-review-reason">Admin decision for this version — reason (required, stored on the version)</label>
+      <textarea id="pd-review-reason" maxlength="1000"></textarea>
+      <div class="pd-review__actions">
+        {{ ds.button('Approve anyway', variant='primary', size='sm', id='pd-review-approve') }}
+        {{ ds.button('Revoke approval', variant='secondary', size='sm', id='pd-review-revoke') }}
+      </div>
+    </div>
+    {% endif %}
+    <p class="pd-err" id="pd-review-err" hidden></p>
   </div>
 {{ detail.section_close() }}
 {% endif %}
