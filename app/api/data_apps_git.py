@@ -35,7 +35,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
-from app.auth.access import can_access, is_user_admin
+from app.auth.access import _maybe_resync_google_groups, can_access, is_user_admin
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_GIT_SCOPE_PREFIX, resolve_token_to_user
 from app.instance_config import feature_enabled
@@ -100,6 +100,22 @@ def _is_push_request(request: Request, path: str) -> bool:
     (`.../git-receive-pack`)."""
     service = request.query_params.get("service") or ""
     return "git-receive-pack" in service or path.endswith("git-receive-pack")
+
+
+def _can_author(user: dict) -> bool:
+    """The authoring capability, retried once behind a Google-group resync.
+
+    `require_resource_access` does that retry, so a user just added to an
+    authoring group reaches the REST routes without signing in again. A push
+    is often that user's FIRST request, and a bare `can_access` here would
+    refuse it against a stale membership snapshot. (Devin Review on this PR.)
+    """
+    rtype = ResourceType.DATA_APP_AUTHORING.value
+    if can_access(user["id"], rtype, "data_app_authoring"):
+        return True
+    if _maybe_resync_google_groups(user["id"], user.get("email", "")):
+        return can_access(user["id"], rtype, "data_app_authoring")
+    return False
 
 
 async def _data_apps_git(slug: str, path: str, request: Request):
@@ -177,9 +193,7 @@ async def _data_apps_git(slug: str, path: str, request: Request):
             # the next push instead of whenever the 24-hour credential the
             # owner already holds happens to expire. `can_access` short-circuits
             # for admins, so an admin still pushes.
-            allowed = (is_owner or admin) and can_access(
-                user["id"], ResourceType.DATA_APP_AUTHORING.value, "data_app_authoring"
-            )
+            allowed = (is_owner or admin) and _can_author(user)
         else:
             allowed = is_owner or admin or can_access(user["id"], ResourceType.DATA_APP.value, slug)
         return user, app_row, allowed

@@ -15,4 +15,6 @@
   the git push itself, so it no longer waits out an authoring credential already issued.
 - Minting a git credential for an app whose owner may not author now fails with
   `409 owner_cannot_author` instead of returning a credential the git surface refuses —
-  the credential carries the owner's identity, not the caller's.
+  the credential carries the owner's identity, not the caller's. Cloning and fetching an
+  app's source are unaffected, through the chat sandbox as well as directly: reading is
+  not authoring.

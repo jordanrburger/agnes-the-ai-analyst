@@ -2539,6 +2539,20 @@ class TestAuthoringCapabilityGate:
         assert r.status_code == 409, r.text
         assert r.json()["detail"] == "owner_cannot_author"
 
+    def test_a_refused_draft_leaves_no_row_behind(self, admin_client, seeded_repo_with_commit):
+        """The draft's credential is minted for the PARENT's owner, so an owner
+        without the capability refuses the call. Refusing after the row and
+        branch were written would leave an orphan whose retry then reads as
+        `slug_exists`. (Devin Review on this PR.)"""
+        _withdraw_authoring_grant()
+        r = admin_client.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "owner_cannot_author"
+
+        listed = admin_client.get("/api/data-apps/sapp")
+        assert listed.status_code == 200, listed.text
+        assert listed.json().get("drafts") in (None, []), listed.text
+
     def test_capability_is_revocable_between_requests(self, client_as_user, api_env):
         """Withdrawing the grant takes effect on the next request — the check
         is live, not baked into the caller's token at sign-in."""

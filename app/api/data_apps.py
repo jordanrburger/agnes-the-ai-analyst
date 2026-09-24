@@ -971,11 +971,6 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[st
     owner = users_repo().get_by_id(row["owner_user_id"])
     if not owner:
         raise OwnerNotFoundError(row["owner_user_id"])
-    if not _has_data_app_authoring(owner):
-        # The credential carries the OWNER's identity, so the git gate checks
-        # the owner's capability and refuses. Without this an admin minting for
-        # an owner who lacks it gets 200 and a token that cannot push.
-        raise HTTPException(status_code=409, detail="owner_cannot_author")
     slug = row["slug"]
     token_id = str(uuid.uuid4())
     expires_at = datetime.now(UTC) + _GIT_CREDENTIAL_TTL
@@ -1000,6 +995,25 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[st
         expires_at=expires_at,
     )
     return token_id, jwt_token
+
+
+def _require_owner_can_author(row: dict) -> None:
+    """Refuse to hand out a push credential for an app whose OWNER may not
+    author.
+
+    The credential carries the owner's identity, not the caller's, so the git
+    surface checks the owner's capability and would refuse the push. Without
+    this an admin minting for such an owner gets 200 and a token that cannot
+    push. Deliberately NOT inside ``mint_git_token``: the broker mints that
+    same token for clone and fetch, and reading an app's source is not
+    authoring — ``data_apps_git`` keeps ``upload-pack`` open to the owner for
+    exactly that reason. (Devin Review on this PR.)
+    """
+    owner = users_repo().get_by_id(row["owner_user_id"])
+    if owner is None:
+        raise OwnerNotFoundError(row["owner_user_id"])
+    if not _has_data_app_authoring(owner):
+        raise HTTPException(status_code=409, detail="owner_cannot_author")
 
 
 def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> str:
@@ -1028,6 +1042,7 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> st
     `AGNES_INTERNAL_URL` unconditionally — that one is used *inside* the
     container's config.json, which only ever runs in-cluster.
     """
+    _require_owner_can_author(row)
     _token_id, jwt_token = mint_git_token(row, parent_token_id=parent_token_id)
     slug = row["slug"]
     base = get_public_url() or (os.environ.get("SERVER_URL") or "").strip().rstrip("/") or AGNES_INTERNAL_URL
@@ -1681,13 +1696,13 @@ async def patch_data_app(
         # as a whole still failed (Devin Review on #2599).
         previous_identity = data_identity_of(row)
         if payload.data_identity is not None:
-            # Before the backend check below: whether the caller may do this at
-            # all does not depend on which app-state backend is running, and an
-            # unauthorised caller should read 403, not a 501 about Postgres.
-            # This branch redeploys, and a redeploy re-clones the app's branch,
-            # so for an external repo it can start code that never went through
-            # the gated deploy route.
-            _require_data_app_authoring(user)
+            # Only a real change redeploys, and only a redeploy re-clones the
+            # app's branch — resending the current value alongside a
+            # description edit changes nothing and must not need authoring.
+            # Ahead of the backend check below so an unauthorised caller reads
+            # 403 rather than a 501 about Postgres. (Devin Review on this PR.)
+            if payload.data_identity != previous_identity:
+                _require_data_app_authoring(user)
             _reject_linked(row)
             if row.get("is_draft"):
                 raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
@@ -2306,6 +2321,15 @@ async def create_draft(
         raise HTTPException(status_code=400, detail="parent_is_draft")
     if not _BRANCH_RE.match(payload.branch) or not _is_git_valid_branch(payload.branch):
         raise HTTPException(status_code=400, detail="invalid_branch")
+    # Before the row and the branch exist: this call ends in a push credential
+    # for the PARENT's owner, and a refusal after the write would leave an
+    # orphaned draft whose retry then reads as `slug_exists`. A missing owner
+    # keeps its documented 500 `owner_not_found` — moving the check earlier
+    # must not change WHICH error a caller sees, only when.
+    try:
+        _require_owner_can_author(parent)
+    except OwnerNotFoundError:
+        raise HTTPException(status_code=500, detail="owner_not_found")
     draft_slug = _draft_slug(slug, payload.branch)
 
     repo = data_apps_repo()

@@ -398,6 +398,56 @@ class TestDataAppsGitHttp:
         )
         assert r.status_code == 403
 
+    def test_the_low_level_mint_still_serves_reads_after_withdrawal(self, data_apps_git_env):
+        """The broker mints this token for clone and fetch as well as push
+        (`app.api.broker.data_apps_git_broker`), so refusing it when the owner
+        may not author would take away brokered READS — which the direct
+        endpoint deliberately keeps open. The owner check belongs on the
+        write-credential wrapper, not here. (Devin Review on this PR.)"""
+        from app.api.data_apps import mint_git_token
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            assert ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+            row = DataAppsRepository(conn).get_by_slug("sales")
+        finally:
+            conn.close()
+
+        token_id, token = mint_git_token(row)
+        assert token_id and token
+
+        c = data_apps_git_env["client"]
+        r = c.get(
+            "/data-apps.git/sales/info/refs?service=git-upload-pack",
+            headers={"Authorization": _basic("x", token)},
+        )
+        assert r.status_code == 200, r.text
+
+    def test_the_write_credential_wrapper_refuses_when_the_owner_cannot_author(self, data_apps_git_env):
+        """Its counterpart: the wrapper the two authoring routes call does
+        refuse, so nobody is handed a push credential the git gate will reject."""
+        from fastapi import HTTPException
+
+        from app.api.data_apps import _mint_git_credential
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            assert ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+            row = DataAppsRepository(conn).get_by_slug("sales")
+        finally:
+            conn.close()
+
+        with pytest.raises(HTTPException) as excinfo:
+            _mint_git_credential(row)
+        assert excinfo.value.status_code == 409
+        assert excinfo.value.detail == "owner_cannot_author"
+
     def test_fetch_still_allowed_for_owner_without_the_authoring_capability(self, data_apps_git_env):
         """Reading the source is not authoring — withdrawing the capability
         must not take away the owner's clone."""

@@ -738,6 +738,43 @@ def test_share_narrowing_owner_mode_needs_no_confirmation(tmp_path, monkeypatch,
     assert r.status_code == 200, r.text
 
 
+def test_resending_the_current_identity_needs_no_authoring_capability(tmp_path, monkeypatch, pg_engine):
+    """A client that PATCHes its whole body resends the identity it already
+    has. That changes nothing and redeploys nothing, so it must not need the
+    authoring capability — only an actual change does, because only a change
+    re-clones the app's branch. (Devin Review on keboola/agnes-the-ai-analyst#2791.)"""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    data_apps_repo().create(slug="noop-identity-authz", name="Noop Identity", owner_user_id="owner1")
+    assert resource_grants_repo().delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+
+    r = client.patch(
+        "/api/data-apps/noop-identity-authz",
+        json={"data_identity": "owner", "description": "edited"},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_changing_the_identity_does_need_the_authoring_capability(tmp_path, monkeypatch, pg_engine):
+    """The other half: a real change redeploys, so it is authoring."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    data_apps_repo().create(slug="real-identity-authz", name="Real Identity", owner_user_id="owner1")
+    assert resource_grants_repo().delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+
+    r = client.patch(
+        "/api/data-apps/real-identity-authz",
+        json={"data_identity": "viewer"},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert r.status_code == 403, r.text
+
+
 def test_patch_resending_the_same_identity_needs_no_confirmation(tmp_path, monkeypatch, pg_engine):
     """PATCHing the already-stored 'owner' identity is a no-op — it must
     never need confirmation even on an already-broadly-shared, ungranted
