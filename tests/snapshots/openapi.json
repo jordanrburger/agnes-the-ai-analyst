@@ -57640,7 +57640,7 @@
     },
     "/api/me/stats/sync": {
       "get": {
-        "description": "Audit-log rows where action is ``sync.*`` or ``manifest.*``\nfor the caller, plus ``users.last_pull_at`` for the header card.\n\nOne repository read, filtered server-side on the caller AND the action\nset (``AuditRepository.query(user_id=\u2026, action_in=[\u2026])``), with the\nsame keyset cursor the queries endpoint uses. It used to pull the\nnewest N workspace-wide rows and filter to the caller in Python, so on\na busy instance a member's own syncs fell off the page before they\nwere even read (Devin Review on #2756).",
+        "description": "Audit-log rows where action is ``sync.*`` or ``manifest.*``\nfor the caller, plus ``users.last_pull_at`` for the header card.\n\nOne repository read, filtered server-side on the caller AND the action\nset (``AuditRepository.query(user_id=\u2026, action_in=[\u2026])``), with the\nsame keyset cursor the queries endpoint uses. It used to pull the\nnewest N workspace-wide rows and filter to the caller in Python, so on\na busy instance a member's own syncs fell off the page before they\nwere even read (review of #2756).",
         "operationId": "list_self_sync_activity_api_me_stats_sync_get",
         "parameters": [
           {
