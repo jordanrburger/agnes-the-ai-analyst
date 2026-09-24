@@ -341,6 +341,9 @@ class ArtifactsPgRepository:
         only ids in that live intersection, plus — with
         ``principal_agent_id`` — the artifacts that agent created for
         ``user_id``. The same rule as ``app.artifacts.access.effective_level``.
+        For such a principal the person's private tags take no part at all:
+        ``tag`` matches nothing, ``q`` does not search tags and ``my_tags``
+        is empty, so neither a row nor ``total`` can reveal a label.
 
         ``view`` picks the rows:
 
@@ -422,22 +425,34 @@ class ArtifactsPgRepository:
             where += " AND p.status <> 'trashed'"
         if has_live_data is not None:
             where += " AND p.data_mode <> 'none'" if has_live_data else " AND p.data_mode = 'none'"
+        # A restricted principal never sees the person's private tags, so
+        # they take no part in its filtering, search, total or projection —
+        # any of those would let it probe a label it cannot read.
+        personal = principal_ids is None
         if tag:
-            where += (
-                " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
-                "AND ut.artifact_id = p.id AND ut.tag = :tag)"
-            )
-            params["tag"] = tag
+            if not personal:
+                where += " AND FALSE"
+            else:
+                where += (
+                    " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
+                    "AND ut.artifact_id = p.id AND ut.tag = :tag)"
+                )
+                params["tag"] = tag
         if watching:
             where += f" AND {_I_WATCH}"
         if keyword:
             where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
             params["keyword"] = json.dumps([keyword])
         if q and q.strip():
+            tag_match = (
+                "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
+                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                if personal
+                else ""
+            )
             where += (
                 " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
-                "OR u.email ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
-                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
                 "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
                 "WHERE kw.k ILIKE :q ESCAPE '\\'))"
@@ -466,7 +481,8 @@ class ArtifactsPgRepository:
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_unique END AS opens_unique,
                    ARRAY(
                      SELECT ut.tag FROM artifact_user_tags ut
-                      WHERE ut.user_id = :uid AND ut.artifact_id = p.id ORDER BY ut.tag
+                      WHERE {"TRUE" if personal else "FALSE"} AND ut.user_id = :uid
+                        AND ut.artifact_id = p.id ORDER BY ut.tag
                    ) AS my_tags,
                    hv.summary AS head_summary,
                    hv.keywords AS head_keywords,

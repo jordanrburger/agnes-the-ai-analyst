@@ -261,6 +261,29 @@ def test_restricted_principal_sees_only_its_intersection_and_its_own_creations(r
     assert empty == ([], 0)
 
 
+def test_restricted_principal_cannot_probe_the_humans_private_tags(repos, pg_engine):
+    # Round-3 review #1: the route redacts `my_tags` for an agent / co-session,
+    # so personal tags must not take part in filtering, search or the total
+    # either — otherwise `tag=` / `q=` probing reveals a label by its count.
+    pubs, tags, _reads = repos
+    target = _mk(pubs, owner_user_id="u2", title="Readable", instance_audience="everyone")
+    tags.update_tags("u1", target["id"], replace=["secret-merger-target-orion"])
+    narrowed = {"principal_ids": [target["id"]], "principal_agent_id": "agent-1"}
+
+    # The person still filters and searches by their own labels.
+    assert _ids(pubs.list_view("u1", group_ids=[], tag="secret-merger-target-orion")) == {target["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], q="merger-target-ori")) == {target["id"]}
+
+    # The principal can read the row, yet no personal-tag probe matches it.
+    assert _ids(pubs.list_view("u1", group_ids=[], **narrowed)) == {target["id"]}
+    assert pubs.list_view("u1", group_ids=[], tag="secret-merger-target-orion", **narrowed) == ([], 0)
+    assert pubs.list_view("u1", group_ids=[], tag="wrong-guess", **narrowed) == ([], 0)
+    assert pubs.list_view("u1", group_ids=[], q="merger-target-ori", **narrowed) == ([], 0)
+    # Title search still works for the principal, and the row carries no tags.
+    rows, total = pubs.list_view("u1", group_ids=[], q="readable", **narrowed)
+    assert total == 1 and rows[0]["my_tags"] == []
+
+
 def test_via_group_ids_name_each_route_in(repos, pg_engine):
     pubs, _tags, _reads = repos
     pub = _mk(pubs, owner_user_id="u2", title="Twice", instance_audience="everyone")

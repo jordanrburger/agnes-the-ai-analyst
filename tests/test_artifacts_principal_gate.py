@@ -250,6 +250,15 @@ def test_list_is_narrowed_to_the_principal(api):
     assert call["principal_ids"] == [] and call["principal_agent_id"] is None
 
 
+@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+def test_a_principal_cannot_filter_by_the_humans_private_tags(api, make):
+    # Round-3 review #1: a personal tag is the human's private state; a
+    # restricted principal cannot use it as a filter (count/probe oracle).
+    r = api.as_(make()).get("/api/artifacts", params={"tag": "secret-x"})
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "tag_filter_person_only"
+    assert api.repo.list_calls == []
+
+
 def test_a_person_lists_unrestricted(api):
     api.as_({"id": OWNER, "email": "alice@example.com"}).get("/api/artifacts")
     (call,) = api.repo.list_calls

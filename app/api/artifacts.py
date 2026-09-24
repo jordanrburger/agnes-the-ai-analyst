@@ -288,6 +288,18 @@ def list_artifacts(
             status_code=403,
             detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
         )
+    if tag and scope is not None:
+        # Personal tags are the person's private state; a restricted
+        # principal never sees them (``my_tags`` is redacted), so it cannot
+        # filter by them either — a count would reveal the label. The
+        # repository also keeps them out of ``q`` for a principal.
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "tag_filter_person_only",
+                "message": "filtering by personal tags is available to the person only",
+            },
+        )
     rows, total = svc.repo.list_view(
         uid,
         group_ids=pub_access._group_ids(uid),
