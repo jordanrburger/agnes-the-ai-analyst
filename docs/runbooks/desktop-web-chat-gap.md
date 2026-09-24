@@ -114,9 +114,12 @@ ledger row's `agent_id` changes to that agent's.
   server-side differences first: the surfaces do not assemble a turn
   identically (system-prompt composition, which tools and skills are mounted,
   what history and attached data go into the context). Compare the two turns'
-  first-row `input_tokens` and `calls` again, and — with
-  `observability.content_export` on — the exported spans. The two turns are two
-  workloads (§2), and `workloads` is an **allowlist**: a list naming only `chat`
+  first-row prompt size and `calls` again, and — with
+  `observability.content_export` on — the exported spans. Prompt size is
+  `input_tokens + cache_read_tokens + cache_creation_tokens`, never
+  `input_tokens` alone: a warm turn bills its cached prefix to the cache
+  columns, so two turns carrying the very same context read as far apart
+  here unless you add the three up. The two turns are two workloads (§2), and `workloads` is an **allowlist**: a list naming only `chat`
   or only `agent_api` exports the other side's spans with sizes and token counts
   but no text, which reads exactly like a client that sent nothing. For this
   comparison leave `workloads` empty (every workload) or name both. Only once
