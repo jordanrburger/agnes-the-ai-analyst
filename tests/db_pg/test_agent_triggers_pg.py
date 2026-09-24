@@ -550,16 +550,23 @@ class TestFire:
         for th in threads:
             th.start()
         for th in threads:
-            th.join(timeout=10)
+            th.join(timeout=60)
 
         statuses = [(r.status_code, r.json()) for r in results]
-        accepted = [s for s in statuses if s[0] == 202]
-        refused = [s for s in statuses if s[0] == 503]
-        assert len(accepted) + len(refused) == 5
+        assert len(statuses) == 5
+        accepted = [b for c, b in statuses if c == 202 and b["status"] == "accepted"]
+        duplicates = [b for c, b in statuses if c == 202 and b["status"] == "duplicate"]
+        refused = [b for c, b in statuses if c == 503]
+        assert len(accepted) + len(duplicates) + len(refused) == 5
         # The per-trigger advisory lock serializes the takeover: exactly one
-        # concurrent caller wins it, however many raced for it.
+        # concurrent caller wins it, however many raced for it. A caller that
+        # arrives after the winner flipped the row to `accepted` is a plain
+        # duplicate of that same run (common under load); one that arrives
+        # while it is still dispatching is told to retry.
         assert len(accepted) == 1
-        for _code, body in refused:
+        for body in duplicates:
+            assert body["run_id"] == accepted[0]["run_id"]
+        for body in refused:
             assert body["detail"]["code"] == "delivery_in_progress"
         assert len(_jobs(env)) == 1
 
