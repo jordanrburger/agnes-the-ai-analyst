@@ -31,3 +31,13 @@
   on save; the picker now says how many were left out and why, and the
   refusal no longer points at the Capabilities section, which cannot change
   an agent's connections.
+- **The `/agents` builder's Unattended approvals and Connections in scope
+  keep keyboard focus and unsaved edits.** Pressing Enter/Space on a group
+  header, an approval toggle, "Show more" or "+ Add to scope" re-rendered
+  the panel and dropped focus to the top of the page; focus now stays on the
+  control (or moves to the first row "Show more" revealed). Adding or
+  removing a connection no longer discards approval toggles that have not
+  been saved, and two quick connection edits can no longer repaint the
+  second source as out of scope when the first edit's reload answers last.
+  The Agnes-tools search now uses the builder's own search row (with a live
+  "N of M" count) and "Show more" is a regular small button.

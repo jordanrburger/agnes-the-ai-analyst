@@ -331,9 +331,16 @@
   function loadSources(g) {
     /* The agent's own connection scope rides along: a credential is refused
        (409 source_not_in_agent_scope) for a source outside it, so the picker
-       offers only in-scope sources. The builder has no connection-scope
-       editor, so a failed read degrades to "no filter" — the server still
-       refuses, with its own message. */
+       offers only in-scope sources. A failed read degrades to "no filter" —
+       the server still refuses, with its own message.
+
+       Two connection edits in a row each reload this, and their GETs are
+       in flight together: the first edit's reload was issued before the
+       second edit's PUT, so if its response lands last it would repaint the
+       second source as out of scope. Only the newest call may apply
+       (`S.srcSeq`). */
+    var seq = S.srcSeq = (S.srcSeq || 0) + 1;
+    var newest = function () { return live(g) && S.srcSeq === seq; };
     var scope = api(idUrl(S.agent, '')).then(function (d) {
       if (!d || d.connections_mode === 'all') return null;
       var ids = {};
@@ -342,7 +349,7 @@
     }).catch(function () { return null; });
     return Promise.all([api('/api/mcp/passthrough/tools'), scope]).then(function (res) {
       var tools = res[0];
-      if (!live(g)) return;
+      if (!newest()) return;
       S.connScope = res[1];
       var seen = {}, out = [], map = {};
       (tools || []).forEach(function (t) {
@@ -353,7 +360,7 @@
       S.sources = out; S.toolSource = map;
       refresh('credentials'); refresh('approvals');
     }).catch(function () {
-      if (!live(g)) return;
+      if (!newest()) return;
       S.sources = []; refresh('credentials');
     });
   }
@@ -369,14 +376,22 @@
     });
   }
 
+  /* Also re-run after a connection-scope edit (the reachable tools change),
+     so it must not throw away approval toggles the owner has not saved yet:
+     an unsaved working list survives the reload. Same newest-call-wins
+     guard as `loadSources` (`S.apprSeq`). */
   function loadApprovals(g) {
+    var seq = S.apprSeq = (S.apprSeq || 0) + 1;
     return api(idUrl(S.agent, '/tool-approvals')).then(function (d) {
-      if (!live(g)) return;
+      if (!live(g) || S.apprSeq !== seq) return;
+      var prev = S.appr.data;
+      var dirty = prev && S.appr.working &&
+        JSON.stringify(S.appr.working.slice().sort()) !== JSON.stringify((prev.approvals || []).slice().sort());
       S.appr.data = d || { approvals: [], available: [] };
-      S.appr.working = (S.appr.data.approvals || []).slice();
+      if (!dirty) S.appr.working = (S.appr.data.approvals || []).slice();
       refresh('approvals');
     }).catch(function (e) {
-      if (!live(g)) return;
+      if (!live(g) || S.apprSeq !== seq) return;
       S.appr.err = loadErr(e); refresh('approvals');
     });
   }
@@ -515,10 +530,53 @@
     return att ? att + ' need' + (att === 1 ? 's' : '') + ' you' : S.runs.rows.length + (S.runs.hasMore ? '+' : '') + ' recent';
   }
 
+  /* A re-render replaces the panel's markup wholesale, which drops keyboard
+     focus to <body>: a keyboard user who pressed Enter on a group summary, an
+     approval toggle or "+ Add to scope" was thrown back to the top of the
+     page, and a second Space did nothing. So `refresh` remembers the focused
+     control by its own first `data-aa-*` attribute — plus the nearest
+     `[data-aa-ctx]` container, because an approval key renders twice (its
+     group row and the Approved block) — and focuses its replacement. A
+     control that comes back disabled (a scope edit shows "Saving…") cannot
+     take focus, so the memo is parked and retried on the panel's next
+     re-render, as long as focus has not gone anywhere else meanwhile. */
+  function focusMemo(body) {
+    var el = document.activeElement;
+    if (!el || el === body || !el.attributes || typeof body.contains !== 'function' || !body.contains(el)) return null;
+    for (var i = 0; i < el.attributes.length; i++) {
+      var a = el.attributes[i];
+      if (a.name.indexOf('data-aa-') === 0) {
+        var ctx = el.closest ? el.closest('[data-aa-ctx]') : null;
+        return { name: a.name, value: a.value, ctx: ctx ? ctx.getAttribute('data-aa-ctx') : null };
+      }
+    }
+    return null;
+  }
+  function focusRestore(body, m) {
+    var find = function (root, name, value) {
+      var all = root.querySelectorAll('[' + name + ']');
+      for (var i = 0; i < all.length; i++) { if (all[i].getAttribute(name) === value) return all[i]; }
+      return null;
+    };
+    var scope = m.ctx ? find(body, 'data-aa-ctx', m.ctx) : null;
+    var el = (scope && find(scope, m.name, m.value)) || find(body, m.name, m.value);
+    if (!el || typeof el.focus !== 'function') return 'gone';
+    if (el.disabled) return 'disabled';
+    el.focus();
+    return 'ok';
+  }
+
   function refresh(key) {
     if (!S) return;
     var body = document.querySelector('[data-aa-body="' + key + '"]');
-    if (body) body.innerHTML = bodyOf(key);
+    if (body) {
+      var pending = S.focusPending || (S.focusPending = {});
+      var idle = !document.activeElement || document.activeElement === document.body;
+      var memo = focusMemo(body) || (idle ? pending[key] : null);
+      body.innerHTML = bodyOf(key);
+      delete pending[key];
+      if (memo && typeof body.querySelectorAll === 'function' && focusRestore(body, memo) === 'disabled') pending[key] = memo;
+    }
     var sum = document.querySelector('[data-sec="' + key + '"] .ag-sec-sum');
     if (sum) sum.textContent = summaryOf(key);
   }
@@ -700,7 +758,7 @@
   function mcpGroupHtml(g, has) {
     var srcKey = g.sourceId ? 'source:' + g.sourceId : null;
     var srcOn = srcKey && has(srcKey);
-    return '<div class="aa-group">' +
+    return '<div class="aa-group" data-aa-ctx="src:' + esc(g.name) + '">' +
       '<div class="aa-group-h"><span class="aa-group-name">' + esc(g.name) + '</span>' +
         (srcKey
           ? '<button type="button" class="ag-tglbtn' + (srcOn ? ' on' : '') + '" data-aa-appr="' + esc(srcKey) + '" aria-pressed="' + (srcOn ? 'true' : 'false') + '">' +
@@ -727,7 +785,7 @@
     var items = [];
     (S.appr.working || []).forEach(function (k) { if (resolved[k]) items.push({ key: k, r: resolved[k] }); });
     if (!items.length) return '';
-    return '<div class="ag-sch-form aa-appr-approved">' +
+    return '<div class="ag-sch-form aa-appr-approved" data-aa-ctx="approved">' +
       '<h4>Approved (' + items.length + ')</h4>' +
       items.map(function (it) {
         return '<div class="ag-row">' +
@@ -746,7 +804,7 @@
     var approved = items.filter(function (i) { return has(i.key); }).length;
     var shown = paged ? items.slice(0, S.appr.pageByArea[area] || APPR_PAGE) : items;
     var remaining = items.length - shown.length;
-    return '<details class="aa-appr-group"' + (open ? ' open' : '') + '>' +
+    return '<details class="aa-appr-group" data-aa-ctx="area:' + esc(area) + '"' + (open ? ' open' : '') + '>' +
       '<summary data-aa-appr-area="' + esc(area) + '">' +
         '<span class="aa-group-name">' + esc(area) + '</span>' +
         '<span class="aa-appr-area-meta">' + items.length + ' tool' + (items.length === 1 ? '' : 's') +
@@ -754,7 +812,7 @@
       '</summary>' +
       '<div class="ag-rows">' +
         shown.map(function (item) { return apprItemRow(item, has, false); }).join('') +
-        (remaining > 0 ? '<button type="button" class="aa-link" data-aa-appr-more="' + esc(area) + '">Show more (' + remaining + ' left)</button>' : '') +
+        (remaining > 0 ? '<div class="aa-appr-more"><button type="button" class="cc-btn aa-sm" data-aa-appr-more="' + esc(area) + '">Show more (' + remaining + ' left)</button></div>' : '') +
       '</div>' +
     '</details>';
   }
@@ -769,9 +827,16 @@
     });
     var order = APPR_AREA_ORDER.filter(function (a) { return buckets[a]; });
 
-    var search = '<label class="ag-field aa-appr-search"><span>Search Agnes tools</span>' +
-      '<input type="search" data-aa-appr-query value="' + esc(S.appr.query || '') +
-      '" placeholder="Filter by name…" aria-label="Filter Agnes tools by name"></label>';
+    var total = agnesGroup.items.length;
+    var shownCount = q
+      ? agnesGroup.items.filter(function (i) { return i.label.toLowerCase().indexOf(q) >= 0; }).length
+      : total;
+    // The builder's own search row (`builder_shell.js::toolbar`): the input
+    // and a live "N of M" count on one line, no separate visible label.
+    var search = '<div class="ag-toolbar aa-appr-search">' +
+      '<input type="search" class="ag-search" data-aa-appr-query value="' + esc(S.appr.query || '') +
+      '" placeholder="Search Agnes tools by name…" autocomplete="off" aria-label="Search Agnes tools by name">' +
+      '<span class="ag-toolcount">' + shownCount + ' of ' + total + '</span></div>';
 
     var groupsHtml;
     if (q) {
@@ -784,7 +849,7 @@
     } else {
       groupsHtml = order.map(function (area) { return apprAreaBlock(area, buckets[area], has, !!S.appr.openAreas[area], true); }).join('');
     }
-    return '<div class="aa-appr-agnes"><h4>Agnes tools</h4>' + search + groupsHtml + '</div>';
+    return '<div class="ag-sch-form aa-appr-agnes"><h4>Agnes tools</h4>' + search + groupsHtml + '</div>';
   }
 
   function approvalsBody() {
@@ -828,9 +893,18 @@
     refresh('approvals');
   }
 
+  /* The "Show more" button is gone (or moved) after the re-render, so focus
+     lands on the first row it revealed instead of falling back to <body>. */
   function showMoreApprArea(area) {
-    S.appr.pageByArea[area] = (S.appr.pageByArea[area] || APPR_PAGE) + APPR_PAGE;
+    var prev = S.appr.pageByArea[area] || APPR_PAGE;
+    S.appr.pageByArea[area] = prev + APPR_PAGE;
     refresh('approvals');
+    var groups = document.querySelectorAll('[data-aa-body="approvals"] [data-aa-ctx]');
+    for (var i = 0; i < groups.length; i++) {
+      if (groups[i].getAttribute('data-aa-ctx') !== 'area:' + area) continue;
+      var rows = groups[i].querySelectorAll('.ag-row [data-aa-appr]');
+      if (rows[prev] && typeof rows[prev].focus === 'function') rows[prev].focus();
+    }
   }
 
   /* Typing re-renders the whole panel (grouping/paging depend on the query),
@@ -858,7 +932,7 @@
     var rows = c.rows.length ? c.rows.map(credRow).join('')
       : '<p class="ag-emptyrows">No credentials of its own — every run uses yours.</p>';
     return connectionsPanelHtml() +
-      '<div class="ag-rows">' + rows + '</div>' + credFormHtml() +
+      '<div class="ag-rows" data-aa-cred-rows>' + rows + '</div>' + credFormHtml() +
       '<div class="ag-note">Values are write-only: stored encrypted, never shown again, not even to you. Remove one and the agent falls back to your own credential.</div>';
   }
 
@@ -1549,7 +1623,10 @@
       summaryOf: summaryOf,
       ApiError: ApiError,
       errMsg: errMsg,
-      loadErr: loadErr
+      loadErr: loadErr,
+      gen: function () { return gen; },
+      loadSources: loadSources,
+      loadApprovals: loadApprovals
     }
   };
 })(window, document);

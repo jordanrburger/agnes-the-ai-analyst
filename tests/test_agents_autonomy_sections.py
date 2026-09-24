@@ -544,13 +544,20 @@ class TestApprovalsAgnesToolsGrouping:
 
     def test_groups_are_collapsed_by_default(self, rendered):
         body = rendered["appr_groups"]["bodies"]["approvals"]
-        assert re.search(r'<details class="aa-appr-group">\s*<summary data-aa-appr-area="Agents"', body)
+        assert re.search(
+            r'<details class="aa-appr-group" data-aa-ctx="area:Agents">\s*<summary data-aa-appr-area="Agents"', body
+        )
 
     def test_open_area_state_is_per_area_and_survives_rerender(self, rendered):
         body = rendered["appr_groups_open_issues"]["bodies"]["approvals"]
-        assert re.search(r'<details class="aa-appr-group" open>\s*<summary data-aa-appr-area="Issues"', body)
+        assert re.search(
+            r'<details class="aa-appr-group" data-aa-ctx="area:Issues" open>\s*<summary data-aa-appr-area="Issues"',
+            body,
+        )
         # Agents was not opened — stays collapsed.
-        assert re.search(r'<details class="aa-appr-group">\s*<summary data-aa-appr-area="Agents"', body)
+        assert re.search(
+            r'<details class="aa-appr-group" data-aa-ctx="area:Agents">\s*<summary data-aa-appr-area="Agents"', body
+        )
 
     def test_toggle_is_wired_through_the_delegated_click_selector(self, module_src):
         sel = module_src[module_src.index("var CLICK_SEL") : module_src.index(";", module_src.index("var CLICK_SEL"))]
@@ -585,7 +592,9 @@ class TestApprovalsSearch:
         assert "stack_tool_2" not in body
         # Non-matching groups vanish entirely rather than showing empty.
         assert 'data-aa-appr-area="Agents"' not in body
-        assert re.search(r'<details class="aa-appr-group" open>\s*<summary data-aa-appr-area="Stack"', body)
+        assert re.search(
+            r'<details class="aa-appr-group" data-aa-ctx="area:Stack" open>\s*<summary data-aa-appr-area="Stack"', body
+        )
         # Search results are never paged.
         assert "Show more" not in body
 
@@ -828,6 +837,102 @@ class TestConnectionEditRace:
         # Neither PUT drops the pre-existing, unrelated item.
         for items in put_bodies:
             assert {"item_type": "table", "item_id": "existing-table"} in items
+
+
+_RELOAD_ORDER_HARNESS = r"""
+const fs = require('fs');
+global.window = {};
+global.document = {
+  getElementById: (id) => id === 'ag-autonomy-config' ? { textContent: '{}' } : null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  body: { appendChild() {}, removeChild() {} },
+};
+global.navigator = {};
+eval(fs.readFileSync(process.argv[2], 'utf8'));
+eval(fs.readFileSync(process.argv[3], 'utf8'));
+const T = window.AgentAutonomy._test;
+
+// Every fetch parks until the test resolves it, so responses can be made to
+// land in the opposite order to the requests.
+const parked = [];
+function jsonResponse(obj) { return { status: 200, ok: true, json: () => Promise.resolve(obj) }; }
+global.fetch = function (url) {
+  return new Promise((resolve) => parked.push({ url, resolve }));
+};
+function answer(i, obj) { parked[i].resolve(jsonResponse(obj)); }
+function flush() { let p = Promise.resolve(); for (let i = 0; i < 10; i++) p = p.then(() => new Promise((r) => setTimeout(r, 0))); return p; }
+
+const agent = { id: 'ag1', slug: 'coder', owner_user_id: 'u1', card: { ownership: { kind: 'mine' } } };
+const tools = [{ tool_id: 't1', source_id: 'src-a', source_name: 'A' }, { tool_id: 't2', source_id: 'src-b', source_name: 'B' }];
+const out = {};
+const st = T.freshState(agent);
+T.setState(st);
+const g = T.gen();
+
+// 1. Two source reloads in flight; the OLDER one (scope = A only) answers last.
+T.loadSources(g);   // fetches 0 (agent), 1 (tools)
+T.loadSources(g);   // fetches 2 (agent), 3 (tools)
+const agentReq = parked.map((p, i) => [p.url, i]).filter(([u]) => !/passthrough/.test(u)).map(([, i]) => i);
+const toolReq = parked.map((p, i) => [p.url, i]).filter(([u]) => /passthrough/.test(u)).map(([, i]) => i);
+answer(agentReq[1], { connections_mode: 'selected', scope: [{ item_type: 'connection', item_id: 'src-a' }, { item_type: 'connection', item_id: 'src-b' }] });
+answer(toolReq[1], tools);
+flush().then(() => {
+  answer(agentReq[0], { connections_mode: 'selected', scope: [{ item_type: 'connection', item_id: 'src-a' }] });
+  answer(toolReq[0], tools);
+  return flush();
+}).then(() => {
+  out.connScope = Object.keys(T.state().connScope || {}).sort();
+  // 2. An approvals reload keeps unsaved toggles, and replaces a clean list.
+  const s = T.state();
+  s.appr.data = { approvals: [], available: [{ key: 'agnes:x', label: 'x', kind: 'agnes', source: 'agnes' }] };
+  s.appr.working = ['agnes:x'];
+  const n = parked.length;
+  T.loadApprovals(g);
+  answer(n, { approvals: ['agnes:y'], available: s.appr.data.available });
+  return flush();
+}).then(() => {
+  out.dirtyWorking = T.state().appr.working.slice();
+  const s = T.state();
+  s.appr.working = s.appr.data.approvals.slice();
+  const n = parked.length;
+  T.loadApprovals(g);
+  answer(n, { approvals: ['agnes:z'], available: [] });
+  return flush();
+}).then(() => {
+  out.cleanWorking = T.state().appr.working.slice();
+  process.stdout.write(JSON.stringify(out));
+});
+"""
+
+
+class TestReloadOrdering:
+    """The reloads a connection edit triggers must not let a stale response
+    win, nor wipe approval toggles the owner has not saved."""
+
+    def test_stale_source_reload_and_unsaved_approvals(self, tmp_path_factory):
+        node = shutil.which("node") or ("/opt/node22/bin/node" if Path("/opt/node22/bin/node").exists() else None)
+        if node is None:
+            pytest.skip("node is not installed")
+        d = tmp_path_factory.mktemp("aa_reload_order")
+        harness = d / "harness.js"
+        harness.write_text(_RELOAD_ORDER_HARNESS, encoding="utf-8")
+        result = subprocess.run(
+            [node, str(harness), str(BUILDER_SHELL), str(MODULE)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        out = json.loads(result.stdout)
+        # The newer reload (A and B in scope) stands; the older one landing
+        # last is ignored.
+        assert out["connScope"] == ["src-a", "src-b"]
+        # Unsaved toggles survive a reload …
+        assert out["dirtyWorking"] == ["agnes:x"]
+        # … and a clean list follows the server.
+        assert out["cleanWorking"] == ["agnes:z"]
 
 
 class TestExecution:
