@@ -1897,7 +1897,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             try:
                 await resp.aread()
             except Exception:  # noqa: BLE001 - a body that will not read just costs the connection
-                pass
+                logger.debug("broker: could not drain a 429 body before retrying", exc_info=True)
             await resp.aclose()
             attempt += 1
             logger.info(
