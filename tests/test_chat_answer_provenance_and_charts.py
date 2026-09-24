@@ -619,6 +619,31 @@ def test_the_sandbox_image_carries_slide_rendering_tools():
     )
 
 
+def test_the_sandbox_image_carries_document_conversion_tools():
+    """TEAG-220: the image installed `libreoffice-impress` for the slide
+    self-review loop (TEAG-26) but never `libreoffice-writer`/
+    `libreoffice-calc` — so an agent authoring a `.docx`/`.xlsx` has no
+    `soffice` component able to convert it and silently skips the same
+    visual self-check a `.pptx` gets, even though the packages are cheap
+    additions to an image that already carries the LibreOffice apt
+    dependencies.
+
+    Asserted on the install instruction itself, same reason as the
+    `libreoffice-impress` guard above: a comment naming the packages would
+    otherwise satisfy a substring check even after they were dropped from
+    the actual `apt-get install` line.
+    """
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-writer\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-writer: it converts an agent's own "
+        "`.docx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-220)"
+    )
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-calc\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-calc: it converts an agent's own "
+        "`.xlsx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-220)"
+    )
+
+
 def test_the_workspace_prompt_teaches_the_slide_render_review_workflow():
     """Pre-installing the packages (test above) is necessary but not
     sufficient — an agent that doesn't know `soffice`/`pdftoppm` exist, or
