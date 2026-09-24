@@ -23,6 +23,7 @@ import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from app import support_config
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -264,6 +265,14 @@ _URL_BEARING_FIELDS: tuple[tuple[str, ...], ...] = (
     ("marketplace", "curators_url"),
     ("auth", "keboola", "stack_url"),
     ("auth", "keboola", "oauth_host"),
+    # Deliberately NOT ("support", "intake_url"). Its save-time check is the
+    # structural `support_config.intake_url_is_usable` (https + host, no DNS,
+    # in `_validate_support_section`), and the private-address refusal stays
+    # where it already is, at send time in `src/net/ssrf_safe_client`. This
+    # gate would resolve the host on every save of the section (the panel
+    # posts every leaf, so even a retry_interval change), and it honors the
+    # SSRF allowlist, which the send path does not: a host it let through
+    # would then be refused on every send, silently.
 )
 
 
@@ -843,6 +852,160 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
+#: ``support.<key>`` -> the ``AGNES_SUPPORT_*`` variable that overrides it,
+#: owned by ``support_config`` (a non-blank env value wins there). Also the
+#: closed set of keys the editor may write under ``support``.
+_SUPPORT_ENV_LOCKS: dict[str, str] = support_config.SETTING_ENV_NAMES
+
+#: The two secret keys an older recipe may have left under ``support:``.
+#: Never written by the editor; see ``_validate_support_section``.
+_SUPPORT_SECRET_KEYS = frozenset({"intake_secret", "push_secret"})
+
+#: Floor for ``support.retry_interval``. The scheduler's grammar is minute
+#: resolution (``_seconds_to_schedule`` rounds anything smaller up to one
+#: minute), so a smaller value would be stored and never honored.
+_SUPPORT_RETRY_INTERVAL_MIN = 60
+
+
+def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse what ``support_config`` would ignore or refuse at read time.
+
+    * **Only the three non-secret keys.** The two shared secrets are read
+      from the environment or the vault and never from ``instance.yaml``,
+      so a secret typed here would be stored in cleartext and then ignored.
+      The 422 points at where they do go. Any other key is refused too:
+      nothing reads it.
+    * **Env-lock honesty** (409 ``field_locked_by_deployment``, the
+      ``extraction`` shape): a leaf a non-blank ``AGNES_SUPPORT_*`` variable
+      overrides would be saved and never read.
+    * **Values the resolver would silently drop**: an intake URL the sender
+      refuses (not https, or no host), a cutover that does not parse, a
+      retry interval that is not a whole number of seconds >= 60. Each of
+      those reads as "unset" at runtime, so the save is the only moment the
+      admin who made the typo is still looking. An empty value clears the
+      key and is always accepted.
+    """
+    patch = sections.get("support")
+    if not isinstance(patch, dict):
+        return
+
+    def _blank(value: Any) -> bool:
+        return value is None or (isinstance(value, str) and not value.strip())
+
+    # A blank value is let through: it stores nothing usable, and refusing it
+    # would leave an admin no way to blank a legacy key an older
+    # `${AGNES_SUPPORT_*}` recipe put in the overlay.
+    secrets = sorted(k for k in patch if k in _SUPPORT_SECRET_KEYS and not _blank(patch[k]))
+    if secrets:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"support.{secrets[0]} is not stored in instance.yaml. Set "
+                f"{', '.join(support_config.SECRET_NAMES)} in the server environment or in the "
+                "vault (PUT /api/admin/support-secrets/{name}, `agnes admin support-secret set`)."
+            ),
+        )
+    unknown = sorted(k for k in patch if k not in _SUPPORT_ENV_LOCKS.keys() | _SUPPORT_SECRET_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown support key(s): {', '.join(unknown)}. Editable: {', '.join(_SUPPORT_ENV_LOCKS)}",
+        )
+
+    for key, env_var in _SUPPORT_ENV_LOCKS.items():
+        if key in patch and support_config.env_override(env_var) is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "field_locked_by_deployment",
+                    "section": "support",
+                    "field": key,
+                    "env_var": env_var,
+                    "message": (
+                        f"support.{key} is set by deployment (Terraform) via {env_var} and cannot "
+                        "be changed here; remove the env var on the deployment side first."
+                    ),
+                },
+            )
+
+    url = patch.get("intake_url")
+    if not _blank(url) and (not isinstance(url, str) or not support_config.intake_url_is_usable(url.strip())):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"support.intake_url must be an https URL with a host (the intake secret travels on it), got {url!r}"
+            ),
+        )
+
+    cutover = patch.get("cutover_at")
+    if not _blank(cutover):
+        try:
+            support_config.parse_cutover(cutover)
+        except (AttributeError, TypeError, ValueError):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "support.cutover_at must be an ISO-8601 date or timestamp "
+                    f"(e.g. 2026-10-01 or 2026-10-01T00:00:00Z), got {cutover!r}"
+                ),
+            ) from None
+
+    interval = patch.get("retry_interval")
+    if not _blank(interval) and (
+        not isinstance(interval, int) or isinstance(interval, bool) or interval < _SUPPORT_RETRY_INTERVAL_MIN
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"support.retry_interval must be a whole number of seconds, at least "
+                f"{_SUPPORT_RETRY_INTERVAL_MIN}, got {interval!r}"
+            ),
+        )
+
+
+def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
+    """Show the value an ``AGNES_SUPPORT_*`` variable pins, not the
+    ``instance.yaml`` value under it, for GET /server-config.
+
+    The panel's locked branch renders the SECTION value, so without this a
+    pinned intake URL would render the stale file value under a "locked"
+    badge: the admin told the instance mirrors to a host it does not use.
+    None of the three is a secret.
+    """
+    support = sections.get("support")
+    if not isinstance(support, dict):
+        return
+    for key, env_var in _SUPPORT_ENV_LOCKS.items():
+        pinned = support_config.env_override(env_var)
+        if pinned is not None:
+            support[key] = pinned
+
+
+def _apply_support_env_locks(fields: dict[str, Any]) -> None:
+    """Mark the ``support`` leaves an ``AGNES_SUPPORT_*`` variable pins, so the
+    panel renders them read-only with the value actually in force.
+
+    Same ``env_var``/``env_locked`` contract as
+    :func:`_apply_extraction_env_locks`, computed per request to match what
+    :func:`_validate_support_section` checks on write. The rendered
+    ``default`` becomes the env value: none of the three is a secret, and
+    showing the stale ``instance.yaml`` value under a read-only label would
+    tell the admin the instance mirrors somewhere it does not.
+    """
+    support = fields.get("support")
+    if not isinstance(support, dict):
+        return
+    for key, env_var in _SUPPORT_ENV_LOCKS.items():
+        spec = support.get(key)
+        if not isinstance(spec, dict):
+            continue
+        spec["env_var"] = env_var
+        pinned = support_config.env_override(env_var)
+        spec["env_locked"] = pinned is not None
+        if pinned is not None:
+            spec["default"] = pinned
+
+
 def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
     """Validate the chat section patch when present.
 
@@ -1342,6 +1505,11 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # derive it from: `producer.command`/`.module`/`.env_passthrough`,
     # `schedule` and `timeout_s` (see `_KNOWN_FIELDS['extraction']`).
     "extraction",
+    # `support` carries the outbound issue-report mirror's non-secret
+    # settings (`intake_url`, `cutover_at`, `retry_interval`). Its two shared
+    # secrets are never written here: `_validate_support_section` refuses
+    # them and they live in the vault (`/api/admin/support-secrets`).
+    "support",
 )
 
 _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
@@ -1403,6 +1571,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
+    "support": "restart",  # partial: `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), so a save reaches the next report immediately; but the scheduler decides ONCE at start whether the `support-sync` retry row exists and at what cadence (services/scheduler/__main__.py::_support_sync_schedule from build_jobs()), so a save that first makes the tracker reachable, or that changes `retry_interval`, leaves failed sends unretried (or retried at the old cadence) until the scheduler restarts. Same reasoning as `session_analysis`
     "corporate_memory": "restart",  # partial: most keys (distribution_mode/approval_mode/sources.*) are read fresh via get_corporate_memory_config() per page render, but corporate_memory.confidence is applied ONCE at startup via services/corporate_memory/confidence.configure() (app/main.py) — conservative for the whole section, same reasoning as auth
 }
 
@@ -1704,6 +1873,39 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a table that already carries one stays protected — and the "
                 "distribution interlock stays enforced — regardless of this "
                 "flag's later state. New feature — off by default."
+            ),
+        },
+    },
+    # The outbound issue-report mirror (app/support_config.py). Non-secret
+    # keys only: the two shared secrets resolve env > vault and are managed
+    # through /api/admin/support-secrets, never through this editor.
+    "support": {
+        "intake_url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The support tracker's https intake endpoint this instance POSTs reports and "
+                "replies to. Empty = nothing is sent. Read on every send, so a save reaches the "
+                "next report without a restart. Overridden by AGNES_SUPPORT_INTAKE_URL."
+            ),
+        },
+        "cutover_at": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "ISO-8601 date or timestamp (naive = UTC). Reports filed before it are never "
+                "mirrored; empty = no report is mirrored at all. Overridden by "
+                "AGNES_SUPPORT_CUTOVER_AT."
+            ),
+        },
+        "retry_interval": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Seconds between retries of sends that did not complete (min 60, default 900). "
+                "The retry job is registered when the scheduler starts, so a change here, or "
+                "turning the mirror on for the first time, is retried on the new footing only "
+                "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
         },
     },
@@ -4094,6 +4296,8 @@ def _known_fields_resolved() -> dict:
     # these live in `auth`/`data_source`, so they get their own cross-section
     # pass rather than riding the `extraction`-scoped one above.
     _apply_endpoint_env_locks(fields)
+    # And for the `support` leaves an AGNES_SUPPORT_* variable overrides.
+    _apply_support_env_locks(fields)
     return fields
 
 
@@ -4305,6 +4509,7 @@ async def get_server_config(
     # deploy-time env var currently pins, not whatever instance.yaml happens
     # to hold underneath it — see `_apply_extraction_env_overrides`.
     _apply_extraction_env_overrides(sections)
+    _apply_support_env_overrides(sections)
     log_safe(
         user_id=user.get("id"),
         action="server_config.read",
@@ -4507,6 +4712,14 @@ async def update_server_config(
     # otherwise be refused for a value it never typed (the scrub drops the
     # sentinel, leaving the stored name untouched).
     _validate_secret_env_names_in_patch(scrubbed_sections)
+
+    # support.*: only the non-secret keys, the env-lock refusal, and the
+    # values support_config would otherwise read as unset without a word.
+    # On the SCRUBBED sections for the same reason as the check above: a
+    # client round-tripping a GET payload whose static config carried a
+    # masked `support.push_secret` must not be refused for a sentinel it
+    # never typed.
+    _validate_support_section(scrubbed_sections)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their

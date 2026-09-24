@@ -12731,6 +12731,19 @@
         "title": "SuggestRequest",
         "type": "object"
       },
+      "SupportSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SupportSecretBody",
+        "type": "object"
+      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -42556,6 +42569,184 @@
         "summary": "Admin Retry Store Submission",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/support-secrets": {
+      "get": {
+        "description": "Presence/source status for the two support secrets. Never a value.\n\n``usable`` is whether the resolved value clears the length floor: an\nenvironment value shorter than it reports ``source: env`` and\n``usable: false``, which is the state an operator otherwise cannot see.\nA vault row that cannot be decrypted reports ``source: vault``,\n``usable: false``.",
+        "operationId": "list_support_secrets_api_admin_support_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Support Secrets",
+        "tags": [
+          "admin-support-secrets"
+        ]
+      }
+    },
+    "/api/admin/support-secrets/{name}": {
+      "delete": {
+        "description": "Drop the vault row for ``name``. Resolution falls back to env / unset.",
+        "operationId": "delete_support_secret_api_admin_support_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Support Secret",
+        "tags": [
+          "admin-support-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store (or rotate) the vault secret for ``name``. Write-only.\n\nThe value is stripped, as the resolver strips it, and refused under\n:data:`support_config.MIN_SECRET_LENGTH`: stored, it would read as unset\nand switch the feature off without a word, which is worse than a 400.",
+        "operationId": "set_support_secret_api_admin_support_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Support Secret",
+        "tags": [
+          "admin-support-secrets"
         ]
       }
     },

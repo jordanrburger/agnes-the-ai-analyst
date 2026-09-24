@@ -477,10 +477,11 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
 
     Unreadable config or app state answers "nothing to say" rather than
     guessing: this is a notice, and a notice nobody can act on is worse than
-    silence. Read live for the same reason the two helpers above are, though
-    not the same mechanism: ``support`` is not an editable /admin/server-config
-    section, but ``instance.yaml`` is re-read when the file changes on disk,
-    so a reload can clear this notice without a restart.
+    silence. Read live for the same reason the two helpers above are:
+    ``support`` is an editable /admin/server-config section, ``instance.yaml``
+    is re-read when the file changes on disk, and the secrets are read from
+    the vault on every call, so a save can clear this notice without a
+    restart.
     """
     try:
         from app import support_config
@@ -488,8 +489,9 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
 
         gap = support_config.outbound_gap()
         # Short-circuited, so an instance whose mirror works never pays for
-        # the read: the cheap, database-free question is asked first and only
-        # its answer can make the second one matter.
+        # the read: the cheap question (config plus, at most, one vault row
+        # per secret) is asked first and only its answer can make the second
+        # one matter.
         #
         # The cutover goes in because a report older than a configured one is
         # excluded for ever — naming variables whose repair could not drain

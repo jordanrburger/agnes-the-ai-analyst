@@ -292,7 +292,30 @@ def _collect_process() -> dict:
 
 def _collect_secrets() -> dict:
     # Presence booleans ONLY. Never values, never lengths, never prefixes.
-    return {name: bool(os.environ.get(name)) for name in SECRET_ENV_NAMES}
+    # Environment OR a `system_secrets` vault row: several of these names
+    # (the Slack tokens, the support secrets, the datasource token) resolve
+    # env > vault, and reading the environment alone would call a vault-held
+    # secret absent on an instance that is using it. The vault only ever holds
+    # names an allow-listed admin write put there, so asking it about every
+    # name needs no per-family resolver. An unreadable vault answers "absent".
+    try:
+        from src.repositories import system_secrets_repo
+
+        vault_has = system_secrets_repo().has
+    except Exception:  # noqa: BLE001 - an unreadable vault reports env presence only
+
+        def vault_has(_name: str) -> bool:
+            return False
+
+    def present(name: str) -> bool:
+        if os.environ.get(name):
+            return True
+        try:
+            return bool(vault_has(name))
+        except Exception:  # noqa: BLE001 - presence is best-effort, never a crash
+            return False
+
+    return {name: present(name) for name in SECRET_ENV_NAMES}
 
 
 def _collect_support_mirror() -> dict:
@@ -304,7 +327,9 @@ def _collect_support_mirror() -> dict:
     answer it either — it reads ``os.environ`` only, so it misses the values
     that live under ``support:`` in ``instance.yaml``, and its booleans call
     a secret under ``support_config.MIN_SECRET_LENGTH`` present when the
-    sender treats it as unset.
+    sender treats it as unset. ``secret_sources`` says where each of the two
+    secrets resolves from (``env``, ``vault`` or ``unset``), which is the
+    first thing to ask when one environment value would shadow a vault one.
 
     **Names and reasons, never values** — the same posture as every other
     section. ``outbound_gap`` is a list of ``(variable, why)``; the ``why``
@@ -337,10 +362,12 @@ def _collect_support_mirror() -> dict:
     """
     from app import support_config
 
+    gap = support_config.outbound_gap()
     return {
-        "status": support_config.outbound_status(),
-        "outbound_gap": [{"variable": name, "why": why} for name, why in support_config.outbound_gap()],
+        "status": support_config.outbound_status(gap),
+        "outbound_gap": [{"variable": name, "why": why} for name, why in gap],
         "inbound_configured": support_config.configured(),
+        "secret_sources": {name: support_config.secret_status(name)[0] for name in support_config.SECRET_NAMES},
     }
 
 

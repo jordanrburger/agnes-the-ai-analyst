@@ -1,0 +1,76 @@
+"""`agnes admin support-secret`: the support mirror's two shared secrets.
+
+CLI counterpart to ``/api/admin/support-secrets``. Each subcommand maps 1:1
+to one HTTP endpoint:
+
+  - ``status``      → ``GET    /api/admin/support-secrets``
+  - ``set NAME``    → ``PUT    /api/admin/support-secrets/{name}``
+  - ``clear NAME``  → ``DELETE /api/admin/support-secrets/{name}``
+
+NAME is ``AGNES_SUPPORT_INTAKE_SECRET`` (this instance to the tracker) or
+``AGNES_SUPPORT_PUSH_SECRET`` (the tracker to this instance). The value is
+read from a hidden prompt, never from argv (visible to co-tenants). An
+environment variable of the same name on the server always wins over the
+vault.
+"""
+
+from __future__ import annotations
+
+import json
+
+import typer
+
+from cli.client import api_delete, api_get, api_put, error_detail
+
+admin_support_secret_app = typer.Typer(
+    help="Admin: the support mirror's shared secrets (write-only, vault-backed)", no_args_is_help=True
+)
+
+_API = "/api/admin/support-secrets"
+
+
+def _fail(resp) -> None:
+    typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+    raise typer.Exit(1)
+
+
+@admin_support_secret_app.command("status")
+def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Where each support secret resolves from (env / vault / unset). Never a value."""
+    resp = api_get(_API)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    for row in body.get("secrets", []):
+        note = "" if row.get("usable") or row.get("source") == "unset" else "  (too short: treated as UNSET)"
+        typer.echo(f"{row['name']}: {row['source']}{note}")
+
+
+@admin_support_secret_app.command("set")
+def set_secret(name: str = typer.Argument(..., help="AGNES_SUPPORT_INTAKE_SECRET or AGNES_SUPPORT_PUSH_SECRET")):
+    """Store or rotate a support secret (hidden prompt, never on argv)."""
+    value = typer.prompt(name, hide_input=True)
+    resp = api_put(f"{_API}/{name}", json={"value": value})
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"{name} stored (encrypted in the server vault). An environment value of the same name still wins.")
+
+
+@admin_support_secret_app.command("clear")
+def clear_secret(
+    name: str = typer.Argument(..., help="AGNES_SUPPORT_INTAKE_SECRET or AGNES_SUPPORT_PUSH_SECRET"),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+):
+    """Clear a vault-stored support secret."""
+    if not yes:
+        typer.confirm(
+            f"Clear {name} from the vault? Unless the environment sets it, that direction of the mirror stops.",
+            abort=True,
+        )
+    resp = api_delete(f"{_API}/{name}")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"{name} cleared from the vault.")

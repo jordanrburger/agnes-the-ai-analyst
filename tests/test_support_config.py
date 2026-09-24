@@ -2,12 +2,12 @@
 
 The guards under test, each of which protects against something real:
 
-* **Secrets are environment-only.** ``intake_secret`` / ``push_secret`` keys
-  in ``instance.yaml`` are ignored outright rather than used as a fallback,
-  because the overlay is admin-writable at runtime through
-  ``/admin/server-config``. A fallback would mean an admin could set the
-  credential that authenticates the external tracker to this instance by
-  typing it into a form, and could read it back out of the same form.
+* **Secrets resolve environment, then vault, never ``instance.yaml``.**
+  ``intake_secret`` / ``push_secret`` keys in ``instance.yaml`` are ignored
+  outright, because that overlay is readable back out of the same
+  ``/admin/server-config`` form that writes it. The write-only vault is the
+  fallback, and a non-blank environment value always wins over it, even one
+  the length floor then refuses: the deployment that set it owns it.
 * **A blank or whitespace secret is no secret.** An operator who exports the
   variable empty has configured nothing, and a receiver that accepted ``""``
   as "configured" would authenticate any caller sending an empty bearer.
@@ -31,6 +31,9 @@ from app import support_config
 #: test fails for a reason it is not about.
 LONG_SECRET = "s3cret-" + "x" * 32
 
+#: The real vault seam, captured before the autouse fake below replaces it.
+_REAL_VAULT_SECRET = support_config._vault_secret
+
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
@@ -42,6 +45,22 @@ def _clean_env(monkeypatch):
         "AGNES_SUPPORT_RETRY_INTERVAL",
     ):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def vault(monkeypatch):
+    """A fake vault, empty unless a test fills it. Autouse so no test in this
+    module reaches the real ``system_secrets`` repository by accident; the
+    tests of ``_vault_secret`` itself restore the real seam explicitly."""
+    store: dict[str, str] = {}
+
+    def fake(name: str) -> str:
+        if name not in support_config.SECRET_NAMES:
+            raise ValueError(name)
+        return (store.get(name) or "").strip()
+
+    monkeypatch.setattr(support_config, "_vault_secret", fake)
+    return store
 
 
 @pytest.fixture(autouse=True)
@@ -75,13 +94,13 @@ def config(monkeypatch):
     return section
 
 
-class TestSecretsAreEnvironmentOnly:
+class TestSecretsNeverComeFromInstanceYaml:
     def test_push_secret_comes_from_the_environment(self, monkeypatch, config):
         monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", LONG_SECRET)
         assert support_config.push_secret() == LONG_SECRET
 
     def test_a_push_secret_in_instance_yaml_is_ignored(self, config):
-        """Not a fallback. The overlay is admin-writable at runtime."""
+        """Not a fallback. The overlay is readable back out of the form that writes it."""
         config["push_secret"] = "from-the-yaml"
         assert support_config.push_secret() == ""
 
@@ -582,3 +601,139 @@ class TestOutboundStatus:
         for name, value in env.items():
             monkeypatch.setenv(name, value)
         assert support_config.outbound_status() in ("ok", "info", "warning")
+
+
+class TestTheVaultFallback:
+    """env > vault, read on every call. The reason it exists: on a host that
+    rewrites its env file at boot, a hand-set secret vanished at the next
+    boot and turned the mirror off with it."""
+
+    def test_the_vault_is_used_when_the_environment_is_unset(self, config, vault):
+        vault["AGNES_SUPPORT_PUSH_SECRET"] = LONG_SECRET
+        assert support_config.push_secret() == LONG_SECRET
+        assert support_config.configured() is True
+        assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET")[0] == "vault"
+
+    def test_the_outbound_secret_falls_back_too(self, config, vault):
+        vault["AGNES_SUPPORT_INTAKE_SECRET"] = LONG_SECRET
+        assert support_config.intake_secret() == LONG_SECRET
+
+    def test_the_environment_wins_and_the_vault_is_not_consulted(self, monkeypatch, config):
+        def boom(name):
+            raise AssertionError("the vault must not be consulted when the environment sets the secret")
+
+        monkeypatch.setattr(support_config, "_vault_secret", boom)
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", LONG_SECRET)
+        assert support_config.push_secret() == LONG_SECRET
+        assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET")[0] == "env"
+
+    @pytest.mark.parametrize("value", ["", "   ", "\n"])
+    def test_a_blank_environment_value_falls_through_to_the_vault(self, monkeypatch, config, vault, value):
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", value)
+        vault["AGNES_SUPPORT_PUSH_SECRET"] = LONG_SECRET
+        assert support_config.push_secret() == LONG_SECRET
+
+    def test_a_short_environment_value_is_not_rescued_by_the_vault(self, monkeypatch, config, vault):
+        """The environment is authoritative even when it is wrong. Falling
+        back would make a deployment-set variable look in control while a
+        different value authenticated the instance."""
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "too-short")
+        vault["AGNES_SUPPORT_PUSH_SECRET"] = LONG_SECRET
+        assert support_config.push_secret() == ""
+        assert support_config.configured() is False
+        assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET")[0] == "env"
+
+    def test_a_short_vault_value_fails_closed_and_says_where_it_came_from(self, config, vault, caplog):
+        vault["AGNES_SUPPORT_PUSH_SECRET"] = "too-short"
+        with caplog.at_level(logging.WARNING):
+            assert support_config.push_secret() == ""
+        assert "AGNES_SUPPORT_PUSH_SECRET" in caplog.text
+        assert "vault" in caplog.text
+
+    def test_a_vault_write_takes_effect_on_the_next_call(self, config, vault):
+        """No cache: the brief this exists for is "no restart"."""
+        assert support_config.push_secret() == ""
+        vault["AGNES_SUPPORT_PUSH_SECRET"] = LONG_SECRET
+        assert support_config.push_secret() == LONG_SECRET
+        del vault["AGNES_SUPPORT_PUSH_SECRET"]
+        assert support_config.push_secret() == ""
+
+    def test_secret_status_reports_source_and_usability_together(self, monkeypatch, config, vault):
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "short")
+        vault["AGNES_SUPPORT_INTAKE_SECRET"] = LONG_SECRET
+        assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET") == ("env", False)
+        assert support_config.secret_status("AGNES_SUPPORT_INTAKE_SECRET") == ("vault", True)
+
+    def test_parse_cutover_is_the_resolvers_parser(self):
+        """`/admin/server-config` validates with this same function, so a save
+        cannot accept what `cutover_at` would drop."""
+        assert support_config.parse_cutover(" 2026-10-01 ").tzinfo is not None
+        with pytest.raises(ValueError):
+            support_config.parse_cutover("last tuesday")
+
+    def test_nothing_anywhere_is_unset(self, config):
+        assert support_config.secret_status("AGNES_SUPPORT_INTAKE_SECRET")[0] == "unset"
+
+    def test_secret_status_refuses_a_name_outside_the_allow_list(self):
+        with pytest.raises(ValueError):
+            support_config.secret_status("DATABASE_URL")[0]
+
+    def test_a_vault_held_intake_secret_makes_the_outbound_side_touched(self, config, vault):
+        """`outbound_is_untouched` used to read the raw environment only, so a
+        vault-configured instance would have graded as mirroring nowhere."""
+        vault["AGNES_SUPPORT_INTAKE_SECRET"] = LONG_SECRET
+        assert support_config.outbound_is_untouched() is False
+        assert support_config.outbound_status() == "warning"
+
+    def test_a_vault_configured_mirror_is_ok(self, config, vault):
+        config["intake_url"] = "https://intake.example.com/x"
+        config["cutover_at"] = "2026-01-01"
+        vault["AGNES_SUPPORT_INTAKE_SECRET"] = LONG_SECRET
+        assert support_config.outbound_gap() == []
+        assert support_config.outbound_status() == "ok"
+        assert support_config.outbound_can_reach_tracker() is True
+
+
+class TestTheRealVaultSeam:
+    """``_vault_secret`` itself, with the autouse fake put back."""
+
+    @pytest.fixture
+    def real(self, monkeypatch):
+        monkeypatch.setattr(support_config, "_vault_secret", _REAL_VAULT_SECRET)
+
+    def test_it_reads_and_strips_the_repository_value(self, monkeypatch, real):
+        class _Repo:
+            def get(self, name):
+                return f"  {LONG_SECRET}\n" if name == "AGNES_SUPPORT_PUSH_SECRET" else None
+
+        monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: _Repo())
+        assert support_config.push_secret() == LONG_SECRET
+
+    def test_a_failing_lookup_is_unset_not_a_crash(self, monkeypatch, real, caplog):
+        """Fail closed: the receiver answers 503, the sender stays off."""
+
+        def boom():
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr("src.repositories.system_secrets_repo", boom)
+        with caplog.at_level(logging.WARNING):
+            assert support_config.push_secret() == ""
+        assert support_config.configured() is False
+        assert "treating it as unset" in caplog.text
+
+    def test_a_failing_lookup_is_logged_once_not_per_call(self, monkeypatch, real, caplog):
+        """The receiver resolves the secret before authenticating anything,
+        so a per-call warning would hand log volume to any caller."""
+
+        def boom():
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr("src.repositories.system_secrets_repo", boom)
+        with caplog.at_level(logging.WARNING):
+            for _ in range(5):
+                support_config.push_secret()
+        assert caplog.text.count("vault lookup for AGNES_SUPPORT_PUSH_SECRET failed") == 1
+
+    def test_it_refuses_a_name_outside_the_allow_list(self, real):
+        with pytest.raises(ValueError):
+            support_config._vault_secret("DATABASE_URL")

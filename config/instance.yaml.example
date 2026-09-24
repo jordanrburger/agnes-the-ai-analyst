@@ -858,22 +858,28 @@ issues:
 # absent — no outbound job is registered and POST /api/support/changes
 # answers 503. Requires the Postgres app-state backend.
 #
-# THE TWO SECRETS ARE ENVIRONMENT-ONLY and are deliberately not read from
-# this file, because this overlay is admin-writable at runtime through
-# /admin/server-config. Set them in .env:
+# The keys below are editable in /admin/server-config (section "Support
+# mirror") and read on every send, so a save needs no restart.
+#
+# THE TWO SECRETS ARE NEVER READ FROM THIS FILE. Each resolves from the
+# environment first, then from the encrypted server vault, which an admin
+# sets write-only (no endpoint ever returns the value) in the "Support mirror
+# secrets" card of /admin/server-config, with
+# `agnes admin support-secret set <NAME>`, or via
+# PUT /api/admin/support-secrets/{name}. The vault survives a host that
+# rewrites its env file on boot; an environment value always wins over it.
 #
 #   AGNES_SUPPORT_INTAKE_SECRET   authenticates THIS instance TO the tracker
 #                                 (outbound; sent as a bearer token)
 #   AGNES_SUPPORT_PUSH_SECRET     authenticates the TRACKER to this instance
 #                                 (inbound; checked by /api/support/changes)
 #
-# They are different credentials in opposite directions — never reuse one for
-# both. Writing ${AGNES_SUPPORT_PUSH_SECRET} as a value below also works, but
-# only because config/loader.py resolves it from the environment first.
+# They are different credentials in opposite directions - never reuse one for
+# both. A secret key written under `support:` here is ignored.
 #
 # BOTH MUST BE AT LEAST 32 CHARACTERS. A shorter one is treated as unset —
 # the feature stays off and the endpoint answers 503 — with a warning naming
-# the variable. The inbound receiver can rewrite the status and the whole
+# the variable. The vault write refuses a shorter value outright. The inbound receiver can rewrite the status and the whole
 # comment thread of every report on the instance and is not rate-limited, so
 # a hand-typed secret is a brute-forceable path into every reporter's
 # conversation. Generate them with:

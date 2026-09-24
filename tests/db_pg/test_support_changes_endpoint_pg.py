@@ -125,6 +125,31 @@ class TestAuth:
         assert _push(c, [], token="").status_code == 503
         assert _push(c, [], token=None).status_code == 503
 
+    def test_a_vault_held_secret_is_accepted_on_the_next_request(self, state_backend, seeded_app_both, monkeypatch):
+        """env > vault: with the variable unset, a secret stored through the
+        admin endpoint authenticates the very next push, no restart. This is
+        the instance whose env file is rewritten at boot."""
+        _pg_only(state_backend)
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        assert _push(c, [_change(row["id"])]).status_code == 503
+
+        r = c.put(
+            "/api/admin/support-secrets/AGNES_SUPPORT_PUSH_SECRET",
+            json={"value": SECRET},
+            headers=_auth(seeded_app_both["admin_token"]),
+        )
+        assert r.status_code == 204, r.text
+        assert _push(c, [_change(row["id"])]).status_code == 200
+        assert _push(c, [], token="wrong-secret-" + "x" * 24).status_code == 401
+
 
 class TestValidation:
     def test_an_unknown_contract_version_is_refused(self, state_backend, seeded_app_both):

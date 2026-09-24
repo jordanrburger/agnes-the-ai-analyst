@@ -34,6 +34,7 @@ from cli.commands.admin_sharepoint import admin_sharepoint_app
 from cli.commands.admin_skills import admin_skills_app
 from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
+from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
@@ -70,6 +71,11 @@ knowledge_app.add_typer(
 admin_app.add_typer(knowledge_app, name="knowledge")
 admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
 admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (Entra ID OIDC) runtime config")
+admin_app.add_typer(
+    admin_support_secret_app,
+    name="support-secret",
+    help="Support mirror shared secrets (write-only, vault-backed)",
+)
 admin_app.add_typer(
     admin_service_account_app,
     name="service-account",

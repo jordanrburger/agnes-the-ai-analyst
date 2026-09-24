@@ -332,6 +332,50 @@ class TestSupportMirrorSection:
         assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is False
         assert report["support_mirror"]["inbound_configured"] is True
 
+    def test_a_vault_held_secret_is_present_and_its_source_is_named(self, seeded_app, monkeypatch):
+        """env > vault: a secret only the vault holds must not read as absent
+        in `secrets`, and `secret_sources` says where each one comes from."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("AGNES_SUPPORT_PUSH_SECRET", self.SECRET)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            _reset_ephemeral_key_for_tests()
+        assert self.SECRET not in str(report)
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is True
+        assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"] == {
+            "AGNES_SUPPORT_INTAKE_SECRET": "unset",
+            "AGNES_SUPPORT_PUSH_SECRET": "vault",
+        }
+        assert report["support_mirror"]["inbound_configured"] is True
+
+    def test_a_vault_held_slack_token_is_present_too(self, seeded_app, monkeypatch):
+        """The Slack tokens resolve env > vault as well, and read the same
+        way: a token only the vault holds is not absent."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SLACK_BOT_TOKEN"] is True
+        assert "xoxb-" + "t" * 30 not in str(report)
+
     def test_the_bundle_and_the_deploy_gate_grade_the_same_instance_alike(self, seeded_app, monkeypatch):
         """One verdict, two surfaces. They had no shared owner before, and a
         bundle that said "fine" over a deploy gate that said "half-set" is
