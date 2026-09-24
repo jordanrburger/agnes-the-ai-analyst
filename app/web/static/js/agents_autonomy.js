@@ -76,7 +76,7 @@
       appr: { data: null, err: null, working: null, busy: false, msg: '' },
       cred: { rows: null, err: null, form: blankCredForm(), replace: null },
       exec: { data: null, err: null, form: null, busy: false, msg: '' },
-      runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, detail: {} }
+      runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, epoch: 0, detail: {} }
     };
   }
 
@@ -395,9 +395,14 @@
   function loadRuns(g, more) {
     var url = '/runs?limit=' + RUNS_PAGE;
     if (more && S.runs.cursor) url += '&cursor=' + encodeURIComponent(S.runs.cursor);
+    /* A first-page load (initial or Refresh) starts a new epoch, so a
+       still-pending older-page response from the previous list is dropped
+       instead of appending stale rows or restoring an old cursor. */
+    if (!more) { S.runs.epoch += 1; S.runs.loadingMore = false; }
+    var epoch = S.runs.epoch;
     if (more) { S.runs.loadingMore = true; refresh('runs'); }
     return api(slugUrl(S.agent, url)).then(function (d) {
-      if (!live(g)) return;
+      if (!live(g) || epoch !== S.runs.epoch) return;
       var rows = (d && d.data) || [];
       S.runs.rows = more && S.runs.rows ? S.runs.rows.concat(rows) : rows;
       S.runs.hasMore = !!(d && d.has_more);
@@ -406,7 +411,7 @@
       S.runs.err = null;
       refresh('runs');
     }).catch(function (e) {
-      if (!live(g)) return;
+      if (!live(g) || epoch !== S.runs.epoch) return;
       S.runs.loadingMore = false;
       S.runs.err = loadErr(e); refresh('runs');
     });
@@ -1160,7 +1165,7 @@
     '[data-aa-trig-deliv],[data-aa-copy-url],[data-aa-copy-secret],[data-aa-reveal-done],[data-aa-chip-add],' +
     '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-save],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
     '[data-aa-cred-kind],[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
-    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-run-detail]';
+    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail]';
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;

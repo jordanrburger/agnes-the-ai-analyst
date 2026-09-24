@@ -480,5 +480,20 @@ class TestRuns:
         # The keyset cursor from the previous page is sent, URL-encoded.
         assert "'&cursor=' + encodeURIComponent(S.runs.cursor)" in module_src
 
+    def test_every_click_branch_is_reachable(self, module_src):
+        """The delegated click listener only sees elements matching CLICK_SEL;
+        a handler branch whose attribute is missing there is dead code (the
+        "Show older runs" button once was)."""
+        sel = module_src[module_src.index("var CLICK_SEL") : module_src.index(";", module_src.index("var CLICK_SEL"))]
+        handled = set(re.findall(r"t\.hasAttribute\('(data-aa-[a-z-]+)'\)", module_src))
+        assert handled, "no delegated click branches found"
+        missing = sorted(a for a in handled if f"[{a}]" not in sel)
+        assert not missing, missing
+
+    def test_a_refresh_invalidates_a_pending_older_page(self, module_src):
+        body = module_src[module_src.index("function loadRuns") : module_src.index("function loadRuns") + 1500]
+        assert "S.runs.epoch += 1" in body
+        assert "epoch !== S.runs.epoch" in body
+
     def test_summary_counts_attention(self, rendered):
         assert rendered["loaded"]["summaries"]["runs"] == "1 needs you"
