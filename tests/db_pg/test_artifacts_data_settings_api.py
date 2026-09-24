@@ -49,6 +49,16 @@ def _service_account(admin_headers, client, group_ids):
     return account_id
 
 
+def _owners_group() -> str:
+    """A group the artifact owner (``analyst1``) is in: the backing account's
+    audience must cover the owner, who reads the artifact with no grant."""
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="owners")
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
+    return group["id"]
+
+
 def test_data_settings_roundtrip(state_backend, seeded_app_both, fake_store):
     _skip_unless_pg(state_backend)
     c, tok, admin_tok = (
@@ -61,7 +71,7 @@ def test_data_settings_roundtrip(state_backend, seeded_app_both, fake_store):
     r = c.get(f"/api/artifacts/{pub['id']}/data-settings", headers=tok)
     assert r.status_code == 200 and r.json()["data_mode"] == "none"
 
-    account_id = _service_account(admin_tok, c, [])
+    account_id = _service_account(admin_tok, c, [_owners_group()])
     r2 = c.put(
         f"/api/artifacts/{pub['id']}/data-settings",
         json={"data_mode": "shared", "data_identity_user_id": account_id},
@@ -146,7 +156,7 @@ def test_shared_refresh_enqueues_once_then_honours_the_cadence(state_backend, se
         json={"markdown": "# Dash", "queries": [{"name": "revenue", "sql": "SELECT 1 AS n"}]},
         headers=tok,
     ).json()
-    account_id = _service_account(admin_tok, c, [])
+    account_id = _service_account(admin_tok, c, [_owners_group()])
     assert (
         c.put(
             f"/api/artifacts/{pub['id']}/data-settings",

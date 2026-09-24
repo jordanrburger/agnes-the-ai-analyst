@@ -18,6 +18,18 @@ audience names ``Everyone`` covers any sharing — the admin has already said
 its data may reach every account — and that is the only way an instance-wide
 or public artifact can run ``shared`` data.
 
+Nor is it only groups. The OWNER reads the artifact with no grant at all
+(``app.artifacts.access.effective_level``), so the owner is part of the
+audience too: a ``shared`` artifact whose owner is outside the account's
+allowed groups is refused exactly like one shared with an uncovered group —
+otherwise an unshared, private artifact would have an empty audience that
+every account "covers", and anyone could read a restricted account's rows by
+backing their own draft with it. The other implicit reader, an Admin, is
+covered by definition: god-mode already reads every table the account can.
+The owner is resolved from the row and their groups from the membership
+table on every call, so an ownership transfer or a membership change takes
+effect at the next data call, not at the next settings write.
+
 The sharing API, the data-settings write, the settings/visibility writes,
 the reader host's data token and the main-origin data routes all call
 :func:`audience_covers`; none of them derives the audience on its own.
@@ -107,9 +119,50 @@ def audience_covers(
     audience = users_repo().artifact_audience(str(identity))
     if audience is None:  # not marked usable for artifacts at all
         return False
+    if not owner_covered(artifact, audience):
+        return False
     return not uncovered_groups(
         artifact, audience, grant_group_ids, visibility=visibility, instance_audience=instance_audience
     )
+
+
+def owner_covered(artifact: dict, allowed_group_ids: Iterable[str]) -> bool:
+    """Whether the account's allowed groups cover the artifact's OWNER.
+
+    The owner always reads the artifact, grant or no grant, so they are the
+    one member of every audience. Covered when the list names ``Everyone``,
+    when the owner belongs to one of its groups, or when the owner is an
+    Admin (who reads every table the account can anyway). An artifact row
+    with no owner is not covered: there is nobody to answer for, and the
+    rule fails closed rather than open.
+    """
+    allowed = {str(g) for g in allowed_group_ids}
+    if everyone_group_id() in allowed:
+        return True
+    owner = artifact.get("owner_user_id")
+    if not owner:
+        return False
+    groups = _member_group_ids(str(owner))
+    if allowed & groups:
+        return True
+    return _is_admin(groups)
+
+
+def _member_group_ids(user_id: str) -> set[str]:
+    """The groups ``user_id`` is a member of right now — the membership rows
+    the authorization layer itself reads, never a session's cached claims."""
+    from app.auth.access import _user_group_ids
+
+    return {str(g) for g in _user_group_ids(user_id)}
+
+
+def _is_admin(group_ids: set[str]) -> bool:
+    """Whether these memberships include the Admin system group."""
+    from app.auth.access import _get_group_id_by_name
+    from src.db import SYSTEM_ADMIN_GROUP
+
+    admin = _get_group_id_by_name(SYSTEM_ADMIN_GROUP)
+    return admin is not None and str(admin) in group_ids
 
 
 def uncovered_groups(
@@ -144,5 +197,6 @@ def require_audience(artifact: dict, *, status_code: int = 409) -> None:
             "audience_exceeded",
             status_code,
             "this artifact is shared beyond what its backing account may serve",
-            hint="narrow the sharing, or ask an admin to widen the account's artifact audience",
+            hint="narrow the sharing, or ask an admin to widen the account's artifact audience "
+            "(it must also cover the artifact's owner)",
         )

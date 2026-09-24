@@ -47,6 +47,7 @@ def compose_reach_summary(
     account_serves_everyone: bool,
     uncovered_names: list[str],
     public_snapshot: bool,
+    owner_uncovered: bool = False,
 ) -> dict[str, Any]:
     """The card's text. ``checks`` is a list of ``{"tone", "text"}`` with
     tone ``ok`` / ``warn`` / ``danger``; ``ok`` is ``None`` when the viewer
@@ -104,6 +105,17 @@ def compose_reach_summary(
                 data += f" That account may serve: {_join(account_audience_names)}."
             else:
                 data += " That account may not serve any group yet."
+            if owner_uncovered and account_audience_names is not None:
+                # The owner reads the artifact without a grant, so the
+                # audience rule counts them too (`owner_covered`).
+                checks.append(
+                    {
+                        "tone": "danger",
+                        "text": f"The account may not serve {owner_label}, who owns this artifact — the numbers "
+                        "are blocked for every reader. Ask an admin to add a group the owner is in to the "
+                        "account's audience, or choose another account.",
+                    }
+                )
             if uncovered_names and account_audience_names is not None:
                 names = _join(uncovered_names)
                 # Accurate on purpose: the data routes check the WHOLE
@@ -184,7 +196,7 @@ def reach_summary_for(
     """
     from app.artifacts.reader_auth import public_snapshot_allowed
     from app.instance_config import get_instance_name, artifacts_config
-    from src.artifacts.audience import everyone_group_id, uncovered_groups
+    from src.artifacts.audience import everyone_group_id, owner_covered, uncovered_groups
 
     settings = data_settings or {}
     data_mode = str(settings.get("data_mode") or pub.get("data_mode") or "none")
@@ -194,6 +206,7 @@ def reach_summary_for(
     audience_names: list[str] | None = None
     serves_everyone = False
     uncovered_names: list[str] = []
+    owner_uncovered = False
     if data_mode == "shared" and identity and level in _MANAGE_LEVELS:
         try:
             from src.repositories import user_groups_repo, users_repo
@@ -208,6 +221,7 @@ def reach_summary_for(
                 audience_names = [names.get(g, g) for g in audience]
                 gap = uncovered_groups(pub, audience, svc.share_group_ids(str(pub["id"])))
                 uncovered_names = sorted("Everyone" if g == everyone else names.get(g, g) for g in gap)
+                owner_uncovered = not owner_covered(pub, audience)
         except Exception:
             logger.warning("reach summary: could not resolve the backing account", exc_info=True)
 
@@ -234,6 +248,7 @@ def reach_summary_for(
         account_serves_everyone=serves_everyone,
         uncovered_names=uncovered_names,
         public_snapshot=snapshot,
+        owner_uncovered=owner_uncovered,
     )
     # The page links the account's name to its admin page for an admin; the
     # sentence itself stays plain text, so the name and id ride alongside.
