@@ -2,8 +2,8 @@
 - **BREAKING** A hosted data app's container now runs on its own bridge with no default
   route, instead of sharing one with `apps-runner` — the process that holds the Docker
   socket — and with every chat sandbox. Its outbound internet traffic goes through a
-  dedicated egress proxy whose allowlist defaults to any host, so no app loses internet
-  access; narrow it with `DATA_APPS_EGRESS_ALLOW_HOSTS` on that service. An allowlist can
+  dedicated egress proxy that allows any host, so no app loses internet access. An
+  allowlist can
   never reopen the cloud metadata endpoints or the private ranges the proxy denies, so the
   Docker-socket sidecar stays unreachable whatever it is set to. Hosted apps reach the
   Agnes API exactly as before, bounded by the same token path allowlist as today.
@@ -26,7 +26,7 @@
 - The egress allowlist accepts a bare `*` entry meaning "any host". It widens only the
   hostname check: the metadata endpoints and, under `EGRESS_BLOCK_PRIVATE`, the loopback,
   RFC1918, CGNAT and IPv6-ULA ranges stay denied.
-- `data_apps.egress_allow_hosts` is the readable copy of the proxy's own environment
-  variable, as `chat.docker_egress_allow_hosts` already is. The two are now compared at
-  startup and a real disagreement is logged with both sides, rather than the key silently
-  doing nothing.
+- The data-app egress allowlist is static (any host) and deliberately not configurable
+  yet: a value only reachable by editing `.env` on the host by hand is not a knob a fleet
+  instance has, and wiring a real one is a decision of its own rather than a rider on a
+  security fix.

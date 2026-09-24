@@ -48,12 +48,6 @@ services:
       # challenge would keep naming the canonical host. Empty resolves to
       # "no alias" in the app, like unset.
       - DOMAIN_ALIAS=${DOMAIN_ALIAS:-}
-      # Read-only here, and only so the app can tell whether
-      # `data_apps.egress_allow_hosts` in instance.yaml agrees with what the
-      # proxy actually enforces. The proxy is a separate container reading its
-      # own environment; without this the app could warn that the two MIGHT
-      # disagree but never that they DO.
-      - DATA_APPS_EGRESS_ALLOW_HOSTS=${DATA_APPS_EGRESS_ALLOW_HOSTS:-*}
     # The 1024-fd default is too small for a server juggling ~100 remote
     # tables, marketplace git clones, and parquet handles; fd exhaustion
     # during bursts makes libcurl's CA-file open fail with the same
@@ -478,13 +472,17 @@ services:
     container_name: agnes-dataapps-egress
     profiles: ["apps"]
     environment:
-      # `data_apps.egress_allow_hosts` in instance.yaml is the readable copy;
-      # this is the enforcing one. `*` (any host) is the default — see the key
-      # in app/api/data_apps.py for why a narrow default would break apps
-      # rather than harden them.
-      - EGRESS_ALLOW_HOSTS=${DATA_APPS_EGRESS_ALLOW_HOSTS:-*}
+      # Any host, and deliberately NOT configurable yet. The runtime image
+      # installs the app's dependencies at container start and apps are
+      # expected to call external APIs, so a narrow value breaks them; and a
+      # knob that only an operator editing .env by hand can reach is not one a
+      # fleet instance actually has. How this gets configured is a decision of
+      # its own, not a rider on the isolation. `*` widens the hostname check
+      # only — the metadata endpoints and the private ranges below stay
+      # denied, which is what keeps the Docker-socket sidecar out of reach.
+      - EGRESS_ALLOW_HOSTS=*
       - EGRESS_LISTEN=0.0.0.0:3128
-      - EGRESS_BLOCK_PRIVATE=${DATA_APPS_EGRESS_BLOCK_PRIVATE:-1}
+      - EGRESS_BLOCK_PRIVATE=1
     networks: [default, agnes-dataapps-internal]
     restart: unless-stopped
     mem_limit: 128m

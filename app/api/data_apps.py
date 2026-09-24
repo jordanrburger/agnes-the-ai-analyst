@@ -186,19 +186,8 @@ _CONFIG_DEFAULTS = {
     # `src/data_apps/spec.py::build_container_spec`.
     "container_read_only": False,
     "container_pids_limit": 512,
-    # Outbound internet for a hosted app. Its container sits on a bridge with
-    # no default route, so this proxy is the only way out and the allowlist is
-    # enforced rather than advisory. `*` is "any host" and is the default: the
-    # runtime image installs the app's dependencies at container start and the
-    # design sanctions apps calling external APIs, so a narrow default would
-    # break hosted apps rather than harden them. It cannot reopen the cloud
-    # metadata endpoints, which are refused unconditionally, nor the loopback,
-    # RFC1918, CGNAT and IPv6-ULA ranges the proxy denies under
-    # `EGRESS_BLOCK_PRIVATE` — that is what keeps `apps-runner` out of reach.
-    # It is a named list, not `ipaddress.is_private`, so other special-use
-    # ranges (198.18/15 and friends) are NOT covered: on a host with a route
-    # into one, `*` reaches it. Narrow it per instance.
-    "egress_allow_hosts": ["*"],
+    # Where a hosted app's outbound traffic goes. The allowlist the proxy
+    # applies is static (`docker-compose.yml`); only the address is read here.
     "egress_proxy_url": EGRESS_PROXY_URL,
     # Deploy-time exposure scan (#1946, `src/data_apps/deploy_check.py`) —
     # warn-first: `warn` surfaces findings alongside a deploy that still
@@ -445,36 +434,6 @@ def hosted_serving_possible() -> bool:
     if same_origin_serving_allowed():
         return True
     return bool((_effective_config().get("subdomain_base") or "").strip())
-
-
-def egress_allowlist_warning() -> str | None:
-    """A startup warning when ``data_apps.egress_allow_hosts`` disagrees with
-    what the egress proxy actually enforces, else ``None``.
-
-    The proxy is a separate container and reads its own
-    ``DATA_APPS_EGRESS_ALLOW_HOSTS``; instance.yaml is the readable copy, the
-    same split ``chat.docker_egress_allow_hosts`` has. Compose passes that
-    variable here too, read-only, so this can compare the two rather than
-    warn that they might differ. Order and whitespace are not meaningful, so
-    only the SET of hosts is compared.
-    """
-    if not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
-        return None
-    configured = {str(h).strip() for h in (_effective_config().get("egress_allow_hosts") or []) if str(h).strip()}
-    enforced_raw = os.environ.get("DATA_APPS_EGRESS_ALLOW_HOSTS")
-    if enforced_raw is None:
-        # Nothing to compare against — an older compose file, or a deployment
-        # that does not run the proxy at all.
-        return None
-    enforced = {h.strip() for h in enforced_raw.split(",") if h.strip()}
-    if configured == enforced:
-        return None
-    return (
-        "data_apps.egress_allow_hosts and the dataapps-egress-proxy sidecar's "
-        f"DATA_APPS_EGRESS_ALLOW_HOSTS disagree — instance.yaml lists {sorted(configured) or '[]'}, "
-        f"the proxy enforces {sorted(enforced) or '[]'}. The proxy's copy is the one that "
-        "decides what hosted apps can reach"
-    )
 
 
 def same_origin_serving_warning() -> str | None:

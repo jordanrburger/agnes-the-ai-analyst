@@ -1179,12 +1179,6 @@ async def lifespan(app):
     if _same_origin_msg:
         logger.error("%s", _same_origin_msg)
 
-    from app.api.data_apps import egress_allowlist_warning
-
-    _egress_msg = egress_allowlist_warning()
-    if _egress_msg:
-        logger.warning("%s", _egress_msg)
-
     # Fail-closed: refuse to serve with a weak/absent JWT signing key in
     # production. Cheap, runs before any request is accepted.
     from app.auth.jwt import validate_jwt_secret_or_raise

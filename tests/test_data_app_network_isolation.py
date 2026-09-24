@@ -59,20 +59,23 @@ class TestTheEgressPolicyIsItsOwn:
         chat = COMPOSE["services"]["egress-proxy"]["environment"]
         apps = COMPOSE["services"]["dataapps-egress-proxy"]["environment"]
         assert any(e.startswith("EGRESS_ALLOW_HOSTS=${EGRESS_ALLOW_HOSTS") for e in chat), chat
-        assert any(e.startswith("EGRESS_ALLOW_HOSTS=${DATA_APPS_EGRESS_ALLOW_HOSTS") for e in apps), apps
+        assert "EGRESS_ALLOW_HOSTS=*" in apps, apps
 
-    def test_the_default_allowlist_is_any_host(self):
+    def test_the_allowlist_is_any_host_and_static(self):
         """The runtime image installs the app's dependencies at container
-        start, so a narrow default breaks hosted apps rather than hardening
-        them. `*` still cannot reopen metadata or private addresses."""
+        start, so a narrow value breaks hosted apps. It is deliberately not
+        configurable yet: a knob only reachable by editing .env by hand is not
+        one a fleet instance has, and wiring a real one is a decision of its
+        own rather than a rider on the isolation."""
         apps = COMPOSE["services"]["dataapps-egress-proxy"]["environment"]
-        assert "EGRESS_ALLOW_HOSTS=${DATA_APPS_EGRESS_ALLOW_HOSTS:-*}" in apps
+        assert "EGRESS_ALLOW_HOSTS=*" in apps
+        assert not any("${" in e and "ALLOW_HOSTS" in e for e in apps), apps
 
-    def test_private_addresses_stay_blocked_by_default(self):
+    def test_private_addresses_stay_blocked(self):
         """What keeps the runner and other services out of reach even with an
         open host allowlist."""
         apps = COMPOSE["services"]["dataapps-egress-proxy"]["environment"]
-        assert "EGRESS_BLOCK_PRIVATE=${DATA_APPS_EGRESS_BLOCK_PRIVATE:-1}" in apps
+        assert "EGRESS_BLOCK_PRIVATE=1" in apps
 
 
 class TestTheContainerEnv:
@@ -155,42 +158,6 @@ class TestTheProxyEnvReachesEveryClient:
         app would try a direct connection and find no route."""
         env = egress_env({"egress_proxy_url": EGRESS_PROXY_URL})
         assert env["NODE_USE_ENV_PROXY"] == "1"
-
-
-class TestTheConfigKeyIsHonestAboutItself:
-    """instance.yaml is the readable copy; the proxy reads its own
-    environment. Compose passes that variable to `app` as well, so this is a
-    real comparison rather than a warning that the two MIGHT differ."""
-
-    @staticmethod
-    def _warning(monkeypatch, configured, enforced):
-        import app.api.data_apps as mod
-
-        monkeypatch.setattr(mod, "feature_enabled", lambda *a, **k: True)
-        monkeypatch.setattr(mod, "_effective_config", lambda: {"egress_allow_hosts": configured})
-        if enforced is None:
-            monkeypatch.delenv("DATA_APPS_EGRESS_ALLOW_HOSTS", raising=False)
-        else:
-            monkeypatch.setenv("DATA_APPS_EGRESS_ALLOW_HOSTS", enforced)
-        return mod.egress_allowlist_warning()
-
-    def test_a_real_disagreement_is_reported_with_both_sides(self, monkeypatch):
-        """The likely drift: an operator narrows the YAML and the proxy still
-        allows everything, so apps reach more than the operator believes."""
-        msg = self._warning(monkeypatch, ["pypi.org"], "*")
-        assert msg
-        assert "pypi.org" in msg and "'*'" in msg
-
-    def test_agreement_is_silent(self, monkeypatch):
-        assert self._warning(monkeypatch, ["*"], "*") is None
-
-    def test_order_and_spacing_do_not_count_as_a_disagreement(self, monkeypatch):
-        assert self._warning(monkeypatch, ["b.example", "a.example"], "a.example, b.example") is None
-
-    def test_no_enforcing_copy_is_silent(self, monkeypatch):
-        """An older compose file, or a deployment not running the proxy:
-        nothing to compare against, so nothing worth saying."""
-        assert self._warning(monkeypatch, ["pypi.org"], None) is None
 
 
 class TestTheRunnerIsOffEveryAppBridge:

@@ -944,10 +944,12 @@ exactly the one deploy request's response and audit row.
 
 **Network egress**: a data-app container sits on the `agnes-dataapps-internal`
 bridge, which is `internal` — no default route. Its only way out is the
-`dataapps-egress-proxy` sidecar, which applies a host allowlist
-(`DATA_APPS_EGRESS_ALLOW_HOSTS`, any host by default, since the runtime image
-installs dependencies from PyPI/npm at boot) and denies the cloud metadata
-endpoints and the private ranges outright. `apps-runner`, which holds the Docker
+`dataapps-egress-proxy` sidecar. Its host allowlist is any host — the runtime
+image installs dependencies from PyPI/npm at boot, so a narrow one breaks
+apps — and static: how it should be configured is an open decision, not
+something this change settled. The proxy denies the cloud metadata endpoints
+and the private ranges whatever the allowlist says, which is what keeps the
+rest of the deployment out of reach. `apps-runner`, which holds the Docker
 socket, is on neither bridge; `app` is, because ingress addresses the container
 by name. Which bridge an existing app lands on depends on
 whether its container is RECREATED: a deploy recreates it, and so does a wake
