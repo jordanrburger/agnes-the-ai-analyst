@@ -26,6 +26,9 @@ Key responsibilities:
   first session's data directory still whole.
 - The recursive delete is reachable only for this script's own data directory,
   and the port it is named after has to be a number.
+- A relative ``AGNES_GATES_DATA_DIR`` names ONE directory: the one that gets
+  wiped is the one the server is handed, even though the two are read from
+  different working directories.
 
 Design constraints:
 - No uvicorn: the script resolves it from ``$VIRTUAL_ENV/bin/uvicorn`` first, so
@@ -191,6 +194,27 @@ def idle_venv(tmp_path) -> Path:
     return binder.parent
 
 
+@pytest.fixture
+def recording_venv(tmp_path) -> Path:
+    """A stub uvicorn that records the DATA_DIR it was handed, and where it was standing.
+
+    A relative DATA_DIR means nothing on its own — only the directory it resolves against
+    makes it a location — so the stub reports both and the test resolves them the way the
+    server would.
+    """
+    binder = tmp_path / "recording-venv" / "bin"
+    binder.mkdir(parents=True)
+    uvicorn = binder / "uvicorn"
+    uvicorn.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n%s\\n" "$PWD" "$DATA_DIR" >"$AGNES_TEST_STUB_RECORD"\n'
+        "echo 'ERROR: [Errno 48] Address already in use' >&2\n"
+        "exit 1\n"
+    )
+    uvicorn.chmod(0o755)
+    return binder.parent
+
+
 def run_start(
     port: int | str,
     tmp_path: Path,
@@ -198,6 +222,7 @@ def run_start(
     *,
     data_dir: bool = True,
     extra: dict[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> subprocess.CompletedProcess:
     env = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -211,7 +236,13 @@ def run_start(
     if venv is not None:
         env["VIRTUAL_ENV"] = str(venv)
     return subprocess.run(
-        [str(SERVE), "start"], capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO), check=False
+        [str(SERVE), "start"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        cwd=str(cwd or REPO),
+        check=False,
     )
 
 
@@ -461,3 +492,37 @@ def test_a_start_lock_left_by_a_dead_process_is_taken_over(
     combined = result.stdout + result.stderr
     assert "already starting" not in combined, f"refused on a lock nobody holds:\n{combined}"
     assert "Address already in use" in combined, f"the start never got as far as its own uvicorn:\n{combined}"
+
+
+def test_a_relative_data_dir_names_one_directory_not_two(free_port, tmp_path, recording_venv) -> None:
+    """The directory `start` wipes must be the directory the server then writes to.
+
+    `AGNES_GATES_DATA_DIR` is read from two working directories: `reset_data` runs in the
+    caller's, while the uvicorn subshell `cd`s to the repository root before passing it on as
+    `DATA_DIR`. A relative value therefore used to resolve to two different places — `start`
+    would wipe and stamp one while the server wrote to the other, so the state that is supposed
+    to be empty on every run accumulated instead, and the marker guard protected a directory
+    nothing was using.
+    """
+    record = tmp_path / "record"
+    run_start(
+        free_port,
+        tmp_path,
+        venv=recording_venv,
+        data_dir=False,
+        cwd=tmp_path,
+        extra={"AGNES_GATES_DATA_DIR": "gate-data", "AGNES_TEST_STUB_RECORD": str(record)},
+    )
+
+    assert record.exists(), "the stub uvicorn never ran, so the script never got as far as handing it a DATA_DIR"
+    server_cwd, server_data = record.read_text().splitlines()
+    served = Path(server_cwd, server_data).resolve()
+    wiped = (tmp_path / "gate-data").resolve()
+
+    assert (wiped / ".agnes-gate-data").exists(), (
+        f"`start` did not initialize {wiped}, the directory a relative override names from {tmp_path}"
+    )
+    assert served == wiped, (
+        f"`start` prepared {wiped} but handed the server {served} — a relative "
+        "AGNES_GATES_DATA_DIR resolved against two different working directories"
+    )

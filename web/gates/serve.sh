@@ -42,6 +42,17 @@ LOG="$OUT/uvicorn-$PORT.log"
 # put both sides of a comparison in the same empty state. Shared between ports, that
 # delete lands on the database of a server that is still running.
 DATA="${AGNES_GATES_DATA_DIR:-$OUT/data-$PORT}"
+# Made absolute here, once, because this single value is read from two different working
+# directories: `reset_data` runs in the caller's, while the uvicorn subshell below `cd`s to
+# $ROOT before handing it on as DATA_DIR. A relative override would therefore name two
+# directories — the one this script wipes and stamps, and the one the server actually writes
+# — so `start` would report a fresh state while leaving the server's real one to accumulate
+# across runs, which is the same "both sides of a comparison start empty" promise the per-port
+# path exists to keep. Relative to the caller's directory, the way a path typed at a shell is.
+case "$DATA" in
+  /*) ;;
+  *) DATA="$PWD/$DATA" ;;
+esac
 # Stamped into every data directory this script creates, and required before it deletes one
 # it did not create itself: AGNES_GATES_DATA_DIR exists to move the server's state somewhere
 # else, and a value naming a directory that is somebody's real state — a home directory, a

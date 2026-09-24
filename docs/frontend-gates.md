@@ -109,7 +109,12 @@ empty a directory it created itself: `AGNES_GATES_DATA_DIR` moves the
 server's state somewhere else, but a directory without this script's
 `.agnes-gate-data` marker in it stops the run instead of being recursed
 into, because the paths a mistake reaches for are exactly the ones whose
-contents nobody wants deleted.
+contents nobody wants deleted. A relative `AGNES_GATES_DATA_DIR` is made
+absolute against the directory you ran `serve.sh` from, once, before
+anything reads it: `start` prepares that directory from where you are
+standing but hands it to a uvicorn it has `cd`ed to the repository root
+first, so a value left relative would have named the wiped directory and
+the written one separately.
 
 Failures write `web/gates/output/diffs/<mode>-<page>.{a,b,diff}.png` and an
 HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright
@@ -210,6 +215,19 @@ the manifest cannot carry the one page it cannot see, so `--write` writes
 the manifest it can and still exits non-zero naming the route. A handler that only returns a
 `RedirectResponse` is an alias, not a page, and is correctly in neither
 list.
+
+**Parameter-free routes only.** A path with a `{...}` segment in it never
+enters the manifest, so the detail pages — a library item, a semantic-layer
+model — are outside both gates entirely, and nothing reports that they are.
+This is a real hole rather than a subtlety of the generator: what a gate
+needs is one concrete URL that renders the same page twice, and a detail
+route has no such URL until something has been seeded behind it. The shape
+that would close it is per-route, not global — an entry naming the route
+template, a `seed` module that creates the entity, and the concrete path
+that seed makes reachable — which is why it is worth adding when the first
+detail page is rewritten and not before. Until then, treat a rewrite of a
+parameterized page as ungated work: the parity and a11y promises this
+document makes are about the pages in `pages.json`.
 
 | Field | Meaning |
 |---|---|
