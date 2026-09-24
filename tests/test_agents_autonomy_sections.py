@@ -490,6 +490,11 @@ class TestRuns:
         missing = sorted(a for a in handled if f"[{a}]" not in sel)
         assert not missing, missing
 
+    def test_a_failed_older_page_keeps_the_loaded_rows(self, module_src):
+        body = module_src[module_src.index("function loadRuns") : module_src.index("function loadRuns") + 2000]
+        assert "if (more) S.runs.moreErr" in body
+        assert "else S.runs.err = loadErr(e)" in body
+
     def test_a_refresh_invalidates_a_pending_older_page(self, module_src):
         body = module_src[module_src.index("function loadRuns") : module_src.index("function loadRuns") + 1500]
         assert "S.runs.epoch += 1" in body

@@ -76,7 +76,7 @@
       appr: { data: null, err: null, working: null, busy: false, msg: '' },
       cred: { rows: null, err: null, form: blankCredForm(), replace: null },
       exec: { data: null, err: null, form: null, busy: false, msg: '' },
-      runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, epoch: 0, detail: {} }
+      runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, moreErr: null, epoch: 0, detail: {} }
     };
   }
 
@@ -408,12 +408,17 @@
       S.runs.hasMore = !!(d && d.has_more);
       S.runs.cursor = (d && d.next_cursor) || null;
       S.runs.loadingMore = false;
+      S.runs.moreErr = null;
       S.runs.err = null;
       refresh('runs');
     }).catch(function (e) {
       if (!live(g) || epoch !== S.runs.epoch) return;
       S.runs.loadingMore = false;
-      S.runs.err = loadErr(e); refresh('runs');
+      /* An older page failing keeps the rows already shown and offers the
+         same button again; only a first-page failure replaces the panel. */
+      if (more) S.runs.moreErr = 'Could not load older runs. Try again.';
+      else S.runs.err = loadErr(e);
+      refresh('runs');
     });
   }
 
@@ -836,6 +841,7 @@
       : '<p class="ag-emptyrows">No runs yet. Schedules, triggers, the agent API and chat all land here.</p>';
     return '<div class="aa-runs-bar"><button type="button" class="cc-btn aa-sm" data-aa-runs-refresh>Refresh</button></div>' +
       '<div class="ag-rows">' + list + '</div>' +
+      (r.moreErr ? '<p class="ag-hint" role="alert">' + esc(r.moreErr) + '</p>' : '') +
       (r.hasMore && r.cursor ? '<div class="aa-runs-bar"><button type="button" class="cc-btn aa-sm" data-aa-runs-more' +
         (r.loadingMore ? ' disabled' : '') + '>' + (r.loadingMore ? 'Loading…' : 'Show older runs') + '</button></div>' : '');
   }
@@ -1202,7 +1208,7 @@
     else if (t.hasAttribute('data-aa-rep-save')) saveReplace();
     else if (t.hasAttribute('data-aa-exec-save')) saveExecution(false);
     else if (t.hasAttribute('data-aa-exec-clear')) saveExecution(true);
-    else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }
+    else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }
     else if (t.hasAttribute('data-aa-runs-more')) { if (!S.runs.loadingMore) loadRuns(gen, true); }
     else if (t.hasAttribute('data-aa-run-detail')) toggleRunDetail(at('data-aa-run-detail'));
   });
