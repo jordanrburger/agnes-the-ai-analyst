@@ -54,6 +54,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
     get_onboarding_enabled,
@@ -73,6 +74,14 @@ from app.library_model import (
     _human_size,
     _library_child_row,
     _library_type_map,
+)
+from app.services.activity_summary import (
+    ACTIVITY_VIEWS,
+    PERIOD_DAYS_CHOICES,
+    build_activity_leaderboard,
+    build_activity_strip,
+    resolve_activity_view,
+    resolve_period_days,
 )
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
@@ -614,6 +623,7 @@ from app.web.admin_nav import (
     resolve_home_active,
     resolve_section_tabs,
 )
+from app.web.browse_destinations import DATA_PACKAGES, MARKETPLACE, MEMORY, Destination, section_owner
 
 vocabulary.install(templates.env)
 templates.env.globals["admin_nav_sections"] = ADMIN_NAV_SECTIONS
@@ -738,6 +748,20 @@ def _detail_back(kind: str, href: str, label: str) -> dict[str, str]:
     rail = _RAIL_DETAIL_BACK.get(kind)
     if not rail:
         return {"href": "/library", "label": "Library"}
+    # Named browse destinations own their sections outright once the switch
+    # is on: a detail page's "back" then goes to the destination's own URL
+    # (/marketplace, /data-packages, /memory) instead of the Library band
+    # that used to hold it — same label, since the LIST that link leads to
+    # (every skill, every data package, ...) hasn't changed, only its page.
+    if get_named_browse_destinations_enabled():
+        if kind == "semantics":
+            # Metrics and glossary terms describe governed data; the strip
+            # that links here lives on the Data packages page, so back goes
+            # there — not to a Library that no longer shows it.
+            return {"href": "/data-packages", "label": "Data packages"}
+        dest = section_owner(kind)
+        if dest is not None:
+            return {"href": dest.href, "label": rail[1]}
     return {"href": rail[0], "label": rail[1]}
 
 
@@ -1876,6 +1900,17 @@ async def me_activity_page(
     from "pushed, not processed yet", and the tokens API cannot see the audit
     trail. Best-effort — a failing audit read must not take the page down.
     """
+    # Kept out of the docstring above deliberately: FastAPI folds a route's
+    # docstring into its OpenAPI `description`, and this comment's content
+    # would make tests/snapshots/openapi.json stale for no schema change —
+    # the strip and leaderboard are template-only additions, not new fields
+    # on this response.
+    #
+    # The "Your activity" strip and the (switch-gated) community leaderboard
+    # are server-rendered too, from ``app.services.activity_summary`` — no
+    # new ``/api/*`` endpoint backs them (design 2026-09-23 §3.6): both read
+    # data the existing tabs already read for this user (sessions, query
+    # events) or a per-user aggregate mirrored on both repository backends.
     last_session_upload_at = None
     try:
         rows, _ = audit_repo().query(user_id=user["id"], action="session.upload", limit=1)
@@ -1885,12 +1920,40 @@ async def me_activity_page(
     except Exception:
         logger.debug("could not read last session.upload for %s", user["id"], exc_info=True)
 
+    period_days = resolve_period_days(request.query_params.get("days"))
+    activity_strip = build_activity_strip(
+        user["id"], period_days, username=(user.get("email") or "").split("@")[0] or None
+    )
+    activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
+    if activity_leaderboard and activity_leaderboard.get("state") == "ready":
+        # Other people's names, teams and activity counts left the server —
+        # a cross-user read, so it is audited like `usage.chat_cost` is. The
+        # self-scoped strip and tabs alone (switch off, or nothing to rank)
+        # write nothing.
+        from src.audit_helpers import log_safe
+
+        log_safe(
+            user_id=str(user["id"]),
+            action="usage.leaderboard_view",
+            resource="activity_leaderboard",
+            params={"days": period_days, "people": len(activity_leaderboard.get("rows") or [])},
+            result="success",
+        )
+
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_user_admin(user["id"], conn),
         last_session_upload_at=last_session_upload_at,
+        activity_strip=activity_strip,
+        activity_leaderboard=activity_leaderboard,
+        period_days=period_days,
+        period_days_choices=PERIOD_DAYS_CHOICES,
+        # Which detail view opens — `?view=` (or the older `?tab=`), validated
+        # against the closed set so what reaches the template is never caller text.
+        activity_view=resolve_activity_view(request.query_params.get("view") or request.query_params.get("tab")),
+        activity_views=ACTIVITY_VIEWS,
     )
     return templates.TemplateResponse(request, "me_activity.html", ctx)
 
@@ -1899,6 +1962,24 @@ async def me_activity_page(
 async def me_stats_redirect(request: Request):
     """Legacy redirect — ``/me/stats`` → ``/me/activity``."""
     return RedirectResponse(url="/me/activity", status_code=301)
+
+
+@router.get("/activity", response_class=HTMLResponse)
+async def activity_alias(request: Request):
+    """``/activity`` → ``/me/activity`` — a plain alias for whoever types the
+    rail's label rather than following its link, in EITHER
+    `named_browse_destinations` state (design doc §3.6). The route stays
+    distinct from `/me/stats` (a legacy rename, 301) because this one is not
+    correcting an old URL, only meeting a guess; 302 either way, so it is
+    never cached against a page this module might one day want to render at
+    this path instead.
+
+    Deliberately NOT `/activity-center`: that path is a permanently-cached
+    308 to `/admin/activity` (see that route's own docstring) and repointing
+    it would strand everyone who has ever followed it — this is a new path
+    precisely to avoid touching that one.
+    """
+    return RedirectResponse(url="/me/activity", status_code=302)
 
 
 @router.get("/news", response_class=HTMLResponse)
@@ -2283,7 +2364,14 @@ async def catalog(
     registered so bookmarks and old links do not 404, and every detail route
     under it (``/catalog/p/{slug}``, ``/catalog/t/{id}``, ``/catalog/r/{slug}``,
     ``/catalog/semantics``) is untouched: this folds the browse SHELL only.
+
+    With ``named_browse_destinations`` on, the browse the Library used to
+    absorb is now Data packages' own page, so this 302s there instead
+    (design doc §3.7) — the recipe rows this route also carried moved with
+    it (Data packages holds ``data_package`` and ``recipe`` both).
     """
+    if get_named_browse_destinations_enabled():
+        return RedirectResponse(url="/data-packages", status_code=302)
     return RedirectResponse(url="/library?scope=available", status_code=302)
 
 
@@ -2556,11 +2644,73 @@ _LIBRARY_COLLECTIONS_FETCH_CAP = 5000
 _LIBRARY_ENTITY_FACET_LIMIT = 25
 
 
+def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
+    """`/library`'s own query-string bands, once `named_browse_destinations`
+    is on: each of these now has its own page (design doc §3.7), so a
+    caller who followed one of these query strings (or a bookmark, or a
+    detail page's back link, since `_detail_back` and `_RAIL_DETAIL_BACK`
+    resolve through the same destination table) is sent to it instead of
+    the folded band. ``files``/``data_app`` and ``?stack=in_stack`` are
+    deliberately absent — they stay Library sections even when the switch
+    is on. 302, not 308, so a later flip of the switch is not cached.
+    """
+    qp = request.query_params
+    section = qp.get("section")
+    if section == "data_package":
+        return RedirectResponse(url="/data-packages", status_code=302)
+    if section == "recipe":
+        return RedirectResponse(url="/data-packages#recipes", status_code=302)
+    if section == "memory_domain":
+        return RedirectResponse(url="/memory", status_code=302)
+    if section in ("skill", "plugin", "agent"):
+        # Marketplace groups these by section on its own; the Library-era
+        # parameter would only ride along unread.
+        return RedirectResponse(url="/marketplace", status_code=302)
+    if (qp.get("scope") or "") == "available":
+        return RedirectResponse(url="/marketplace", status_code=302)
+    # The skill/plugin builders hand off to `/library?new=<id>` to reveal the
+    # item just saved. Under the switch that page no longer holds skills,
+    # plugins or agent templates, so resolve the id to its owning destination
+    # (review of #2756) — the builders keep one hand-off in both states.
+    new_id = (qp.get("new") or "").strip()
+    if new_id:
+        try:
+            from src.repositories import store_entities_repo
+
+            entity = store_entities_repo().get(new_id)
+        except Exception:
+            logger.debug("could not resolve /library?new=%s to a store entity", new_id, exc_info=True)
+            entity = None
+        dest = section_owner((entity or {}).get("type") or "") if entity else None
+        if dest is not None:
+            from urllib.parse import urlencode
+
+            return RedirectResponse(url=f"{dest.href}?{urlencode({'new': new_id})}", status_code=302)
+    return None
+
+
 @router.get("/library", response_class=HTMLResponse)
 async def library_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """`/library` itself — see `_render_library` for the shared renderer
+    every named destination (`/marketplace`, `/data-packages`, `/memory`)
+    also calls. `destination=None` here is what keeps this route's own
+    behavior EXACTLY what it was before named destinations existed when the
+    `named_browse_destinations` switch is off — `_render_library` only
+    substitutes the narrowed on-state Library destination, or 302s away,
+    when that switch is on (see its own docstring)."""
+
+    return await _render_library(request, user, conn, destination=None)
+
+
+async def _render_library(
+    request: Request,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    destination: Destination | None = None,
 ):
     """Library — everything the caller has: artifacts, skills, and agents.
 
@@ -2614,8 +2764,25 @@ async def library_page(
     those rows.
     """
     from app.auth_context import CREDENTIAL_SESSION, build_auth_context
+    from app.instance_config import get_named_browse_destinations_enabled
     from app.library_model import _SECTION_LABELS, _SECTION_TAB, _TAB_KNOWLEDGE, LibraryQuery, build_library_model
     from app.services.journey import mark_journey
+    from app.web.browse_destinations import LIBRARY_NARROW
+
+    # `destination is None` means "this call is a bare /library hit" (every
+    # other caller — /marketplace, /data-packages, /memory — passes its own
+    # destination in). With the switch on, a bare /library hit either 302s
+    # to the destination that now owns the query string it arrived with
+    # (`_library_redirect_when_named`), or renders the NARROWED Library —
+    # never the unnarrowed one, which is what keeps a Marketplace/Data-
+    # packages/Memory row from also showing up here once each has its own
+    # page. With the switch off this whole branch is skipped, so `/library`
+    # with no destination argument renders exactly as it always has.
+    if destination is None and get_named_browse_destinations_enabled():
+        _redirect = _library_redirect_when_named(request)
+        if _redirect is not None:
+            return _redirect
+        destination = LIBRARY_NARROW
 
     auth = build_auth_context(user, request=request, conn=conn)
 
@@ -2630,7 +2797,9 @@ async def library_page(
     if auth.credential == CREDENTIAL_SESSION:
         mark_journey(auth.account_id, explored_stack=True)
 
-    model = build_library_model(auth, LibraryQuery(), conn)
+    model = build_library_model(
+        auth, LibraryQuery(sections=destination.sections if destination is not None else ()), conn
+    )
 
     # Everything below is page-only chrome (facets, age buckets, ownership
     # tallies, query-param presets) derived from the model's rows — the
@@ -2640,6 +2809,15 @@ async def library_page(
     # comment beside `library_grantable_exists` there for the full rationale
     # this used to carry inline here).
     items = model["library_items"]
+    if destination is not None and destination.sections:
+        # Every facet/count computed BELOW this line reads `items`, so
+        # narrowing it here — once — is what keeps a destination page's
+        # toolbar (Owner, Tags, ages, formats, entity facets, the stack
+        # counts) from offering options that belong to a section this page
+        # does not even render. `library_sections`/`library_tabs` are
+        # already narrowed the same way, inside `build_library_model`
+        # (`LibraryQuery.sections`), so both agree on one scope.
+        items = [c for c in items if c.get("type_key") in destination.sections]
     library_sections = model["library_sections"]
     library_tabs = model["library_tabs"]
     library_definitions = model["library_definitions"]
@@ -2691,7 +2869,15 @@ async def library_page(
     # use it" number) — a second, page-local computation of the same figure
     # is a second source of truth for one number the toolbar and the API
     # both show.
-    library_in_stack_count = model["counts"]["in_stack"]
+    # A destination page's own count, not the caller's WHOLE library — the
+    # model's `counts.in_stack` documents the opposite contract on purpose
+    # (it is the unfiltered "Agents use it" tally `/library` itself renders),
+    # which would read as a bug next to a `len(items)` already narrowed above.
+    library_in_stack_count = (
+        model["counts"]["in_stack"]
+        if destination is None
+        else sum(1 for c in items if c.get("stack_state") == "in_stack")
+    )
     # What the Filter menu's "Not in stack yet" toggle can act on — strictly
     # the rows whose Add control would do something (stack_state 'available');
     # rows with no stack membership at all (files, apps) are neither in nor
@@ -2773,7 +2959,13 @@ async def library_page(
         library_owners = []
     # Same rule for the Stack toggle: it renders only when flipping it would
     # actually change the page — something is in the Stack, and something isn't.
-    library_stack_toggle = 0 < library_in_stack_count < len(items)
+    # Unnarrowed Library: offer the toggle only when it would change the list.
+    # A destination page: offer it whenever there is anything in the stack —
+    # a control that comes and goes between pages reads as a bug, not a
+    # kindness, to a reader who is learning where things are.
+    library_stack_toggle = (
+        (0 < library_in_stack_count < len(items)) if destination is None else library_in_stack_count > 0
+    )
 
     _tab_counts = {t["key"]: t["count"] for t in library_tabs}
 
@@ -2808,6 +3000,95 @@ async def library_page(
         available_by_tab=_avail_by_tab,
         default=_TAB_KNOWLEDGE,
     )
+    # A destination's sections all share ONE Knowledge/Capabilities bucket
+    # (`Destination.library_tab`) — overridden here rather than fed through
+    # `_library_entry_tab` above, which knows nothing about destinations and
+    # would otherwise leave a Marketplace page's sections (all Capabilities)
+    # SSR-hidden behind a "knowledge" default. The destination itself renders
+    # no Knowledge/Capabilities strip (see library.html), so nothing reads
+    # this as a tab choice — only as which bucket its sections must match to
+    # avoid the pre-JS hide.
+    if destination is not None:
+        library_active_tab = destination.library_tab
+
+    #: The Marketplace's own Verified/Community strip — real URLs
+    #: (`?tab=verified|community`), not the shared segmented-control engine,
+    #: same "every tab stays a URL" rule `app/web/admin_nav.py` documents.
+    #: `None` for every other destination (and for `/library` itself), which
+    #: is what keeps the template from rendering a strip at all.
+    destination_tabs: list[dict] = []
+    if destination is not None and destination.tabs:
+        _all_dest_rows = [c for sec in library_sections for c in sec["rows"]]
+        _verified_rows = [c for c in _all_dest_rows if (c.get("trust_level") or "") in ("org", "verified")]
+        _community_rows = [c for c in _all_dest_rows if c not in _verified_rows]
+        _trust_tab = request.query_params.get("tab") or destination.tabs[0]
+        if _trust_tab not in destination.tabs:
+            _trust_tab = destination.tabs[0]
+        _by_trust_tab = {"verified": _verified_rows, "community": _community_rows}
+        # An arrival (`?new=<id>`, the builders' hand-off) opens the tab that
+        # holds the new row — an author's fresh skill is Community, and the
+        # reveal below cannot flash a row the other tab keeps hidden.
+        _new_id = request.query_params.get("new") or ""
+        if _new_id and not request.query_params.get("tab"):
+            for _tab_key, _rows in _by_trust_tab.items():
+                if any(c.get("id") == _new_id for c in _rows):
+                    _trust_tab = _tab_key
+                    break
+        destination_tabs = [
+            {
+                "key": key,
+                "label": destination.tab_labels.get(key, key),
+                "href": f"{destination.href}?tab={key}",
+                "count": len(_by_trust_tab.get(key, [])),
+                "active": key == _trust_tab,
+            }
+            for key in destination.tabs
+        ]
+        # EVERY row renders, tagged with its trust tab; the page's filter
+        # engine hides the other tab's rows client-side (`data-tab`, the same
+        # `#lib-tabs` segment path the Knowledge/Capabilities split uses).
+        # Server-side narrowing to the open tab was what made a search blind
+        # to the other half: a query with no hit on Verified said "nothing"
+        # while three Community rows matched, and nothing on the page could
+        # count rows it had never been sent. With both halves in the
+        # document, the existing "N more in <other tab>" notice and the
+        # badge counts speak for the Marketplace too. Rows of the other tab
+        # arrive `hidden` so first paint already shows the open tab alone.
+        _verified_ids = {id(c) for c in _verified_rows}
+        for c in _all_dest_rows:
+            c["tab"] = "verified" if id(c) in _verified_ids else "community"
+            c["prehidden"] = c["tab"] != _trust_tab
+        library_sections = [
+            {**sec, "count": len([c for c in sec["rows"] if c["tab"] == _trust_tab])}
+            for sec in library_sections
+            if sec["rows"]
+        ]
+
+    destination_ctx: dict | None = None
+    if destination is not None:
+        destination_ctx = {
+            "key": destination.key,
+            "label": destination.label,
+            "h1": destination.h1,
+            "lede": destination.lede,
+            "eyebrow": "",
+            "sections": destination.sections,
+            "tabs": destination_tabs,
+            "empty": (
+                {
+                    "title": destination.empty_title,
+                    "body": destination.empty_body,
+                    "body_admin": destination.empty_body_admin,
+                    "actions": destination.empty_actions,
+                }
+                if destination.empty_title
+                else None
+            ),
+            "add_menu": destination.add_menu,
+            "add_label": destination.add_label,
+            "show_definitions": destination.show_definitions,
+            "default_view": destination.default_view,
+        }
 
     from app.instance_config import feature_enabled
 
@@ -2823,7 +3104,17 @@ async def library_page(
         # server-side so the line does not change its number a beat after
         # first paint — the tabs are a partition, and "17 items" swapping to
         # "10 items" reads as something the reader did (#2141 item 1).
-        library_active_count=_tab_counts.get(library_active_tab, 0),
+        #
+        # A destination has no Knowledge/Capabilities split to read off
+        # `_tab_counts` (its sections all share one bucket, and its OWN trust
+        # tabs — Marketplace's Verified/Community — already narrowed
+        # `library_sections` above), so its count is what actually renders.
+        library_active_count=(
+            _tab_counts.get(library_active_tab, 0)
+            if destination is None
+            else sum(sec["count"] for sec in library_sections)
+        ),
+        destination=destination_ctx,
         library_definitions=library_definitions,
         library_origins=library_origins,
         library_requirements=library_requirements,
@@ -5408,6 +5699,15 @@ async def corporate_memory(
     from app.resource_types import ResourceType
     from app.services.stack_resolver import StackResolver
 
+    # Memory has its own named page once the switch is on — unconditionally,
+    # unlike the Library-band redirect below: that one only fires when the
+    # band would hold a row, because an EMPTY band disappears and would
+    # otherwise strand the caller here with nothing saying where the page
+    # went. /memory has its own empty state for exactly that case, so the
+    # guard the band redirect needs is not needed here (design doc §3.4).
+    if get_named_browse_destinations_enabled():
+        return RedirectResponse(url="/memory", status_code=302)
+
     # Rail: the Library's Memory band IS this page now (counts, add-to-stack,
     # the empty-domain rule all moved there — spec 2026-08-12). 302, not 308,
     # so a later layout flip is not cached permanently. Topnav serves the
@@ -5856,6 +6156,13 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Set here (not only in _build_context) so a _chrome_ctx-only page
         # agrees with every other rail render.
         "rail_library_bands": get_rail_library_bands_enabled(),
+        # Named browse destinations — Marketplace, Data Packages, Memory and
+        # Activity center as their own rail rows/pages instead of Library
+        # bands (or a hidden profile-menu page). Wins over `rail_library_
+        # bands` in the template: with both on, the band rows would just
+        # duplicate these. Set here (not only in _build_context), same
+        # reasoning as `rail_library_bands` above.
+        "named_browse_destinations": get_named_browse_destinations_enabled(),
         # Same `config` object as _build_context — templates read
         # config.INSTANCE_NAME in <title> blocks and the header logo, which
         # rendered empty on _chrome_ctx pages ("Studio — " title).
@@ -7131,17 +7438,27 @@ async def store_edit(
 async def marketplace_listing(
     request: Request,
     user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """The Marketplace browse is folded into the Library.
+    """The Marketplace — its own named destination when
+    `named_browse_destinations` is on (design doc §3.2), folded into the
+    Library when it is off.
 
-    Its two tabs were Browse and My Stack — "everything there is" and "what I
-    have" — over store entities and curated plugins the Library already lists
-    in full (`store_entities_repo().list(visibility_status=['approved'])`, plus
-    every granted `marketplace_plugin`). That is the same list under a second
-    roof, and the tab pair is the same question the Library now asks of one
-    list: `?tab=my` maps to `scope=mine` (the In stack segment) and the
-    default browse tab to `scope=available` (the "Not in stack yet" filter),
-    so an old link lands where it meant to.
+    On: renders `library.html` narrowed to the `skill`/`plugin`/`agent`
+    sections, with its own Verified/Community tab strip (real URLs,
+    `?tab=verified|community` — see `_render_library`). `?tab=my`, the old
+    My Stack tab, 302s onto this page's own "In stack only" toggle
+    (`?stack=in_stack`) rather than being read as a trust tab, so an old
+    link still lands on the equivalent state.
+
+    Off: its two tabs were Browse and My Stack — "everything there is" and
+    "what I have" — over store entities and curated plugins the Library
+    already lists in full (`store_entities_repo().list(visibility_status=
+    ['approved'])`, plus every granted `marketplace_plugin`). That is the
+    same list under a second roof, and the tab pair is the same question
+    the Library now asks of one list: `?tab=my` maps to `scope=mine` (the
+    In stack segment) and the default browse tab to `scope=available` (the
+    "Not in stack yet" filter), so an old link lands where it meant to.
 
     302 and the route stays registered, per the /corporate-memory, /apps and
     /stack retirements. Every detail and sub-route is untouched —
@@ -7149,8 +7466,51 @@ async def marketplace_listing(
     because this folds the browse SHELL, not the store.
     """
     tab = (request.query_params.get("tab") or "").strip()
+    if get_named_browse_destinations_enabled():
+        if tab == "my":
+            return RedirectResponse(url="/marketplace?stack=in_stack", status_code=302)
+        return await _render_library(request, user, conn, destination=MARKETPLACE)
     target = "/library?scope=mine" if tab == "my" else "/library?scope=available"
     return RedirectResponse(url=target, status_code=302)
+
+
+@router.get("/data-packages", response_class=HTMLResponse)
+async def data_packages_listing(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Data packages — its own named destination when
+    `named_browse_destinations` is on (design doc §3.3): governed
+    `data_package` rows plus the `recipe` rows that run on them, narrowed
+    out of the Library the same way Marketplace is. 302 to the equivalent
+    Library band when the switch is off, matching /corporate-memory and
+    /apps's own conditional-retirement shape — except unconditional, since
+    this route did not exist before the switch and so carries no bookmark
+    to preserve.
+    """
+    if get_named_browse_destinations_enabled():
+        return await _render_library(request, user, conn, destination=DATA_PACKAGES)
+    return RedirectResponse(url="/library?section=data_package", status_code=302)
+
+
+@router.get("/memory", response_class=HTMLResponse)
+async def memory_listing(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Memory — its own named destination when `named_browse_destinations`
+    is on (design doc §3.4): the `memory_domain` section, narrowed out of
+    the Library the same way Marketplace and Data packages are. Distinct
+    from `/corporate-memory`, the older per-item Memory browse, which now
+    302s HERE (unconditionally) rather than to the Library band — see that
+    route. Off: this route 302s to the Library band, same shape as the new
+    `/data-packages` route above.
+    """
+    if get_named_browse_destinations_enabled():
+        return await _render_library(request, user, conn, destination=MEMORY)
+    return RedirectResponse(url="/library?section=memory_domain", status_code=302)
 
 
 @router.get("/marketplace/flea/{entity_id}", response_class=HTMLResponse)

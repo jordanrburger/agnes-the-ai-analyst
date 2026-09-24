@@ -803,6 +803,71 @@ DuckDB-Quack (DuckDB 2.0, ~fall 2026) and any other future backend join
 through the same factory layer regardless of how this freeze resolves; the
 state machine in `src/db_state_machine.py` already reserves the enum value.
 
+### New configuration values and secrets — runtime-resolved, no restart
+
+Configuration today is spread over seven layers with five precedence levels
+and three exceptions — see
+[`docs/planning/configuration-surface-map.md`](docs/planning/configuration-surface-map.md)
+for the map and its findings. The target is one registry-driven store
+([proposal](docs/superpowers/specs/2026-09-21-single-source-config-design.md)),
+which is **not built yet**. Until it is, every NEW configuration value or
+secret follows the rule below, so nothing added now makes the sprawl worse or
+has to be migrated twice.
+
+**The rule: a new value is changeable on a running instance by an admin, and
+takes effect without restarting the container, pod or VM.**
+
+| What you are adding | Where it lives | How code reads it | How it is set |
+|---|---|---|---|
+| Non-secret setting (URL, timestamp, limit, mode, list) | a key in `instance.yaml`; default in the resolver, in code | `get_value("section", "key", default=...)` from `app/instance_config.py`, **inside the function that uses it**, on every call | `/admin/server-config`, wired in `app/api/admin.py`: declare the key in `_KNOWN_FIELDS` (the panel renders only declared keys and keys the overlay already holds, and the declared kind keeps a numeric or boolean key whose name contains `token`/`secret`/`key` from being masked as a credential); for a new section, add it to `_STATIC_EDITABLE_SECTIONS` **and** classify it in `_SECTION_BASELINE_EFFECT` (an unclassified editable section fails the module import). An on/off/mode knob is a `Switch` in `app/switches.py` instead (`docs/feature-flags.md`) |
+| Secret (password, token, shared signing secret, API key) | the vault: a `system_secrets` row, Fernet-encrypted, named `<feature>/<name>` | `system_secrets_repo().get("<feature>/<name>")` on every call; `None` means the feature is off and fails clean | a write-only admin endpoint: `PUT`/`DELETE` plus a presence-only `GET`, `require_admin`, the value never returned and never written to the audit record. Take the route shape from `app/api/admin_slack_secrets.py`, but audit through `log_safe` (its `_audit` helper predates that rule), and meet every new-endpoint row of the sync-map in `CONTRIBUTING.md`: audit posture and catalog entry, a CLI command, an `_EXEMPT` classification with no MCP tool (vault writes are never MCP-exposed — "API coverage"), the API reference, and smoke coverage on both backends |
+
+Both paths are already live: an overlay save is picked up by every process
+that shares the state disk within seconds (`_overlay_fingerprint`), and a vault row is read from the
+database, so every replica sees a rotation on the next call.
+
+**Not for a new value, whatever an existing neighbour does:**
+
+- a new environment variable — neither `os.environ.get(...)` nor the
+  `os.environ.get(X) or get_value(...)` "override" pair;
+- a Terraform variable, `runtime_secret_env`, a GCP Secret Manager entry, or a
+  fleet `tfvars` field — anything whose change needs an apply, a
+  `vm_revision` bump or a reboot to reach the app;
+- a hand edit of `/opt/agnes/.env` — the startup script rewrites it on every
+  boot;
+- a secret in `instance.yaml`, a `${VAR}` reference, or a `*_env` field that
+  holds the *name* of an environment variable;
+- reading the value once — at import, into a module-level constant, in
+  `create_app()`, or behind an `lru_cache` — which turns a live setting into
+  a restart-bound one. An object that is expensive to build keeps the value
+  it was built from and rebuilds when the current value differs;
+- `app.secrets.persist_overlay_token` — a legacy bridge that projects a vault
+  secret into `os.environ` for readers that still call `os.environ.get`
+  (marketplace PATs, the initial-workspace PAT, the Anthropic key). Keep it
+  for those until their readers migrate; a new secret is read from the vault
+  directly.
+
+**The one exception is tier 0** — values needed before the store can be
+opened or its encrypted rows read: `DATA_DIR`/`STATE_DIR`/`CONFIG_DIR`,
+`DATABASE_URL`, `AGNES_VAULT_KEY`, `AGNES_OAUTH_ENC_KEY`,
+`AGNES_ROLE`/`AGNES_WORKER_LANES`, `AGNES_COORDINATION_BACKEND`/`AGNES_REDIS_URL`,
+`JWT_SECRET_KEY`/`SESSION_SECRET`, `AGNES_BOOTSTRAP_TOKEN`. A new tier-0 value
+is rare, and the PR description says why it cannot live in the store.
+
+**Worked example — mirroring issue reports to an external tracker.** The
+intake URL and the cutover timestamp are keys of the `support:` section, made
+editable in `/admin/server-config`. The two shared secrets are vault rows
+`support/intake_secret` and `support/push_secret`, set through a write-only
+admin endpoint. All four are read on every call. Turning the feature on for an
+instance is an admin action on that instance — no Terraform, no Secret Manager,
+no fleet PR, no restart. (`app/support_config.py` still reads all four from the
+environment; it predates this rule and is the thing to migrate, not the
+pattern to copy.)
+
+Touching an existing value does not oblige you to migrate it, but do not add a
+second source for it either: a value that already has an env override keeps
+exactly the sources it has.
+
 ### Git commits & pull requests
 - Keep commit messages clean and concise.
 - **AI attribution:** the `Co-Authored-By: Claude …` commit trailer and the standard `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer are accepted — the agent tooling appends them and `main` already carries them. Nothing else advertises AI authorship: not commit subjects or bodies beyond that trailer, not PR titles, not code comments or docs.

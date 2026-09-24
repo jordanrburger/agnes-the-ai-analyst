@@ -211,9 +211,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The unattended ANALYST onboarding layer: all four guided coach-mark "
-            "tours (the welcome walkthrough on /chat, the /agents and Connect cards, "
-            "the skill-builder mark) and the analyst checklist card in the rail foot, "
+            "The unattended ANALYST onboarding layer: the three guided coach-mark "
+            "tours (the welcome walkthrough on /chat, the /agents and Connect cards) "
+            "and the analyst checklist card in the rail foot, "
             "with its popover, its replay control and the profile menu's 'Start over "
             "onboarding' entry. The ADMIN setup chain is a different card and is not "
             "affected — an operator silencing the walkthrough keeps their own "
@@ -451,6 +451,23 @@ SWITCHES: tuple[Switch, ...] = (
             "/library?scope=available, ?section=data_package and ?section=memory_domain, and "
             "the Library row itself highlights for all three while their own rows are hidden. "
             "Turn on for an instance whose analysts don't already know those query strings."
+        ),
+    ),
+    Switch(
+        name="named_browse_destinations",
+        config_keys=("instance", "named_browse_destinations"),
+        env_var="AGNES_NAMED_BROWSE_DESTINATIONS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Named browse destinations instead of a single Library: the rail draws Marketplace, "
+            "Data Packages and Memory as their own pages (not Library bands), Library narrows to "
+            "files and apps, and Activity center joins the rail. Off by default: the rail and "
+            "/library render exactly as they do today. Takes precedence over `rail_library_bands` "
+            "when both are on, since the three band rows would otherwise duplicate the named pages."
         ),
     ),
     Switch(
@@ -890,6 +907,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
             "Read by the scheduler sidecar at startup."
+        ),
+    ),
+    Switch(
+        name="activity_leaderboard",
+        config_keys=("instance", "activity_leaderboard"),
+        env_var="AGNES_ACTIVITY_LEADERBOARD",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add a top-10 leaderboard and per-team participation panel to the bottom "
+            "of /me/activity, ranked by active days in the selected period. Off by "
+            "default: it names colleagues and their teams, which is a deliberate "
+            "opt-in for an instance culture that wants gamified engagement, not a "
+            "default every workspace should get. The caller's own numbers (active "
+            "days, sessions, prompt counts) keep showing in the 'Your activity' "
+            "strip regardless of this switch — only the cross-user ranking and team "
+            "roll-up are gated."
         ),
     ),
     Switch(

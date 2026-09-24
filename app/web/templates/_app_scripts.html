@@ -54,6 +54,10 @@
          Unlike chat_onboarding.js, tour.js has no server-rendered element to
          read a `data-brand-short` off, so this global is its only seam. #}
       window._agBrandShort = {{ instance_brand_short | default('Agnes', true) | tojson }};
+      {# Which rail the welcome tour is describing: under `named_browse_destinations`
+         the Library holds only files, outputs and collections, and two of the
+         tour's cards say so (tour.js reads this once, at module load). #}
+      window._agNamedDestinations = {{ (named_browse_destinations | default(false)) | tojson }};
     </script>
     <!-- Lucide sprite loader (#1503) — injects vendor/lucide-sprite.svg inline
          so `ds.icon()` / `iconEl()` can use SAME-DOCUMENT <use href="#name">

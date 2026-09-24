@@ -1249,6 +1249,20 @@ async def lifespan(app):
     except Exception:
         pass
 
+    # Same reason for the operator brand file: it is read lazily by the render
+    # path, so a file that fails the schema used to announce itself on the first
+    # themed page view — or, on a quiet instance, not at all. `docs/branding.md`
+    # promises the operator learns at startup, and a restart is exactly when
+    # they have just mounted the file. `get_brand()` logs the failure itself and
+    # falls back to the bundled default, so this only moves WHEN that happens;
+    # it warms the cache too. Fail-soft — branding must never block startup.
+    try:
+        from app.branding import get_brand
+
+        get_brand()
+    except Exception:
+        pass
+
     # Bump anyio's default thread pool size from 40 → AGNES_THREADPOOL_SIZE
     # (default 200). FastAPI auto-runs every plain `def` route handler AND
     # every plain `def` dependency in this pool — the Tier 1 endpoints

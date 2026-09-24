@@ -2351,6 +2351,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mobile behaviour applies either way."
             ),
         },
+        # Named browse destinations — Marketplace, Data Packages, Memory and
+        # Activity center as their own rail rows/pages instead of Library
+        # bands / a hidden profile-menu page. Resolved by
+        # `app/instance_config.py::get_named_browse_destinations_enabled()`.
+        "named_browse_destinations": {
+            "kind": "bool",
+            "default": _flag_default("instance", "named_browse_destinations", False),
+            "hint": (
+                "Named browse destinations instead of a single Library. Off "
+                "(default): the rail and /library render exactly as they do "
+                "today. Wins over library.rail_bands when both are on."
+            ),
+        },
         # Deployment display name — page titles, email subjects, and the
         # /login <h1> + <title> an install agent reads to verify operator
         # identity before trusting the instance (#2329). Left unset, the app
@@ -2434,6 +2447,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "chat space.</p>'. Rendered with | safe — admin trust "
                 "boundary (link target is operator-controlled). Empty "
                 "value hides the block."
+            ),
+        },
+        # /me/activity's cross-user leaderboard + team roll-up. Off by
+        # default — see the `activity_leaderboard` switch in
+        # app/switches.py for why. Resolved via `switch_value()`, not a
+        # dedicated get_*() accessor.
+        "activity_leaderboard": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Add a top-10 leaderboard and per-team participation panel to the "
+                "bottom of /me/activity, ranked by active days in the selected "
+                "period. Off by default: it names colleagues and their teams."
             ),
         },
     },
@@ -4052,6 +4078,14 @@ def _known_fields_resolved() -> dict:
     # chat-section save would silently lower the cap. Same failure mode as the
     # preset-coupled leaves above, so the same fix — render what is in force.
     fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
+    # Same rule for the navigation chrome, which now has a layer BELOW the
+    # overlay: an operator brand's `shell`. Under a `topnav` brand and no
+    # explicit choice the runtime serves topbar while the registry's static
+    # literal rendered `rail`, so the first save of any instance setting
+    # persisted `rail` and silently retired the brand's own navigation.
+    from app.instance_config import get_nav_style
+
+    fields["instance"]["nav_style"]["default"] = get_nav_style()
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
