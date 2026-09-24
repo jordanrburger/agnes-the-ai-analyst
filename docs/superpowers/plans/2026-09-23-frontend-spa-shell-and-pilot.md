@@ -3672,14 +3672,18 @@ Add the failing test to `tests/test_spa_shell.py`:
 ```python
 def test_route_without_a_jinja_twin_declares_legacy_false(tmp_path: Path) -> None:
     """A brand-new React page has no page to mirror; the route list must say so."""
-    routes = _write_routes(tmp_path, [{"path": "/admin/new-thing", "spa": True, "legacy": False}])
-    (route,) = load_spa_routes(routes)
+    p = tmp_path / "r.json"
+    p.write_text(
+        json.dumps({"routes": [{"path": "/admin/new-thing", "spa": True, "legacy": False}]})
+    )
+    (route,) = spa.load_spa_routes(p)
     assert route.legacy is False
 
 
 def test_legacy_defaults_to_true_for_a_migrated_route(tmp_path: Path) -> None:
-    routes = _write_routes(tmp_path, [{"path": "/admin/knowledge-digests", "spa": True}])
-    (route,) = load_spa_routes(routes)
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/admin/knowledge-digests", "spa": True}]}))
+    (route,) = spa.load_spa_routes(p)
     assert route.legacy is True
 ```
 
@@ -3753,7 +3757,7 @@ in, and the migration order ends up set by the feature backlog.
 
 | The work | Build it | Its gate |
 |---|---|---|
-| A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head | a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. **Not** pixel parity: there is no prior rendering to compare with |
+| A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head | the parity gate's **selftest** (it renders like any other page, and must render identically twice), the a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. Only the *legacy* comparison is skipped — that one diffs a React head against a Jinja one, and this page has no Jinja head |
 | A change to an already-flipped page | Both heads, one change | parity gate + the twin notice |
 | A change to a page still on Jinja | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |
 | A feature that really wants the React head first | Flip the page as its own PR, then build the feature on top | the flip carries the parity gate; the feature carries the new-page gates |
@@ -3774,7 +3778,20 @@ whoever files the next request. Pulling a page forward is a decision recorded
 in that plan, not a side effect of a feature PR.
 ```
 
-And extend *Adding a page* with a seventh step:
+And extend *Adding a page* — a paragraph above the numbered list, which splits
+the two cases the one recipe had been conflating, and a seventh step:
+
+```markdown
+Steps 3, 5, 6 and 7 are the *migration* path: they exist because the page
+already renders from Jinja. **A brand-new page has no Jinja twin**, so it takes
+a shorter route: step 2 declares `"spa": true, "legacy": false` straight away
+(there is no `false` → `true` flip later), its CSS is written in the React
+feature instead of extracted from a template (step 3), nothing is registered
+under `/_legacy` and no page test is re-pointed at it (steps 5 and 6), and
+there is no second head to mirror (step 7). What remains is: type the API
+(1), add the route entry (2), write the page (4), add a shell test and run the
+gates (the tail of 6).
+```
 
 ```markdown
 7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,

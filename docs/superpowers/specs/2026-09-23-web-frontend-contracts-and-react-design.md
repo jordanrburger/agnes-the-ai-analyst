@@ -271,7 +271,7 @@ set by whoever filed the last request.
 
 | The work | Where it is built | Its gate |
 |---|---|---|
-| A brand-new page | React, `spa: true`, **no `/_legacy` twin and no mirror entry** — it has no prior rendering to be at parity with | a11y gate + design-system contract + the page's own tests. Never pixel parity |
+| A brand-new page | React, `spa: true`, **no `/_legacy` twin and no mirror entry** — it has no prior rendering to be at parity with | the parity gate's selftest + a11y gate + design-system contract + the page's own tests. Not the *legacy* comparison: that one diffs the React head against the Jinja one, and this page has only the one head |
 | A change to an already-flipped page | Both heads, in one change | parity gate + the hook's twin notice |
 | A change to a page still on Jinja | Jinja. It does **not** trigger that page's migration | the existing gates for a Jinja page |
 | A feature that needs a page migrated first | flip the page as its own change, then build the feature on the React head | the flip carries the parity gate; the feature carries the new-page gates |
