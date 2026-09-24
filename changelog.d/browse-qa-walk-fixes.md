@@ -17,11 +17,12 @@
   is abandoned through the rail, a reload or a closed tab — the unsaved
   placeholder is discarded on page leave, as "← All agents" already did. A
   failed create now shows the server's reason in a toast that stays on screen.
-- **The rail names every row for screen readers.** In the collapsed icon strip
-  the labels were `visibility: hidden`, which left every link unnamed; each row
-  now carries an `aria-label`, and the row for the current page carries
-  `aria-current="page"`. The setup launcher's accessible name now matches its
-  visible "Continue setup" title.
+- **The collapsed rail names every row for screen readers.** The icon strip hid
+  its labels with `visibility: hidden`, which also removed them from the
+  accessibility tree and left every link unnamed; they are now hidden by
+  opacity alone. The row for the current page carries `aria-current="page"`,
+  and the setup launcher's accessible name matches its visible "Continue
+  setup" title.
 - **Activity center:** the leaderboard heading says when ties put more than ten
   people in the top 10; the daily chart's middle tick no longer repeats the
   maximum ("1, 1, 0"); detail-view links land on the record card and changing

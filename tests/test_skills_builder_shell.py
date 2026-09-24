@@ -118,7 +118,9 @@ class TestItBehavesLikeTheOtherBuilder:
         branch = re.search(r"t\.hasAttribute\('data-ag-back'\)\) \{(.*?)\n    \}", markup, re.S)
         assert branch, "no data-ag-back branch — the shell's back button does nothing"
         body = branch.group(1)
-        assert "/library" in body
+        # Back goes to the page that lists what this builder makes — the
+        # Library, or Marketplace under named browse destinations (`HOME`).
+        assert "window.location.href = HOME.href" in body
         assert "confirmModal" not in body and "window.confirm" not in body
 
 

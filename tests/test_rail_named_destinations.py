@@ -713,23 +713,20 @@ class TestQaWalkBackLinks:
 
 
 class TestCollapsedStripNamesEveryRow:
-    """The user-collapsed 56px strip hides every `.rail-i-label` with
-    `visibility: hidden`, which also removes it from the accessible name — so
-    every row needs its own `aria-label`, and the lit row says so to assistive
-    tech with `aria-current="page"` (browse QA walk, 2026-09-24)."""
+    """The user-collapsed 56px strip parked every `.rail-i-label` at
+    `visibility: hidden`, which also drops it from the accessibility tree, so
+    screen readers met a column of unnamed links. The label stays the row's
+    one name source (no `aria-label` copy — tests/test_web_admin_nav.py), so
+    the strip keeps it `visible` and hides it by opacity. The lit row says so
+    to assistive tech with `aria-current="page"` (browse QA walk, 2026-09-24)."""
 
-    @pytest.mark.parametrize("named", [True, False])
-    def test_every_rail_link_has_an_accessible_name(self, seeded_app, monkeypatch, named):
-        if named:
-            monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
-        else:
-            monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        _enable_chat(seeded_app, monkeypatch)
-        rail = _rail(_get(seeded_app, "/library").text)
-        rows = re.findall(r'<a class="rail-i[ "][^>]*>', rail)
-        assert rows
-        for tag in rows:
-            assert "aria-label=" in tag, f"rail row with no accessible name in the collapsed strip:\n{tag}"
+    def test_collapsed_row_labels_stay_in_the_accessibility_tree(self):
+        css = (Path(__file__).resolve().parents[1] / "app/web/static/css/rail.css").read_text()
+        rule = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {', 1)[1].split("}", 1)[0]
+        assert "visibility: visible" in rule
+        # It must come AFTER the shared hide rule it overrides (same specificity).
+        hide = css.index('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,')
+        assert hide < css.index('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {')
 
     def test_active_row_carries_aria_current(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
