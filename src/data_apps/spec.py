@@ -159,10 +159,10 @@ def egress_env(defaults: dict) -> dict[str, str]:
     the same bridge, so that call is a direct hop the proxy never sees, and
     routing it through a proxy that denies private addresses would break the
     app's own data access. Everything else — PyPI and npm at boot, and
-    whatever external API the app calls — goes to the proxy, which applies
-    its own `EGRESS_ALLOW_HOSTS` (any host by default). `data_apps.
-    egress_allow_hosts` in instance.yaml is the readable copy of that, not
-    what the proxy reads.
+    whatever external API the app calls — goes to the proxy, which applies its
+    own `EGRESS_ALLOW_HOSTS`. That is a static `*` today (`docker-compose.yml`):
+    it admits any hostname, and still refuses the metadata endpoints and the
+    private ranges, which is the part that matters here.
     """
     if not defaults.get("egress_proxy_url"):
         return {}

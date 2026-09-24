@@ -962,7 +962,12 @@ second proxy protocol and a compatibility promise across drivers that honour
 no proxy setting at all; if a use case ever needs it, that is the decision to
 revisit. `apps-runner`, which holds the Docker
 socket, is on neither bridge; `app` is, because ingress addresses the container
-by name. Which bridge an existing app lands on depends on
+by name. What this does NOT separate is one hosted app from another: they share
+the bridge and can address each other directly, as they did before. Isolating
+them needs a network per app, which means attaching `app` to each at runtime --
+multi-homing the API container is what previously broke its BigQuery metadata
+auth, and the `gw_priority` pin in `docker-compose.yml` exists to prevent
+exactly that. Which bridge an existing app lands on depends on
 whether its container is RECREATED: a deploy recreates it, and so does a wake
 that goes through `redeploy_current`, but a `sleep_mode: pause` app is merely
 unpaused and keeps the container it had. A VM replacement takes every

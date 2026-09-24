@@ -1,4 +1,10 @@
-"""A hosted data app's container reaches what it needs and nothing else.
+"""Which bridges a hosted data app's container is on, and who else is there.
+
+These assert the COMPOSE topology — the services and networks declared in
+`docker-compose.yml` — not the live reachability of two running app
+containers. App-to-app traffic is deliberately still possible (they share the
+bridge); what these pin is that `apps-runner` and the chat-sandbox services
+are not on it, and that the bridge is `internal`.
 
 AGN-001 (TEAG-138): the container joined `agnes-apps`, shared with
 `apps-runner` — the one process holding the Docker socket — and with every
@@ -45,10 +51,16 @@ class TestTheBridgeIsInternal:
     def test_its_egress_proxy_is_on_it(self):
         assert NETWORK in _networks_of("dataapps-egress-proxy")
 
-    def test_chat_sandboxes_are_not_on_it(self):
+    def test_the_chat_sandbox_services_are_not_on_it(self):
         """Their bridge is `agnes-apps-internal`. Sharing one would have made
-        every hosted app a neighbour of every chat sandbox."""
+        every hosted app a neighbour of every chat sandbox.
+
+        Checked through the services compose declares — the sandbox containers
+        themselves are created at runtime by the gateway, so a compose-level
+        test can only pin the services that define their network.
+        """
         assert NETWORK not in _networks_of("egress-proxy")
+        assert "agnes-apps-internal" not in _networks_of("dataapps-egress-proxy")
 
 
 class TestTheEgressPolicyIsItsOwn:
@@ -216,3 +228,48 @@ class _ExecContainer:
             exit_code = self._exit_code
 
         return _Result()
+
+
+class TestTheIsolationIsNotTakenOnTrust:
+    """The runner decides whether a network must be `internal` from the name
+    it knows, not from the flag the caller sent.
+
+    During a rolling upgrade an older control plane sends a spec with neither
+    the flag nor the new network name. Taking that spec at its word would put
+    the app back on a routable bridge, which is the one outcome this change
+    exists to prevent.
+    """
+
+    def test_the_runner_pins_the_isolated_network_by_name(self):
+        from services.apps_runner.api import _INTERNAL_APP_NETWORK
+        from src.data_apps.spec import NETWORK
+
+        assert _INTERNAL_APP_NETWORK == NETWORK
+
+    def test_the_spec_the_control_plane_sends_asks_for_it_too(self):
+        """Belt and braces: a current spec says so as well, so a runner that
+        predates the name pin still creates it internal."""
+        from src.data_apps.spec import build_container_spec
+
+        spec = build_container_spec(
+            {"id": "a", "slug": "s", "repo_mode": "internal", "env": "{}", "owner_user_id": "o"},
+            defaults={
+                "runtime_image": "img",
+                "default_cpus": "1",
+                "default_mem_limit": "1g",
+                "container_pids_limit": 512,
+            },
+            data_dir="/d",
+        )
+        assert spec["internal_network"] is True
+
+
+class TestTheReadinessProbeIsBounded:
+    def test_the_probe_deadline_is_under_the_callers_timeout(self):
+        """`exec_run` has no transport timeout of its own, so a wedged daemon
+        would hold a worker for the Docker client's full timeout while the
+        caller gave up long before — once per waking app, per poll."""
+        from services.apps_runner.api import _DOCKER_TIMEOUT_DEFAULT, _READY_PROBE_DEADLINE_S
+        from src.data_apps.runner_client import _DEFAULT_TIMEOUT
+
+        assert _READY_PROBE_DEADLINE_S < _DEFAULT_TIMEOUT < _DOCKER_TIMEOUT_DEFAULT

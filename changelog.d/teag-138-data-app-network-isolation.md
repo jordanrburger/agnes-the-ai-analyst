@@ -2,9 +2,9 @@
 - A hosted data app's container now runs on its own bridge with no default route, instead
   of sharing one with `apps-runner` — the process that holds the Docker socket — and with
   every chat sandbox. Its outbound internet traffic goes through a dedicated egress proxy
-  that allows any host, so no app loses internet access; the proxy denies the cloud
-  metadata endpoints and the private ranges whatever the allowlist says, which is what
-  keeps the Docker-socket sidecar unreachable. Hosted apps reach the Agnes API exactly as
+  that allows any host over HTTP and HTTPS (see the egress bullet below); the proxy denies
+  the cloud metadata endpoints and the private ranges whatever the allowlist says, which is
+  what keeps the Docker-socket sidecar unreachable. Hosted apps reach the Agnes API exactly as
   before, bounded by the same token path allowlist as today.
 - A hosted app's container now carries a healthcheck, and readiness is read from it rather
   than probed over the network. `apps-runner` no longer shares a bridge with any app it

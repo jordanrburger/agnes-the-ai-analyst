@@ -113,9 +113,11 @@ services:
     # Also joins agnes-apps-internal so chat sandboxes under
     # docker_egress_mode none/allowlist (their ONLY network) can still
     # reach the rails URL (AGNES_INTERNAL_URL=http://app:8000).
-    # Joins agnes-apps so the app can reach data-app runtime containers
-    # directly (e.g. readiness probes); apps-runner is the only process
-    # that talks to the Docker socket, but the app shares the network.
+    # Joins agnes-apps for app containers that predate
+    # `agnes-dataapps-internal` and have not been recreated onto it yet; the
+    # ingress proxy addresses them by name. Readiness is no longer probed over
+    # a network at all -- it is read from each container's own healthcheck
+    # through the Docker socket (services/apps_runner/api.py::_ready).
     #
     # `default` is pinned as the app's gateway network so its default route —
     # hence all its egress, including the GCP metadata server for BigQuery

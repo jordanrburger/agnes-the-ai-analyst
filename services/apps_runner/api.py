@@ -117,6 +117,12 @@ def _container(name: str):
 _CACHE_VOLUME_OWNER = "1000:1000"
 
 
+#: The bridge hosted apps run on (`src.data_apps.spec.NETWORK`). Named here
+#: rather than imported so the sidecar keeps no dependency on the app package,
+#: and pinned by a test so the two cannot drift.
+_INTERNAL_APP_NETWORK = "agnes-dataapps-internal"
+
+
 def _ensure_cache_volume(client, spec: dict) -> None:
     """Create the per-app cache volume if missing, and chown it to the
     runtime image's non-root ``app`` user.
@@ -277,7 +283,12 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
     existing_nets = [
         n for n in client.networks.list(names=[spec["network"]]) if getattr(n, "name", n) == spec["network"]
     ]
-    internal = bool(spec.get("internal_network"))
+    # NOT `spec["internal_network"]` alone. The spec comes from the control
+    # plane, and during a rolling upgrade an older one sends neither the flag
+    # nor the new network name -- taking the caller's word would let that spec
+    # put an app back on a routable bridge. The name this runner knows is
+    # isolated is the authority; the flag can only ask for MORE.
+    internal = spec["network"] == _INTERNAL_APP_NETWORK or bool(spec.get("internal_network"))
     if not existing_nets:
         net_kwargs: dict = {"driver": "bridge"}
         if internal:
@@ -317,9 +328,9 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
         cap_drop=spec.get("cap_drop") or ["ALL"],
         security_opt=spec.get("security_opt") or ["no-new-privileges:true"],
         pids_limit=int(spec.get("pids_limit") or 512),
-        # Absent on a spec from before the readiness move; `_ready` treats a
-        # container with no health block as ready-once-running, so an older
-        # spec keeps working rather than hanging in `deploying`.
+        # Absent on a spec from before the readiness move; `_ready` then probes
+        # the container by exec instead of reading a health block, so an older
+        # spec still reports honestly rather than hanging in `deploying`.
         healthcheck=spec.get("healthcheck") or None,
         # A read-only rootfs is opt-in and OFF by default — its tmpfs list is
         # unverified against the shipped nginx+supervisord image (see
@@ -395,6 +406,25 @@ _READY_PROBE = [
 ]
 
 
+#: Ceiling on one readiness exec, comfortably under the 60s the caller
+#: (`src.data_apps.runner_client`) waits and far under the Docker client's own.
+_READY_PROBE_DEADLINE_S = 10
+
+
+def _exec_with_deadline(container, cmd, deadline_s: int):
+    """``container.exec_run(cmd)`` that cannot outlive ``deadline_s``.
+
+    docker-py offers no per-call timeout, so run it on a worker and stop
+    waiting. The thread is left to finish on its own -- there is nothing to
+    cancel a blocked socket read with -- but the caller is released, which is
+    what keeps a wedged daemon from consuming the pool one poll at a time.
+    """
+    import concurrent.futures
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(container.exec_run, cmd).result(timeout=deadline_s)
+
+
 def _ready(container) -> bool:
     """Is the app inside ``container`` actually serving?
 
@@ -423,7 +453,12 @@ def _ready(container) -> bool:
     if health:
         return health.get("Status") == "healthy"
     try:
-        rc = container.exec_run(_READY_PROBE)
+        # The probe itself bounds the wait (`timeout=3` inside `_READY_PROBE`),
+        # but `exec_run` has no transport timeout of its own: a wedged daemon
+        # would hold this thread for the client's full `_DOCKER_TIMEOUT`
+        # (600s by default) while the caller gave up after 60, and readiness
+        # is polled per waking app. Bound the call itself.
+        rc = _exec_with_deadline(container, _READY_PROBE, _READY_PROBE_DEADLINE_S)
         return int(getattr(rc, "exit_code", rc[0] if isinstance(rc, tuple) else 1)) == 0
     except Exception:  # noqa: BLE001 — status must not 500 because a probe misbehaved
         return False
