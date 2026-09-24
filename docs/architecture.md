@@ -949,11 +949,14 @@ bridge, which is `internal` — no default route. Its only way out is the
 installs dependencies from PyPI/npm at boot) and denies the cloud metadata
 endpoints and the private ranges outright. `apps-runner`, which holds the Docker
 socket, is on neither bridge; `app` is, because ingress addresses the container
-by name. Which bridge an existing app lands on depends on how the
-instance was updated: a VM replacement takes every container with it and the
-next wake rebuilds them on the new bridge, while an in-place upgrade restarts
-compose services only and leaves a still-running app on `agnes-apps` until it
-is redeployed or woken (AGN-001 / TEAG-138).
+by name. Which bridge an existing app lands on depends on
+whether its container is RECREATED: a deploy recreates it, and so does a wake
+that goes through `redeploy_current`, but a `sleep_mode: pause` app is merely
+unpaused and keeps the container it had. A VM replacement takes every
+container with it, so nothing survives it to keep the old bridge; an in-place
+upgrade restarts compose services only, so an app still running (or paused)
+there stays on `agnes-apps` until something recreates it (AGN-001 /
+TEAG-138).
 
 The host firewall below predates that and still applies to `agnes-apps`, where
 those older containers live. On a cloud VM their reach includes the instance

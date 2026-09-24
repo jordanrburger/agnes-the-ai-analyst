@@ -10,11 +10,12 @@
 - A hosted app's container now carries a healthcheck, and readiness is read from it rather
   than probed over the network. `apps-runner` no longer shares a bridge with any app it
   starts — it reaches them through the Docker socket and opens no socket to one — which is
-  what made the isolation above possible. An app's container is recreated with the current
-  spec whenever it next starts: a VM replacement takes every container with it, so the next
-  wake builds them on the new bridge, while an in-place upgrade restarts compose services
-  only and leaves a still-running app on the old one until it is redeployed or woken. Either
-  way the socket-holding sidecar is off both bridges.
+  what made the isolation above possible. An app moves to the new bridge when its container is
+  recreated — a deploy, or a wake that redeploys. A paused app is unpaused rather than
+  recreated, so it keeps its old bridge until it is redeployed. A VM replacement takes every
+  container with it, so nothing survives it on the old bridge; an in-place upgrade restarts
+  compose services only and leaves existing app containers where they were. Either way the
+  socket-holding sidecar is off both bridges.
 
 ### Fixed
 - The apps-runner now creates an app's network with `internal` set, and refuses to start an
