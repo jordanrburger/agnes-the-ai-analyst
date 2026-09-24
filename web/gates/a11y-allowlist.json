@@ -1365,12 +1365,12 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(34) > td:nth-child(3) > span",
+        "target": "tr:nth-child(34) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(35) > td:nth-child(2) > span",
+        "target": "tr:nth-child(34) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1380,13 +1380,13 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(36) > td:nth-child(3) > span",
+        "target": "tr:nth-child(36) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(37) > td:nth-child(2) > span",
-        "reason": "baseline: recorded before the gate existed — fix the finding or replace this text with the real reason when touching the page"
+        "target": "tr:nth-child(36) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1401,6 +1401,11 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(38) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(39) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1430,18 +1435,23 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(42) > td:nth-child(2) > span",
+        "target": "tr:nth-child(42) > td:nth-child(3) > span",
         "reason": "baseline: recorded before the gate existed — fix the finding or replace this text with the real reason when touching the page"
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(42) > td:nth-child(3) > span",
+        "target": "tr:nth-child(43) > td:nth-child(2) > span",
         "reason": "baseline: recorded before the gate existed — fix the finding or replace this text with the real reason when touching the page"
       },
       {
         "id": "color-contrast",
         "target": "tr:nth-child(43) > td:nth-child(3) > span",
         "reason": "baseline: recorded before the gate existed — fix the finding or replace this text with the real reason when touching the page"
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(44) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -2038,6 +2048,11 @@
         "id": "color-contrast",
         "target": "a[href$=\"redoc\"]",
         "reason": "baseline: recorded before the gate existed — fix the finding or replace this text with the real reason when touching the page"
+      },
+      {
+        "id": "color-contrast",
+        "target": "li:nth-child(3) > p > a",
+        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
