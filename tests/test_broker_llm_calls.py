@@ -215,7 +215,36 @@ def test_upstream_error_is_an_error_row(otel_broker, otel_exporter, ledger):  # 
     assert r.status_code == 529
     usage_accumulator.flush()
     (row,) = ledger
-    assert row["status"] == "error" and row["http_status"] == 529 and row["error_type"] == "529"
+    assert row["status"] == "error" and row["http_status"] == 529
+    # The provider said WHY in the body it just sent us; repeating the status
+    # code into `error_type` threw that away and left every refusal looking
+    # alike in the ledger.
+    assert row["error_type"] == "overloaded_error"
+    assert row["cost_usd"] == 0.0
+
+
+def test_upstream_error_without_a_readable_type_falls_back_to_the_status(
+    otel_broker, otel_exporter, ledger  # noqa: F811
+):
+    """Not every refusal arrives as a Messages-API error envelope — a gateway
+    or a proxy in front of the provider can answer with HTML or nothing at
+    all. That must still be a row, and still say what little is known."""
+    from app.api.broker_agent_policy import usage_accumulator
+
+    _FakeUpstream.status_code = 400
+    _FakeUpstream.body = b"<html><body>Bad Request</body></html>"
+    tok = ticket_repo().mint("chat_ledger_err_opaque", "main", ttl_seconds=60)
+    r = _post(
+        otel_broker,
+        tok,
+        "/api/broker/anthropic/v1/messages",
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert r.status_code == 400
+    usage_accumulator.flush()
+    (row,) = ledger
+    assert row["status"] == "error" and row["http_status"] == 400
+    assert row["error_type"] == "400"
     assert row["cost_usd"] == 0.0
 
 

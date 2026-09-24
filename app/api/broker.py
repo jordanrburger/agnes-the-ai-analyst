@@ -983,6 +983,44 @@ def _completion_context(
     )
 
 
+#: Upper bound on the provider's own error name. A classification is a short
+#: token (`invalid_request_error`, `overloaded_error`); anything longer is not
+#: one, and the ledger column is not a place to discover that at read time.
+_MAX_ERROR_TYPE_LEN = 64
+
+
+def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
+    """The provider's own name for why it refused, or ``None``.
+
+    A 4xx/5xx from the Messages API answers
+    ``{"error": {"type": "invalid_request_error", "message": ...}}``. Only
+    ``type`` is read. ``message`` quotes the request back — a prompt length, a
+    model name, sometimes the content itself — and this row is written for
+    every instance regardless of whether content export is on, so it has no
+    business here.
+
+    Returns ``None`` for anything that is not that envelope (an HTML page from
+    a proxy, an empty body, a truncated stream mirror). The caller falls back
+    to the status code, which is what every error row carried before.
+    """
+    if not body:
+        return None
+    try:
+        parsed = json.loads(body)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    error = parsed.get("error")
+    if not isinstance(error, dict):
+        return None
+    name = error.get("type")
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    return name[:_MAX_ERROR_TYPE_LEN] if name else None
+
+
 def _record_completion(
     *,
     context: LlmCallContext,
@@ -995,6 +1033,7 @@ def _record_completion(
     summary: "_otel.CompletionSummary",
     error: Optional[BaseException] = None,
     response_truncated: bool = False,
+    error_body: Optional[bytes] = None,
 ) -> Optional[LlmCallRecord]:
     """Build, price and buffer the ``llm_calls`` row for one completion.
 
@@ -1045,7 +1084,15 @@ def _record_completion(
             error_type=(
                 type(error).__name__
                 if error is not None
-                else (str(status_code) if failed else ("stream_incomplete" if incomplete else None))
+                else (
+                    # The provider already said why, in the body it just sent.
+                    # Repeating the status code here made every refusal look
+                    # alike: 154 rows on one instance all reading `400`, with
+                    # the reason discarded.
+                    (_upstream_error_type(error_body) or str(status_code))
+                    if failed
+                    else ("stream_incomplete" if incomplete else None)
+                )
             ),
             http_status=status_code,
             prompt_chars=summary.prompt_chars,
@@ -1919,6 +1966,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         latency_ms=int((time.monotonic() - forward_started) * 1000),
                         summary=summary,
                         response_truncated=state["overflow"],
+                        error_body=bytes(head) if state["overflow"] else body,
                     )
                 if turn_session_id and resp.status_code == 200 and state["exhausted"]:
                     # Independent of the usage parse above (an over-long
@@ -2018,6 +2066,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             status_code=resp.status_code,
             latency_ms=int((time.monotonic() - forward_started) * 1000),
             summary=summary,
+            error_body=resp.content,
         )
     if otel_span is not None:
         _otel.end_completion_span(
