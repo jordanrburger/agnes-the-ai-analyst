@@ -20,7 +20,8 @@ instance:
                                      # product name + running build — it never
                                      # invents an attribution.
   # privacy_policy_url: "https://example.com/legal/privacy"
-                                     # Your organization's own privacy policy. When set, /privacy
+                                     # Your organization's own privacy policy (http(s), mailto: or a
+                                     # relative path). When set, /privacy
                                      # redirects there instead of rendering the built-in page.
                                      # Agnes is self-hosted, so YOU are the data controller — the
                                      # built-in page can only describe what the software does.
@@ -58,7 +59,9 @@ instance:
                                      # above still win. Env override: AGNES_BRAND_FILE.
                                      # Unset → the bundled look, byte-for-byte as today.
                                      # See docs/branding.md.
-  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name for the analyst's local
+  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name (letters, digits, spaces, . _ -
+                                     # and parentheses; no quotes or shell syntax: the install guide
+                                     # pastes it into a shell command) for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from
                                      # `brand` by stripping non-alphanumerics ("Foundry AI" ->
                                      # "FoundryAI"). Set explicitly only if you want a folder
@@ -660,7 +663,8 @@ theme:
   # background: "#F5F7FA"           # Page background
   # surface: "#FFFFFF"              # Card/panel background
   # border: "#E5E7EB"              # Borders and dividers
-  # font_primary: "'Inter', system-ui, sans-serif"
+  # font_primary: "Inter, system-ui, sans-serif"   # No quotes: the value is written into a <style> block,
+                                  # where an escaped quote (&#39;) would end the declaration.
   # radius: "6px"                   # Border radius (cards, buttons, inputs)
   # success: "#10B77F"
   # warning: "#F59F0A"

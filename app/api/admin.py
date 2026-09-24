@@ -239,66 +239,66 @@ def _normalize_primary_key(v):
     return v
 
 
-# Leaves rendered as a clickable `href` on pages other people open — the
-# pre-auth /login page and every footer (`base_login.html`, `_footer.html`).
-# Jinja autoescape keeps a quote from breaking out of the attribute; it does
-# nothing about the SCHEME, so `javascript:` / `data:` would run on click.
-# Held to an http(s) URL or a site-relative path at write time (the resolver
-# holds the same line for env and static config), the same store-time scheme
-# check the auth.keboola.* URLs get below. Not a danger field: an ordinary URL
-# is nothing to confirm, a bad scheme is something to refuse.
-_LINK_HREF_FIELDS: tuple[tuple[str, str], ...] = (("instance", "privacy_policy_url"),)
-
-
-def _validate_link_schemes_in_patch(sections: dict[str, dict[str, Any]]) -> None:
-    """Refuse a non-http(s), non-site-relative value for a leaf in ``_LINK_HREF_FIELDS``.
-
-    Absent, ``null`` and empty are allowed (unset / clear). A leading ``//`` is not a
-    site-relative path, so it is refused with the other schemes.
+# Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
+# cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
+# element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
+# name spliced into `mkdir -p ~/<name>` (autoescape is not shell quoting). Each is held to the predicate
+# its resolver applies at render time, so what the editor accepts is what the page will actually use.
+#
+# Only a value the patch CHANGES is checked. The editor resends every leaf it holds, and a stored value
+# that predates the check (an old privacy link, a font stack with quotes) must not turn every unrelated
+# save into a 422; the resolvers already refuse to render it. Not danger fields: an ordinary value is
+# nothing to confirm, an unusable one is something to refuse.
+def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse a NEW value for ``instance.privacy_policy_url``, ``instance.workspace_dir`` or a ``theme.*``
+    colour, font or radius that its page cannot use safely. ``before`` is the stored config the patch is
+    merged into; a value equal to the stored one, blank or ``null`` is never refused.
     """
-    from app.instance_config import is_safe_link_href
+    from app.instance_config import (
+        THEME_CSS_VAR_MAP,
+        clean_css_value,
+        is_safe_link_href,
+        is_safe_workspace_dir_name,
+    )
 
-    for section, field in _LINK_HREF_FIELDS:
+    def changed_value(section: str, key: str) -> Any:
+        """The patched value of ``section.key``, or ``None`` when absent, blank or the stored one."""
         patch = sections.get(section)
-        if not isinstance(patch, dict) or field not in patch:
-            continue
-        value = patch[field]
-        if value is None:
-            continue
+        if not isinstance(patch, dict) or key not in patch:
+            return None
+        value = patch[key]
+        stored_section = before.get(section)
+        stored = stored_section.get(key) if isinstance(stored_section, dict) else None
+        if value is None or value == "" or value == stored:
+            return None
+        return value
+
+    value = changed_value("instance", "privacy_policy_url")
+    if value is not None:
         if not isinstance(value, str):
-            raise HTTPException(status_code=422, detail=f"{section}.{field} must be a string")
+            raise HTTPException(status_code=422, detail="instance.privacy_policy_url must be a string")
         if value.strip() and not is_safe_link_href(value):
             raise HTTPException(
                 status_code=422,
-                detail=f"{section}.{field} must be an http(s) URL or a site-relative path",
+                detail="instance.privacy_policy_url must be an http(s) or mailto: URL, or a relative path",
             )
 
+    value = changed_value("instance", "workspace_dir")
+    folder = value.strip() if isinstance(value, str) else value
+    if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
+        raise HTTPException(
+            status_code=422,
+            detail="instance.workspace_dir must be a plain folder name: letters, digits, spaces, '.', '_', '-' and "
+            "parentheses",
+        )
 
-def _validate_theme_values_in_patch(sections: dict[str, dict[str, Any]]) -> None:
-    """Refuse a ``theme.*`` value that can end its own CSS declaration.
-
-    ``_theme.html`` writes each override as ``--x: <value>;`` inside a ``<style>``
-    element: autoescape stops a ``</style>`` breakout but not a value that closes the
-    declaration and opens rules of its own. Every documented value (hex, ``rgba(…)``,
-    a font stack, ``6px``) passes; see ``app.instance_config.is_safe_css_value``.
-
-    Only the keys in ``THEME_CSS_VAR_MAP`` reach a declaration. Any other key is never
-    rendered and is left alone — notably the retired ``font_url``, a stylesheet URL whose
-    ``;`` and ``@`` are legitimate and which the editor resends with every theme save.
-    """
-    from app.instance_config import THEME_CSS_VAR_MAP, is_safe_css_value
-
-    theme = sections.get("theme")
-    if not isinstance(theme, dict):
-        return
-    for key, value in theme.items():
-        if key not in THEME_CSS_VAR_MAP or value is None or value == "":
-            continue
-        if not is_safe_css_value(value):
+    for key in THEME_CSS_VAR_MAP:
+        value = changed_value("theme", key)
+        if value is not None and clean_css_value(value) is None:
             raise HTTPException(
                 status_code=422,
                 detail=f"theme.{key} holds characters that could end its CSS declaration "
-                "(a semicolon, brace, angle bracket, @, backslash, comment, url( or expression()",
+                "(a semicolon, quote, ampersand, brace, angle bracket, @, backslash, comment, url( or expression()",
             )
 
 
@@ -1436,12 +1436,12 @@ _DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
 # saving, so a presence check alone would trip on every future save of an
 # instance that has ever had a custom logo.
 #
-# A leaf that is NOT meant to be markup but reaches a page unescaped is a bug
-# in its SINK, not something to confirm: `instance.brand` (it was spliced into
-# a hero subtitle) is escaped in the templates, `instance.privacy_policy_url`
-# (an `href`) is held to http(s) or a site-relative path, and `theme.*` values
-# (a CSS declaration) are refused when they can end it — see
-# `_validate_link_schemes_in_patch` and `_validate_theme_values_in_patch`.
+# A leaf that is NOT meant to be markup but reaches a page in a way autoescape
+# cannot make safe is a bug in its SINK, not something to confirm:
+# `instance.brand` (it was spliced into a hero subtitle) is escaped in the
+# templates; `instance.privacy_policy_url` (an `href`), `theme.*` (a CSS
+# declaration) and `instance.workspace_dir` (a pasted shell command) are held
+# to what their resolvers will render — see `_validate_sink_values_in_patch`.
 # `instance.custom_preamble` (text prepended to the install prompt) is
 # deliberately outside this gate: it is not markup, and the welcome-template,
 # prompts and workspace-prompt endpoints replace the whole prompt with no
@@ -1495,9 +1495,64 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
             new_value = patch[field]
             if not _is_meaningfully_set(new_value):
                 continue
-            if new_value != current_section.get(field):
+            if _newline_free(new_value) != _newline_free(current_section.get(field)):
                 touched.append(f"{section}.{field}")
     return touched
+
+
+def _has_newline(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\n" in value or "\r" in value
+    if isinstance(value, list):
+        return any(_has_newline(v) for v in value)
+    if isinstance(value, dict):
+        return any(_has_newline(v) for v in value.values())
+    return False
+
+
+def _newline_free(value: Any) -> Any:
+    """``value`` with every CR and LF removed from every string in it.
+
+    The editor renders the raw-markup leaves as ``<input type="text">``, and the value of a text input has no
+    line breaks. A leaf stored as a YAML block scalar (the way ``config/instance.yaml.example`` writes them)
+    therefore comes back flattened on every save, whether or not the operator touched it.
+    """
+    if isinstance(value, str):
+        return value.replace("\r", "").replace("\n", "")
+    if isinstance(value, list):
+        return [_newline_free(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _newline_free(v) for k, v in value.items()}
+    return value
+
+
+def _restore_flattened_danger_leaves(current: dict, sections: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Keep a stored multi-line raw-markup leaf that the editor sent back flattened.
+
+    That is not an edit, and for a script whose ``//`` comment ran to the end of its line it would be a break.
+    So when a resent leaf equals the stored one apart from line breaks and carries none of its own, the stored
+    value is kept. A value WITH line breaks, or one that differs in anything else, is applied as sent.
+    """
+    out = dict(sections)
+    for section, fields in _DANGER_FIELDS.items():
+        patch = sections.get(section)
+        current_section = current.get(section)
+        if not isinstance(patch, dict) or not isinstance(current_section, dict):
+            continue
+        kept = dict(patch)
+        for field in fields:
+            if field not in patch or field not in current_section:
+                continue
+            new_value, stored = patch[field], current_section[field]
+            if (
+                new_value != stored
+                and _has_newline(stored)
+                and not _has_newline(new_value)
+                and _newline_free(new_value) == _newline_free(stored)
+            ):
+                kept[field] = stored
+        out[section] = kept
+    return out
 
 
 # --- Honest restart_required ------------------------------------------------
@@ -4663,8 +4718,6 @@ async def update_server_config(
     # keboola_url, but here it covers any URL-bearing field reachable via
     # the per-section patch (e.g. data_source.keboola.stack_url).
     _validate_urls_in_patch(request.sections)
-    _validate_link_schemes_in_patch(request.sections)
-    _validate_theme_values_in_patch(request.sections)
 
     # Field-level constraints for sections whose values have documented ranges.
     _validate_materialize_section(request.sections)
@@ -4738,6 +4791,11 @@ async def update_server_config(
                 status_code=400,
                 detail=f"field(s) {', '.join(danger_fields)} require confirm_danger=true",
             )
+
+        # Same snapshot, same lock: only a value this save CHANGES is held to the sink rules, and a
+        # multi-line raw-markup leaf the editor sent back flattened keeps its stored form.
+        _validate_sink_values_in_patch(before, request.sections)
+        scrubbed_sections = _restore_flattened_danger_leaves(before, scrubbed_sections)
 
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the

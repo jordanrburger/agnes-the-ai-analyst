@@ -1219,10 +1219,145 @@ class TestDangerFields:
         # Not in danger_sections — `instance` itself is not gated.
         assert params["danger_sections"] == []
 
+    def test_an_ordinary_save_records_no_danger_fields(self, seeded_app, tmp_path, monkeypatch):
+        """The audit row of a plain rename (with the editor's resent blank defaults) must not claim a dangerous
+        change."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "Renamed", "support": "", "custom_scripts": []}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            row = conn.execute(
+                "SELECT params FROM audit_log WHERE action = 'instance_config.update' ORDER BY timestamp DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            conn.close()
+        assert row is not None
+        params = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+        assert params["danger_fields"] == []
+
+    def test_a_refused_field_save_writes_nothing_and_frees_the_lock(self, seeded_app, tmp_path, monkeypatch):
+        """The gate runs inside the overlay write lock but before any write: a refused save leaves the overlay
+        byte for byte as it was, and the next save is not blocked by a lock the refusal kept."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        overlay = state / "instance.yaml"
+        overlay.write_text(yaml.dump({"instance": {"name": "Before"}}))
+        before = overlay.read_bytes()
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        refused = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "After", "logo_svg": "<b>x</b>"}}},
+            headers=_auth(token),
+        )
+        assert refused.status_code == 400, refused.text
+        assert overlay.read_bytes() == before
+        follow_up = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "After"}}},
+            headers=_auth(token),
+        )
+        assert follow_up.status_code == 200, follow_up.text
+
+    def test_the_gate_is_evaluated_while_the_overlay_lock_is_held(self, seeded_app, tmp_path, monkeypatch):
+        """A gate computed from a snapshot read BEFORE the lock could disagree with the merge and the audit diff
+        under a concurrent save; this fails if the check moves back out."""
+        import app.api.admin as admin_module
+
+        real = admin_module._danger_fields_touched
+        seen: list[bool] = []
+
+        def spy(current, sections):
+            seen.append(admin_module._overlay_write_lock.locked())
+            return real(current, sections)
+
+        monkeypatch.setattr(admin_module, "_danger_fields_touched", spy)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "Renamed"}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert seen == [True]
+
+    def test_a_multiline_leaf_resent_flattened_is_not_a_change_and_keeps_its_form(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        """`config/instance.yaml.example` writes these leaves as `|` block scalars, and the editor renders them as
+        `<input type="text">`, whose value has no line breaks: the stored value comes back flattened on every save.
+        That is not an edit, so it needs no confirmation and must not rewrite the stored value."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        overlay = state / "instance.yaml"
+        stored = "<svg>\n  <g/>\n</svg>\n"
+        overlay.write_text(yaml.dump({"instance": {"logo_svg": stored}}))
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "Renamed", "logo_svg": "<svg>  <g/></svg>"}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        saved = yaml.safe_load(overlay.read_text())["instance"]
+        assert saved["logo_svg"] == stored
+        assert saved["name"] == "Renamed"
+
+    def test_a_flattened_leaf_that_also_changed_still_needs_confirmation(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(yaml.dump({"instance": {"logo_svg": "<svg>\n  <g/>\n</svg>\n"}}))
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_svg": "<svg>  <g/><script>1</script></svg>"}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 400, resp.text
+        assert "instance.logo_svg" in resp.json()["detail"]
+
+    def test_adding_line_breaks_alone_is_no_danger_change_and_is_applied_as_sent(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        overlay = state / "instance.yaml"
+        overlay.write_text(yaml.dump({"instance": {"logo_svg": "<svg><g/></svg>"}}))
+        pretty = "<svg>\n<g/>\n</svg>"
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_svg": pretty}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert yaml.safe_load(overlay.read_text())["instance"]["logo_svg"] == pretty
+
 
 class TestSinkValueValidation:
-    """Leaves that are not markup but reach a page anyway are validated, not confirmed: an `href` may not
-    carry a script scheme, and a CSS declaration may not be ended early."""
+    """Values that reach a page, or a shell command the page tells someone to paste, in a way HTML escaping cannot
+    fix are validated, not confirmed: an `href` may not carry a script scheme, a folder name may not carry shell
+    syntax, a CSS declaration may not be ended early. Only a value the save CHANGES is checked, so a stored one
+    that predates the check never turns an unrelated save into a 422."""
+
+    def _overlay(self, tmp_path, monkeypatch, **sections):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        path = state / "instance.yaml"
+        path.write_text(yaml.dump(sections))
+        return path
 
     def _post(self, seeded_app, tmp_path, monkeypatch, sections):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -1239,21 +1374,85 @@ class TestSinkValueValidation:
             "javascript:alert(document.domain)",
             "JaVaScRiPt:alert(1)",
             " javascript:alert(1)",
+            "java\tscript:alert(1)",
+            "\x01javascript:alert(1)",
             "data:text/html,<script>alert(1)</script>",
-            "//evil.example/policy",
+            "vbscript:msgbox(1)",
+            "file:///etc/passwd",
             5,
         ],
     )
-    def test_an_unsafe_privacy_policy_url_is_refused(self, value, seeded_app, tmp_path, monkeypatch):
+    def test_a_script_scheme_privacy_policy_url_is_refused(self, value, seeded_app, tmp_path, monkeypatch):
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"privacy_policy_url": value}})
         assert resp.status_code == 422, resp.text
         assert "privacy_policy_url" in resp.json()["detail"]
 
     @pytest.mark.parametrize(
-        "value", ["https://example.com/legal/privacy", "http://intranet.example/policy", "/legal/privacy", "", None]
+        "value",
+        [
+            "https://example.com/legal/privacy",
+            "http://intranet.example/policy",
+            "mailto:privacy@example.com",
+            "//cdn.example.com/policy",
+            "/legal/privacy",
+            "www.example.com/privacy",
+            "",
+            None,
+        ],
     )
-    def test_a_safe_or_empty_privacy_policy_url_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
+    def test_a_link_that_cannot_run_script_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"privacy_policy_url": value}})
+        assert resp.status_code == 200, resp.text
+
+    def test_a_stored_script_scheme_link_never_blocks_an_unrelated_save(self, seeded_app, tmp_path, monkeypatch):
+        self._overlay(tmp_path, monkeypatch, instance={"name": "Old", "privacy_policy_url": "javascript:alert(1)"})
+        resp = self._post(
+            seeded_app,
+            tmp_path,
+            monkeypatch,
+            {"instance": {"name": "New", "privacy_policy_url": "javascript:alert(1)"}},
+        )
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "x'; touch /tmp/pwned; echo '",
+            "a;b",
+            "a&b",
+            "a|b",
+            "a`id`",
+            "a\nb",
+            'a"b',
+            "../x",
+            "x/y",
+            "$(id)",
+            "-rf",
+            ".hidden",
+            "x" * 65,
+            5,
+        ],
+    )
+    def test_a_workspace_dir_that_is_not_a_plain_folder_name_is_refused(self, value, seeded_app, tmp_path, monkeypatch):
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"workspace_dir": value}})
+        assert resp.status_code == 422, resp.text
+        assert "workspace_dir" in resp.json()["detail"]
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "FoundryAI",
+            "agnes-workspace",
+            "Účetnictví",
+            "a.b_c-d",
+            "My Team AI",
+            "Team (Prod)",
+            "My Team (Prod) v2.0",
+            "",
+        ],
+    )
+    def test_a_plain_workspace_dir_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"workspace_dir": value}})
         assert resp.status_code == 200, resp.text
 
     @pytest.mark.parametrize(
@@ -1266,6 +1465,12 @@ class TestSinkValueValidation:
             "expression(alert(1))",
             "@import 'x'",
             "a\\b",
+            # An escaped quote is `&#39;` inside a <style> element, which does not decode entities: its `;` ends
+            # the declaration and what follows it is a declaration of its own.
+            "' display:none",
+            '" visibility:hidden',
+            "a &amp; b",
+            "'Inter', system-ui, sans-serif",
         ],
     )
     def test_a_theme_value_that_can_end_its_declaration_is_refused(self, value, seeded_app, tmp_path, monkeypatch):
@@ -1274,11 +1479,32 @@ class TestSinkValueValidation:
         assert "theme.primary" in resp.json()["detail"]
 
     @pytest.mark.parametrize(
-        "value", ["#0073D1", "rgba(0, 115, 209, 0.1)", "'Inter', system-ui, sans-serif", "6px", ""]
+        "value",
+        [
+            "#0073D1",
+            "#0073D1;",
+            "rgba(0, 115, 209, 0.1)",
+            "Inter, system-ui, sans-serif",
+            "calc(1px + 2px)",
+            "6px",
+            "",
+        ],
     )
     def test_the_documented_theme_values_are_saved(self, value, seeded_app, tmp_path, monkeypatch):
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"theme": {"primary": value}})
         assert resp.status_code == 200, resp.text
+
+    def test_a_stored_theme_value_that_predates_the_check_never_blocks_an_unrelated_save(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        quoted = "'Inter', system-ui, sans-serif"
+        self._overlay(tmp_path, monkeypatch, theme={"primary": "#0073D1", "font_primary": quoted})
+        resent = self._post(
+            seeded_app, tmp_path, monkeypatch, {"theme": {"primary": "#005BA3", "font_primary": quoted}}
+        )
+        assert resent.status_code == 200, resent.text
+        changed = self._post(seeded_app, tmp_path, monkeypatch, {"theme": {"font_primary": "'Georgia', serif"}})
+        assert changed.status_code == 422, changed.text
 
     def test_a_theme_key_that_reaches_no_declaration_is_not_held_to_the_css_rule(
         self, seeded_app, tmp_path, monkeypatch
@@ -1298,6 +1524,19 @@ class TestSinkValueValidation:
             },
         )
         assert resp.status_code == 200, resp.text
+
+    def test_a_refused_value_writes_nothing(self, seeded_app, tmp_path, monkeypatch):
+        """A 422 from a validator leaves the overlay exactly as it was."""
+        overlay = self._overlay(tmp_path, monkeypatch, instance={"name": "Before"})
+        before = overlay.read_bytes()
+        resp = self._post(
+            seeded_app,
+            tmp_path,
+            monkeypatch,
+            {"instance": {"name": "After", "privacy_policy_url": "javascript:alert(1)"}},
+        )
+        assert resp.status_code == 422, resp.text
+        assert overlay.read_bytes() == before
 
 
 class TestRedactionHelpers:

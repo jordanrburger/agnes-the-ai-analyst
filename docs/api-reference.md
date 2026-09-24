@@ -759,12 +759,18 @@ that are raw markup by design — `logo_svg`, `logo_mark_svg`, `support`, `overv
 unescaped for everyone, the pre-auth login page included. Only an actual change to
 a non-empty value counts: resending the stored value, resending a blank default or
 clearing the field needs no confirmation. `GET /api/admin/server-config` lists these
-as `danger_fields`. Two leaves that are not markup but reach a page anyway are
-validated instead of confirmed: `instance.privacy_policy_url` (a link on the login
-page and in every footer) must be an `http(s)` URL or a site-relative path, and a
-`theme.*` colour, font or radius value (written into a `<style>` declaration) may not
-contain `;`, braces, `<`, `>`, `@`, a backslash, a comment, `url(` or `expression(` —
-both answer 422. The retired `theme.font_url` reaches no declaration and is not checked.
+as `danger_fields`. Comparison ignores line breaks: the editor's text inputs strip them, so
+a multi-line value resent flattened is not a change (and keeps its stored form). Three
+leaves that are not markup but reach a page in a way HTML escaping cannot fix are
+validated instead of confirmed, and only when the save CHANGES them (a stored value that
+predates the check never blocks an unrelated save): `instance.privacy_policy_url` (a link
+on the login page and in every footer) may not use a scheme other than `http`, `https` or
+`mailto`; `instance.workspace_dir` (pasted into a shell command) must be a plain folder
+name without shell syntax (letters, digits, spaces, `.`, `_`, `-` and parentheses); a
+`theme.*` colour, font or radius value
+(written into a `<style>` declaration) may not contain `;`, quotes, `&`, braces, `<`, `>`,
+`@`, a backslash, a comment, `url(` or `expression(` — all answer 422. The retired
+`theme.font_url` reaches no declaration and is not checked.
 
 An env-var reference (`${VAR}`) is accepted only in a credential field (a key
 such as `api_key`, `client_secret` or `password`) outside `connectors`, and only

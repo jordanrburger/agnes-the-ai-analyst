@@ -9,7 +9,12 @@ markup; this module proves nothing else is.
 It renders, it does not grep. Every text leaf is set to a markup canary in the instance overlay, the pages
 that show them are fetched, and the HTML is read back: a canary that appears verbatim is a raw sink. A grep
 for `| safe` misses a value that reaches one through string concatenation — `instance.brand` did, on three
-hero subtitles, one of them open to any signed-in user.
+hero subtitles, one of them open to any signed-in user. First the six pages known to show them, then EVERY
+parameter-free HTML page, because a leaf can turn up on a page nobody thought of.
+
+Escaping is not the whole story for three leaves, and each is tested on its own below: a `href` (the
+scheme), a `<style>` declaration (a `<style>` element does not decode the entities escaping produces) and a
+folder name pasted into a shell command (escaping is not shell quoting).
 """
 
 from __future__ import annotations
@@ -38,6 +43,9 @@ TEXT_LEAVES = (
     "support",
 )
 
+#: Swept over every page as well, but not required to show up anywhere: text that reaches a prompt, not a page.
+EXTRA_SWEPT_LEAVES = ("sync_interval", "custom_preamble")
+
 #: Handed to templates as `config.INSTANCE_SUBTITLE`, but no template renders it, so the sweep cannot see it
 #: on any page. It stays in the sweep so the day one does, an unescaped render is caught.
 NOT_RENDERED_YET = {"subtitle"}
@@ -49,18 +57,18 @@ NOT_TEXT = {
     "gws": "structured Google Workspace client settings, read server-side",
     "home": "structured home-page switches (booleans)",
     "home_route": "a path; get_home_route() accepts a single leading slash only",
-    "workspace_dir": "a directory name used server-side",
+    "workspace_dir": "a folder name pasted into a shell command: name-checked at write time and at render (below)",
     "workload_type": "an enum",
     "ui_layout": "an enum",
     "nav_style": "an enum",
     "theme": "an enum: the palette name",
-    "sync_interval": "a number",
+    "sync_interval": "a duration string spliced into the generated CLAUDE.md that the agent reads; swept, never HTML",
     "experience": "an enum (preset)",
     "environment": "an enum",
     "hide_login_features": "a list of feature ids",
     "brand_file": "a path to a brand file on the server",
     "infra_repo_url": "read by the admin config-surface API as data; not rendered on a page",
-    "privacy_policy_url": "an href: refused unless http(s) or site-relative (tested below)",
+    "privacy_policy_url": "an href: its scheme is checked at write time and at render (below)",
     "custom_scripts": "raw markup by design: listed in _DANGER_FIELDS (swept separately below)",
     "custom_preamble": "text prepended to the install prompt, not markup (see the note beside _DANGER_FIELDS)",
 }
@@ -74,6 +82,33 @@ PAGES = (
     ("/admin/data-sources", "admin_token"),
     ("/admin/mcp-sources", "admin_token"),
 )
+
+#: GET routes the walk leaves alone: JSON and API surfaces, static files, protocol endpoints.
+WALK_SKIP_PREFIXES = (
+    "/api/",
+    "/static",
+    "/uploads",
+    "/openapi",
+    "/docs",
+    "/redoc",
+    "/mcp",
+    "/marketplace",
+    "/cli",
+    "/metrics",
+    "/health",
+    "/ws",
+    "/.well-known",
+    "/oauth",
+    "/auth/",
+)
+
+
+@pytest.fixture(autouse=True)
+def _forget_the_overlay_afterwards():
+    yield
+    import app.instance_config as ic
+
+    ic._instance_config = None
 
 
 def _canary(leaf: str) -> str:
@@ -136,6 +171,54 @@ def test_text_leaves_are_escaped_unless_they_are_the_raw_markup_ones(seeded_app,
     assert not blind, f"leaf(s) {blind} are rendered on none of the tested pages — add a page that shows them"
 
 
+def _html_get_routes(app) -> list[str]:
+    paths: set[str] = set()
+    for route in app.routes:
+        methods = getattr(route, "methods", None) or set()
+        path = getattr(route, "path", "")
+        if "GET" not in methods or "{" in path or path.startswith(WALK_SKIP_PREFIXES):
+            continue
+        paths.add(path)
+    return sorted(paths)
+
+
+def test_no_page_renders_a_text_leaf_unescaped(seeded_app, tmp_path, monkeypatch):
+    """The six pages above are the ones somebody knew about. This walks EVERY parameter-free HTML page, as an
+    admin and as an anonymous visitor, so a leaf that turns up somewhere nobody looked is caught too (a
+    `{{ instance_brand | safe }}` on /how-it-works left the six-page sweep green)."""
+    leaves = (*TEXT_LEAVES, *EXTRA_SWEPT_LEAVES)
+    _write_overlay(tmp_path, monkeypatch, {leaf: _canary(leaf) for leaf in leaves})
+    from fastapi.testclient import TestClient
+
+    # A page that needs something this fixture lacks answers 500 here instead of raising into the test: that page
+    # is not what this test is about, so it is skipped with the other non-200 answers.
+    client = TestClient(seeded_app["client"].app, raise_server_exceptions=False)
+
+    raw: dict[str, set[str]] = {}
+    rendered = 0
+    for who in ("admin_token", None):
+        for path in _html_get_routes(client.app):
+            if who:
+                client.cookies.set("access_token", seeded_app[who])
+            try:
+                resp = client.get(path, headers={"Accept": "text/html"}, follow_redirects=True)
+            finally:
+                client.cookies.clear()
+            if resp.status_code != 200 or "html" not in resp.headers.get("content-type", ""):
+                continue
+            rendered += 1
+            for leaf in leaves:
+                if _canary(leaf) in resp.text:
+                    raw.setdefault(leaf, set()).add(path)
+
+    assert rendered > 20, f"the walk reached only {rendered} pages: the route filter is too tight to prove anything"
+    unexpected = {leaf: sorted(paths)[:5] for leaf, paths in raw.items() if leaf not in _DANGER_FIELDS["instance"]}
+    assert not unexpected, (
+        f"instance leaf(s) {unexpected} come out UNESCAPED on a page (first pages shown). Escape the sink, or, if the "
+        "leaf is meant to be raw markup, add it to app/api/admin.py::_DANGER_FIELDS."
+    )
+
+
 def test_every_instance_leaf_is_classified():
     read = _instance_leaves_read_by_the_app()
     classified = set(TEXT_LEAVES) | set(NOT_TEXT)
@@ -179,19 +262,23 @@ def _instance_leaves_read_by_the_app() -> set[str]:
         "JaVaScRiPt:alert(1)",
         " javascript:alert(1)",
         "java\tscript:alert(1)",
+        "java\nscript:alert(1)",
+        "\x01javascript:alert(1)",
         "data:text/html,<script>alert(1)</script>",
-        "//evil.example/policy",
         "vbscript:msgbox(1)",
+        "file:///etc/passwd",
     ],
 )
-def test_an_unsafe_privacy_policy_url_from_the_environment_is_not_rendered_as_a_link(value, seeded_app, monkeypatch):
+def test_a_script_scheme_privacy_policy_url_from_the_environment_is_not_rendered_as_a_link(
+    value, seeded_app, monkeypatch
+):
     monkeypatch.setenv("AGNES_PRIVACY_POLICY_URL", value)
     import app.instance_config as ic
 
     assert ic.get_privacy_policy_url() == ""
     html = _get(seeded_app, "/login", None)
     assert 'href="/privacy"' in html, "the in-app privacy link should be the fallback"
-    assert "javascript:" not in html.lower().replace("java\tscript:", "")
+    assert "javascript:" not in html.lower().replace("java\tscript:", "").replace("java\nscript:", "")
 
 
 @pytest.mark.parametrize(
@@ -199,17 +286,21 @@ def test_an_unsafe_privacy_policy_url_from_the_environment_is_not_rendered_as_a_
     [
         "https://example.com/legal/privacy",
         "http://intranet.example/policy",
+        "mailto:privacy@example.com",
+        "//cdn.example.com/policy",
         "/legal/privacy",
+        "www.example.com/privacy",
     ],
 )
-def test_a_safe_privacy_policy_url_is_rendered_as_the_link(value, seeded_app, monkeypatch):
+def test_a_link_that_cannot_run_script_is_rendered_as_the_link(value, seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_PRIVACY_POLICY_URL", value)
     html = _get(seeded_app, "/login", None)
     assert f'href="{value}"' in html
 
 
 def test_an_unsafe_theme_value_that_is_already_stored_is_not_rendered(seeded_app, tmp_path, monkeypatch):
-    """Stored before the write-time check existed, or written outside the editor."""
+    """Stored before the write-time check existed, or written outside the editor. Includes the value that
+    injects a declaration through the entity a quote is escaped to (`&#39;` ends it at the `;`)."""
     _write_overlay(
         tmp_path,
         monkeypatch,
@@ -217,6 +308,9 @@ def test_an_unsafe_theme_value_that_is_already_stored_is_not_rendered(seeded_app
         extra={
             "theme": {
                 "primary": "red;}body{background:url(https://evil.example/x)}:root{--a:b",
+                "primary_dark": "' display:none",
+                "primary_light": '" visibility:hidden',
+                "font_primary": "'Inter', system-ui, sans-serif",
                 "text_primary": "#1A253C",
             }
         },
@@ -224,6 +318,55 @@ def test_an_unsafe_theme_value_that_is_already_stored_is_not_rendered(seeded_app
     import app.instance_config as ic
 
     overrides = ic.get_theme_css_overrides()
-    assert "--primary" not in overrides and "--ds-primary" not in overrides
+    assert not {"--primary", "--ds-primary", "--primary-dark", "--primary-light", "--font-primary"} & set(overrides)
     assert overrides.get("--text-primary") == "#1A253C"
-    assert "evil.example" not in _get(seeded_app, "/login", None)
+    html = _get(seeded_app, "/login", None)
+    assert "evil.example" not in html
+    assert "display:none;" not in html.split("<style>", 1)[-1].split("</style>", 1)[0]
+    assert "visibility:hidden" not in html
+
+
+def test_a_theme_value_is_rendered_as_the_declaration_it_is(seeded_app, tmp_path, monkeypatch):
+    """The render itself, not only the resolver: what goes into the <style> block is the plain value. A
+    trailing `;` (a common copy-paste from a stylesheet, harmless before) is dropped, not refused."""
+    _write_overlay(
+        tmp_path,
+        monkeypatch,
+        {},
+        extra={"theme": {"primary": "#0073D1;", "font_primary": "Inter, system-ui, sans-serif", "radius": "6px"}},
+    )
+    import app.instance_config as ic
+
+    overrides = ic.get_theme_css_overrides()
+    assert overrides["--primary"] == "#0073D1"
+    assert overrides["--font-primary"] == "Inter, system-ui, sans-serif"
+    html = _get(seeded_app, "/login", None)
+    assert "--primary: #0073D1;" in html
+    assert "--font-primary: Inter, system-ui, sans-serif;" in html
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["x'; touch /tmp/pwned; echo '", "a;b", "a&b", "a|b", "a`id`", "../x", "x/y", "$(id)", "-rf", ".hidden", "x" * 65],
+)
+def test_a_workspace_dir_that_is_not_a_plain_folder_name_is_not_used(value, seeded_app, tmp_path, monkeypatch):
+    """`instance.workspace_dir` is pasted, unquoted, into `mkdir -p ~/<name>` by the install guide. HTML
+    escaping does not make a shell command safe, so the resolver falls back to the name derived from the
+    brand instead of honouring it."""
+    _write_overlay(tmp_path, monkeypatch, {"brand": "Acme", "workspace_dir": value})
+    import app.instance_config as ic
+
+    assert ic.get_workspace_dir_name() == "Acme"
+    html = _get(seeded_app, "/home", "analyst_token")
+    assert "touch /tmp/pwned" not in html
+    assert f"~/{value}" not in html
+
+
+@pytest.mark.parametrize(
+    "value", ["FoundryAI", "agnes-workspace", "Účetnictví", "a.b_c-d", "My Team AI", "Team (Prod)"]
+)
+def test_a_plain_workspace_dir_is_used_as_given(value, tmp_path, monkeypatch):
+    _write_overlay(tmp_path, monkeypatch, {"brand": "Acme", "workspace_dir": value})
+    import app.instance_config as ic
+
+    assert ic.get_workspace_dir_name() == value

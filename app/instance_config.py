@@ -1713,18 +1713,26 @@ def get_instance_brand() -> str:
     return value or "Agnes"
 
 
-def is_safe_link_href(value: str) -> bool:
-    """True for an ``http(s)`` URL or a site-relative path (one ``/``, never ``//``).
+# What a browser's URL parser drops before it looks for a scheme: tab and line breaks anywhere, and C0
+# controls plus space at either end. `java<TAB>script:` and `<0x01>javascript:` are `javascript:` to it.
+_URL_DROPPED = str.maketrans("", "", "\t\n\r")
+_URL_EDGE_CHARS = "".join(map(chr, range(0x21)))
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*(?=:)")
+_SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto"})
 
-    The privacy policy link is an ``<a href>`` on the pre-auth /login page and in every
-    footer. Jinja autoescape keeps a quote from leaving the attribute but does nothing
-    about the scheme, so ``javascript:`` / ``data:`` would run on click. Mirrors the
-    ``/``-not-``//`` rule :func:`get_home_route` applies.
+
+def is_safe_link_href(value: str) -> bool:
+    """False for an ``href`` whose scheme would run or load something instead of opening a page.
+
+    The privacy policy link is an ``<a href>`` on the pre-auth /login page and in every footer.
+    Jinja autoescape keeps a quote from leaving the attribute but does nothing about the SCHEME, so
+    ``javascript:`` or ``data:`` would run on click. Allowed: ``http:``, ``https:``, ``mailto:`` and
+    anything with no scheme (a path, ``//host/path``, ``?q``, ``#anchor``), which inherits the page's
+    own. The value is read the way a browser's URL parser reads it (see ``_URL_DROPPED``).
     """
-    candidate = (value or "").strip()
-    if candidate.lower().startswith(("http://", "https://")):
-        return True
-    return candidate.startswith("/") and not candidate.startswith("//")
+    candidate = str(value or "").translate(_URL_DROPPED).strip(_URL_EDGE_CHARS)
+    match = _URL_SCHEME_RE.match(candidate)
+    return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
 
 
 def get_privacy_policy_url() -> str:
@@ -1744,10 +1752,9 @@ def get_privacy_policy_url() -> str:
     Resolution: ``AGNES_PRIVACY_POLICY_URL`` env > ``instance.privacy_policy_url``
     YAML > ``""`` (render the built-in page).
 
-    Only an ``http(s)`` URL or a site-relative path is honoured (see
-    :func:`is_safe_link_href`); anything else resolves to ``""`` so the built-in page
-    renders instead of a link a browser should not follow. ``str()`` because YAML can hand
-    back a scalar that is not a string.
+    A scheme other than ``http(s):`` and ``mailto:`` (see :func:`is_safe_link_href`)
+    resolves to ``""`` so the built-in page renders instead of a link a browser should not
+    follow. ``str()`` because YAML can hand back a scalar that is not a string.
     """
     raw = os.environ.get("AGNES_PRIVACY_POLICY_URL")
     if raw is None:
@@ -2099,6 +2106,20 @@ def get_custom_scripts() -> list[dict]:
     return out
 
 
+_WORKSPACE_DIR_NAME_RE = re.compile(r"\w[\w .()-]{0,63}")
+
+
+def is_safe_workspace_dir_name(value: str) -> bool:
+    """True for a single-segment folder name free of shell syntax.
+
+    The install guide pastes it into ``mkdir -p ~/<name>``, and HTML escaping is not shell quoting. Letters
+    and digits of any script, spaces, ``_``, ``.``, ``-`` and parentheses are kept (an operator may name the
+    folder "My Team (Prod)"); nothing that can start a second command gets through: no quotes, ``;``,
+    ``&``, ``|``, ``<``, ``>``, ``$``, backticks, backslashes, slashes or globs.
+    """
+    return _WORKSPACE_DIR_NAME_RE.fullmatch(value) is not None
+
+
 def get_workspace_dir_name() -> str:
     """Filesystem-safe folder name for the analyst's local workspace
     (``~/<workspace_dir_name>``). Defaults to :func:`get_instance_brand`
@@ -2114,9 +2135,15 @@ def get_workspace_dir_name() -> str:
     raw = os.environ.get("AGNES_WORKSPACE_DIR_NAME")
     if raw is None:
         raw = get_value("instance", "workspace_dir", default="")
-    explicit = (raw or "").strip()
+    explicit = str(raw or "").strip()
     if explicit:
-        return explicit
+        if is_safe_workspace_dir_name(explicit):
+            return explicit
+        # It is pasted into a shell command by the install guide, so an unusable name is not honoured.
+        _warn_once(
+            "workspace_dir",
+            f"instance.workspace_dir={explicit!r} is not a plain folder name; using the derived one",
+        )
     import re
 
     derived = re.sub(r"[^A-Za-z0-9]", "", get_instance_brand())
@@ -2219,26 +2246,33 @@ THEME_CSS_VAR_MAP: dict[str, tuple[str, ...]] = {
 }
 
 
-# What can end a CSS declaration or start a new construct: `;` `{` `}`, tag/at-rule/escape
-# starters (`<` `>` `@` `\`), comments, and the two functions that fetch or run something.
-_UNSAFE_CSS_VALUE_RE = re.compile(r"[;{}<>@\\]|/\*|\burl\s*\(|\bexpression\s*\(|javascript:", re.IGNORECASE)
+# A denylist, not a CSS parser. It names what can END a declaration or open a new construct: `;` `{` `}`,
+# the tag, at-rule and escape starters `<` `>` `@` `\`, comments, and the two functions people reach for
+# to load or run something (`url(`, `expression(`). It ALSO names the three characters Jinja autoescape
+# turns into entities (`'` `"` `&` become `&#39;` `&#34;` `&amp;`): `_theme.html` writes the value inside a
+# <style> element, which does not decode entities, so the `;` of the entity ends the declaration and what
+# follows it becomes a declaration of its own. A quoted font family therefore never worked; write
+# `Inter, system-ui, sans-serif`. A value that stays inside the declaration (`image-set(...)`) is not this
+# check's business, and an allowlist strict enough to stop it would refuse harmless values too
+# (`calc(1px + 2px)`), where a false positive blocks every theme save.
+_UNSAFE_CSS_VALUE_RE = re.compile(r"""[;{}<>@\\'"&]|/\*|\burl\s*\(|\bexpression\s*\(|javascript:""", re.IGNORECASE)
 
 
-def is_safe_css_value(value: object) -> bool:
-    """True when ``value`` can sit in a ``--custom-property: <value>;`` declaration without
-    ending it.
+def clean_css_value(value: object) -> str | None:
+    """``value`` as it may be written into a ``--x: <value>;`` declaration, or ``None`` when it cannot be.
 
-    ``_theme.html`` writes each theme override as ``{{ var }}: {{ val }};`` inside a
-    ``<style>`` element. Autoescape stops a ``</style>`` breakout but not a value that closes
-    the declaration and opens rules of its own (``red;}body{background:url(…)}``), so such a
-    value is refused when saved and skipped when rendered. Every documented value passes: a
-    hex colour, ``rgba(…)``, a font stack, ``6px``.
+    A trailing ``;`` (and the blanks around it) is dropped: it is a common copy-paste from a stylesheet, it
+    rendered as an empty declaration and worked, so it stays working. Anything that could end the declaration
+    early, or that autoescape would turn into an entity, makes the whole value unusable. A number is text.
     """
     if isinstance(value, bool):
-        return False
+        return None
     if isinstance(value, (int, float)):
-        return True
-    return isinstance(value, str) and not _UNSAFE_CSS_VALUE_RE.search(value)
+        return str(value)
+    if not isinstance(value, str):
+        return None
+    text = value.strip().rstrip("; \t\r\n")
+    return None if _UNSAFE_CSS_VALUE_RE.search(text) else text
 
 
 def get_theme_css_overrides() -> dict[str, str]:
@@ -2273,12 +2307,19 @@ def get_theme_css_overrides() -> dict[str, str]:
         css_vars = THEME_CSS_VAR_MAP.get(key, ())
         if not css_vars:
             continue
-        if not is_safe_css_value(value):
-            # Already stored (before the write-time check existed) or set outside the editor.
-            logger.warning("theme.%s ignored: it holds characters that could end its CSS declaration", key)
+        cleaned = clean_css_value(value)
+        if cleaned is None:
+            # Already stored (before the write-time check existed) or set outside the editor. This runs on
+            # every page render, so it is reported once per key.
+            _warn_once(
+                f"theme.{key}",
+                f"theme.{key} ignored: it holds characters that could end its CSS declaration",
+            )
+            continue
+        if not cleaned:
             continue
         for css_var in css_vars:
-            overrides[css_var] = value
+            overrides[css_var] = cleaned
     return overrides
 
 
