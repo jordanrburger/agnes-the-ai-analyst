@@ -158,6 +158,30 @@ def test_a_429_body_is_drained_before_the_retry(broker_app, monkeypatch):
     assert drained == [True], "the 429 body must be read to the end before the retry"
 
 
+def test_a_429_cancelled_mid_drain_still_releases_its_connection(broker_app, monkeypatch):
+    """The drain is a cancellation point: a caller walking away while the
+    429 body is still arriving must not leave the response -- and its pooled
+    connection -- open."""
+    closed: list[bool] = []
+
+    class _StallingBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"type":"error",'
+            raise asyncio.CancelledError
+
+        async def aclose(self):
+            closed.append(True)
+
+    async def handler(request, n):
+        return httpx.Response(429, headers={"retry-after": "1"}, stream=_StallingBody())
+
+    _Upstream(monkeypatch, handler)
+    with pytest.raises(BaseException):
+        _forward_n(broker_app, 1)
+
+    assert closed, "the 429 response must be closed even when its drain is cancelled"
+
+
 def test_a_transport_error_does_not_close_the_shared_client(broker_app, monkeypatch):
     """The typed 503 used to ``aclose()`` the per-request client; on a shared
     one that would fail every other call in flight. The next forward on the

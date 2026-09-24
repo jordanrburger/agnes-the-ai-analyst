@@ -1884,21 +1884,14 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     workload=completion_context.workload if completion_context is not None else None,
                 )
             raise
+        retried_resp: httpx.Response | None = None
         if redial:
             delay = _connect_retry_delay()
         elif resp.status_code not in _RETRYABLE_UPSTREAM_STATUSES or attempt >= _MAX_UPSTREAM_RETRIES:
             break
         else:
             delay = _retry_after_seconds(resp, attempt)
-            # Drain the (small) 429 body before closing: httpcore returns a
-            # connection to the pool only once its response was read in full,
-            # so closing it unread would re-dial -- and take a new NAT port --
-            # on every rate-limit retry.
-            try:
-                await resp.aread()
-            except Exception:  # noqa: BLE001 - a body that will not read just costs the connection
-                logger.debug("broker: could not drain a 429 body before retrying", exc_info=True)
-            await resp.aclose()
+            retried_resp = resp
             attempt += 1
             logger.info(
                 "broker: upstream %s on %s — retry %s/%s in %.2fs",
@@ -1909,6 +1902,20 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 delay,
             )
         try:
+            if retried_resp is not None:
+                # Drain the (small) 429 body before closing: httpcore returns
+                # a connection to the pool only once its response was read in
+                # full, so closing it unread would re-dial -- and take a new
+                # NAT port -- on every rate-limit retry. The close is in a
+                # ``finally`` because the drain is a cancellation point: a
+                # caller walking away mid-body must still release the
+                # connection, and the handler below records the call.
+                try:
+                    await retried_resp.aread()
+                except Exception:  # noqa: BLE001 - a body that will not read just costs the connection
+                    logger.debug("broker: could not drain a 429 body before retrying", exc_info=True)
+                finally:
+                    await retried_resp.aclose()
             await asyncio.sleep(delay)
         except BaseException as _exc:
             if completion_context is not None:
