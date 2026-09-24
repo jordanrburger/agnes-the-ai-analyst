@@ -1325,15 +1325,27 @@ The `/api/query` endpoint enforces a strict SQL allowlist:
   the SQL text. Query is rejected if user lacks access to any referenced table.
 - Analytics DB opened in `read_only=True` mode per request.
 
-### Script Sandbox (`app/api/scripts.py`)
+### Admin script runner (`app/api/scripts.py`): not a sandbox
 
-Deployed and ad-hoc Python scripts are checked against a pattern blocklist before execution:
+Deployed and ad-hoc Python scripts run as a subprocess of the API, as the same uid, with
+no container, namespace or seccomp isolation. The only control is `require_admin` on
+every `/api/scripts*` route.
 
-- Blocked: `subprocess`, `shutil`, `ctypes`, `importlib`, `socket`, `requests`, `httpx`,
-  `urllib`, `os`, `sys`, `signal`, `open(`, `pathlib`, `exec(`, `eval(`, `compile(`,
-  `__import__`, and others.
-- Scripts run in a subprocess with a configurable timeout (`SCRIPT_TIMEOUT`, default 300 s)
-  and capped output (`SCRIPT_MAX_OUTPUT`, default 64 KB).
+- Scripts are checked against a source denylist (`subprocess`, `socket`, `os`, `open(`,
+  `exec(`, `__import__` and others). It is defense in depth only and bypassable by design:
+  any installed package stays importable, and `import duckdb` alone gives file and network
+  access.
+- A script can therefore read what the API process can: its environment through
+  `/proc/<ppid>/environ` (the whole `.env`, including `JWT_SECRET_KEY` and
+  `AGNES_VAULT_KEY`), and the secret files under `DATA_DIR/state`. An Admin credential,
+  whether a browser session, an admin PAT or `SCHEDULER_API_TOKEN`, is equivalent to
+  control of the server.
+- This is an accepted risk, not an oversight: the 2026 internal penetration test
+  (AGN-002, TEAG-139) recommended real isolation, and it was declined on 2026-09-24
+  because an admin is a trusted operator. What changed instead is that no non-admin path
+  mints a credential that reaches it.
+- Scripts run with a timeout (`SCRIPT_TIMEOUT`, default 300 s) and capped output
+  (`SCRIPT_MAX_OUTPUT`, default 64 KB). Only the exit status of a scheduled run is stored.
 
 ### Identifier Validation (`src/orchestrator.py`, `src/db.py`)
 
