@@ -265,8 +265,10 @@ def test_embed_is_framable_by_the_main_origin_only(reader_client):
 
 def test_embed_is_a_read_only_preview(reader_client, reader_state, monkeypatch):
     from app.artifacts import reader_auth
+    from src.artifacts.secrets import mint_viewer_cookie
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "owner-1"})
+    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
     reader_state["artifact"].update(data_mode="viewer", share_generation=0)
     # The same signed-in reader DOES get a data token on the version view...
     assert b"data-token" in reader_client.get(f"/p/{SHARE}/v/1").content

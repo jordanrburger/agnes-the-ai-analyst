@@ -87,7 +87,6 @@ from app.artifacts.reader_auth import (
     verify_data_token_or_public_snapshot,
     view_as_refresh_refused,
 )
-from app.auth.rate_limit import limiter
 from src.artifacts.errors import ArtifactError, NotFound
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -126,14 +125,6 @@ _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
 
 #: ``{a}..{b}`` — the diff spec, as one path segment so a reader can type it.
 _DIFF_RE = re.compile(r"^(?P<a>\d{1,9})\.\.(?P<b>\d{1,9})$")
-
-#: Per-artifact hourly unlock ceiling (spec §8.3). The slowapi limit below
-#: is per IP; this one bounds a distributed attempt on ONE artifact, which
-#: rotating source addresses would otherwise walk straight past.
-_UNLOCK_PER_ARTIFACT_PER_HOUR = 500
-
-#: Rate limit on the two anonymous credential-guessing surfaces.
-_GUESS_LIMIT = "30/hour"
 
 
 # ---------------------------------------------------------------------------
@@ -1331,9 +1322,10 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
     here. CSRF-gated like the unlock form; ``Origin: null`` refused like
     every reader-host write.
     """
+    from app.artifacts.reader_auth import origin_allowed
     from src.artifacts.secrets import read_viewer_claims
 
-    if (request.headers.get("origin") or "").strip().lower() == "null":
+    if not origin_allowed(request):
         return reader_error_response(request, 403, "This sign-out did not come from this site.")
     if not csrf_ok(request, csrf_token):
         return reader_error_response(request, 403, "This sign-out form expired. Open it again.")
@@ -1475,12 +1467,17 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     # routes always serve the head's queries, and the token is refused once
     # that set changes (``verify_data_token``).
     head = version if number is None else _version_for_token(ctx, None)
+    if not ctx.binding:
+        # A reader identity with nothing to bind a token to (an embed code's
+        # one-response context) gets no token: an unbound one is refused.
+        return None
     token = mint_data_token(
         pub,
         user_id=str(ctx.actor["id"]),
         version_number=(version or {}).get("number"),
         queries_hash=(head or {}).get("queries_hash"),
         read_only=ctx.read_only,
+        binding=ctx.binding,
     )
     return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token)).encode("utf-8")
 
@@ -1715,8 +1712,10 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
         or str(artifact.get("id")) != str(ticket.get("artifact_id") or "")
     ):
         return None
+    from app.artifacts.reader_auth import account_usable
+
     user = users_repo().get_by_id(str(ticket["user_id"]))
-    if user is None:
+    if not account_usable(user):
         return None
     level = reader_level(user, artifact)
     if level is None:
@@ -2158,6 +2157,14 @@ def delete_thread(thread_id: str, ctx: ReaderContext = _READ) -> Response:
 
 
 async def _json_body(request: Request) -> dict:
+    # ``application/json`` only. ``text/plain`` (and the form types) are
+    # CORS-"simple": a cross-origin page can send them with no preflight, so
+    # parsing them as JSON would let a forged write carry a real body.
+    media_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if media_type != "application/json" and not (
+        media_type.startswith("application/") and media_type.endswith("+json")
+    ):
+        raise ArtifactError("unsupported_media_type", 415, "the body must be sent as application/json")
     try:
         payload = await request.json()
     except Exception as exc:
@@ -2315,30 +2322,35 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
 
 
 @router.post("/p/{share_id}/unlock", dependencies=[Depends(_require_host_scope)])
-@limiter.limit(_GUESS_LIMIT)
 async def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token: str = Form("")) -> Response:
     """Exchange the password for a ``pub_unlock_<share_id>`` cookie (spec §8.3).
 
     Three defences stack here, because this is the one route that lets an
     anonymous caller guess a secret:
 
-    * slowapi's ``30/hour`` per trusted client IP (the decorator above);
-    * a per-ARTIFACT hourly counter capped at 500 in the exact-under-
-      concurrency ``artifact_counters`` table — rotating source addresses
-      walk past the IP limit but not past this one;
-    * the double-submit CSRF token, so another site cannot make a reader's
+    * ``30/hour`` per trusted client IP and a per-ARTIFACT hourly counter
+      capped at 500 in the exact-under-concurrency ``artifact_counters``
+      table — rotating source addresses walk past the IP limit but not past
+      this one. Both are charged by
+      :func:`app.artifacts.reader_auth.charge_password_attempt`, the same
+      budget the ``X-Artifact-Password`` header draws on;
+    * the double-submit CSRF token plus this host's exact ``Origin``, so
+      another site — a sibling sub-domain included — cannot make a reader's
       browser unlock an artifact (and thereby plant a cookie) for them.
 
     The cookie carries the CURRENT ``password_epoch``: a password change or a
     link rotation invalidates every cookie already issued, with no revocation
     bookkeeping.
     """
+    from app.artifacts.reader_auth import charge_password_attempt, origin_allowed
     from src.repositories import artifacts_repo
 
     # The one reader-host write that does not pass through
-    # ``resolve_reader_context`` — apply its ``Origin: null`` refusal here
-    # too (spec §8.1, §21.7; review N-1), so the invariant has one meaning.
-    if (request.headers.get("origin") or "").strip().lower() == "null":
+    # ``resolve_reader_context`` — apply its Origin rule here too (spec
+    # §8.1, §21.7; review N-1), so the invariant has one meaning. A browser
+    # form: the Origin must be present and exactly this host's (the gate page
+    # sets ``Referrer-Policy: same-origin`` so the browser sends it).
+    if not origin_allowed(request):
         raise HTTPException(status_code=403, detail={"error": "origin_not_allowed"})
 
     response: Response
@@ -2351,7 +2363,7 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
 
-    _charge_unlock_attempt(artifact["id"])
+    charge_password_attempt(request, str(artifact["id"]))
 
     if not password_active(artifact):
         # Not locked at all (no password, or one left inert on an
@@ -2388,29 +2400,6 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
         params={"surface": "reader_host"},
     )
     return response
-
-
-def _charge_unlock_attempt(artifact_id: str) -> None:
-    """The per-artifact hourly unlock ceiling (spec §8.3).
-
-    In the counters table rather than in slowapi's per-process buckets: the
-    point is to bound attempts on ONE artifact across every source address
-    and every replica, which an in-memory bucket per process cannot do.
-    """
-    from datetime import UTC, datetime
-
-    from src.artifacts.errors import QuotaExceeded
-    from src.repositories import artifacts_repo
-
-    repo = artifacts_repo()
-    bucket = datetime.now(UTC).strftime("%Y-%m-%dT%H")
-    with repo.engine.begin() as conn:
-        used = repo.bump_counter(conn, "unlock", artifact_id, bucket)
-    if used > _UNLOCK_PER_ARTIFACT_PER_HOUR:
-        raise QuotaExceeded(
-            "too many unlock attempts on this artifact in the last hour",
-            hint="wait for the hour to roll over",
-        )
 
 
 # ---------------------------------------------------------------------------

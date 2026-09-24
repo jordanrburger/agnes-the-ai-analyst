@@ -213,11 +213,14 @@ def _auth(stack, user_id: str = READER) -> dict:
 
     pub = artifacts_repo().get(stack["artifact"]["id"]) or stack["artifact"]
     head = artifacts_repo().get_version(pub["id"], int(pub["head_version"])) if pub.get("head_version") else None
+    import time
+
     token = mint_data_token(
         pub,
         user_id=user_id,
         version_number=(head or {}).get("number"),
         queries_hash=(head or {}).get("queries_hash"),
+        binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id},
     )
     return {"Authorization": f"Bearer {token}"}
 

@@ -195,12 +195,14 @@ def test_sign_out_is_a_confirmed_post_and_ends_only_the_reader_session(reader, r
     assert form.headers["referrer-policy"] == "same-origin"
     assert VIEWER_COOKIE in client.cookies  # a GET changes nothing
 
-    refused = client.post("/_signout", data={"csrf_token": "forged"}, headers=HTML)
+    refused = client.post("/_signout", data={"csrf_token": "forged"}, headers={**HTML, "Origin": BASE_URL})
     assert refused.status_code == 403
     assert VIEWER_COOKIE in client.cookies
 
     done = client.post(
-        "/_signout", data={"csrf_token": client.cookies[CSRF_COOKIE], "next": f"/p/{SHARE}"}, headers=HTML
+        "/_signout",
+        data={"csrf_token": client.cookies[CSRF_COOKIE], "next": f"/p/{SHARE}"},
+        headers={**HTML, "Origin": BASE_URL},
     )
     assert done.status_code == 200
     assert "You are signed out here" in done.text

@@ -100,6 +100,9 @@ def _unlock(client: TestClient, password: str = SECRET, **kwargs):
         client.get(f"/p/{SHARE}/review", headers=_browser())
     data = {"password": password, "csrf_token": client.cookies[CSRF_COOKIE]}
     data.update(kwargs.pop("data", {}))
+    # A browser's form POST carries this host's Origin (the gate page sets
+    # `Referrer-Policy: same-origin` so that it does); the route requires it.
+    kwargs["headers"] = {"Origin": BASE_URL, **kwargs.get("headers", {})}
     return client.post(f"/p/{SHARE}/unlock", data=data, follow_redirects=False, **kwargs)
 
 
@@ -122,7 +125,9 @@ def test_wrong_password_reshows_the_form_and_grants_nothing(locked_client):
 
 def test_unlock_requires_the_csrf_token(locked_client):
     locked_client.get(f"/p/{SHARE}", headers=_browser())
-    response = locked_client.post(f"/p/{SHARE}/unlock", data={"password": SECRET}, follow_redirects=False)
+    response = locked_client.post(
+        f"/p/{SHARE}/unlock", data={"password": SECRET}, headers={"Origin": BASE_URL}, follow_redirects=False
+    )
     assert response.status_code == 403
     assert response.json()["error"] == "csrf_failed"
 
@@ -172,7 +177,7 @@ def test_unlock_charges_the_per_artifact_hourly_counter(locked_client, reader_st
 def test_the_per_artifact_counter_refuses_past_its_ceiling(locked_client, reader_state, monkeypatch):
     """Rotating source addresses walk past the per-IP slowapi limit; this
     counter is what they do not walk past."""
-    monkeypatch.setattr("app.api.artifacts_reader._UNLOCK_PER_ARTIFACT_PER_HOUR", 1)
+    monkeypatch.setattr("app.artifacts.reader_auth.UNLOCK_PER_ARTIFACT_PER_HOUR", 1)
     assert _unlock(locked_client, password="nope").status_code == 401
     spent = _unlock(locked_client, password=SECRET)
     assert spent.status_code == 429
@@ -180,7 +185,8 @@ def test_the_per_artifact_counter_refuses_past_its_ceiling(locked_client, reader
 
 
 def test_unlock_is_rate_limited_per_ip(shared_app, artifacts_on, reader_state, locked, tmp_path, monkeypatch):
-    """The slowapi decorator is live on this route (30/hour per client IP).
+    """The per-client-IP limit is live on this route (30/hour, on the
+    slowapi storage — ``reader_auth.charge_password_attempt``).
 
     Enabled explicitly: the suite disables the limiter globally so unrelated
     auth tests can hammer endpoints, so a test that means to prove the
@@ -198,6 +204,7 @@ def test_unlock_is_rate_limited_per_ip(shared_app, artifacts_on, reader_state, l
         client.post(
             f"/p/{SHARE}/unlock",
             data={"password": "nope", "csrf_token": token},
+            headers={"Origin": BASE_URL},
             follow_redirects=False,
         ).status_code
         for _ in range(32)

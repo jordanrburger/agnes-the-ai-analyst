@@ -192,8 +192,13 @@ def data_client(shared_app, artifacts_on, reader_state, live, users, tmp_path, m
 
 
 def _token(artifact: dict, *, user_id: str | None = READER, **over) -> str:
+    """A data token as the page mints it: bound to a live reader session
+    (``tests/test_artifacts_credential_boundaries.py`` covers the binding)."""
+    import time
+
     from app.artifacts.reader_auth import mint_data_token
 
+    over.setdefault("binding", {"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id or ""})
     return mint_data_token(artifact, user_id=user_id, **over)
 
 
@@ -506,8 +511,12 @@ def test_the_document_carries_the_helper_and_a_token_for_a_signed_in_reader(
     """The token is minted per document response, from the reader's context —
     never stored, never in a cookie."""
     from app.artifacts import reader_auth
+    from src.artifacts.secrets import mint_viewer_cookie
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
+    # The session the token is bound to (a token with nothing to bind to is
+    # never minted — tests/test_artifacts_credential_boundaries.py).
+    data_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
     body = data_client.get(f"/p/{SHARE}").text
     assert 'src="/_static/agnes-artifact.js"' in body
     assert 'data-token="' in body

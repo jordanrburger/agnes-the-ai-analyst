@@ -140,6 +140,9 @@ class ViewerSession:
     #: session (and on a view-as cookie minted before the claim existed).
     viewer_user_id: str | None
     issued_ms: int
+    #: The cookie's own ``exp`` (epoch seconds); ``0`` when absent. A data
+    #: token minted under this session never outlives it.
+    expires_s: int = 0
 
 
 def mint_viewer_cookie(
@@ -184,11 +187,16 @@ def read_viewer_claims(value: str, host: str) -> ViewerSession | None:
     except (TypeError, ValueError):
         issued_ms = 0
     viewer = payload.get(VIEW_AS_VIEWER_CLAIM)
+    try:
+        expires_s = int(payload.get("exp") or 0)
+    except (TypeError, ValueError):
+        expires_s = 0
     return ViewerSession(
         user_id=str(subject),
         view_as=bool(payload.get(VIEW_AS_CLAIM)),
         viewer_user_id=str(viewer) if viewer else None,
         issued_ms=issued_ms,
+        expires_s=expires_s,
     )
 
 

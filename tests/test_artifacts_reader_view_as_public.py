@@ -90,10 +90,12 @@ def test_a_view_as_session_reads_but_cannot_write(reader, reader_state):
     pub.update(visibility="instance", owner_user_id=ANALYST, comments_open=True)
     client = _signed_in(reader, view_as=True)
     assert client.get(f"/p/{SHARE}").status_code == 200
-    comment = client.post(f"/p/{SHARE}/comments", json={"body": "hi"}, headers=_json())
+    comment = client.post(f"/p/{SHARE}/comments", json={"body": "hi"}, headers={**_json(), "Origin": BASE_URL})
     assert comment.status_code == 403
     assert comment.json()["error"] == "view_as_read_only"
-    status = client.post(f"/p/{SHARE}/comments/pct_1/status", json={"status": "dismissed"}, headers=_json())
+    status = client.post(
+        f"/p/{SHARE}/comments/pct_1/status", json={"status": "dismissed"}, headers={**_json(), "Origin": BASE_URL}
+    )
     assert status.status_code == 403
     assert status.json()["error"] == "view_as_read_only"
     assert reader_state["service"].comment_calls == []
@@ -109,7 +111,9 @@ def test_a_view_as_session_mints_a_read_only_data_token(reader, reader_state):
 
 def test_an_ordinary_session_still_writes(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, comments_open=True)
-    response = _signed_in(reader).post(f"/p/{SHARE}/comments", json={"body": "hi"}, headers=_json())
+    response = _signed_in(reader).post(
+        f"/p/{SHARE}/comments", json={"body": "hi"}, headers={**_json(), "Origin": BASE_URL}
+    )
     assert response.status_code != 403, response.text
 
 
