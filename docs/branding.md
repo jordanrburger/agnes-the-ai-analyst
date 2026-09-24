@@ -24,6 +24,12 @@ customer's. Mount the file into the instance and point at it:
 | 2 | `instance.brand_file` in `instance.yaml` | `brand_file: "brands/acme.json"` (relative to `CONFIG_DIR`, default `./config`) |
 | 3 | nothing | the bundled `config/brands/agnes-paper.json` — renders **exactly** the default look; it emits no overrides at all |
 
+"Nothing" includes a setting present but **blank**: `AGNES_BRAND_FILE=` reads as
+unset and falls through to `instance.brand_file`, it does not disable it. An
+empty `instance.brand_file` is the same — row 3, the bundled default. To ignore
+a YAML brand for one process, point `AGNES_BRAND_FILE` at a real file rather
+than clearing it; to drop it everywhere, remove the key.
+
 A file that fails validation is logged once at startup and the instance falls
 back to the bundled default. It never takes the instance down.
 
