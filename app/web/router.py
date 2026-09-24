@@ -637,6 +637,15 @@ templates.env.globals["admin_nav_home_active"] = resolve_home_active
 # block, so it must resolve regardless of which context builder that page uses.
 templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 
+# Nav state is derived from the request path, and a page flipped to React keeps
+# its Jinja twin at `/_legacy<path>`: without this the mirror rendered with the
+# navigation blanked out, so the parity comparison was between two different
+# chromes. Strips the prefix for the nav only — the URL the browser shows is
+# untouched.
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
+
+templates.env.globals["chrome_path"] = canonical_chrome_path
+
 
 # The ONE default behind `library.show_unverified_trust`, read off the registry
 # rather than restated at each read site. Three callsites resolve this flag (the
@@ -11275,7 +11284,11 @@ async def admin_mcp_tool_grants_page(
 # /api/admin/knowledge-digests (app/api/knowledge_digests.py), the same
 # posture as admin_mcp_sources_page above. Read/distribution grants are
 # managed separately on /admin/access (ResourceType.KNOWLEDGE_DIGEST).
-@router.get("/_legacy/admin/knowledge-digests", response_class=HTMLResponse, include_in_schema=False)
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/knowledge-digests",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/knowledge-digests", response_class=HTMLResponse)
 async def admin_knowledge_digests_page(
     request: Request,

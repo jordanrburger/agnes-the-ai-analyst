@@ -34,7 +34,7 @@
    page rather than to the window. Uses the shared `ds.tabs` component
    (`.tab-strip`, the same strip /library and /chats use), never a local copy;
    `ds` is auto-imported by base_ds.html, so no import is needed here. #}
-{% set _tabs = admin_nav_tabs(request.url.path, request.url.query) %}
+{% set _tabs = admin_nav_tabs(chrome_path(request.url.path), request.url.query) %}
 {% if _tabs %}
 {% set _flow = _tabs | selectattr('chain') | list %}
 <div class="admin-tabs">
