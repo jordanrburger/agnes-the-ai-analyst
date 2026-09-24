@@ -199,3 +199,138 @@ class TestGuards:
     def test_unknown_format_raises(self):
         with pytest.raises(DiffError):
             compute_diff(_v(1, "a"), _v(2, "b"), "pdf", MAX_BYTES)
+
+
+# --------------------------------------------------------------------------
+# Bounded work (review #8): repetitive input must not go quadratic
+# --------------------------------------------------------------------------
+
+
+class TestBoundedWork:
+    """``SequenceMatcher(autojunk=False)`` is quadratic (and worse, through
+    its recursion) on repetitive lines: 8 000 identical lines took ~5 s, and a
+    10 000-line document of ~100 values each repeated just under the autojunk
+    threshold took ~15 s even WITH autojunk. Both are far inside the 2 MiB
+    byte cap, so the byte cap alone never bounded the work."""
+
+    @pytest.mark.parametrize(
+        "a_lines,b_lines",
+        [
+            (["x"] * 20_000, ["x"] * 19_999 + ["y"]),
+            (["x", "y"] * 10_000, ["y", "x"] * 10_000),
+            ([str(i % 101) for i in range(20_000)], [str((i * 7) % 101) for i in range(20_000)]),
+            # Many small repetitive regions between unique anchor lines: each
+            # is small enough for SequenceMatcher, together they are not.
+            (
+                [x for k in range(500) for x in [f"u{k}", *(str(i % 3) for i in range(198))]],
+                [x for k in range(500) for x in [f"u{k}", *(str((i * 2) % 3) for i in range(198))]],
+            ),
+        ],
+        ids=["identical-lines", "alternating", "just-under-autojunk", "many-small-regions"],
+    )
+    @pytest.mark.parametrize("fmt", ["unified", "json", "html"])
+    def test_repetitive_documents_diff_fast(self, a_lines, b_lines, fmt):
+        import time
+
+        a = _v(1, markdown="\n".join(a_lines))
+        b = _v(2, markdown="\n".join(b_lines))
+        started = time.monotonic()
+        compute_diff(a, b, fmt, MAX_BYTES)
+        assert time.monotonic() - started < 3.0
+
+    @pytest.mark.parametrize("seed", range(6))
+    def test_bounded_diff_is_still_a_correct_diff(self, seed):
+        # Whatever alignment the bounded path picks, the opcodes must tile
+        # both sides in order, and applying them must turn old into new.
+        import random
+
+        from src.artifacts.diff import _opcodes
+
+        rng = random.Random(seed)
+        vocabulary = [f"w{k}" for k in range(rng.choice([3, 50, 5_000]))]
+        a = [rng.choice(vocabulary) for _ in range(rng.randint(300, 3_000))]
+        b = list(a)
+        for _ in range(rng.randint(1, 200)):
+            pos = rng.randrange(len(b) + 1)
+            if rng.random() < 0.5 and pos < len(b):
+                del b[pos]
+            else:
+                b.insert(pos, rng.choice(vocabulary + ["new"]))
+        rebuilt: list[str] = []
+        pos_a = pos_b = 0
+        for tag, i1, i2, j1, j2 in _opcodes(a, b):
+            assert (i1, j1) == (pos_a, pos_b)
+            pos_a, pos_b = i2, j2
+            if tag == "equal":
+                assert a[i1:i2] == b[j1:j2]
+            rebuilt.extend(b[j1:j2])
+        assert (pos_a, pos_b) == (len(a), len(b))
+        assert rebuilt == b
+
+    def test_small_inputs_keep_the_exact_difflib_alignment(self):
+        import difflib
+
+        from src.artifacts.diff import _opcodes
+
+        a = "keep\nold one\nold two\ndrop\nsame\nsame\nend".splitlines()
+        b = "keep\nnew one\nsame\nold two\nsame\nend\nextra".splitlines()
+        assert _opcodes(a, b) == difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+        expected = "\n".join(difflib.unified_diff(a, b, fromfile="v1", tofile="v2", n=3, lineterm=""))
+        body = compute_diff(_v(1, markdown="\n".join(a)), _v(2, markdown="\n".join(b)), "unified", MAX_BYTES)[1]
+        assert body == expected
+
+    def test_large_document_with_a_small_edit_keeps_a_tight_hunk(self):
+        lines = [f"line {i}" for i in range(20_000)]
+        edited = list(lines)
+        edited[10_000] = "line EDITED"
+        payload = json.loads(
+            compute_diff(_v(1, markdown="\n".join(lines)), _v(2, markdown="\n".join(edited)), "json", MAX_BYTES)[1]
+        )
+        assert payload["stats"] == {"added": 1, "removed": 1}
+
+    def test_too_many_lines_is_refused(self):
+        from src.artifacts.diff import MAX_DIFF_LINES
+
+        with pytest.raises(DiffError, match="too many lines"):
+            compute_diff(_v(1, markdown="\n" * (MAX_DIFF_LINES + 1)), _v(2, markdown="x"), "json", MAX_BYTES)
+
+
+# --------------------------------------------------------------------------
+# queries.json in the diff (review #17): SQL is Editor-only
+# --------------------------------------------------------------------------
+
+
+def _q(*queries: tuple[str, str]) -> str:
+    return json.dumps({"schema": 1, "queries": [{"name": n, "sql": s, "max_rows": 100} for n, s in queries]})
+
+
+class TestQueriesDiff:
+    def _payload(self, a_q, b_q, **kw):
+        a = VersionText(number=1, html="", markdown="a", queries=a_q)
+        b = VersionText(number=2, html="", markdown="a", queries=b_q)
+        return json.loads(compute_diff(a, b, "json", MAX_BYTES, **kw)[1])
+
+    def test_default_carries_names_but_no_sql(self):
+        a_q = _q(("revenue", "SELECT secret_col FROM t WHERE region = 'EMEA'"), ("gone", "SELECT 1"))
+        b_q = _q(("revenue", "SELECT secret_col FROM t WHERE region = 'APAC'"), ("fresh", "SELECT 2"))
+        payload = self._payload(a_q, b_q)
+        section = payload["queries_diff"]
+        assert section["changed"] is True
+        assert section["queries"] == {"added": ["fresh"], "removed": ["gone"], "changed": ["revenue"]}
+        assert "unified" not in section
+        assert "secret_col" not in json.dumps(payload)
+        assert "SELECT" not in json.dumps(payload)
+
+    def test_editor_gets_the_sql_diff(self):
+        a_q = _q(("revenue", "SELECT secret_col FROM t"))
+        b_q = _q(("revenue", "SELECT other_col FROM t"))
+        section = self._payload(a_q, b_q, include_query_sql=True)["queries_diff"]
+        assert "secret_col" in section["unified"] and "other_col" in section["unified"]
+        assert section["queries"]["changed"] == ["revenue"]
+
+    def test_manifest_added_from_nothing(self):
+        section = self._payload(None, _q(("q1", "SELECT hidden FROM t")))["queries_diff"]
+        assert section == {"changed": True, "queries": {"added": ["q1"], "removed": [], "changed": []}}
+
+    def test_no_manifest_on_either_side(self):
+        assert self._payload(None, None)["queries_diff"] is None

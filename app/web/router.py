@@ -14408,7 +14408,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     the repository for ONE decorated page of rows (`list_view`), so there is
     no per-row query for comments, opens or tags.
     """
-    from app.artifacts.access import _group_ids, at_least, effective_level, human_id
+    from app.artifacts.access import _group_ids, at_least, effective_level
     from app.instance_config import artifacts_config
 
     cfg = artifacts_config()
@@ -14416,13 +14416,16 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         return RedirectResponse(url="/", status_code=302)
 
     from app.api.artifacts import _service
+    from app.artifacts.access import require_person
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import RequiresPostgresBackend
 
     svc = _service()
-    uid = human_id(user)
+    # A person's page: an agent / co-session credential would otherwise list
+    # as its human, Admin "All on instance" view included (review #4).
+    uid = require_person(user)
     is_admin = is_user_admin(uid)
     qp = request.query_params
 

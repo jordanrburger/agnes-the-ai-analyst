@@ -93,8 +93,10 @@ class WatchCreate(BaseModel):
 
 
 def _person(user: Any) -> str:
-    """The signed-in person behind a mutating call — never an agent's own
-    sandbox credential."""
+    """The signed-in person behind a watch call — never an agent's own
+    sandbox credential. Reads too: a person's channels and watches are
+    their own private state, which no principal's intersection covers
+    (review #4)."""
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(
             status_code=403,
@@ -112,16 +114,16 @@ def _person(user: Any) -> str:
 
 
 @router.get("/api/me/artifact-watch-channels")
-async def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Your channels, your default (``default_channel_id``), the surfaces an
     agent channel can deliver to right now (``surfaces``) and why one is not
     (``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),
     and the per-user channel cap."""
-    return w.list_channels(human_id(user))
+    return w.list_channels(_person(user))
 
 
 @router.post("/api/me/artifact-watch-channels", status_code=201)
-async def create_watch_channel(
+def create_watch_channel(
     body: WatchChannelCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
     """Create a channel. A URL channel's ``secret`` is shown ONCE."""
@@ -145,7 +147,7 @@ async def create_watch_channel(
 
 
 @router.patch("/api/me/artifact-watch-channels/{channel_id}")
-async def update_watch_channel(
+def update_watch_channel(
     channel_id: str, body: WatchChannelUpdate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
     """Rename, retune, switch a channel on/off or make it your default
@@ -161,9 +163,7 @@ async def update_watch_channel(
 
 
 @router.delete("/api/me/artifact-watch-channels/{channel_id}", status_code=204)
-async def delete_watch_channel(
-    channel_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
-) -> None:
+def delete_watch_channel(channel_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> None:
     """Delete a channel and every watch that used it."""
     uid = _person(user)
     try:
@@ -174,18 +174,14 @@ async def delete_watch_channel(
 
 
 @router.post("/api/me/artifact-watch-channels/{channel_id}/test")
-async def test_watch_channel(
-    channel_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
-) -> dict:
+def test_watch_channel(channel_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Send one test through the channel. URL: a signed POST now, answered
     with ``{ok, status_code, error, duration_ms}``. Agent: one real run of the
     agent (``{ok, job_id, run_id}``) whose answer is relayed like a real one."""
-    from starlette.concurrency import run_in_threadpool
-
     uid = _person(user)
     try:
         channel = w.get_channel(uid, channel_id)
-        result = await run_in_threadpool(w.test_channel, uid, channel["id"])
+        result = w.test_channel(uid, channel["id"])
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
@@ -209,20 +205,16 @@ class WebhookTestUrl(BaseModel):
 
 
 @router.post("/api/artifacts/{artifact_id}/webhooks/test-url")
-async def send_webhook_test_url(
+def send_webhook_test_url(
     body: WebhookTestUrl, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     """Send one signed ``kinds: ["test"]`` delivery to a URL before saving it
     as a webhook (manage). ``200`` with ``{status_code, ok, error,
     duration_ms}`` whatever the receiver answered; ``400`` for a URL the SSRF
     rules refuse; ``429`` past ``max_webhook_tests_per_hour``."""
-    from starlette.concurrency import run_in_threadpool
-
     user, pub, level = ctx
     try:
-        result = await run_in_threadpool(
-            svc.send_test_url, actor=_actor(user, level=level), artifact_id=pub["id"], url=body.url
-        )
+        result = svc.send_test_url(actor=_actor(user, level=level), artifact_id=pub["id"], url=body.url)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     # The URL is the caller's content, not ours to keep: only the outcome.
@@ -241,9 +233,10 @@ async def send_webhook_test_url(
 
 
 @router.get("/api/me/artifact-watches")
-async def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Every artifact you watch, with its channel and last delivery status."""
-    rows = svc.watches.list_watches_for_user(human_id(user))
+    uid = _person(user)
+    rows = svc.watches.list_watches_for_user(uid)
     titles: dict[str, Any] = {}
     for row in rows:
         pid = row["artifact_id"]
@@ -255,7 +248,7 @@ async def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depe
 
 
 @router.get("/api/artifacts/{artifact_id}/watches")
-async def list_watches(
+def list_watches(
     all_users: bool = Query(False, alias="all"),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
@@ -276,6 +269,7 @@ async def list_watches(
             params={"count": len(rows)},
         )
         return {"data": rows, "scope": "all"}
+    _person(user)
     try:
         rows = svc.list_watches(actor=_actor(user, level=level), artifact_id=pub["id"])
     except ArtifactError as exc:
@@ -284,7 +278,7 @@ async def list_watches(
 
 
 @router.post("/api/artifacts/{artifact_id}/watches", status_code=201)
-async def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Watch this artifact through one of your channels (your default one
     when ``channel`` is omitted)."""
     user, pub, level = ctx
@@ -305,7 +299,7 @@ async def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc
 
 
 @router.delete("/api/artifacts/{artifact_id}/watches/{watch_id}", status_code=204)
-async def delete_watch(watch_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
+def delete_watch(watch_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     uid = _person(user)
     try:

@@ -2073,30 +2073,36 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     version = raw_version if isinstance(raw_version, int) and not isinstance(raw_version, bool) else None
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     exact = body.get("exact") if isinstance(body.get("exact"), str) else ""
-    if exact:
-        number = version if version is not None else ctx.artifact.get("head_version")
-        if number is None:
-            raise NotFound("this artifact has no live version")
-        thread = _service().create_comment(
-            actor=ctx.service_actor,
-            artifact_id=ctx.artifact_id,
-            body=text,
-            version_number=int(number),
-            selector={
-                "exact": exact,
-                "prefix": body.get("prefix") or "",
-                "suffix": body.get("suffix") or "",
-            },
-        )
-    else:
-        thread = _service().create_comment(
-            actor=ctx.service_actor,
-            artifact_id=ctx.artifact_id,
-            body=text,
-            version_number=version,
-            title=body.get("title") if isinstance(body.get("title"), str) else None,
-        )
-    _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"])
+
+    def _create() -> dict:
+        # Blocking database work: run off the event loop (review #9).
+        if exact:
+            number = version if version is not None else ctx.artifact.get("head_version")
+            if number is None:
+                raise NotFound("this artifact has no live version")
+            thread = _service().create_comment(
+                actor=ctx.service_actor,
+                artifact_id=ctx.artifact_id,
+                body=text,
+                version_number=int(number),
+                selector={
+                    "exact": exact,
+                    "prefix": body.get("prefix") or "",
+                    "suffix": body.get("suffix") or "",
+                },
+            )
+        else:
+            thread = _service().create_comment(
+                actor=ctx.service_actor,
+                artifact_id=ctx.artifact_id,
+                body=text,
+                version_number=version,
+                title=body.get("title") if isinstance(body.get("title"), str) else None,
+            )
+        _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"])
+        return thread
+
+    thread = await asyncio.to_thread(_create)
     response = JSONResponse(
         {"id": thread["id"], "kind": thread["kind"], "version_number": thread["version_number"], "status": "open"},
         status_code=201,
@@ -2109,13 +2115,19 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
 async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) -> Response:
     _require_comment_gate(ctx)
     body = await _json_body(request)
-    row = _service().reply(
-        actor=ctx.service_actor,
-        artifact_id=ctx.artifact_id,
-        thread_id=thread_id,
-        body=body.get("body") or "",
-    )
-    _audit_comment(ctx, "artifact.comment.reply", thread_id)
+
+    def _reply() -> dict:
+        # Blocking database work: run off the event loop (review #9).
+        row = _service().reply(
+            actor=ctx.service_actor,
+            artifact_id=ctx.artifact_id,
+            thread_id=thread_id,
+            body=body.get("body") or "",
+        )
+        _audit_comment(ctx, "artifact.comment.reply", thread_id)
+        return row
+
+    row = await asyncio.to_thread(_reply)
     response = JSONResponse({"id": row["id"]}, status_code=201)
     apply_chrome_headers(response)
     return response
@@ -2130,17 +2142,23 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
     comment) is the authority here."""
     body = await _json_body(request)
     raw_version = body.get("addressed_in_version")
-    row = _service().set_comment_status(
-        actor=ctx.service_actor,
-        artifact_id=ctx.artifact_id,
-        thread_id=thread_id,
-        status=str(body.get("status") or ""),
-        addressed_in_version=raw_version
-        if isinstance(raw_version, int) and not isinstance(raw_version, bool)
-        else None,
-        note=body.get("note") if isinstance(body.get("note"), str) else None,
-    )
-    _audit_comment(ctx, "artifact.comment.status", thread_id, status=row["status"])
+
+    def _set_status() -> dict:
+        # Blocking database work: run off the event loop (review #9).
+        row = _service().set_comment_status(
+            actor=ctx.service_actor,
+            artifact_id=ctx.artifact_id,
+            thread_id=thread_id,
+            status=str(body.get("status") or ""),
+            addressed_in_version=raw_version
+            if isinstance(raw_version, int) and not isinstance(raw_version, bool)
+            else None,
+            note=body.get("note") if isinstance(body.get("note"), str) else None,
+        )
+        _audit_comment(ctx, "artifact.comment.status", thread_id, status=row["status"])
+        return row
+
+    row = await asyncio.to_thread(_set_status)
     response = JSONResponse(
         {"id": row["id"], "status": row["status"], "addressed_in_version": row.get("addressed_in_version")}
     )
@@ -2316,7 +2334,7 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
 
 @router.post("/p/{share_id}/unlock", dependencies=[Depends(_require_host_scope)])
 @limiter.limit(_GUESS_LIMIT)
-async def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token: str = Form("")) -> Response:
+def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token: str = Form("")) -> Response:
     """Exchange the password for a ``pub_unlock_<share_id>`` cookie (spec §8.3).
 
     Three defences stack here, because this is the one route that lets an

@@ -228,9 +228,8 @@ def test_get_data_shows_sql_to_editors_only(state_backend, seeded_app_both, fake
 
 
 def test_get_data_hides_sql_below_manage(monkeypatch):
-    # Same route, a reader-level caller: the SQL key never appears.
-    import asyncio
-
+    # Same route, a reader-level caller: the SQL key never appears. (A plain
+    # ``def`` handler since review #9, so it is called directly.)
     from app.api import artifacts as api
 
     class _Live:
@@ -242,5 +241,5 @@ def test_get_data_hides_sql_below_manage(monkeypatch):
 
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
     monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
-    out = asyncio.run(api.get_data(ctx=({"id": "u"}, {"id": "a", "data_mode": "viewer"}, "read"), svc=None))
+    out = api.get_data(ctx=({"id": "u"}, {"id": "a", "data_mode": "viewer"}, "read"), svc=None)
     assert out["queries"] == [{"name": "one"}]

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -306,8 +306,16 @@ class ArtifactsPgRepository:
         sort: str = "updated",
         limit: int = 50,
         offset: int = 0,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
+
+        ``principal_ids`` (not ``None``) narrows the rows for a restricted
+        principal (agent or co-session credential acting for ``user_id``):
+        only ids in that live intersection, plus — with
+        ``principal_agent_id`` — the artifacts that agent created for
+        ``user_id``. The same rule as ``app.artifacts.access.effective_level``.
 
         ``view`` picks the rows:
 
@@ -373,6 +381,15 @@ class ArtifactsPgRepository:
             "all": f"({own} OR {reachable})",
             "instance": "TRUE",
         }[view]
+        if principal_ids is not None:
+            # A restricted principal: never wider than its live intersection,
+            # plus the artifacts that very agent published for this user.
+            where += " AND (p.id = ANY(:principal_ids)"
+            params["principal_ids"] = list(principal_ids)
+            if principal_agent_id:
+                where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
+                params["principal_agent_id"] = principal_agent_id
+            where += ")"
         if status:
             where += " AND p.status = :status"
             params["status"] = status
