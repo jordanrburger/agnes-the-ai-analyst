@@ -3801,6 +3801,14 @@ def _known_fields_resolved() -> dict:
     # chat-section save would silently lower the cap. Same failure mode as the
     # preset-coupled leaves above, so the same fix — render what is in force.
     fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
+    # Same rule for the navigation chrome, which now has a layer BELOW the
+    # overlay: an operator brand's `shell`. Under a `topnav` brand and no
+    # explicit choice the runtime serves topbar while the registry's static
+    # literal rendered `rail`, so the first save of any instance setting
+    # persisted `rail` and silently retired the brand's own navigation.
+    from app.instance_config import get_nav_style
+
+    fields["instance"]["nav_style"]["default"] = get_nav_style()
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.

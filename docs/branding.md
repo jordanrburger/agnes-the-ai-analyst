@@ -79,6 +79,7 @@ Validate before deploying:
 | `background`, `card`, `border` | `--ds-bg`, `--ds-surface`, `--ds-border` (+ legacy aliases) | `--background`, `--card`, `--border` |
 | `foreground`, `mutedForeground` | `--ds-text-primary`, `--ds-text-secondary` | `--foreground`, `--muted-foreground` |
 | `muted`, `secondary`, `info` | `--ds-surface-dim`, `--ds-surface-sunken`, `--ds-info-ink` | `--muted`, `--secondary`, `--info` |
+| `primaryForeground` | `--ds-primary-ink` — the label on the primary fill, read by every `.btn-primary` rule | `--primary-foreground` |
 | `success`, `warning`, `destructive` | `--ds-accent-success-ink`, `--ds-accent-warn-ink`, `--ds-accent-danger-ink` (+ legacy) | same names |
 | `extensions.agnes.tokens` | applied verbatim, after the derived colours | not applied |
 | `shell` | default `nav_style` (`sidebar`→rail, `topnav`→topbar) | same |

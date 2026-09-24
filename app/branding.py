@@ -269,6 +269,12 @@ BRAND_TO_DS_EXTRA: Final[dict[str, tuple[str, ...]]] = {
     "muted": ("--ds-surface-dim",),
     "secondary": ("--ds-surface-sunken",),
     "info": ("--ds-info-ink",),
+    # The label ON the primary fill. Every `.btn-primary` rule used to hardcode
+    # white, which is right for each theme shipped in this repo and wrong for a
+    # brand with a light primary: the background followed the brand and the
+    # label stayed white, so the one prominent CTA came out unreadable while the
+    # brand file had already stated the ink to use.
+    "primaryForeground": ("--ds-primary-ink",),
 }
 
 

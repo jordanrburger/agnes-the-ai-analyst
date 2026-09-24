@@ -46,7 +46,7 @@ _HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 # (starts with "#") is a constant the paper theme has no token for.
 PAPER_TO_REGISTRY: dict[str, str] = {
     "primary": "--ds-primary",
-    "primaryForeground": "#ffffff",
+    "primaryForeground": "--ds-primary-ink",
     "background": "--ds-bg",
     "foreground": "--ds-text-primary",
     "card": "--ds-surface",

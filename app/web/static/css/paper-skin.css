@@ -57,7 +57,7 @@
 [data-theme="paper"] .btn-primary {
     background: var(--ds-primary);
     border-color: var(--ds-primary);
-    color: #ffffff;
+    color: var(--ds-primary-ink);
 }
 
 [data-theme="paper"] .btn-primary:hover {

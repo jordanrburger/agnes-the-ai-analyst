@@ -5,6 +5,7 @@ what an unbranded instance renders."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -120,3 +121,58 @@ def test_example_yaml_and_configuration_doc_mention_brand_file():
     assert "brand_file" in (repo / "config" / "instance.yaml.example").read_text(encoding="utf-8")
     assert "`instance.brand_file`" in (repo / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")
     assert (repo / "docs" / "branding.md").exists()
+
+
+def test_the_settings_panel_renders_the_nav_style_in_force(tmp_path, monkeypatch):
+    """`collectSection` posts every rendered leaf on a section save, so the
+    registry's static `rail` was not merely cosmetic: under a `topnav` brand and
+    no explicit override the panel offered `rail`, and the first save of ANY
+    instance setting persisted it — silently retiring the brand's topbar. Render
+    what `get_nav_style()` actually resolves, the same rule the preset-coupled
+    leaves already follow."""
+    from app.api.admin import _known_fields_resolved
+
+    _configure_brand(tmp_path, monkeypatch)  # shell: topnav
+    assert instance_config.get_nav_style() == "topbar"
+    assert _known_fields_resolved()["instance"]["nav_style"]["default"] == "topbar"
+
+
+def test_the_settings_panel_still_offers_rail_unbranded():
+    from app.api.admin import _known_fields_resolved
+
+    assert _known_fields_resolved()["instance"]["nav_style"]["default"] == "rail"
+
+
+def test_a_brand_repaints_the_primary_button_label(tmp_path, monkeypatch):
+    """`primaryForeground` had no `--ds-*` home, so a brand whose primary is a
+    LIGHT colour recoloured the button background and left the label the
+    hardcoded white every `.btn-primary` rule carried — an unreadable CTA the
+    brand file had already said how to avoid."""
+    brand = json.loads(json.dumps(BRAND))
+    brand["theme"]["colors"]["primary"] = "224 242 254"  # light sky
+    brand["theme"]["colors"]["primaryForeground"] = "15 23 42"  # near-black ink
+    path = tmp_path / "brand.json"
+    path.write_text(json.dumps(brand), encoding="utf-8")
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(path))
+
+    overrides = instance_config.get_theme_css_overrides()
+    assert overrides["--ds-primary"] == "#e0f2fe"
+    assert overrides["--ds-primary-ink"] == "#0f172a"
+
+
+def test_no_primary_button_rule_hardcodes_its_label_colour():
+    """The override above only reaches the page if every `.btn-primary` rule
+    reads the token. Four rules across two files hardcoded white — and the one
+    that wins under the default `paper` theme was not the obvious one in
+    `style-custom.css` but the skin's."""
+    static = Path(__file__).parent.parent / "app" / "web" / "static"
+    offenders: list[str] = []
+    for css in sorted(static.glob("**/*.css")):
+        text = re.sub(r"/\*.*?\*/", "", css.read_text(encoding="utf-8"), flags=re.DOTALL)
+        for selector, body in re.findall(r"([^{}]*)\{([^{}]*)\}", text):
+            if "btn-primary" not in selector:
+                continue
+            for decl in re.findall(r"(?<![-\w])color\s*:\s*([^;]+);", body):
+                if "var(" not in decl:
+                    offenders.append(f"{css.relative_to(static)}: {selector.strip()} -> color: {decl.strip()}")
+    assert offenders == [], "a literal label colour cannot follow the brand:\n" + "\n".join(offenders)

@@ -35,6 +35,7 @@
         "--ds-primary": "#0284c7",
         "--ds-primary-dark": "#0369a1",
         "--ds-primary-light": "#e0f2fe",
+        "--ds-primary-ink": "#ffffff",
         "--ds-brand-accent": "#7dd3fc",
         "--ds-bg": "#f3f6fa",
         "--ds-surface": "#ffffff",

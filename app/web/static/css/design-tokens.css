@@ -29,6 +29,12 @@
     --ds-primary: #2ea877;          /* brand-dark green */
     --ds-primary-dark: #1f8a5e;     /* hover/active */
     --ds-primary-light: #e6f9f0;    /* mint tint */
+    /* Label colour ON --ds-primary. White for every theme shipped here, which
+       is why `.btn-primary` hardcoded it — but an operator brand states its own
+       `primaryForeground`, and a brand with a light primary needs dark ink or
+       its one prominent CTA is unreadable. Themes that do not redeclare it
+       inherit this value, so the token is an identity for all of them. */
+    --ds-primary-ink: #ffffff;
     --ds-brand-accent: #54d3a0;     /* brand (lighter) */
 
     /* Hero surface — deep navy used by setup hero + first-session
@@ -495,6 +501,7 @@
     --ds-primary: #0284c7;
     --ds-primary-dark: #0369a1;
     --ds-primary-light: #e0f2fe;
+    --ds-primary-ink: #ffffff;
     --ds-brand-accent: #7dd3fc;
     /* NB: --ds-agnes stays emerald (defined globally) — it's the Agnes
        *platform* green kept for the "connect to Agnes" banners + AI
