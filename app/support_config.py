@@ -167,8 +167,8 @@ def _resolve_secret(env_name: str) -> tuple[str, str]:
     not. A blank or whitespace-only environment value is no value at all, so
     it falls through to the vault.
     """
-    env = (os.environ.get(env_name) or "").strip()
-    if env:
+    env = env_override(env_name)
+    if env is not None:
         return env, "env"
     vault = _vault_secret(env_name)
     if vault:
@@ -196,10 +196,16 @@ def secret_status(env_name: str) -> tuple[str, bool]:
     value clears :data:`MIN_SECRET_LENGTH`. Never the value. For the admin
     status endpoint and the support bundle, which report where a credential
     comes from without handling it.
+
+    A vault row that exists but will not decrypt (a rotated or mistyped
+    ``AGNES_VAULT_KEY``) resolves as unset; it reports ``("vault", False)``,
+    the unusable row it is, so no surface calls a broken credential missing.
     """
     if env_name not in SECRET_NAMES:
         raise ValueError(f"{env_name!r} is not a support secret name")
     value, source = _resolve_secret(env_name)
+    if source == "unset" and vault_has_row(env_name):
+        return "vault", False
     return source, len(value) >= MIN_SECRET_LENGTH
 
 

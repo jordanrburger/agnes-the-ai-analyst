@@ -2935,10 +2935,15 @@ Admin-only, write-only vault for the support mirror's two shared secrets,
 `/api/admin/slack-secrets`: `GET` returns
 `{"secrets": [{name, source, has_value, usable}], "min_length": 32}`, where
 `source` is `env` / `vault` / `unset` and `usable` says whether the resolved
-value clears the 32-character floor (never a value); `PUT {name}` with
+value clears the 32-character floor (never a value; a vault row the current
+`AGNES_VAULT_KEY` cannot decrypt reads `vault`, `usable: false`, here and in the
+support bundle alike); `PUT {name}` with
 `{"value": "..."}` stores or rotates it (400 `unknown_support_secret`, 400 for
 an empty value or one shorter than 32 characters, 409
-`vault_key_not_configured` without `AGNES_VAULT_KEY`); `DELETE {name}` clears
+`vault_key_not_configured` without `AGNES_VAULT_KEY`) and answers
+`{name, active, source, detail}`: while the server environment sets that
+variable the value is stored staged, `active: false`, `source: env`, and takes
+effect once the variable is removed; `DELETE {name}` clears
 it. `{name}` is the variable name; the vault rows themselves are
 `support/intake_secret` and `support/push_secret`. An environment variable of
 the same name always wins over the vault. Read on every request, so a write takes effect without a restart. Audit actions

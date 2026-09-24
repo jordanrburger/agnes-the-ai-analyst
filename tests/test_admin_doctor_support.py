@@ -358,6 +358,36 @@ class TestSupportMirrorSection:
         }
         assert report["support_mirror"]["inbound_configured"] is True
 
+    def test_an_undecryptable_vault_row_reads_vault_as_the_admin_card_does(self, seeded_app, monkeypatch):
+        """After a vault-key change the row still exists but will not decrypt.
+        The admin card calls it an unusable vault row; the bundle (and so
+        `agnes doctor`) must name the same source, not `unset`, while still
+        not counting it as present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("support/push_secret", self.SECRET)
+            monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+            _reset_ephemeral_key_for_tests()
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+            card = seeded_app["client"].get(
+                "/api/admin/support-secrets",
+                headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            )
+        finally:
+            system_secrets_repo().delete("support/push_secret")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"]["AGNES_SUPPORT_PUSH_SECRET"] == "vault"
+        card_row = {row["name"]: row for row in card.json()["secrets"]}["AGNES_SUPPORT_PUSH_SECRET"]
+        assert (card_row["source"], card_row["usable"]) == ("vault", False)
+
     def test_a_vault_held_slack_token_is_present_too(self, seeded_app, monkeypatch):
         """The Slack tokens resolve env > vault as well, and read the same
         way: a token only the vault holds is not absent."""

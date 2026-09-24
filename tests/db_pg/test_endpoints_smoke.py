@@ -117,7 +117,7 @@ class TestSupportSecretsSmoke:
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
             path = "/api/admin/support-secrets/AGNES_SUPPORT_PUSH_SECRET"
-            assert c.put(path, json={"value": "p" * 40}, headers=h).status_code == 204
+            assert c.put(path, json={"value": "p" * 40}, headers=h).status_code == 200
             r = c.get("/api/admin/support-secrets", headers=h)
             assert r.status_code == 200, r.text
             rows = {row["name"]: row for row in r.json()["secrets"]}

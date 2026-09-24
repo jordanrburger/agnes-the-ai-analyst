@@ -1938,7 +1938,7 @@ class TestSupportSecretParity:
             json={"value": self.VALUE},
             headers=_auth(parity_env["admin_token"]),
         )
-        assert r.status_code == 204, r.text
+        assert r.status_code == 200, r.text
         delta_api = self._snapshot()
 
         self._reset()

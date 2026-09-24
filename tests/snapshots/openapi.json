@@ -13855,6 +13855,35 @@
         "title": "SupportSecretStatus",
         "type": "object"
       },
+      "SupportSecretWriteResult": {
+        "description": "What a PUT answers: whether the stored value is the one now in use.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "active",
+          "source",
+          "detail"
+        ],
+        "title": "SupportSecretWriteResult",
+        "type": "object"
+      },
       "SupportSecretsStatus": {
         "description": "What ``GET /api/admin/support-secrets`` answers.",
         "properties": {
@@ -44294,7 +44323,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the vault secret for ``name``. Write-only.\n\nThe value is stripped, as the resolver strips it, and refused under\n:data:`support_config.MIN_SECRET_LENGTH`: stored, it would read as unset\nand switch the feature off without a word, which is worse than a 400.",
+        "description": "Store (or rotate) the vault secret for ``name``. Write-only.\n\nThe value is stripped, as the resolver strips it, and refused under\n:data:`support_config.MIN_SECRET_LENGTH`: stored, it would read as unset\nand switch the feature off without a word, which is worse than a 400.\n\nUnder an environment override the value is still stored, so an operator\ncan stage it before removing the variable and the mirror never goes\nwithout a credential in between. The answer says so: ``active: false``,\n``source: env``. Storing is not a rotation until that variable is gone.",
         "operationId": "set_support_secret_api_admin_support_secrets__name__put",
         "parameters": [
           {
@@ -44334,7 +44363,14 @@
           "required": true
         },
         "responses": {
-          "204": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportSecretWriteResult"
+                }
+              }
+            },
             "description": "Successful Response"
           },
           "401": {

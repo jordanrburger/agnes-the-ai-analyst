@@ -13,7 +13,8 @@ are empty).
 
 The environment stays authoritative (``app/support_config.py``): a secret
 reported as ``env`` resolves from the environment whatever the vault holds,
-so storing one here changes nothing until the variable is removed. The vault
+so a PUT for it is stored as staged and answered ``active: false`` until the
+variable is removed, never reported as a rotation. The vault
 row is read on every request, so a PUT or DELETE takes effect immediately,
 with no restart.
 """
@@ -70,28 +71,37 @@ async def list_support_secrets(user: dict = Depends(require_admin)) -> SupportSe
     out = []
     for name in support_config.SECRET_NAMES:
         source, usable = support_config.secret_status(name)
-        if source == "unset" and support_config.vault_has_row(name):
-            # A row that exists but will not decrypt (a rotated or mistyped
-            # AGNES_VAULT_KEY) resolves as unset. Report it as the unusable
-            # vault row it is, so the card offers Clear instead of hiding it.
-            source, usable = "vault", False
         out.append(SupportSecretStatus(name=name, source=source, has_value=source != "unset", usable=usable))
     # NEVER a value: this endpoint only ever reports presence/source.
     log_safe(user_id=user.get("id"), action="support.secret.read", resource="support_secrets")
     return SupportSecretsStatus(secrets=out, min_length=support_config.MIN_SECRET_LENGTH)
 
 
-@router.put("/support-secrets/{name}", status_code=204)
+class SupportSecretWriteResult(BaseModel):
+    """What a PUT answers: whether the stored value is the one now in use."""
+
+    name: str
+    active: bool
+    source: str
+    detail: str
+
+
+@router.put("/support-secrets/{name}", response_model=SupportSecretWriteResult)
 async def set_support_secret(
     name: str,
     body: SupportSecretBody,
     user: dict = Depends(require_admin),
-):
+) -> SupportSecretWriteResult:
     """Store (or rotate) the vault secret for ``name``. Write-only.
 
     The value is stripped, as the resolver strips it, and refused under
     :data:`support_config.MIN_SECRET_LENGTH`: stored, it would read as unset
     and switch the feature off without a word, which is worse than a 400.
+
+    Under an environment override the value is still stored, so an operator
+    can stage it before removing the variable and the mirror never goes
+    without a credential in between. The answer says so: ``active: false``,
+    ``source: env``. Storing is not a rotation until that variable is gone.
     """
     _require_known(name)
     value = body.value.strip()
@@ -115,6 +125,19 @@ async def set_support_secret(
         ) from exc
     # Params intentionally empty: the value never enters the audit record.
     log_safe(user_id=user["id"], action="support.secret.set", resource=f"support_secret:{name}", params={})
+    # Ask the resolver rather than re-deriving env > vault here.
+    source, _ = support_config.secret_status(name)
+    if source != "vault":
+        return SupportSecretWriteResult(
+            name=name,
+            active=False,
+            source=source,
+            detail=(
+                f"env_override: stored in the vault, but {name} is set in the server environment, which "
+                "always wins. The stored value takes effect once that variable is removed."
+            ),
+        )
+    return SupportSecretWriteResult(name=name, active=True, source="vault", detail="the next request uses it")
 
 
 @router.delete("/support-secrets/{name}", status_code=204)

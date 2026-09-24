@@ -32,13 +32,24 @@ def _resp(status_code=200, json_data=None, text=""):
 
 
 def test_set_reads_the_value_from_a_hidden_prompt():
-    with patch("cli.commands.admin_support.api_put", return_value=_resp(204)) as put:
+    body = {"name": "AGNES_SUPPORT_PUSH_SECRET", "active": True, "source": "vault", "detail": "the next request uses it"}
+    with patch("cli.commands.admin_support.api_put", return_value=_resp(200, body)) as put:
         result = runner.invoke(
             app, ["admin", "support-secret", "set", "AGNES_SUPPORT_PUSH_SECRET"], input="v" * 40 + "\n"
         )
     assert result.exit_code == 0, result.output
     put.assert_called_once_with(f"{_API}/AGNES_SUPPORT_PUSH_SECRET", json={"value": "v" * 40})
     assert "v" * 40 not in result.output
+
+
+def test_set_under_an_env_override_says_the_value_is_not_active():
+    body = {"name": "AGNES_SUPPORT_PUSH_SECRET", "active": False, "source": "env", "detail": "env_override: ..."}
+    with patch("cli.commands.admin_support.api_put", return_value=_resp(200, body)):
+        result = runner.invoke(
+            app, ["admin", "support-secret", "set", "AGNES_SUPPORT_PUSH_SECRET"], input="v" * 40 + "\n"
+        )
+    assert result.exit_code == 0, result.output
+    assert "NOT active" in result.output
 
 
 def test_set_has_no_value_option():

@@ -506,7 +506,10 @@
           to the support tracker; <code>AGNES_SUPPORT_PUSH_SECRET</code>
           authenticates the tracker to this instance. An environment variable
           of the same name always takes precedence, so a secret shown as
-          <code>env</code> can't be changed here. Each must be at least 32
+          <code>env</code> can't be changed here until that variable is
+          removed. To move it without a gap, stage the new value first with
+          <code>agnes admin support-secret set</code>, which stores it for
+          when the variable is gone. Each must be at least 32
           characters. Read on every request, so a save takes effect at once.
           Storing a secret requires <code>AGNES_VAULT_KEY</code> on the server.
         </div>
@@ -2395,6 +2398,23 @@ function supportSourceBadge(row) {
   return '<span style="color: var(--ds-text-muted);">unset</span>';
 }
 
+// An env-pinned secret can't be rotated here: the environment always wins,
+// so a vault write would read as saved while the old value stayed in use.
+// (The API still stores one, answering active: false, for staging a move.)
+function supportLockEnvInputs(rows) {
+  const envNames = new Set(rows.filter((row) => row.source === "env").map((row) => row.name));
+  SUPPORT_SECRET_INPUTS.forEach((id) => {
+    const inp = document.getElementById(id);
+    if (!inp) return;
+    const pinned = envNames.has(inp.dataset.secret);
+    inp.disabled = pinned;
+    inp.placeholder = pinned
+      ? "(set in the server environment, which wins - see above)"
+      : "(leave blank to keep existing)";
+    if (pinned) inp.value = "";
+  });
+}
+
 async function supportSecretsLoad() {
   const el = document.getElementById("support-secrets-status");
   if (!el) return;
@@ -2414,6 +2434,7 @@ async function supportSecretsLoad() {
         return `<li style="padding: 2px 0;"><code>${escHtml(row.name)}</code>: ${supportSourceBadge(row)}${clear}</li>`;
       }).join("") +
       '</ul>';
+    supportLockEnvInputs(s.secrets || []);
     el.querySelectorAll("[data-support-clear]").forEach((btn) =>
       btn.addEventListener("click", (e) => supportSecretClear(e.currentTarget))
     );
@@ -2443,7 +2464,7 @@ async function supportSecretClear(btn) {
 async function supportSecretsSave(btn) {
   const entered = SUPPORT_SECRET_INPUTS
     .map((id) => document.getElementById(id))
-    .filter((inp) => inp && inp.value.trim())
+    .filter((inp) => inp && !inp.disabled && inp.value.trim())
     .map((inp) => ({ inp, name: inp.dataset.secret, value: inp.value.trim() }));
   if (entered.length === 0) {
     showBanner("No secret entered.", "error");
@@ -2451,6 +2472,7 @@ async function supportSecretsSave(btn) {
   }
   btn.disabled = true;
   const saved = [];
+  const staged = [];
   try {
     for (const { inp, name, value } of entered) {
       const r = await fetch(SUPPORT_SECRETS_API + "/" + encodeURIComponent(name), {
@@ -2468,9 +2490,19 @@ async function supportSecretsSave(btn) {
         throw new Error(window.apiDetailText(body.detail) || "HTTP " + r.status);
       }
       inp.value = "";  // don't let the secret linger in the DOM
-      saved.push(name);
+      const result = await r.json().catch(() => ({}));
+      (result.active === false ? staged : saved).push(name);
     }
-    showBanner("Saved " + saved.join(", ") + ".", "success");
+    if (staged.length) {
+      // The environment was set after this card loaded: stored, not in use.
+      showBanner(
+        "Stored " + staged.join(", ") + " in the vault, but the server environment sets it and wins. " +
+        "It takes effect once that variable is removed.",
+        "error"
+      );
+    } else {
+      showBanner("Saved " + saved.join(", ") + ".", "success");
+    }
   } catch (e) {
     showBanner("Failed to save support secrets: " + e.message, "error");
   } finally {

@@ -146,7 +146,7 @@ class TestAuth:
             json={"value": SECRET},
             headers=_auth(seeded_app_both["admin_token"]),
         )
-        assert r.status_code == 204, r.text
+        assert r.status_code == 200, r.text
         assert _push(c, [_change(row["id"])]).status_code == 200
         assert _push(c, [], token="wrong-secret-" + "x" * 24).status_code == 401
 

@@ -10,7 +10,10 @@
   /api/admin/support-secrets[/{name}]` (admin-only, write-only: no endpoint
   returns a value; a value shorter than 32 characters is refused with a 400
   instead of being stored and read as unset). An environment variable of the
-  same name still wins. `support.intake_url`, `support.cutover_at` and
+  same name still wins: a `PUT` for a secret the environment sets stores it
+  staged and answers `active: false`, so it can be put in place before the
+  variable is removed, and the card disables that input instead of reporting a
+  rotation that changed nothing. `support.intake_url`, `support.cutover_at` and
   `support.retry_interval` are a new *Support mirror* section of the
   server-config editor; a field an `AGNES_SUPPORT_*` variable sets renders
   read-only, `retry_interval` must be a whole number of minutes (a multiple
@@ -25,4 +28,6 @@
 - **The support bundle and `agnes doctor` report a vault-held secret as
   present** (the support secrets, the Slack tokens, the datasource token), instead of reading the environment alone and
   calling a working secret absent, and say where each support secret resolves
-  from (`support_mirror.secret_sources`: `env` / `vault` / `unset`).
+  from (`support_mirror.secret_sources`: `env` / `vault` / `unset`). A vault
+  row the current `AGNES_VAULT_KEY` cannot decrypt reads `vault` there, as it
+  does in the admin card, not `unset`.

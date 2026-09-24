@@ -11,7 +11,8 @@ NAME is ``AGNES_SUPPORT_INTAKE_SECRET`` (this instance to the tracker) or
 ``AGNES_SUPPORT_PUSH_SECRET`` (the tracker to this instance). The value is
 read from a hidden prompt, never from argv (visible to co-tenants). An
 environment variable of the same name on the server always wins over the
-vault.
+vault: ``set`` for it stores the value staged, and says it is not active
+until that variable is removed.
 """
 
 from __future__ import annotations
@@ -60,9 +61,11 @@ def set_secret(name: str = typer.Argument(..., help="AGNES_SUPPORT_INTAKE_SECRET
     """Store or rotate a support secret (hidden prompt, never on argv)."""
     value = typer.prompt(name, hide_input=True)
     resp = api_put(f"{_API}/{name}", json={"value": value})
-    if resp.status_code not in (200, 204):
+    if resp.status_code != 200:
         _fail(resp)
-    typer.echo(f"{name} stored (encrypted in the server vault). An environment value of the same name still wins.")
+    body = resp.json()
+    state = "active" if body.get("active") else "NOT active"
+    typer.echo(f"{name} stored (encrypted in the server vault), {state}: {body.get('detail', '')}")
 
 
 @admin_support_secret_app.command("clear")

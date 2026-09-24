@@ -90,7 +90,7 @@ def test_a_value_under_the_floor_is_refused_and_says_so(seeded_app, value):
 def test_set_then_status_reports_vault_and_never_the_value(seeded_app):
     client = seeded_app["client"]
     r = client.put(f"{_API}/{_PUSH}", headers=_admin(seeded_app), json={"value": LONG_SECRET})
-    assert r.status_code == 204
+    assert r.status_code == 200
 
     r = client.get(_API, headers=_admin(seeded_app))
     assert LONG_SECRET not in r.text
@@ -126,6 +126,37 @@ def test_env_shadows_the_vault_in_status(seeded_app, monkeypatch):
     client.put(f"{_API}/{_PUSH}", headers=_admin(seeded_app), json={"value": LONG_SECRET})
     monkeypatch.setenv(_PUSH, "e" * 40)
     assert _status(client, _admin(seeded_app))[_PUSH]["source"] == "env"
+
+
+@pytest.mark.parametrize("env_value", ["e" * 40, "too-short"])
+def test_a_write_under_an_env_override_is_staged_and_says_it_is_not_active(seeded_app, monkeypatch, env_value):
+    """The environment wins, so the write is not a rotation, and the answer
+    must not read as one. It is still stored, so a move from the environment
+    to the vault never leaves the mirror without a credential in between."""
+    from app import support_config
+
+    client = seeded_app["client"]
+    monkeypatch.setenv(_PUSH, env_value)
+    r = client.put(f"{_API}/{_PUSH}", headers=_admin(seeded_app), json={"value": LONG_SECRET})
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["active"], body["source"]) == (False, "env")
+    assert body["detail"].startswith("env_override")
+    assert LONG_SECRET not in r.text
+    assert support_config.push_secret() != LONG_SECRET
+
+    monkeypatch.delenv(_PUSH)
+    assert support_config.push_secret() == LONG_SECRET
+    assert client.delete(f"{_API}/{_PUSH}", headers=_admin(seeded_app)).status_code == 204
+
+
+def test_a_write_with_no_override_is_active(seeded_app, monkeypatch):
+    client = seeded_app["client"]
+    monkeypatch.setenv(_PUSH, "   ")  # blank is no override
+    r = client.put(f"{_API}/{_PUSH}", headers=_admin(seeded_app), json={"value": LONG_SECRET})
+    assert r.status_code == 200
+    assert (r.json()["active"], r.json()["source"]) == (True, "vault")
+    assert client.delete(f"{_API}/{_PUSH}", headers=_admin(seeded_app)).status_code == 204
 
 
 def test_a_short_env_value_reads_as_env_but_unusable(seeded_app, monkeypatch):

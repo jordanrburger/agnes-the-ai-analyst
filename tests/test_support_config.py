@@ -687,6 +687,13 @@ class TestTheVaultFallback:
         with pytest.raises(ValueError):
             support_config.parse_cutover("last tuesday")
 
+    def test_an_undecryptable_vault_row_is_an_unusable_vault_secret_not_unset(self, config, vault):
+        """One rule for the admin card and the support bundle: a row that
+        will not decrypt is a broken credential, never a missing one."""
+        vault["AGNES_SUPPORT_PUSH_SECRET"] = UNREADABLE
+        assert support_config.push_secret() == ""
+        assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET") == ("vault", False)
+
     def test_nothing_anywhere_is_unset(self, config):
         assert support_config.secret_status("AGNES_SUPPORT_INTAKE_SECRET")[0] == "unset"
 
