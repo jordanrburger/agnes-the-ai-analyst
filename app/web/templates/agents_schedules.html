@@ -127,22 +127,21 @@
      exactly what is in the way and can clear it. #}
   {% if lapsed_connections %}
   {% set _n = lapsed_connections | length %}
-  <aside class="state-panel state-panel--warn act-conn-card" role="note" aria-labelledby="act-conn-card-title">
-    <span class="state-panel__icon" aria-hidden="true">{{ ico.icon('warning', 22) }}</span>
-    <div class="state-panel__body">
-      <p class="state-panel__title" id="act-conn-card-title">{% if _n == 1 %}Your connection to {{ lapsed_connections[0].name }} has expired{% else %}{{ _n }} connections have expired{% endif %}</p>
-      <p class="state-panel__text">Schedules of agents that reach {{ 'it' if _n == 1 else 'them' }} will fail, or answer without that data, until you sign in again. Reconnecting takes a minute and the next run simply works.</p>
-      <ul class="act-conn-list">
-        {% for c in lapsed_connections %}
-        <li class="act-conn-item">
-          <span class="act-conn-item__name">{{ c.name }}</span>
-          <span class="act-conn-item__n">{{ c.affected }} schedule{{ '' if c.affected == 1 else 's' }} affected</span>
-          <a class="act-conn-item__fix" href="{{ c.href }}">Reconnect <span aria-hidden="true">→</span></a>
-        </li>
-        {% endfor %}
-      </ul>
-    </div>
-  </aside>
+  {#- The SAME panel the Agents tab shows for "Chat is not running" — one
+      component, one height, one button — with the connections named inline
+      in its text rather than listed under it. The button goes to the one
+      connection when there is one, and to My connections as a whole when
+      several have lapsed; each name's own card is one click further there. -#}
+  {%- set _parts = [] -%}
+  {%- for c in lapsed_connections -%}
+    {%- set _ = _parts.append(c.name ~ ' (' ~ c.affected ~ ' schedule' ~ ('' if c.affected == 1 else 's') ~ ')') -%}
+  {%- endfor -%}
+  {{ state.panel('blocked',
+                 ('Your connection to ' ~ lapsed_connections[0].name ~ ' has expired') if _n == 1 else (_n ~ ' connections have expired'),
+                 body=(_parts | join(' · ')) ~ '. ' ~ ('Its' if _n == 1 else 'Their') ~ ' schedules will fail, or answer without that data, until you sign in again.',
+                 cta_label='Reconnect',
+                 cta_href=(lapsed_connections[0].href if _n == 1 else '/me/connections'),
+                 icon='failed', id='act-conn-card') }}
   {% endif %}
 
   {#- Two of the Show filter's counts, disjoint by construction: a paused
@@ -255,11 +254,13 @@
       ) }}
     </div>
   </div>
-  {#- The count and the applied-filter chips are one sentence — "2 of 6,
-      because Agent is Delivery Health" — and read as one only on one line. #}
+  {#- Applied filters as chips on the toolbar's second row, the Library's
+      arrangement: a chip describes what the toolbar did and sits under it.
+      The count describes the list and sits above the list. Hidden until a
+      filter is applied. #}
+  <div class="fbar-chips act-chips" id="act-chips" hidden></div>
   <div class="act-listhead" data-attention-total="{{ attention_total or 0 }}">
     <span class="act-count" id="act-count">{{ schedules | length }} schedule{{ '' if schedules | length == 1 else 's' }}</span>
-    <div class="fbar-chips" id="act-chips" hidden></div>
   </div>
   {{ state.panel('nothing_found', 'No schedules match',
                  body='Try a shorter search, or take a filter off above.',

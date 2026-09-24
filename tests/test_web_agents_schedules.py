@@ -359,7 +359,7 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         html = _get(web_client, admin_cookie)
 
         assert "Your connection to Jira has expired" in html, "no card at the top"
-        assert "1 schedule affected" in html, "the card does not say how much a Reconnect fixes"
+        assert "Jira (1 schedule)" in html, "the notice does not say how much a Reconnect fixes"
         assert 'href="/me/connections?source=src_jira"' in html, "the fix is not one click away"
         assert "Connection to Jira expired" in html, "the Next run cell promised a run that will fail"
         assert "|connection" in html and 'value="connection"' in html, "not findable through the Show filter"
@@ -406,11 +406,12 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         monkeypatch.setattr(svc, "owner_schedules", fake)
         html = _get(web_client, admin_cookie)
 
-        assert html.count('class="state-panel state-panel--warn act-conn-card"') == 1, (
+        assert html.count('id="act-conn-card"') == 1, (
             "one card, however many connections"
         )
         assert "2 connections have expired" in html
-        assert html.count('class="act-conn-item"') == 2, "each connection gets its own line and Reconnect"
+        assert "Jira (1 schedule) · Snowflake (1 schedule)" in html, "each connection is named with its count"
+        assert 'href="/me/connections"' in html, "several lapsed: the button goes to My connections as a whole"
         assert "2 connections expired" in html, "the row should say how many, on one line"
         assert "Connection to Jira expired" not in html, "the row must not stack one line per connection"
 

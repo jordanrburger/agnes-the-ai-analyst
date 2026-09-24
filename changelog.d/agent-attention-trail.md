@@ -40,9 +40,9 @@
   an expired OAuth grant, a removed token — every schedule of an agent that
   reaches it is about to fail or answer without that data, with nobody
   watching. `/agents/schedules` now says so up front, in two places that
-  each say something the other cannot: one warning card at the top listing
-  every lapsed connection with how many schedules it blocks and its own
-  **Reconnect**, and "Connection to X expired · Reconnect" (or "2 connections
+  each say something the other cannot: one notice at the top — the same
+  panel the Agents tab uses — naming every lapsed connection with how many
+  schedules it blocks, with **Reconnect**, and "Connection to X expired · Reconnect" (or "2 connections
   expired") under the next run of every affected schedule. A `Connection
   expired` filter finds them.
 - The summary sentence above the table is gone: the toolbar's Show filter

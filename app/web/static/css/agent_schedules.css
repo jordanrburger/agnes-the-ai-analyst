@@ -184,13 +184,21 @@
 /* ── The opened row ──────────────────────────────────────────────────
    Inset and on the sunken surface so it reads as belonging to the row above
    rather than as another row in the table. */
+/* The opened row is a CHILD of the row above, and says so by position, not
+   by colour: the same surface as every row, the content starting at the
+   schedule NAME's x (past the chevron and the mark, so it hangs off its
+   parent), and a thin rule down its left edge — the tree affordance a file
+   browser or a threaded comment uses. A tinted band did the same job worse:
+   it read as a different surface, and it fought the row highlight. */
 .act-runs > td {
-    padding: 0;
-    background: var(--ds-surface-dim);
+    padding: 0 0 6px;
     border-bottom: 1px solid var(--ds-border);
 }
 .act-runs-inner {
-    padding: 10px 0 14px 34px;
+    /* The cell's own padding + chevron + gap + mark + gap: the name's x. */
+    margin-left: 68px;
+    padding: 8px 0 8px 16px;
+    border-left: 2px solid var(--ds-border);
     font-size: 13px;
     color: var(--ds-text-secondary);
 }
@@ -444,9 +452,11 @@
 @media (max-width: 760px) {
     .act-fbar { flex-wrap: wrap; }
 }
-.act-listhead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 9px; margin: 12px 0 6px; padding: 0 2px; min-height: 22px; }
-.act-listhead #act-chips { margin: 0; justify-content: flex-start; }
-.act-listhead .fbar-chip { height: 22px; }
+/* Chips are the toolbar's second row (the Library's arrangement), so they
+   take the toolbar's left edge; the count is the list's heading. */
+.act-chips { margin: 10px 0 0; justify-content: flex-start; }
+.act-chips .fbar-chip { height: 22px; }
+.act-listhead { display: flex; align-items: center; margin: 12px 0 6px; padding: 0 2px; min-height: 22px; }
 .act-count { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted); }
 
 /* ── "Connection to X expired · Reconnect", under a Next run time ─────────
@@ -457,15 +467,8 @@
 .act-conn-note__txt { color: var(--ds-accent-danger-ink); }
 .act-conn-note__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
 .act-conn-note__fix:hover, .act-conn-note__fix:focus-visible { text-decoration: underline; }
-/* ── The expired-connections card ──────────────────────────────────────────
-   The state panel's own frame and tone, with a LIST in its body: one line per
-   lapsed connection — its name, how many schedules it blocks, and its own
-   Reconnect — so several expiring at once read as one problem with N fixes
-   rather than N repeated sentences. */
-.act-conn-card { margin: 14px 0 0; }
-.act-conn-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.act-conn-item { display: flex; align-items: baseline; gap: 12px; font-size: 13px; }
-.act-conn-item__name { font-weight: 600; color: var(--ds-text-primary); min-width: 0; }
-.act-conn-item__n { color: var(--ds-text-secondary); flex: 1 1 auto; }
-.act-conn-item__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.act-conn-item__fix:hover, .act-conn-item__fix:focus-visible { text-decoration: underline; }
+
+/* The expired-connections notice is the shared state panel, unchanged — it
+   only needs the toolbar's top margin to sit under the tabs like the Agents
+   tab's own notice does. */
+#act-conn-card { margin-top: 14px; }
