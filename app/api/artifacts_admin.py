@@ -17,6 +17,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api.artifacts_models import (
+    ArtifactCodeReview,
+    ArtifactOut,
+    ArtifactUsageResponse,
+    SummariesSettingsResponse,
+)
 from app.artifacts.access import human_id
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
@@ -34,7 +40,7 @@ class TransferOwnershipBody(BaseModel):
     new_owner_user_id: str
 
 
-@router.get("/usage")
+@router.get("/usage", response_model=ArtifactUsageResponse, response_model_exclude_unset=True)
 def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_repo)) -> dict:
     """Stored bytes and version counts per owner and for the instance (spec
     §16) — the visibility that replaced byte quotas. ``bucket`` is best-effort:
@@ -51,7 +57,9 @@ def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_rep
     return report
 
 
-@router.post("/{artifact_id}/transfer-ownership")
+# The handler answers the raw repository row; ``ArtifactOut`` declares no
+# ``password_hash``, which is what keeps the stored hash out of the response.
+@router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
 def transfer_ownership(
     artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
 ) -> dict:
@@ -86,7 +94,7 @@ class CodeReviewDecisionBody(BaseModel):
     version: int | None = Field(default=None, ge=1)
 
 
-@router.post("/{artifact_id}/code-review")
+@router.post("/{artifact_id}/code-review", response_model=ArtifactCodeReview, response_model_exclude_unset=True)
 def decide_code_review(
     artifact_id: str, body: CodeReviewDecisionBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
 ) -> dict:
@@ -163,14 +171,14 @@ def _summaries_settings() -> dict:
     }
 
 
-@router.get("/summaries")
+@router.get("/summaries", response_model=SummariesSettingsResponse, response_model_exclude_unset=True)
 def get_summaries_settings(user: Any = Depends(require_admin)) -> dict:
     """The automatic-summary switch and the model it would use — provider,
     model name and (for an OpenAI-compatible server) its host; never a key."""
     return _summaries_settings()
 
 
-@router.put("/summaries")
+@router.put("/summaries", response_model=SummariesSettingsResponse, response_model_exclude_unset=True)
 def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(require_admin)) -> dict:
     """Turn automatic summaries on or off (`artifacts.summaries.llm_enabled`
     in the writable overlay). Live: the publish path and the job read the

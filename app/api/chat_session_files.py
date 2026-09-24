@@ -78,6 +78,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
+from app.api.artifacts_models import ArtifactOut
 from app.auth.access import require_resource_access
 from app.chat.artifact_harvest import sanitize_filename
 from app.chat.kai_engine_files import (
@@ -1346,7 +1347,9 @@ class PublishSessionFileBody(BaseModel):
 _PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
 
 
-@router.post("/sessions/{chat_id}/files/publish", status_code=201)
+@router.post(
+    "/sessions/{chat_id}/files/publish", status_code=201, response_model=ArtifactOut, response_model_exclude_unset=True
+)
 async def publish_session_file(
     chat_id: str,
     body: PublishSessionFileBody,
@@ -1362,8 +1365,8 @@ async def publish_session_file(
     local filesystem.
     """
     from app.api.artifacts import _service, _translate
-    from app.instance_config import artifacts_config, artifacts_limits
     from app.artifacts.access import human_id
+    from app.instance_config import artifacts_config, artifacts_limits
     from src.artifacts.errors import ArtifactError
 
     def _unsupported_type_415(filename: str) -> HTTPException:

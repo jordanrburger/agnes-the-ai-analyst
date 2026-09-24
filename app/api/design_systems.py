@@ -29,11 +29,17 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api.artifacts_models import (
+    DesignSystemDetail,
+    DesignSystemOut,
+    DesignSystemsListResponse,
+    DesignSystemVersionCreated,
+)
+from app.artifacts.access import human_id, require_person
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
-from app.artifacts.access import human_id, require_person
-from src.audit_helpers import log_safe
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
+from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/design-systems", tags=["design-systems"])
 
@@ -157,7 +163,7 @@ def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
         artifacts_repo().enqueue_blob_deletions(conn, None, keys)
 
 
-@router.get("")
+@router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
 def list_design_systems(
     owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
@@ -165,7 +171,7 @@ def list_design_systems(
     return {"data": repo.list(owner_user_id=owner_id)}
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=DesignSystemOut, response_model_exclude_unset=True)
 def create_design_system(
     body: DesignSystemCreate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
@@ -184,7 +190,7 @@ def create_design_system(
     return ds
 
 
-@router.get("/{ref}")
+@router.get("/{ref}", response_model=DesignSystemDetail, response_model_exclude_unset=True)
 def get_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
     ds = _get_or_404(repo, ref)
     return {
@@ -196,7 +202,7 @@ def get_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any
     }
 
 
-@router.put("/{ref}")
+@router.put("/{ref}", response_model=DesignSystemOut, response_model_exclude_unset=True)
 def update_design_system(
     ref: str, body: DesignSystemUpdate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
@@ -216,7 +222,9 @@ def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: 
     log_safe(user_id=human_id(user), action="design_system.delete", resource=ds["id"], params={"slug": ds["slug"]})
 
 
-@router.post("/{ref}/versions", status_code=201)
+@router.post(
+    "/{ref}/versions", status_code=201, response_model=DesignSystemVersionCreated, response_model_exclude_unset=True
+)
 def submit_bundle_version(
     ref: str, body: BundleSubmit, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
@@ -264,7 +272,7 @@ def submit_bundle_version(
     return {**version, "warnings": warnings}
 
 
-@router.post("/{ref}/fork", status_code=201)
+@router.post("/{ref}/fork", status_code=201, response_model=DesignSystemOut, response_model_exclude_unset=True)
 def fork_design_system(
     ref: str, body: ForkRequest, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:

@@ -41,6 +41,27 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app.api.artifacts_models import (
+    ArtifactCodeReview,
+    ArtifactDataResponse,
+    ArtifactDataSettings,
+    ArtifactDetail,
+    ArtifactDiffJson,
+    ArtifactEmbedCodesResponse,
+    ArtifactListResponse,
+    ArtifactOut,
+    ArtifactReadsResponse,
+    ArtifactRefreshQueued,
+    ArtifactSummarySuggestion,
+    ArtifactTagsResponse,
+    ArtifactTagsUpdateResponse,
+    ArtifactVersion,
+    ArtifactVersionPublished,
+    ArtifactVersionsResponse,
+    ArtifactWebhook,
+    ArtifactWebhooksResponse,
+    DeliveryTestResult,
+)
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
@@ -251,7 +272,7 @@ def _principal_row(principal: Any, row: dict) -> dict:
     return out
 
 
-@router.get("")
+@router.get("", response_model=ArtifactListResponse, response_model_exclude_unset=True)
 def list_artifacts(
     view: ListView = "all",
     status: Literal["draft", "final", "trashed"] | None = None,
@@ -327,7 +348,7 @@ def list_artifacts(
     }
 
 
-@router.get("/tags")
+@router.get("/tags", response_model=ArtifactTagsResponse, response_model_exclude_unset=True)
 def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """The caller's own artifact tags with how many artifacts carry each.
 
@@ -349,7 +370,7 @@ class TagsUpdate(BaseModel):
     remove: list[str] = Field(default_factory=list, max_length=100)
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=ArtifactOut, response_model_exclude_unset=True)
 def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     from app.auth.session_principal import AgentPrincipal
 
@@ -390,13 +411,13 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
 # ---------------------------------------------------------------------------
 # one artifact
 # ---------------------------------------------------------------------------
-@router.get("/{artifact_id}")
+@router.get("/{artifact_id}", response_model=ArtifactDetail, response_model_exclude_unset=True)
 def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     return {**svc._decorated(pub), **svc.head_summary(pub)}
 
 
-@router.patch("/{artifact_id}")
+@router.patch("/{artifact_id}", response_model=ArtifactOut, response_model_exclude_unset=True)
 def update_artifact_settings(
     body: SettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
@@ -410,7 +431,7 @@ def update_artifact_settings(
     return updated
 
 
-@router.put("/{artifact_id}/visibility")
+@router.put("/{artifact_id}/visibility", response_model=ArtifactOut, response_model_exclude_unset=True)
 def set_visibility(body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
@@ -426,7 +447,7 @@ def set_visibility(body: VisibilityUpdate, ctx: Any = Depends(_require_owner), s
     return updated
 
 
-@router.put("/{artifact_id}/password")
+@router.put("/{artifact_id}/password", response_model=ArtifactOut, response_model_exclude_unset=True)
 def set_password(body: PasswordUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
@@ -447,7 +468,7 @@ def clear_password(ctx: Any = Depends(_require_owner), svc: Any = Depends(_servi
     log_safe(user_id=human_id(user), action="artifact.password.clear", resource=pub["id"], params={})
 
 
-@router.post("/{artifact_id}/rotate-link")
+@router.post("/{artifact_id}/rotate-link", response_model=ArtifactOut, response_model_exclude_unset=True)
 def rotate_link(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
@@ -468,7 +489,7 @@ def trash_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_serv
     log_safe(user_id=human_id(user), action="artifact.trash", resource=pub["id"], params={})
 
 
-@router.post("/{artifact_id}/restore")
+@router.post("/{artifact_id}/restore", response_model=ArtifactOut, response_model_exclude_unset=True)
 def restore_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
@@ -492,7 +513,12 @@ def purge_artifact(ctx: Any = Depends(_require_owner), svc: Any = Depends(_servi
 # ---------------------------------------------------------------------------
 # versions
 # ---------------------------------------------------------------------------
-@router.post("/{artifact_id}/versions", status_code=201)
+@router.post(
+    "/{artifact_id}/versions",
+    status_code=201,
+    response_model=ArtifactVersionPublished,
+    response_model_exclude_unset=True,
+)
 def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Publish a new live version — Editors only; the service refuses
     anyone else with a hint to send a document comment instead."""
@@ -521,7 +547,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
     return {**v, **svc.reader_urls(pub)}
 
 
-@router.get("/{artifact_id}/versions")
+@router.get("/{artifact_id}/versions", response_model=ArtifactVersionsResponse, response_model_exclude_unset=True)
 def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from app.artifacts.access import at_least
 
@@ -530,7 +556,7 @@ def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service
     return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
 
 
-@router.get("/{artifact_id}/versions/{number}")
+@router.get("/{artifact_id}/versions/{number}", response_model=ArtifactVersion, response_model_exclude_unset=True)
 def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from src.artifacts.errors import NotFound
 
@@ -541,7 +567,9 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
     return version
 
 
-@router.patch("/{artifact_id}/versions/{number}/summary")
+@router.patch(
+    "/{artifact_id}/versions/{number}/summary", response_model=ArtifactVersion, response_model_exclude_unset=True
+)
 def set_version_summary(
     number: int, body: SummaryUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
@@ -583,7 +611,11 @@ def _check_suggest_rate(user_id: str, per_minute: int) -> None:
         )
 
 
-@router.post("/{artifact_id}/versions/{number}/summary/suggest")
+@router.post(
+    "/{artifact_id}/versions/{number}/summary/suggest",
+    response_model=ArtifactSummarySuggestion,
+    response_model_exclude_unset=True,
+)
 def suggest_version_summary(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Ask the server-side model for a summary + keywords — returned, NOT saved.
 
@@ -631,7 +663,7 @@ def delete_version(number: int, ctx: Any = Depends(_require_read), svc: Any = De
     log_safe(user_id=human_id(user), action="artifact.version.delete", resource=pub["id"], params={"number": number})
 
 
-@router.put("/{artifact_id}/head")
+@router.put("/{artifact_id}/head", response_model=ArtifactOut, response_model_exclude_unset=True)
 def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
@@ -649,7 +681,7 @@ def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: Any = D
     return updated
 
 
-@router.get("/{artifact_id}/diff/{spec}")
+@router.get("/{artifact_id}/diff/{spec}", response_model=ArtifactDiffJson, response_model_exclude_unset=True)
 def diff_versions(
     spec: str,
     fmt: Literal["unified", "json", "html"] = "unified",
@@ -705,7 +737,7 @@ class EmbedCodesBody(BaseModel):
     versions: list[int] = Field(min_length=1, max_length=2)
 
 
-@router.post("/{artifact_id}/embed-codes")
+@router.post("/{artifact_id}/embed-codes", response_model=ArtifactEmbedCodesResponse, response_model_exclude_unset=True)
 def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
     """One-time codes that let the compare modal frame ``/v/{n}/embed``.
 
@@ -787,7 +819,7 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
 # ---------------------------------------------------------------------------
 
 
-@router.put("/{artifact_id}/tags")
+@router.put("/{artifact_id}/tags", response_model=ArtifactTagsUpdateResponse, response_model_exclude_unset=True)
 def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> dict:
     """Set the caller's private tags on one artifact they can read.
 
@@ -815,7 +847,7 @@ def set_my_tags(body: TagsUpdate, ctx: Any = Depends(_require_read)) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{artifact_id}/reads")
+@router.get("/{artifact_id}/reads", response_model=ArtifactReadsResponse, response_model_exclude_unset=True)
 def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Manage-only: recent reads plus the summary counts (spec §3).
 
@@ -834,7 +866,7 @@ def get_reads(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service))
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{artifact_id}/webhooks")
+@router.get("/{artifact_id}/webhooks", response_model=ArtifactWebhooksResponse, response_model_exclude_unset=True)
 def list_webhooks(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     try:
@@ -845,7 +877,9 @@ def list_webhooks(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servi
         raise _translate(exc) from exc
 
 
-@router.post("/{artifact_id}/webhooks", status_code=201)
+@router.post(
+    "/{artifact_id}/webhooks", status_code=201, response_model=ArtifactWebhook, response_model_exclude_unset=True
+)
 def create_webhook(body: WebhookCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
@@ -878,7 +912,9 @@ def delete_webhook(webhook_id: str, ctx: Any = Depends(_require_manage), svc: An
     )
 
 
-@router.post("/{artifact_id}/webhooks/{webhook_id}/test")
+@router.post(
+    "/{artifact_id}/webhooks/{webhook_id}/test", response_model=DeliveryTestResult, response_model_exclude_unset=True
+)
 def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Send one ``kinds: ["test"]`` delivery now; answer how the receiver took it.
 
@@ -916,13 +952,13 @@ class DataSettingsUpdate(BaseModel):
         return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
-@router.get("/{artifact_id}/data-settings")
+@router.get("/{artifact_id}/data-settings", response_model=ArtifactDataSettings, response_model_exclude_unset=True)
 def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
     return svc.data_settings(pub["id"])
 
 
-@router.put("/{artifact_id}/data-settings")
+@router.put("/{artifact_id}/data-settings", response_model=ArtifactDataSettings, response_model_exclude_unset=True)
 def set_data_settings(
     body: DataSettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
@@ -936,7 +972,7 @@ def set_data_settings(
     return updated
 
 
-@router.get("/{artifact_id}/data")
+@router.get("/{artifact_id}/data", response_model=ArtifactDataResponse, response_model_exclude_unset=True)
 def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
@@ -972,7 +1008,12 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     return {**manifest, "snapshots": snapshots}
 
 
-@router.post("/{artifact_id}/data/refresh", status_code=202)
+@router.post(
+    "/{artifact_id}/data/refresh",
+    status_code=202,
+    response_model=ArtifactRefreshQueued,
+    response_model_exclude_unset=True,
+)
 def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Enqueue a ``shared`` refresh under the backing account.
 
@@ -1031,7 +1072,7 @@ def _require_version_exists(pub: dict, version: int | None) -> None:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": f"no live version {version}"})
 
 
-@router.get("/{artifact_id}/code-review")
+@router.get("/{artifact_id}/code-review", response_model=ArtifactCodeReview, response_model_exclude_unset=True)
 def get_code_review(version: int | None = Query(default=None, ge=1), ctx: Any = Depends(_require_manage)) -> dict:
     """The security review ``viewer``-mode data waits for, for one version
     (the head by default): state, findings, reviewer, the admin's note, and
@@ -1044,7 +1085,7 @@ def get_code_review(version: int | None = Query(default=None, ge=1), ctx: Any = 
     return code_review.status(pub, version)
 
 
-@router.post("/{artifact_id}/code-review/rerun")
+@router.post("/{artifact_id}/code-review/rerun", response_model=ArtifactCodeReview, response_model_exclude_unset=True)
 def rerun_code_review(
     body: CodeReviewRerun | None = None, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:

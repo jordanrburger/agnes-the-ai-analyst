@@ -55,6 +55,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
     accessible_collection_ids,
     can_access_collection,
@@ -2932,7 +2933,12 @@ class PublishFileBody(BaseModel):
     design_system: str | None = None
 
 
-@router.post("/{collection_id}/files/{file_id}/publish", status_code=201)
+@router.post(
+    "/{collection_id}/files/{file_id}/publish",
+    status_code=201,
+    response_model=ArtifactOut,
+    response_model_exclude_unset=True,
+)
 def publish_collection_file(
     collection_id: str,
     file_id: str,

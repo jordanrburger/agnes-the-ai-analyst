@@ -217,6 +217,10 @@ def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
         headers=admin_tok,
     )
     assert transfer.status_code == 200 and transfer.json()["owner_user_id"] == "other1"
+    # The route answers the raw repository row; its response model is what
+    # keeps the stored password hash (NULL here, a real hash on a protected
+    # artifact) from ever leaving the process.
+    assert "password_hash" not in transfer.json()
 
     # Ownership actually moved: the old owner loses access, the new one gets it.
     assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).status_code == 404
@@ -258,3 +262,65 @@ def test_design_system_lifecycle(state_backend, seeded_app_both, fake_store):
     deleted = c.delete(f"/api/design-systems/{ds['slug']}", headers=tok)
     assert deleted.status_code == 204
     assert c.get(f"/api/design-systems/{ds['slug']}", headers=tok).status_code == 404
+
+
+def test_routes_no_other_test_reaches_answer_through_their_response_models(state_backend, seeded_app_both):
+    """Every artifact route declares a response model (the typing ratchet),
+    and a model that disagrees with the payload is a 500 at runtime, not a
+    lint error. These routes had no API test of their own, so each is hit
+    once here against real Postgres rows."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    pub = c.post("/api/artifacts", json={"markdown": "# Typed"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    by_share = c.get(f"/api/artifacts/by-share/{pub['share_id']}", headers=tok)
+    assert by_share.status_code == 200, by_share.text
+    assert by_share.json() == {
+        "id": pub["id"],
+        "share_id": pub["share_id"],
+        "title": "Typed",
+        "status": pub["status"],
+        "head_version": 1,
+        "url": pub["url"],
+    }
+
+    visibility = c.put(f"{base}/visibility", json={"visibility": "public"}, headers=tok)
+    assert visibility.status_code == 200, visibility.text
+    assert visibility.json()["visibility"] == "public" and "password_hash" not in visibility.json()
+
+    rotated = c.post(f"{base}/rotate-link", headers=tok)
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["share_id"] != pub["share_id"]
+    assert rotated.json()["created_at"] == pub["created_at"]  # timestamps keep their isoformat() shape
+
+    pinned = c.put(f"{base}/head", json={"mode": "pinned", "number": 1}, headers=tok)
+    assert pinned.status_code == 200, pinned.text
+    assert pinned.json()["head_mode"] == "pinned"
+
+    assert c.patch(base, json={"readership_enabled": True}, headers=tok).status_code == 200
+    from src.artifacts.service import service
+
+    assert service().record_read(artifact_id=pub["id"], version_number=1, user_id="analyst1") is True
+    reads = c.get(f"{base}/reads", headers=tok)
+    assert reads.status_code == 200, reads.text
+    body = reads.json()
+    assert body["summary"]["total"] == 1 and body["summary"]["by_version"] == {"1": 1}
+    assert body["recent"][0]["user_id"] == "analyst1" and body["recent"][0]["source"] == "page"
+    assert body["readers"][0]["kind"] == "user" and body["readers"][0]["opens"] == 1
+
+    ds = c.post("/api/design-systems", json={"slug": "typed", "name": "Typed"}, headers=tok).json()
+    renamed = c.put(f"/api/design-systems/{ds['slug']}", json={"name": "Renamed"}, headers=tok)
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Renamed" and renamed.json()["created_at"] == ds["created_at"]
+    bundle = {
+        "tokens": {"color": {"$type": "color", "bg": {"$value": "#ffffff"}}},
+        "roles": {},
+        "guidance": "# Typed",
+        "components": [],
+    }
+    assert c.post(f"/api/design-systems/{ds['slug']}/versions", json={"bundle": bundle}, headers=tok).status_code == 201
+    fork = c.post(f"/api/design-systems/{ds['slug']}/fork", json={"slug": "typed-fork", "name": "Fork"}, headers=tok)
+    assert fork.status_code == 201, fork.text
+    assert fork.json()["slug"] == "typed-fork" and fork.json()["forked_from"]

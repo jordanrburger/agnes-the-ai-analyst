@@ -37,6 +37,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
+from app.api.artifacts_models import (
+    ArtifactByShareResponse,
+    ArtifactCommentReply,
+    ArtifactCommentsResponse,
+    ArtifactCommentThread,
+)
 from app.artifacts.access import effective_level, human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
@@ -81,7 +87,7 @@ def _with_mine(row: dict, user_id: str) -> dict:
     return {**row, "mine": row.get("author_user_id") == user_id}
 
 
-@router.get("/by-share/{share_id}")
+@router.get("/by-share/{share_id}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
 def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """``{id, share_id, title, status, head_version, url}`` for the artifact
     a reader link points at — only when the caller may read it."""
@@ -98,7 +104,7 @@ def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: 
     }
 
 
-@router.get("/{artifact_id}/comments")
+@router.get("/{artifact_id}/comments", response_model=ArtifactCommentsResponse, response_model_exclude_unset=True)
 def list_comments(
     version: int | None = None,
     status: Literal["open", "addressed", "dismissed"] | None = None,
@@ -121,7 +127,9 @@ def list_comments(
     return out
 
 
-@router.post("/{artifact_id}/comments", status_code=201)
+@router.post(
+    "/{artifact_id}/comments", status_code=201, response_model=ArtifactCommentThread, response_model_exclude_unset=True
+)
 def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
@@ -151,7 +159,9 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
     return _with_mine(thread, human_id(user))
 
 
-@router.get("/{artifact_id}/comments/{thread_id}")
+@router.get(
+    "/{artifact_id}/comments/{thread_id}", response_model=ArtifactCommentThread, response_model_exclude_unset=True
+)
 def get_comment(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
@@ -161,7 +171,12 @@ def get_comment(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = De
     return _with_mine(thread, human_id(user))
 
 
-@router.post("/{artifact_id}/comments/{thread_id}/replies", status_code=201)
+@router.post(
+    "/{artifact_id}/comments/{thread_id}/replies",
+    status_code=201,
+    response_model=ArtifactCommentReply,
+    response_model_exclude_unset=True,
+)
 def reply_to_thread(
     thread_id: str, body: ReplyCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
@@ -176,7 +191,9 @@ def reply_to_thread(
     return reply
 
 
-@router.patch("/{artifact_id}/comments/{thread_id}")
+@router.patch(
+    "/{artifact_id}/comments/{thread_id}", response_model=ArtifactCommentThread, response_model_exclude_unset=True
+)
 def set_comment_status(
     thread_id: str, body: CommentStatusUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:

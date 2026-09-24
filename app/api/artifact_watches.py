@@ -29,6 +29,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
+from app.api.artifacts_models import (
+    ArtifactWatch,
+    ArtifactWatchesResponse,
+    DeliveryTestResult,
+    MyWatchesResponse,
+    WatchChannel,
+    WatchChannelsResponse,
+)
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -113,7 +121,7 @@ def _person(user: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/me/artifact-watch-channels")
+@router.get("/api/me/artifact-watch-channels", response_model=WatchChannelsResponse, response_model_exclude_unset=True)
 def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Your channels, your default (``default_channel_id``), the surfaces an
     agent channel can deliver to right now (``surfaces``) and why one is not
@@ -122,7 +130,9 @@ def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depend
     return w.list_channels(_person(user))
 
 
-@router.post("/api/me/artifact-watch-channels", status_code=201)
+@router.post(
+    "/api/me/artifact-watch-channels", status_code=201, response_model=WatchChannel, response_model_exclude_unset=True
+)
 def create_watch_channel(
     body: WatchChannelCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
@@ -146,7 +156,9 @@ def create_watch_channel(
     return row
 
 
-@router.patch("/api/me/artifact-watch-channels/{channel_id}")
+@router.patch(
+    "/api/me/artifact-watch-channels/{channel_id}", response_model=WatchChannel, response_model_exclude_unset=True
+)
 def update_watch_channel(
     channel_id: str, body: WatchChannelUpdate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
@@ -173,7 +185,11 @@ def delete_watch_channel(channel_id: str, user: Any = Depends(get_current_user),
     log_safe(user_id=uid, action="artifact.watch_channel.delete", resource=gone["id"], params={})
 
 
-@router.post("/api/me/artifact-watch-channels/{channel_id}/test")
+@router.post(
+    "/api/me/artifact-watch-channels/{channel_id}/test",
+    response_model=DeliveryTestResult,
+    response_model_exclude_unset=True,
+)
 def test_watch_channel(channel_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Send one test through the channel. URL: a signed POST now, answered
     with ``{ok, status_code, error, duration_ms}``. Agent: one real run of the
@@ -204,7 +220,11 @@ class WebhookTestUrl(BaseModel):
     url: str = Field(max_length=2048, description="The receiver to try — it need not be a saved webhook yet.")
 
 
-@router.post("/api/artifacts/{artifact_id}/webhooks/test-url")
+@router.post(
+    "/api/artifacts/{artifact_id}/webhooks/test-url",
+    response_model=DeliveryTestResult,
+    response_model_exclude_unset=True,
+)
 def send_webhook_test_url(
     body: WebhookTestUrl, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
@@ -232,7 +252,7 @@ def send_webhook_test_url(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/me/artifact-watches")
+@router.get("/api/me/artifact-watches", response_model=MyWatchesResponse, response_model_exclude_unset=True)
 def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Every artifact you watch, with its channel and last delivery status."""
     uid = _person(user)
@@ -247,7 +267,9 @@ def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depends(_s
     return {"data": rows}
 
 
-@router.get("/api/artifacts/{artifact_id}/watches")
+@router.get(
+    "/api/artifacts/{artifact_id}/watches", response_model=ArtifactWatchesResponse, response_model_exclude_unset=True
+)
 def list_watches(
     all_users: bool = Query(False, alias="all"),
     ctx: Any = Depends(_require_read),
@@ -277,7 +299,12 @@ def list_watches(
     return {"data": rows, "scope": "own"}
 
 
-@router.post("/api/artifacts/{artifact_id}/watches", status_code=201)
+@router.post(
+    "/api/artifacts/{artifact_id}/watches",
+    status_code=201,
+    response_model=ArtifactWatch,
+    response_model_exclude_unset=True,
+)
 def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Watch this artifact through one of your channels (your default one
     when ``channel`` is omitted)."""

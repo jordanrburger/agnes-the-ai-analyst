@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 
+from app.api.artifacts_models import ArtifactsGcResponse
 from app.auth.access import require_admin
 from src.audit_helpers import client_kind_from_user, log_safe
 
@@ -34,7 +35,7 @@ router = APIRouter(prefix="/api/admin/artifacts", tags=["admin", "artifacts"])
 _GC_JOB_KINDS = ("artifacts-blob-delete", "artifacts-reserved-expire", "artifacts-reconcile")
 
 
-@router.post("/gc", status_code=202)
+@router.post("/gc", status_code=202, response_model=ArtifactsGcResponse, response_model_exclude_unset=True)
 def trigger_artifacts_gc(user: dict = Depends(require_admin)) -> dict:
     """Enqueue the three artifacts GC job kinds.
 
