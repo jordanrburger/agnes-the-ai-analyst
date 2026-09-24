@@ -1157,7 +1157,9 @@ def c10_1(r: Run) -> str:
 def c10_2(r: Run) -> str:
     page = r.admin(r.reader_url("10"))
     menu = open_reader_menu(page)
-    menu.get_by_role("link", name=re.compile(r"^Comment")).click()
+    # Final artifact: the reader menu must not offer commenting at all.
+    need(menu.get_by_role("link", name=re.compile(r"^Comment")).count() == 0, "the reader menu offers 'Comment'")
+    goto(page, r.reader_url("10").rstrip("/") + "/review")
     page.wait_for_load_state("networkidle")
     page.locator("#rv-frame").wait_for()
     page.wait_for_function("() => /\\d+ thread/.test((document.getElementById('rv-count')||{}).textContent||'')")
@@ -1165,7 +1167,7 @@ def c10_2(r: Run) -> str:
     need(not page.locator("#rv-composer").is_visible(), "a comment composer opened")
     need(not page.locator("#rv-doc-composer").is_visible(), "the document comment box is offered")
     need(page.locator("#rv-closed").is_visible(), "no explanation that commenting is closed")
-    return f"no composer; '{norm(page.locator('#rv-closed').inner_text())}'"
+    return f"no Comment in the menu; review page: no composer; '{norm(page.locator('#rv-closed').inner_text())}'"
 
 
 @check("10.3")
