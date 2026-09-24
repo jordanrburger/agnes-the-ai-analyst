@@ -79,7 +79,8 @@
     },
     "assetPath": {
       "type": "string",
-      "pattern": "^(?:/static/|https://)[A-Za-z0-9._~/-]+$"
+      "$comment": "Two separate branches on purpose: one character class after `https://` also accepted `https:///logo.svg`, a hostless URL no image loader can resolve.",
+      "pattern": "^(?:/static/[A-Za-z0-9._~/-]+|https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?)$"
     },
     "colorSet": {
       "$comment": "The full palette: the names colorSetPartial allows, with the nine every Agnes surface resolves made required. One property list, so a name added here is accepted in colorsDark too.",

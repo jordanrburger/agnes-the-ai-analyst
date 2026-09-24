@@ -94,6 +94,14 @@ def test_logo_paths_are_static_or_https(validator):
     assert _errors(validator, doc) == []
     doc["logo"] = {"light": "javascript:alert(1)"}
     assert _errors(validator, doc) != []
+    # One character class after `https://` also matched a URL with no host at
+    # all — accepted here, unloadable everywhere else.
+    for hostless in ("https:///logo.svg", "https://", "https://-bad-.example.com/logo.svg"):
+        doc["logo"] = {"light": hostless}
+        assert _errors(validator, doc) != [], f"{hostless} has no usable host"
+    for good in ("https://cdn.example.com/logo.svg", "https://localhost:8443/logo.svg", "https://example.com"):
+        doc["logo"] = {"light": good}
+        assert _errors(validator, doc) == [], good
 
 
 def test_dark_overrides_share_the_light_vocabulary_and_reject_anything_else(validator):
