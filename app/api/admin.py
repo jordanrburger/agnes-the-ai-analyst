@@ -6509,7 +6509,11 @@ def keboola_freshness_fields(
         "last_check_outcome": None,
         "downloaded_at": None,
     }
-    if (row.get("source_type") or "").lower() != "keboola":
+    # Same ownership rule as the sync path's `_is_keboola_row`: an EMPTY
+    # `source_type` is a legacy Keboola row (the column post-dates the
+    # connector), and the sweep still extracts and stamps it as Keboola —
+    # only an explicitly foreign source is refused the fields.
+    if (row.get("source_type") or "keboola").lower() != "keboola":
         return out
     name = row.get("name")
     sc = kb_sidecar.get(name) if name else None

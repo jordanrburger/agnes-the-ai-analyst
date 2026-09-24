@@ -448,3 +448,29 @@ class TestDevinRoundThree:
         html = Path("app/web/templates/admin_sync.html").read_text(encoding="utf-8")
         assert 'remote: "live (remote)"' in html
         assert "r.effective_sync_schedule || r.sync_schedule" in html
+
+
+class TestDevinRoundFour:
+    def test_legacy_keboola_row_with_empty_source_type_keeps_its_freshness(self):
+        """`_is_keboola_row` reads an empty `source_type` as Keboola (the column
+        post-dates the connector) and the sweep stamps such a row; the listing
+        helper must attach those stamps too, while still refusing an
+        explicitly foreign source."""
+        from app.api.admin import keboola_freshness_fields
+
+        sidecar = {"orders": {"upstream_changed_at": "U", "last_checked_at": "C", "last_check_outcome": "skipped"}}
+        for legacy in (
+            {"name": "orders", "query_mode": "local"},
+            {"name": "orders", "source_type": None, "query_mode": "local"},
+            {"name": "orders", "source_type": "", "query_mode": "local"},
+        ):
+            out = keboola_freshness_fields(legacy, None, sidecar, {"orders": "D"})
+            assert out["downloaded_at"] == "D" and out["last_checked_at"] == "C", legacy
+        foreign = keboola_freshness_fields(
+            {"name": "orders", "source_type": "snowflake", "query_mode": "local"}, None, sidecar, {"orders": "D"}
+        )
+        assert foreign["downloaded_at"] is None and foreign["last_checked_at"] is None
+
+    def test_one_changelog_fragment_for_the_feature(self):
+        frags = sorted(p.name for p in Path("changelog.d").glob("teag-45-refresh-mode*.md"))
+        assert frags == ["teag-45-refresh-mode.md"]
