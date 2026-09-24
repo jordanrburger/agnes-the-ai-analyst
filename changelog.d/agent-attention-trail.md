@@ -39,10 +39,15 @@
   runs as you, so when your connection to a per-user source has lapsed —
   an expired OAuth grant, a removed token — every schedule of an agent that
   reaches it is about to fail or answer without that data, with nobody
-  watching. `/agents/schedules` now says so up front: a notice at the top
-  with **Reconnect**, "Connection to X expired · Reconnect" under the next
-  run of every affected schedule, a `Connection expired` filter, and
-  **Reconnect X** in the row menu and beside Dismiss on a failed run.
+  watching. `/agents/schedules` now says so up front, in two places that
+  each say something the other cannot: one warning card at the top listing
+  every lapsed connection with how many schedules it blocks and its own
+  **Reconnect**, and "Connection to X expired · Reconnect" (or "2 connections
+  expired") under the next run of every affected schedule. A `Connection
+  expired` filter finds them.
+- The summary sentence above the table is gone: the toolbar's Show filter
+  carries the same counts against each option, and the badge already says
+  how many schedules need you.
 - **The badge counts schedules, not runs.** One schedule failing nightly
   against one dead token is one problem, however many mornings it has been
   true; the count climbed to "9+" for it. The rail, the tab and the page's

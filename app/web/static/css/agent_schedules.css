@@ -457,7 +457,15 @@
 .act-conn-note__txt { color: var(--ds-accent-danger-ink); }
 .act-conn-note__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
 .act-conn-note__fix:hover, .act-conn-note__fix:focus-visible { text-decoration: underline; }
-/* A failed run's own way out, beside Dismiss, when its schedule's connection
-   has lapsed — same register as the transcript link it stands in for. */
-.act-run-fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.act-run-fix:hover, .act-run-fix:focus-visible { text-decoration: underline; }
+/* ── The expired-connections card ──────────────────────────────────────────
+   The state panel's own frame and tone, with a LIST in its body: one line per
+   lapsed connection — its name, how many schedules it blocks, and its own
+   Reconnect — so several expiring at once read as one problem with N fixes
+   rather than N repeated sentences. */
+.act-conn-card { margin: 14px 0 0; }
+.act-conn-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.act-conn-item { display: flex; align-items: baseline; gap: 12px; font-size: 13px; }
+.act-conn-item__name { font-weight: 600; color: var(--ds-text-primary); min-width: 0; }
+.act-conn-item__n { color: var(--ds-text-secondary); flex: 1 1 auto; }
+.act-conn-item__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.act-conn-item__fix:hover, .act-conn-item__fix:focus-visible { text-decoration: underline; }

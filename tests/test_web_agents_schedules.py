@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
+from typing import ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
@@ -262,9 +263,27 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
     tool call refused for it need not even fail the run, so this cannot be
     diagnosed afterwards. The page says it up front, with the fix."""
 
-    JIRA_LAPSED = {"id": "src_jira", "name": "Jira", "auth_kind": "oauth", "stored": True, "has_secret": False}
-    GITHUB_OK = {"id": "src_gh", "name": "GitHub", "auth_kind": "oauth", "stored": True, "has_secret": True}
-    NEVER = {"id": "src_never", "name": "Linear", "auth_kind": "oauth", "stored": False, "has_secret": False}
+    JIRA_LAPSED: ClassVar[dict] = {
+        "id": "src_jira",
+        "name": "Jira",
+        "auth_kind": "oauth",
+        "stored": True,
+        "has_secret": False,
+    }
+    GITHUB_OK: ClassVar[dict] = {
+        "id": "src_gh",
+        "name": "GitHub",
+        "auth_kind": "oauth",
+        "stored": True,
+        "has_secret": True,
+    }
+    NEVER: ClassVar[dict] = {
+        "id": "src_never",
+        "name": "Linear",
+        "auth_kind": "oauth",
+        "stored": False,
+        "has_secret": False,
+    }
 
     def test_an_agent_reaching_everything_reports_every_lapsed_connection(self, web_client, admin_cookie):
         from app.services.agent_activity import owner_schedules
@@ -274,7 +293,7 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
 
         result = owner_schedules("admin1", now=NOW, connections=[self.JIRA_LAPSED, self.GITHUB_OK, self.NEVER])
 
-        assert [c["name"] for c in result.lapsed_connections] == ["Jira"]
+        assert [(c["name"], c["affected"]) for c in result.lapsed_connections] == [("Jira", 1)]
         issues = result.rows[0]["connection_issues"]
         assert [(c["name"], c["kind"]) for c in issues] == [("Jira", "expired")], (
             "a working connection and a never-connected one are not warnings for an agent on 'all'"
@@ -328,6 +347,7 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
                 "auth_kind": "oauth",
                 "kind": "expired",
                 "href": "/me/connections?source=src_jira",
+                "affected": 1,
             }
             return svc.OwnerSchedules(
                 rows=[svc._row(base, None, (), [issue], now=NOW)],
@@ -338,21 +358,72 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         monkeypatch.setattr(svc, "owner_schedules", fake)
         html = _get(web_client, admin_cookie)
 
-        assert "Your connection to Jira has expired" in html, "no notice at the top"
+        assert "Your connection to Jira has expired" in html, "no card at the top"
+        assert "1 schedule affected" in html, "the card does not say how much a Reconnect fixes"
         assert 'href="/me/connections?source=src_jira"' in html, "the fix is not one click away"
         assert "Connection to Jira expired" in html, "the Next run cell promised a run that will fail"
-        assert (
-            'data-connection-name="Jira"' in html and 'data-connection-href="/me/connections?source=src_jira"' in html
-        )
         assert "|connection" in html and 'value="connection"' in html, "not findable through the Show filter"
+        assert "act-narrative" not in html, "the summary sentence is back"
 
-    def test_the_script_offers_the_fix_from_the_row_and_the_failed_run(self):
+    def test_several_expired_at_once_read_as_one_card_and_one_line(self, web_client, admin_cookie, monkeypatch):
+        import app.services.agent_activity as svc
+
+        def fake(owner_user_id, *, now=None, connections=None):
+            base = {
+                "id": "s1",
+                "agent_id": "a1",
+                "agent_name": "Delivery Health",
+                "agent_slug": "dh",
+                "agent_is_default": False,
+                "name": "morning-check",
+                "schedule": "daily 06:00",
+                "prompt": "p",
+                "enabled": True,
+                "last_run_at": None,
+            }
+            jira = {
+                "id": "src_jira",
+                "name": "Jira",
+                "auth_kind": "oauth",
+                "kind": "expired",
+                "href": "/me/connections?source=src_jira",
+                "affected": 1,
+            }
+            snow = {
+                "id": "src_snow",
+                "name": "Snowflake",
+                "auth_kind": "oauth",
+                "kind": "expired",
+                "href": "/me/connections?source=src_snow",
+                "affected": 1,
+            }
+            return svc.OwnerSchedules(
+                rows=[svc._row(base, None, (), [jira, snow], now=NOW)],
+                runs_available=True,
+                lapsed_connections=[jira, snow],
+            )
+
+        monkeypatch.setattr(svc, "owner_schedules", fake)
+        html = _get(web_client, admin_cookie)
+
+        assert html.count('class="state-panel state-panel--warn act-conn-card"') == 1, (
+            "one card, however many connections"
+        )
+        assert "2 connections have expired" in html
+        assert html.count('class="act-conn-item"') == 2, "each connection gets its own line and Reconnect"
+        assert "2 connections expired" in html, "the row should say how many, on one line"
+        assert "Connection to Jira expired" not in html, "the row must not stack one line per connection"
+
+    def test_the_script_leaves_reconnect_to_the_two_places_that_own_it(self):
+        """The card and the Next run cell. Not the row menu (it acts on the
+        schedule, and the row already carries the link) and not a failed run's
+        line (that run failed for its own reason; a fix beside it implies a
+        cause nobody established)."""
         from pathlib import Path
 
         js = Path("app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
-        assert 'id: "reconnect"' in js, "the row menu does not offer Reconnect"
-        assert "act-run-fix" in js and "Reconnect " in js, "a failed run does not offer the way out"
-        assert "data-connection-href" in js
+        assert 'id: "reconnect"' not in js
+        assert "act-run-fix" not in js
 
 
 class TestTheBadgeCountsSchedules:
@@ -834,7 +905,8 @@ class TestThePageRendersARecordedRun:
         html = _get(web_client, admin_cookie)
 
         assert "Failed" in html
-        assert "failed last time" in html, "the summary line did not count the failure"
+        # No summary sentence any more — the Show filter carries the count.
+        assert 'data-opt-count="failed">1<' in html, "the Show filter did not count the failure"
 
 
 class TestTheServiceHandsBackOneShape:
@@ -1149,7 +1221,7 @@ class TestEveryUnseenFailureIsFindable:
     sentence, and the opened history.
     """
 
-    OLDER_FAILURE = {
+    OLDER_FAILURE: ClassVar[dict] = {
         "id": "run_old",
         "status": "failed",
         "acknowledged_at": None,
@@ -1159,7 +1231,7 @@ class TestEveryUnseenFailureIsFindable:
         "error_message": "warehouse unreachable",
         "started_at": datetime(2026, 3, 12, 6, 0, tzinfo=UTC),
     }
-    LATEST_SUCCESS = {
+    LATEST_SUCCESS: ClassVar[dict] = {
         "id": "run_new",
         "status": "succeeded",
         "acknowledged_at": None,
@@ -1203,7 +1275,7 @@ class TestEveryUnseenFailureIsFindable:
         assert "act-row--attn" in html, "a Succeeded row hiding an unseen failure carried no mark"
         assert 'data-attention-run-ids="run_old"' in html
         assert "1 earlier needs you" in html, "the Last run cell claimed all was well"
-        assert "1 schedule needs you." in html, "the opening sentence did not lead with what the badge counted"
+        assert 'data-attention-total="1"' in html, "the page does not carry the number the badge shows"
 
     def test_such_a_row_sorts_first(self, web_client, admin_cookie):
         import app.services.agent_activity as svc
@@ -1259,7 +1331,7 @@ class TestDismissMovesEveryCount:
         js = self._js()
         body = js[js.index("function setAttentionTotal") :]
         body = body[: body.index("\n  }\n")]
-        for needle in (".rail-i-attn", ".tab-strip__count", "[data-attn-lede]", "nav-agents"):
+        for needle in (".rail-i-attn", ".tab-strip__count", "nav-agents"):
             assert needle in body, f"setAttentionTotal no longer moves {needle}"
 
     def test_every_dismiss_goes_through_it(self):
@@ -1401,8 +1473,9 @@ class TestADraftAgentsSchedules:
 
         html = _get(web_client, admin_cookie)
 
-        assert "1 is paused." in html
-        assert "1 is waiting on an agent that is still a draft." in html
+        # The Show filter counts them apart — there is no summary sentence.
+        assert 'data-opt-count="paused">1<' in html
+        assert 'data-opt-count="draft">1<' in html
 
 
 class TestTheOpenedRowAgreesWithTheRowAboveIt:

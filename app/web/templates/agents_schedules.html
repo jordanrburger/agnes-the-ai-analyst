@@ -1,6 +1,7 @@
 {% extends "base_index.html" %}
 {% import "macros/_agent_tabs.html" as agent_tabs %}
 {% import "macros/_state.html" as state %}
+{% import "macros/_icon.html" as ico %}
 
 {# Schedules — every schedule the caller owns, across every agent, with when it
    next runs and how its last run went.
@@ -115,59 +116,40 @@
                  body='This deployment doesn’t keep a record of what each run did. Your schedules still run on time, and you can still pause them here — only the history is missing. Ask an admin about turning run history on.') }}
   {% endif %}
 
-  {# A connection that USED to work and no longer does — an expired sign-in,
+  {# ── Expired sign-ins, before the run ────────────────────────────────────
+     A connection that USED to work and no longer does — an expired sign-in,
      a removed token. A scheduled run runs as its owner, so every schedule of
-     an agent that reaches this source is about to fail or answer without
-     that data, and nobody will be present when it does. Said HERE, before
-     the run, with the fix one click away; `blocked`, because the reader can
-     see exactly what is in the way and can clear it. One notice per lapsed
-     connection — usually one. #}
-  {% for c in lapsed_connections %}
-  {{ state.panel('blocked', 'Your connection to ' ~ c.name ~ ' has expired',
-                 body='Schedules whose agent reaches ' ~ c.name ~ ' will fail, or answer without that data, until you sign in again. Reconnecting takes a minute and the next run simply works.',
-                 cta_label='Reconnect', cta_href=c.href, compact=True) }}
-  {% endfor %}
+     an agent that reaches this source is about to fail or answer without that
+     data, and nobody will be present when it does. ONE card for all of them,
+     however many: a stack of one panel per connection repeated its sentence,
+     and what this card adds that the rows cannot is how much each Reconnect
+     fixes — the number of schedules it unblocks. Warn tone: the reader can see
+     exactly what is in the way and can clear it. #}
+  {% if lapsed_connections %}
+  {% set _n = lapsed_connections | length %}
+  <aside class="state-panel state-panel--warn act-conn-card" role="note" aria-labelledby="act-conn-card-title">
+    <span class="state-panel__icon" aria-hidden="true">{{ ico.icon('warning', 22) }}</span>
+    <div class="state-panel__body">
+      <p class="state-panel__title" id="act-conn-card-title">{% if _n == 1 %}Your connection to {{ lapsed_connections[0].name }} has expired{% else %}{{ _n }} connections have expired{% endif %}</p>
+      <p class="state-panel__text">Schedules of agents that reach {{ 'it' if _n == 1 else 'them' }} will fail, or answer without that data, until you sign in again. Reconnecting takes a minute and the next run simply works.</p>
+      <ul class="act-conn-list">
+        {% for c in lapsed_connections %}
+        <li class="act-conn-item">
+          <span class="act-conn-item__name">{{ c.name }}</span>
+          <span class="act-conn-item__n">{{ c.affected }} schedule{{ '' if c.affected == 1 else 's' }} affected</span>
+          <a class="act-conn-item__fix" href="{{ c.href }}">Reconnect <span aria-hidden="true">→</span></a>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </aside>
+  {% endif %}
 
-  {# The sentence before the table, so a good morning costs no reading at all.
-     The /admin/activity page opens the same way (`.obs-narrative`). Computed
-     here rather than in JS: it must be right in the first paint, which is the
-     one thing a person actually reads. #}
-  {#- Counted only over schedules that HAVE a recorded outcome. The first
-      version said "the rest are on track", which swept in schedules that had
-      never run, were still queued, were mid-run or were paused — none of them
-      known to be on track. This is the one line designed to be read INSTEAD of
-      the table, so it is the one line that must not overstate. -#}
-  {% set _ran = schedules | selectattr('last_run') | list %}
-  {% set _failed = _ran | selectattr('last_run.status', 'equalto', 'failed') | list %}
+  {#- Two of the Show filter's counts, disjoint by construction: a paused
+      schedule's own switch is off; one held by a draft is enabled and its
+      AGENT is not finished. Different fixes, so different options. -#}
   {% set _paused = schedules | rejectattr('enabled') | list %}
-  {#- Held back by the AGENT, not by the schedule's own switch: the sweep skips
-      a draft agent's schedules entirely. Counted separately from `_paused` and
-      disjoint from it (enabled rows only), because the two have different
-      fixes — one is the row's own toggle, the other is Mark ready on the
-      agent, and pointing at the wrong one wastes the reader's next click. -#}
   {% set _draft = schedules | selectattr('enabled') | selectattr('agent_is_draft') | list %}
-  {% set _never = schedules | rejectattr('last_run') | selectattr('enabled') | list %}
-  <p class="act-narrative" data-attention-total="{{ attention_total or 0 }}">
-    {#- The badge's own sentence, first: this number is why the reader is
-        here, and the failed-last-time count below is a DIFFERENT number (a
-        schedule can fail last night and be dismissed; another can succeed
-        today over a failure nobody saw). JS keeps this in step with Dismiss
-        (`data-attn-lede`), so the page never says "1 run needs you" beside a
-        list with nothing left to dismiss. -#}
-    {%- if attention_total %}
-      <strong data-attn-lede>{{ attention_total }} schedule{{ 's' if attention_total != 1 }} need{{ 's' if attention_total == 1 }} you.</strong>
-    {%- endif %}
-    {%- if _failed %}
-      {{ _failed | length }} of the {{ _ran | length }} schedule{{ 's' if _ran | length != 1 }} that {{ 'has' if _ran | length == 1 else 'have' }} run failed last time.
-    {%- elif _ran %}
-      All {{ _ran | length }} schedule{{ 's' if _ran | length != 1 }} that {{ 'has' if _ran | length == 1 else 'have' }} run succeeded last time.
-    {%- else %}
-      You have {{ schedules | length }} schedule{{ 's' if schedules | length != 1 }}.
-    {%- endif %}
-    {%- if _never %} {{ _never | length }} {{ "hasn’t" if _never | length == 1 else "haven’t" }} run yet.{% endif %}
-    {%- if _paused %} {{ _paused | length }} {{ 'is' if _paused | length == 1 else 'are' }} paused.{% endif %}
-    {%- if _draft %} {{ _draft | length }} {{ 'is' if _draft | length == 1 else 'are' }} waiting on {{ 'an agent that is' if _draft | length == 1 else 'agents that are' }} still {{ 'a draft' if _draft | length == 1 else 'drafts' }}.{% endif %}
-  </p>
 
   {# ── Search · Filter · Sort ─────────────────────────────────────────────
      The shared `.fbar` toolbar (/chats, /library), driven client-side by
@@ -275,7 +257,7 @@
   </div>
   {#- The count and the applied-filter chips are one sentence — "2 of 6,
       because Agent is Delivery Health" — and read as one only on one line. #}
-  <div class="act-listhead">
+  <div class="act-listhead" data-attention-total="{{ attention_total or 0 }}">
     <span class="act-count" id="act-count">{{ schedules | length }} schedule{{ '' if schedules | length == 1 else 's' }}</span>
     <div class="fbar-chips" id="act-chips" hidden></div>
   </div>
@@ -389,9 +371,14 @@
                   the run, with the fix beside it — a confident "in 6h" over a
                   run that cannot use its data is the one thing this page
                   exists not to do. -#}
-              {%- for c in s.connection_issues %}
+              {%- if s.connection_issues | length == 1 %}{% set c = s.connection_issues[0] %}
               <span class="act-conn-note"><span class="act-conn-note__txt">{{ 'Connection to ' ~ c.name ~ ' expired' if c.kind == 'expired' else c.name ~ ' not connected' }}</span> · <a class="act-conn-note__fix" href="{{ c.href }}">Reconnect</a></span>
-              {%- endfor -%}
+              {%- elif s.connection_issues | length > 1 %}
+              {#- Several at once: one line, to My connections as a whole —
+                  a stack of one line per connection turned the row into a
+                  paragraph, and the card above names each of them. -#}
+              <span class="act-conn-note" title="{{ s.connection_issues | map(attribute='name') | join(', ') }}"><span class="act-conn-note__txt">{{ s.connection_issues | length }} connections expired</span> · <a class="act-conn-note__fix" href="/me/connections">Reconnect</a></span>
+              {%- endif -%}
             {%- elif not s.enabled -%}
               <span class="act-muted">Paused</span>
             {%- elif s.agent_is_draft -%}

@@ -62,7 +62,8 @@ class OwnerSchedules:
     #: an expired OAuth grant with no refresh, a removed personal token. A
     #: scheduled run runs as its owner, so every schedule of an agent that
     #: reaches such a source is about to fail (or answer without that data),
-    #: and nobody is present when it does. Each: `{id, name, auth_kind, href}`.
+    #: and nobody is present when it does. Each: `{id, name, auth_kind, href,
+    #: affected}` — `affected` is how many schedules here reach it.
     lapsed_connections: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -99,6 +100,18 @@ def owner_schedules(
     now = now or datetime.now(UTC)
     rows = agent_schedules_repo().list_for_owner(owner_user_id)
     issues_by_agent, lapsed = _connection_issues(rows, connections or [])
+    # What each Reconnect unblocks — the one number the card adds that the
+    # rows cannot: how many schedules that are GOING TO RUN reach this
+    # connection. A paused schedule, or one held by a draft agent, is not
+    # about to hit anything, and the row carries no warning for it either.
+    for c in lapsed:
+        c["affected"] = sum(
+            1
+            for r in rows
+            if r.get("enabled")
+            and (r.get("agent_status") or "") != "draft"
+            and any(i["id"] == c["id"] for i in issues_by_agent.get(r["agent_id"], ()))
+        )
 
     latest: dict[str, dict[str, Any]] = {}
     # EVERY run still asking for this owner, not only each schedule's newest.

@@ -140,17 +140,10 @@
     } else {
       tail.appendChild(cell("act-run-nolink", "No transcript"));
     }
-    // A failed run of a schedule whose connection has since lapsed: the way
-    // out is not the transcript, it is signing in again. Read off the row —
-    // the run itself does not know which source it needed.
-    var host = document.querySelector('[data-schedule-id="' + run.trigger_ref + '"][data-connection-href]');
-    if (failed && host) {
-      var fix = document.createElement("a");
-      fix.className = "act-run-fix";
-      fix.href = host.dataset.connectionHref;
-      fix.textContent = "Reconnect " + host.dataset.connectionName + " →";
-      tail.appendChild(fix);
-    }
+    // No Reconnect here on purpose. The connection warning belongs to the
+    // NEXT run (the Next run cell, and the card above the table) — a past run
+    // that failed for its own reason ("budget exhausted") must not be given a
+    // fix that implies a cause nobody established.
     row.appendChild(tail);
     return row;
   }
@@ -371,12 +364,12 @@
     }
   }
 
-  /** The page's number, kept in ONE place (`data-attention-total`) and
-   *  restated in three: the rail badge, the Activity tab's count and the
-   *  opening sentence. They are the same fact — the rail's "2" is the reason
-   *  the reader is here — so a Dismiss that moved one and not the others
-   *  left a number pointing at nothing until the next page load, which is
-   *  exactly what the first user to try it saw. */
+  /** The page's number, kept in ONE place (`data-attention-total`, on the
+   *  count line) and restated in two: the rail badge and the Schedules tab's
+   *  count. They are the same fact — the rail's "2" is the reason the reader
+   *  is here — so a Dismiss that moved one and not the other left a number
+   *  pointing at nothing until the next page load, which is exactly what the
+   *  first user to try it saw. */
   function attentionTotal() {
     var p = document.querySelector("[data-attention-total]");
     return p ? parseInt(p.getAttribute("data-attention-total"), 10) || 0 : 0;
@@ -409,11 +402,6 @@
     if (link) {
       if (n) link.setAttribute("aria-label", "Agents — " + label);
       else link.removeAttribute("aria-label");
-    }
-    var lede = document.querySelector("[data-attn-lede]");
-    if (lede) {
-      if (n) lede.textContent = label + ".";
-      else lede.remove();
     }
   }
 
@@ -457,19 +445,9 @@
         // control that claims to fix the row and changes nothing.
         var paused = row.dataset.enabled === "0";
         var needs = row.dataset.needsAttention === "1";
-        var fixHref = row.dataset.connectionHref;
         return [
-        // The fix for the likeliest unattended failure, on the row that is
-        // about to have it: a lapsed sign-in to a source this agent reaches.
-        fixHref
-          ? {
-              id: "reconnect",
-              label: "Reconnect " + (row.dataset.connectionName || "connection"),
-              run: function () {
-                window.location.href = fixHref;
-              },
-            }
-          : null,
+        // No Reconnect in the menu: it acts on a connection, not on this
+        // schedule, and the Next run cell already carries the link on the row.
         // Reachable from the ROW, not only from inside its opened history: the
         // reader arrived here because something needs them, and the action that
         // answers that must not be two clicks behind a disclosure — which on an
