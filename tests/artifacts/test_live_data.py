@@ -157,8 +157,8 @@ def repos(pg_engine, monkeypatch):
 @pytest.fixture
 def svc(repos, store, limits):
     from src.artifacts.service import ArtifactsService
-    from src.repositories.design_systems_pg import DesignSystemsPgRepository
     from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
 
     engine = repos["data"].engine
     return ArtifactsService(
@@ -1245,7 +1245,9 @@ def test_a_viewer_authorization_failure_evicts_the_cached_rows(svc, repos, live,
 
 def test_cached_viewer_rows_are_rechecked_against_current_table_access(svc, repos, live, runner, cache, access):
     """A revoked grant must not keep being answered out of the cache — on a
-    snapshot read, in the manifest, and on a refresh inside the cadence."""
+    snapshot read and in the manifest — and a withheld result does not hold
+    the refresh back behind the cadence: the refresh runs, and the query
+    layer's own denial then evicts the rows."""
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)
     assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
@@ -1255,11 +1257,14 @@ def test_cached_viewer_rows_are_rechecked_against_current_table_access(svc, repo
     assert snapshot["rows"] == [] and "not in your stack" in snapshot["last_error"]
     manifest = {q["name"]: q for q in live.manifest_for(pub, viewer=VIEWER)["queries"]}
     assert manifest["revenue"]["row_count"] == 0 and manifest["revenue"]["last_error"]
+    assert live.next_allowed_at(pub, VIEWER) is None
+    runner.results["SELECT 1 AS n FROM orders"] = _denied()
     again = live.refresh_viewer(pub, viewer=VIEWER)
-    assert again["refreshed"] is False
     assert again["results"]["revenue"]["rows"] == []
 
-    access.denied.clear()  # access restored: the cached rows serve again
+    access.denied.clear()  # access restored: the next refresh serves again
+    del runner.results["SELECT 1 AS n FROM orders"]
+    live.refresh_viewer(pub, viewer=VIEWER)
     assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
 
 

@@ -320,11 +320,21 @@ never fails the others; a transient failure keeps the PREVIOUS snapshot and
 records `last_error`, shown in the reader chrome — an empty result is a
 success (zero rows is an answer), a failure is not silently blanked. An
 AUTHORIZATION failure (the identity may no longer read a table the query
-reads — HTTP 401/403 from the query path) is the exception: the previous
-rows are dropped, not carried forward, and only the reason is kept. Cached
-`viewer` rows are also re-checked against the reader's CURRENT table access
-on every serve, so a revoked grant stops the rows at once rather than when
-the cache expires. A `shared` snapshot answers for the authority that
+reads — HTTP 401/403 from the query path — or a table access policy could
+not be applied, `policy_error` / `policy_mapping_empty`) is the exception:
+the previous rows are dropped, not carried forward, and only the reason is
+kept. Cached `viewer` rows are also re-checked on every serve, so a revoked
+grant stops the rows at once rather than when the cache expires: each result
+records, at refresh time, the registry ids of the tables its statement reads
+(resolved with the query path's own matchers, so a `bq."dataset"."table"`,
+full backtick, `sf.*`, `kbc.*` or Databricks path counts as the registered
+table it names) and the access-policy revision of each (a hash of the policy
+SQL and the reader's email and groups). A serve re-checks the reader's
+current access to every one of those tables and withholds the rows when a
+revision moved; a statement whose tables cannot be resolved caches nothing.
+Carried-forward rows keep the expiry they were first cached with — a failed
+refresh never extends it — and a withheld result, like a failed one, does
+not hold the next refresh back behind the cadence. A `shared` snapshot answers for the authority that
 produced it: it is served only while its backing account and the artifact's
 `data_generation` still match what it was produced under. `data_generation`
 moves only when what PRODUCES the rows changes — the data mode, the backing

@@ -3087,6 +3087,33 @@ def _policied_row_over_physical_source(
     return None
 
 
+def _sf_row_for_path(rows, schema: str, table: str) -> dict | None:
+    """The Snowflake registry row a direct ``sf."schema"."table"`` path names.
+
+    Shared by the execution gate (:func:`_sf_guardrail_inputs`) and the
+    dependency resolver (:func:`resolve_table_dependencies`), so the two can
+    never disagree about which registered table a path reads.
+    """
+    for r in rows:
+        if (r.get("bucket") or "").lower() == schema.lower() and (r.get("source_table") or "").lower() == table.lower():
+            return r
+    return None
+
+
+def _kbc_row_matches_path(row: dict, bucket_l: str, table_l: str) -> bool:
+    """Whether a Keboola registry row is the table ``kbc."bucket"."table"``
+    names (both lowercased). See :func:`_kbc_guardrail_inputs` for why
+    ``source_table`` is normalized; the dependency resolver matches through
+    this same predicate."""
+    from connectors.keboola.storage_api import normalize_source_table
+
+    row_bucket = (row.get("bucket") or "").lower()
+    if row_bucket != bucket_l:
+        return False
+    bare = normalize_source_table(row_bucket, (row.get("source_table") or "").lower())
+    return bare == table_l
+
+
 def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> dict | None:
     """Registry + RBAC gate for direct ``sf."schema"."table"`` paths.
 
@@ -3109,13 +3136,7 @@ def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> d
     for m in SF_PATH.finditer(_mask_comments_for_path_scan(sql)):
         schema_raw = m.group(1).strip('"')
         table_raw = m.group(2).strip('"')
-        row = None
-        for r in repo.list_by_source("snowflake"):
-            if (r.get("bucket") or "").lower() == schema_raw.lower() and (
-                r.get("source_table") or ""
-            ).lower() == table_raw.lower():
-                row = r
-                break
+        row = _sf_row_for_path(repo.list_by_source("snowflake"), schema_raw, table_raw)
         if row is None:
             return {
                 "reason": "sf_path_not_registered",
@@ -3168,7 +3189,6 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
     name (#1189), and a gate that missed those rows would refuse legitimately
     registered tables as unregistered.
     """
-    from connectors.keboola.storage_api import normalize_source_table
     from src.repositories import table_registry_repo
 
     # Scan comment-masked SQL: DuckDB treats `/* … */` as insignificant
@@ -3188,12 +3208,7 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
     accessible_set = set(allowed) if allowed is not None else None
     rows = repo.list_by_source("keboola")
 
-    def _matches(row: dict, bucket_l: str, table_l: str) -> bool:
-        row_bucket = (row.get("bucket") or "").lower()
-        if row_bucket != bucket_l:
-            return False
-        bare = normalize_source_table(row_bucket, (row.get("source_table") or "").lower())
-        return bare == table_l
+    _matches = _kbc_row_matches_path
 
     for m in KBC_PATH.finditer(scan_sql):
         bucket_raw = m.group(1).strip('"')
@@ -3373,6 +3388,184 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
         "default_catalog": default_catalog,
         "parameters": [],
     }
+
+
+class UnresolvedTableDependency(Exception):
+    """A statement names a table the registry cannot account for.
+
+    Raised by :func:`resolve_table_dependencies`; every caller must treat it
+    as "not allowed" — a dependency nobody can name is one nobody can
+    re-check.
+    """
+
+    def __init__(self, reference: str) -> None:
+        self.reference = reference
+        super().__init__(f"could not resolve table reference {reference!r}")
+
+
+#: Remote-extension pseudo-catalogs; each has a path pass of its own below.
+_PATH_PREFIXES = frozenset({"bq", "sf", "kbc", "dbx"})
+
+#: Schemas an unqualified-catalog reference may carry without naming a data
+#: source: the default schema of the master views, and catalog metadata.
+_PLAIN_SCHEMAS = frozenset({"", "main", "information_schema", "pg_catalog"})
+
+#: A three-part dotted identifier, for when DuckDB will not parse a statement
+#: (a backtick BQ path, say). Run over a copy with literals, comments and
+#: backtick segments masked.
+_THREE_PART_PATH = re.compile(
+    r'(?<![\w."])("[^"]+"|[a-z_][\w$]*)\s*\.\s*("[^"]+"|[a-z_][\w$]*)\s*\.\s*("[^"]+"|[a-z_][\w$]*)',
+    re.IGNORECASE,
+)
+
+
+def _sql_qualified_references(sql: str) -> list[tuple[str, str, str]] | None:
+    """``(catalog, schema, table)`` of every table DuckDB's parser sees, all
+    lowercased, or ``None`` when the parse oracle declines (same conditions as
+    :func:`_sql_referenced_names`)."""
+    if len(sql) > _MAX_ORACLE_SQL_CHARS or not _oracle_answers_as_expected():
+        return None
+    try:
+        cursor = _parse_connection().cursor()
+        try:
+            row = cursor.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
+        finally:
+            cursor.close()
+        document = json.loads(row[0]) if row and row[0] else None
+    except Exception:
+        return None
+    if not isinstance(document, dict) or document.get("error"):
+        return None
+    refs: list[tuple[str, str, str]] = []
+    stack = [document]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if node.get("type") == "BASE_TABLE":
+                refs.append(
+                    (
+                        str(node.get("catalog_name") or "").lower(),
+                        str(node.get("schema_name") or "").lower(),
+                        str(node.get("table_name") or "").lower(),
+                    )
+                )
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return refs
+
+
+def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
+    """Registry ids of every table ``sql`` reads, resolved the way execution
+    resolves them — or :class:`UnresolvedTableDependency`.
+
+    The execution path (:func:`run_catalog_query`) never produces a list of
+    the tables it read; it gates each spelling a table can take on its own
+    pass. This walks the same spellings with the same matchers, minus the
+    grant decision, so a caller that must re-check access LATER (the
+    artifacts viewer cache, which serves rows the query produced earlier)
+    re-checks the tables execution actually resolved:
+
+    - a bare registry id or display name (``_sql_reference_test``, the
+      master-view RBAC matcher);
+    - an internal table (``find_internal_refs``);
+    - ``bq."dataset"."table"`` and a full backtick path (``find_by_bq_path``,
+      the BigQuery gate's lookup);
+    - ``sf.*`` / ``kbc.*`` (the Snowflake / Keboola gates' matchers);
+    - a Databricks statement (the Databricks gate's own reference resolution,
+      which also covers warehouse-native qualified names).
+
+    Anything else qualified — a local extract catalog, an unregistered or
+    unmatched path, an unknown schema — raises: a reference this function
+    cannot map to a registry row is one whose access nobody can re-check, so
+    it must not be treated as "no dependencies". A statement DuckDB will not
+    parse falls back to a text scan that is conservative in the same
+    direction.
+
+    ``catalog`` is the table registry (defaults to ``table_registry_repo()``);
+    injected so a caller that already holds one resolves against it.
+    """
+    from src.remote_engines import referenced_remote_rows_among
+
+    repo = catalog if catalog is not None else table_registry_repo()
+    text = _strip_trailing_semicolon_outside_comments(sql.strip())
+    text_lower = text.lower()
+    rows = list(repo.list_all())
+    ids: list[str] = []
+
+    def add(row_id) -> None:
+        if row_id and str(row_id) not in ids:
+            ids.append(str(row_id))
+
+    for rid in find_internal_refs(text):
+        add(rid)
+
+    references = _sql_reference_test(text_lower)
+    for r in rows:
+        rid = str(r.get("id") or "")
+        name = str(r.get("name") or "")
+        if rid and (references(rid.lower()) or (name and references(name.lower()))):
+            add(rid)
+
+    path_scan = _mask_comments_for_path_scan(text)
+    for m in BQ_PATH.finditer(path_scan):
+        bucket, table = m.group(1).strip('"'), m.group(2).strip('"')
+        row = repo.find_by_bq_path(bucket, table)
+        if row is None:
+            raise UnresolvedTableDependency(f"bq.{bucket}.{table}")
+        add(row.get("id"))
+    for m in _BACKTICK_FULL_PATH.finditer(text):
+        ds, table = m.group(2), m.group(3)
+        row = repo.find_by_bq_path(ds, table)
+        if row is None:
+            raise UnresolvedTableDependency(f"{m.group(1)}.{ds}.{table}")
+        add(row.get("id"))
+    sf_rows = [r for r in rows if (r.get("source_type") or "") == "snowflake"]
+    for m in SF_PATH.finditer(path_scan):
+        schema, table = m.group(1).strip('"'), m.group(2).strip('"')
+        row = _sf_row_for_path(sf_rows, schema, table)
+        if row is None:
+            raise UnresolvedTableDependency(f"sf.{schema}.{table}")
+        add(row.get("id"))
+    kbc_rows = [r for r in rows if (r.get("source_type") or "") == "keboola"]
+    for m in KBC_PATH.finditer(path_scan):
+        bucket, table = m.group(1).strip('"'), m.group(2).strip('"')
+        row = next((r for r in kbc_rows if _kbc_row_matches_path(r, bucket.lower(), table.lower())), None)
+        if row is None:
+            raise UnresolvedTableDependency(f"kbc.{bucket}.{table}")
+        add(row.get("id"))
+
+    if "databricks" in referenced_remote_rows_among(text, text_lower, rows):
+        # The statement ships to the warehouse whole, and the Databricks gate
+        # refuses every reference it cannot map -- warehouse-native qualified
+        # names included -- so its resolution is complete on its own.
+        from connectors.databricks.remote import referenced_row_ids
+        from connectors.databricks.semantic_layer import resolve_databricks_settings
+
+        settings = resolve_databricks_settings() or {}
+        dbx_rows = [
+            r for r in rows if (r.get("source_type") or "") == "databricks" and (r.get("query_mode") or "") == "remote"
+        ]
+        dbx_ids = referenced_row_ids(text, dbx_rows, str(settings.get("catalog") or ""))
+        if dbx_ids is None:
+            raise UnresolvedTableDependency("databricks statement")
+        for rid in dbx_ids:
+            add(rid)
+        return ids
+
+    qualified = _sql_qualified_references(text_lower)
+    if qualified is not None:
+        for cat, schema, table in qualified:
+            if cat in _PATH_PREFIXES:
+                continue  # resolved by its path pass above
+            if cat or schema not in _PLAIN_SCHEMAS:
+                raise UnresolvedTableDependency(".".join(p for p in (cat, schema, table) if p))
+    else:
+        masked = mask_backticks(_mask_sql_for_guard(text_lower, mask_comments=True))
+        for m in _THREE_PART_PATH.finditer(masked):
+            if m.group(1).strip('"') not in _PATH_PREFIXES:
+                raise UnresolvedTableDependency(m.group(0))
+    return ids
 
 
 class _PolicyResolutionFailed(Exception):
