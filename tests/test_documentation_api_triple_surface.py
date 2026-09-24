@@ -373,7 +373,7 @@ def test_cli_subcommands_registered():
     single token (a callback-style group registered at the top level, e.g.
     ``agnes search``), or a chain of groups ending in a command
     (``admin semantic coverage tables``). Hidden registrations count — a
-    deprecated alias is still a reachable surface.
+    hidden synonym is still a reachable surface.
     """
     from typer.models import DefaultPlaceholder
 
