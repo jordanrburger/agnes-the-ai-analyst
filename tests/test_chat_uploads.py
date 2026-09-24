@@ -70,6 +70,19 @@ def unauthed_client(data_dir: Path) -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
+@pytest.fixture(autouse=True)
+def _reset_coordination():
+    """The routing lease (``app.chat.routing.owner_of``, TEAG-213) rides the
+    process-wide coordination-backend singleton — same convention as
+    ``tests/test_chat_routing.py``. Reset around every test so one test's
+    ``claim_session`` can never leak into another's chat_id."""
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
 # ---------------------------------------------------------------------------
 # Happy path — data file
 # ---------------------------------------------------------------------------
@@ -429,16 +442,20 @@ def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClie
     """The fallback is not an rtf special case — it is how the check reads a
     content type that carries no information, for whichever kind was asked
     for."""
+    # Real leading bytes for the two kinds TEAG-213 now sniffs (pdf, png) —
+    # content sniffing runs after this extension/content-type fallback and
+    # would otherwise reject these on the merits of their placeholder bytes,
+    # which is not what this test is about.
     accepted = {
-        "document": "report.pdf",
-        "image": "chart.png",
-        "data": "rows.csv",
+        "document": ("report.pdf", b"%PDF-1.4\n"),
+        "image": ("chart.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 10),
+        "data": ("rows.csv", b"x"),
     }
-    for kind, name in accepted.items():
+    for kind, (name, content) in accepted.items():
         resp = client.post(
             "/api/chat/uploads",
             data={"kind": kind},
-            files={"file": (name, io.BytesIO(b"x"), "application/octet-stream")},
+            files={"file": (name, io.BytesIO(content), "application/octet-stream")},
         )
         assert resp.status_code == 200, f"{kind}/{name}: {resp.text}"
     # …and a document kind still refuses a spreadsheet, on the same reading.
@@ -467,13 +484,13 @@ def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClie
     assert resp.status_code == 200, resp.text
 
 
-def test_typeless_rejection_blames_the_extension_not_the_missing_type(client: TestClient) -> None:
-    """A refusal has to name a cause the reader can act on.
-
-    ``application/octet-stream`` is the browser saying it does not know, so
-    quoting it back sends the reader looking for a content type to change —
-    a thing they cannot see and do not control. The extension is the thing
-    they CAN change, and the one the accepted list is written in.
+def test_typeless_rejection_is_plain_language_not_a_stack_trace(client: TestClient) -> None:
+    r"""A refusal has to read like something a person wrote (TEAG-213), not
+    ``kind='document'`` / "rename the file". The client already prefixes the
+    toast with the filename (``chat.js``'s ``showToast(\`${item.uploadName}:
+    ${msg}\`, ...)``), so the server's own message no longer needs to repeat
+    it — but it must still say what IS accepted, and never expose the
+    browser's opaque, uninformative content type as if it were the reason.
     """
     resp = client.post(
         "/api/chat/uploads",
@@ -482,8 +499,9 @@ def test_typeless_rejection_blames_the_extension_not_the_missing_type(client: Te
     )
     assert resp.status_code == 415
     detail = resp.json()["detail"]
-    assert "prog.exe" in detail
-    assert "extension" in detail
+    # No internal wording.
+    assert "kind=" not in detail
+    assert "rename" not in detail.lower()
     # The type the browser could not identify is not offered as the reason.
     assert "application/octet-stream" not in detail
     # Still says what IS accepted, in extensions.
@@ -502,15 +520,12 @@ def test_missing_content_type_is_no_longer_a_way_past_the_check(client: TestClie
     assert resp.status_code == 415, resp.text
 
 
-def test_content_type_rejection_names_reason_and_accepted_list(client: TestClient) -> None:
-    """The 415 detail must name the ACTUAL reason and what IS accepted (#2492).
-
-    Before this, a wrong content type, an oversized file, and a bad filename
-    all read alike to a caller that only sees the status code — and the raw
-    ``detail`` buried the offending MIME type in a wall of other MIME
-    strings. It must name the rejected type in plain terms and enumerate
-    accepted extensions (not raw ``application/vnd...`` strings) for the
-    kind that was requested.
+def test_content_type_rejection_never_leaks_the_raw_mime_string(client: TestClient) -> None:
+    """The 415 detail must read in plain terms and enumerate accepted
+    extensions (#2492, TEAG-213) — never a raw MIME string, whether the
+    browser's own claimed type (the wrong-format case) or the type on the
+    accepted list (nobody types ``application/vnd.openxmlformats...`` by
+    hand).
     """
     resp = client.post(
         "/api/chat/uploads",
@@ -519,8 +534,8 @@ def test_content_type_rejection_names_reason_and_accepted_list(client: TestClien
     )
     assert resp.status_code == 415
     detail = resp.json()["detail"]
-    # Names the actual rejected type.
-    assert "application/x-msdownload" in detail
+    # The browser's own claimed type is never quoted back as the reason.
+    assert "application/x-msdownload" not in detail
     # Lists what IS accepted, in human terms — an extension, not a bare MIME
     # string nobody types by hand.
     assert "pptx" in detail
@@ -528,6 +543,22 @@ def test_content_type_rejection_names_reason_and_accepted_list(client: TestClien
     assert "pdf" in detail
     # Never a raw document MIME string leaking into the "accepted" list.
     assert "application/vnd.openxmlformats" not in detail
+
+
+def test_known_unsupported_shape_gets_a_plain_english_name(client: TestClient) -> None:
+    """A recognized-but-unsupported shape (TEAG-213: an iPhone HEIC photo)
+    gets a specific, plain-English rejection — not the raw extension, not
+    ``kind=image``."""
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "image"},
+        files={"file": ("IMG_4821.heic", io.BytesIO(b"not a real heic but non-empty"), "image/heic")},
+    )
+    assert resp.status_code == 415
+    detail = resp.json()["detail"]
+    assert "HEIC" in detail
+    assert "kind=" not in detail
+    assert "rename" not in detail.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -573,20 +604,27 @@ def test_delivery_warning_absent_for_small_engine_upload(client: TestClient) -> 
     assert resp.json().get("delivery_warning") is None
 
 
-def test_delivery_warning_present_for_big_engine_upload(client: TestClient) -> None:
-    """A file over ``MAX_TURN_UPLOAD_BYTES`` on the engine provider gets a warning.
+def test_delivery_warning_present_for_big_engine_upload_on_a_live_chat(client: TestClient) -> None:
+    """A file over ``MAX_TURN_UPLOAD_BYTES``, on the engine provider, for a
+    ``chat_id`` that actually has a live sandbox right now, gets a warning.
 
     Engine provider pinned explicitly, as above — this is the fix's core
     case: a file too big to ride an engine turn used to succeed silently.
+    TEAG-213 additionally requires a REAL live sandbox for this exact
+    chat_id, claimed here via the same routing lease ``ChatManager`` uses —
+    not merely "some chat_id was sent".
     """
+    from app.chat import routing
     from app.chat.config import ChatConfig
     from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
 
     client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    chat_id = "chat-teag213-live"
+    assert routing.claim_session(chat_id, "gw-test", ttl_s=60) is True
     big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": chat_id},
         files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -599,14 +637,56 @@ def test_delivery_warning_present_for_big_engine_upload(client: TestClient) -> N
 
 def test_delivery_warning_absent_on_docker_provider(client: TestClient) -> None:
     """The docker provider bind-mounts uploads live, so no ceiling applies."""
+    from app.chat import routing
     from app.chat.config import ChatConfig
     from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
 
     client.app.state.chat_config = ChatConfig(provider="docker")
+    chat_id = "chat-teag213-docker"
+    routing.claim_session(chat_id, "gw-test", ttl_s=60)
     big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": chat_id},
+        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json().get("delivery_warning") is None
+
+
+def test_delivery_warning_absent_on_a_brand_new_chat(client: TestClient) -> None:
+    """TEAG-213: the bug this fixes. A brand-new, never-opened chat has no
+    ``chat_id`` yet — the client sends none — so a big upload on the engine
+    provider must NOT warn about a running conversation that doesn't exist.
+    """
+    from app.chat.config import ChatConfig
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},  # no chat_id — the new-chat case
+        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json().get("delivery_warning") is None
+
+
+def test_delivery_warning_absent_for_chat_with_no_live_sandbox(client: TestClient) -> None:
+    """A ``chat_id`` that exists (has history) but has no sandbox live right
+    now must not warn either: the next turn just spawns a fresh sandbox,
+    which pulls the whole workspace tarball, so a big file is fine — "has
+    this chat started" is not the same question as "is a sandbox live for it
+    right now"."""
+    from app.chat.config import ChatConfig
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-teag213-idle-nobody-claimed-this"},
         files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -621,3 +701,100 @@ def test_empty_filename_rejected(client: TestClient) -> None:
         files={"file": ("", io.BytesIO(b"x"), "text/csv")},
     )
     assert resp.status_code in (400, 422), f"expected 4xx, got {resp.status_code}: {resp.text}"
+
+
+# ---------------------------------------------------------------------------
+# Content sniffing — "rename the file" no longer bypasses the check (TEAG-213)
+# ---------------------------------------------------------------------------
+
+
+def test_empty_file_content_rejected(client: TestClient) -> None:
+    """A 0-byte file is rejected outright, for any kind — before this, an
+    empty ``.rtf`` sailed straight through."""
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("notes.rtf", io.BytesIO(b""), "application/rtf")},
+    )
+    assert resp.status_code == 415, resp.text
+    assert "empty" in resp.json()["detail"].lower()
+
+
+def test_heic_renamed_to_jpg_is_still_rejected(client: TestClient, data_dir: Path) -> None:
+    """The exact TEAG-213 bypass: a HEIC photo renamed to ``.jpg`` used to be
+    accepted because the check only ever read the extension. The real bytes
+    (an ISO-BMFF ``ftyp`` box with a HEIC brand) don't match a JPEG's magic
+    bytes, so this must now be refused — and the message should still name
+    what it actually is."""
+    heic_bytes = b"\x00\x00\x00\x18ftypheic" + b"\x00" * 16
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "image"},
+        files={"file": ("vacation.jpg", io.BytesIO(heic_bytes), "image/jpeg")},
+    )
+    assert resp.status_code == 415, resp.text
+    detail = resp.json()["detail"]
+    assert "HEIC" in detail
+    # Never accepted onto disk.
+    from app.chat.workdir import _safe_email_dir
+
+    uploaded = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "vacation.jpg"
+    assert not uploaded.exists()
+
+
+def test_exe_renamed_to_pdf_is_still_rejected(client: TestClient) -> None:
+    """The second TEAG-213 bypass: a Windows executable (``MZ`` header)
+    renamed to ``.pdf`` must fail the PDF signature check, not just sail
+    through on its extension."""
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("invoice.pdf", io.BytesIO(b"MZ" + b"\x00" * 30), "application/pdf")},
+    )
+    assert resp.status_code == 415, resp.text
+
+
+def test_real_pdf_content_is_accepted(client: TestClient) -> None:
+    """The sniff is a check, not a tax: a real PDF still uploads fine."""
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("report.pdf", io.BytesIO(b"%PDF-1.7\n%..."), "application/pdf")},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_svg_content_is_sniffed(client: TestClient) -> None:
+    """SVG is XML text, not a binary signature — a renamed non-SVG file must
+    still be caught, and a real SVG must still upload."""
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "image"},
+        files={"file": ("bad.svg", io.BytesIO(b"MZ" + b"\x00" * 30), "image/svg+xml")},
+    )
+    assert resp.status_code == 415, resp.text
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "image"},
+        files={"file": ("icon.svg", io.BytesIO(b'<?xml version="1.0"?><svg xmlns="x"></svg>'), "image/svg+xml")},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_docx_content_is_not_sniffed(client: TestClient) -> None:
+    """Sniffing is deliberately scoped to images and PDF (TEAG-213) — a DOCX
+    (or PPTX/RTF/DOC) is validated by extension/content-type alone, as
+    before, so placeholder bytes in an otherwise-valid upload still pass."""
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={
+            "file": (
+                "brief.docx",
+                io.BytesIO(b"not a real docx but non-empty"),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert resp.status_code == 200, resp.text

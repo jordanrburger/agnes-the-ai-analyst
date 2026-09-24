@@ -74,6 +74,9 @@ let _uploadStatus = 200;
 let _uploadDetail = "nope";
 let _uploadDeliveryWarning = null;
 let _overlayOpen = false;
+// The sliced IIFE reads this module-level variable (TEAG-213) to decide
+// whether to send chat_id — null here is the "brand-new chat" case.
+let currentChatId = null;
 
 // Stand-ins for chat_errors.js's real requestErrorCopy/requestErrorTone
 // (covered on their own in tests/test_chat_upstream_rate_limit_copy.py).
