@@ -16,6 +16,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
 | Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json`, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
+| Accessibility — legacy | `web/gates/a11y.spec.ts` | For every `spa: true` route, the React page is audited against its Jinja twin and may not raise the count of any WCAG rule. Skipped until the first route flips. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. Edits made any other way (a script, `sed`) do not fire the hook — run the test by hand. |
 
 ## Running locally
@@ -64,6 +65,33 @@ is handled at the other end: a server that never becomes healthy is killed
 rather than left behind, because a live pid that answers nothing is exactly
 what a later `start` would adopt — so that short-circuit now checks health
 too, and refuses instead of handing the gates a wedged server.
+
+A live pid and a healthy port are two facts about what may be two
+processes, so neither check trusts the other. Before `start` reuses a
+running server — and before the readiness loop declares one ready — it asks
+`lsof` which pid actually **listens** on the port, and refuses if that is
+someone else's: a pidfile left by a crashed run, or our own uvicorn losing
+the bind race and dying slowly while another session's server answers every
+probe. Where `lsof` is missing the answer is "cannot tell" and the previous
+behavior stands, rather than a guess that refuses every legitimate reuse.
+Each health probe is bounded (`--connect-timeout 2 --max-time 5`): a
+listener that accepts the connection and never answers would otherwise hold
+`curl` open with no deadline, and since every timeout here counts iterations
+rather than seconds, one such probe would hang `start` straight past the
+readiness deadline it exists to enforce.
+
+### What the gate server is, and what it is not
+
+`serve.sh` starts a server with `LOCAL_DEV_MODE=1`, which seeds the dev user
+as an admin so every admin page renders without minting a cookie — that is
+the whole point: a gate cannot screenshot a page it cannot reach. It is
+also the reason the server is a disposable test fixture and never anything
+else. It binds `127.0.0.1` only, runs with `TESTING=1`, mints an ephemeral
+`JWT_SECRET_KEY` per start, and writes to its own `output/data-<port>`
+directory that the next `start` deletes. Never point it at a real
+`DATA_DIR`, never bind it to another interface, and never leave it running
+after a gate run (`serve.sh stop`) — on a shared or port-forwarded host,
+anyone who can reach the port is an admin on it.
 
 Failures write `web/gates/output/diffs/<mode>-<page>.{a,b,diff}.png` and an
 HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright
@@ -130,7 +158,10 @@ inherits the app's JSON default, so it would be missing from the manifest
 has ever visited. `undeclared_html_routes` closes that: a route whose
 handler builds a `TemplateResponse` or an `HTMLResponse` while declaring
 neither fails the generator and `tests/test_web_pages_manifest.py`, naming
-the route and the missing keyword. A handler that only returns a
+the route and the missing keyword — including under `--write`, which is
+when it matters most: regenerating is what you run after adding a page, and
+the manifest cannot carry the one page it cannot see, so `--write` writes
+the manifest it can and still exits non-zero naming the route. A handler that only returns a
 `RedirectResponse` is an alias, not a page, and is correctly in neither
 list.
 
@@ -245,3 +276,12 @@ Mark the route `spa: true` in `web/spa-routes.json`. The legacy mode then
 compares it to `/_legacy<path>`. The per-page `maxDiffRatio` is measured on
 the first green run and committed with a `reason` naming what differs
 (sub-pixel table rounding, say). It is never raised afterwards.
+
+Both gates flip together. The accessibility gate audits the same pair and
+fails if the React page raises the count of any WCAG rule over its Jinja
+twin — pixels and the accessibility tree are different promises, and a
+rewrite that matches the screenshot can still drop a landmark, a label or a
+heading level. It counts per rule rather than per element on purpose: the
+React page wraps its content in `#agnes-spa`, so every selector
+legitimately differs and a node-by-node comparison would report the wrapper
+as a regression on every rule.

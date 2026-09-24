@@ -141,6 +141,28 @@ def drift(current: dict[str, Any], paths: list[str]) -> tuple[list[str], list[st
     return sorted(want - have), sorted(have - want)
 
 
+def _shown(path: Path) -> str:
+    """Repo-relative where that is possible — this is a message, not a lookup."""
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def report_undeclared(app: Any) -> int:
+    """Name every app/web route that renders HTML without declaring it; 1 if there is one."""
+    undeclared = undeclared_html_routes(app)
+    if not undeclared:
+        return 0
+    print(
+        f"these app/web routes render HTML without declaring it, so they are invisible to this "
+        f"manifest and to the gates: {undeclared}; add response_class=HTMLResponse to each, "
+        f"then run with --write",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write", action="store_true", help="rewrite web/gates/pages.json")
@@ -155,26 +177,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.write:
         PAGES_JSON.parent.mkdir(parents=True, exist_ok=True)
         PAGES_JSON.write_text(json.dumps(merged_manifest(current, paths), indent=2) + "\n", encoding="utf-8")
-        print(f"wrote {len(paths)} pages to {PAGES_JSON.relative_to(REPO_ROOT)}")
-        return 0
+        print(f"wrote {len(paths)} pages to {_shown(PAGES_JSON)}")
+        # An undeclared HTML route is the one page --write cannot fix: it never reaches the
+        # manifest, so stopping here would report a count and a clean exit about a page no
+        # gate covers — to the author who just added it, at the moment they would act on it.
+        return report_undeclared(app)
 
     if current is None:
-        print(f"{PAGES_JSON.relative_to(REPO_ROOT)} is missing; run with --write", file=sys.stderr)
+        print(f"{_shown(PAGES_JSON)} is missing; run with --write", file=sys.stderr)
         return 1
     added, removed = drift(current, paths)
     if added or removed:
         print(f"manifest drift — missing: {added}; stale: {removed}; run with --write", file=sys.stderr)
         return 1
-    undeclared = undeclared_html_routes(app)
-    if undeclared:
-        print(
-            f"these app/web routes render HTML without declaring it, so they are invisible to this "
-            f"manifest and to the gates: {undeclared}; add response_class=HTMLResponse to each, "
-            f"then run with --write",
-            file=sys.stderr,
-        )
+    if report_undeclared(app):
         return 1
-    print(f"{PAGES_JSON.relative_to(REPO_ROOT)} is in step ({len(paths)} pages)")
+    print(f"{_shown(PAGES_JSON)} is in step ({len(paths)} pages)")
     return 0
 
 

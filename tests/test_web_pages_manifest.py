@@ -146,3 +146,46 @@ def test_undeclared_html_routes_catches_a_page_that_forgets_the_response_class(r
 
     assert routes_mod.undeclared_html_routes(app) == ["/reports"]
     assert routes_mod.html_page_paths(app) == ["/proper"]
+
+
+def test_write_still_reports_a_page_that_renders_html_without_declaring_it(
+    routes_mod, monkeypatch, tmp_path, capsys
+) -> None:
+    """Regenerating the manifest is exactly when an invisible page has to be named.
+
+    ``--write`` is what an author runs after adding a page, and an undeclared HTML route is the
+    one page ``--write`` cannot fix: it never reaches ``pages.json``, so the command would print
+    a count and exit 0 about a page no gate covers, and the author would hear about it only from
+    a later pytest run — or from a reviewer.
+    """
+    from fastapi import FastAPI
+    from fastapi.responses import HTMLResponse
+
+    import app.main
+
+    stub = FastAPI()
+
+    def reports():  # renders HTML, declares nothing
+        return templates.TemplateResponse("reports.html", {})  # noqa: F821
+
+    def proper():
+        return HTMLResponse("<p>hi</p>")
+
+    for fn in (reports, proper):
+        fn.__module__ = "app.web.router"
+    stub.get("/reports")(reports)
+    stub.get("/proper", response_class=HTMLResponse)(proper)
+
+    manifest = tmp_path / "pages.json"
+    monkeypatch.setattr(app.main, "create_app", lambda: stub)
+    monkeypatch.setattr(routes_mod, "PAGES_JSON", manifest)
+
+    code = routes_mod.main(["--write"])
+
+    captured = capsys.readouterr()
+    assert manifest.exists(), "--write must still write the manifest it can generate"
+    assert json.loads(manifest.read_text())["pages"] == [
+        {"path": "/proper", "maxDiffRatio": routes_mod.DEFAULT_MAX_DIFF_RATIO, "masks": []}
+    ]
+    assert "/reports" in captured.err, captured.err + captured.out
+    assert code == 1, "an undeclared HTML page is a red result in --write mode too"

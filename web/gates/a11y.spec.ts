@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { loadManifest } from './lib/manifest';
+import { loadManifest, loadSpaRoutes } from './lib/manifest';
+import type { PageEntry } from './lib/manifest';
 import { installClock, settle, gotoPage, runSeed } from './lib/render';
 import {
   A11Y_TAGS, RECORD, RECORDED_REASON, keyOf, loadAllowlist, saveAllowlist, violationKeys,
@@ -10,6 +12,32 @@ import type { AllowEntry } from './lib/allowlist';
 const manifest = loadManifest();
 const allowlist = loadAllowlist();
 const recorded: Record<string, { id: string; target: string; reason: string }[]> = {};
+
+/** Render `path` under `entry`'s settings and return its WCAG findings, one per (rule, node). */
+async function auditPage(page: Page, entry: PageEntry, path: string) {
+  await runSeed(page, entry, manifest);
+  // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
+  // regions from the accessibility tree and would silently exclude them from the axe audit.
+  await installClock(page, entry, manifest);
+  await gotoPage(page, path);
+  await settle(page, entry);
+
+  // `setLegacyMode` is load-bearing, not a compatibility knob. The default
+  // runPartial path walks into EVERY child frame, and a frame sandboxed without
+  // `allow-scripts` — /admin/news's `srcdoc` news preview — can never run the
+  // injected axe, so `analyze()` waits on a reply that never comes: not slow,
+  // hung (unchanged after five minutes). Legacy mode runs `axe.run()` in the
+  // main frame and tests same-origin frames only, which drops nothing we own:
+  // an opaque-origin sandbox and a third-party video embed are the only
+  // cross-origin frames here, neither auditable nor ours to fix. The iframe
+  // ELEMENT stays in scope either way, so `frame-title` still fires on it —
+  // excluding the frame instead would have silently swallowed that finding.
+  const results = await new AxeBuilder({ page })
+    .withTags(A11Y_TAGS)
+    .setLegacyMode(true)
+    .analyze();
+  return violationKeys(results);
+}
 
 test.describe.configure({ mode: RECORD ? 'serial' : 'parallel' });
 
@@ -21,28 +49,7 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
       // test, so without this they would survive every re-record unnoticed.
       if (RECORD && entry.skip) recorded[entry.path] = [];
       test.skip(Boolean(entry.skip), entry.skip);
-      await runSeed(page, entry, manifest);
-      // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
-      // regions from the accessibility tree and would silently exclude them from the axe audit.
-      await installClock(page, entry, manifest);
-      await gotoPage(page, entry.path);
-      await settle(page, entry);
-
-      // `setLegacyMode` is load-bearing, not a compatibility knob. The default
-      // runPartial path walks into EVERY child frame, and a frame sandboxed without
-      // `allow-scripts` — /admin/news's `srcdoc` news preview — can never run the
-      // injected axe, so `analyze()` waits on a reply that never comes: not slow,
-      // hung (unchanged after five minutes). Legacy mode runs `axe.run()` in the
-      // main frame and tests same-origin frames only, which drops nothing we own:
-      // an opaque-origin sandbox and a third-party video embed are the only
-      // cross-origin frames here, neither auditable nor ours to fix. The iframe
-      // ELEMENT stays in scope either way, so `frame-title` still fires on it —
-      // excluding the frame instead would have silently swallowed that finding.
-      const results = await new AxeBuilder({ page })
-        .withTags(A11Y_TAGS)
-        .setLegacyMode(true)
-        .analyze();
-      const found = violationKeys(results);
+      const found = await auditPage(page, entry, entry.path);
       const allowed = allowlist.pages[entry.path] ?? [];
 
       if (RECORD) {
@@ -63,6 +70,43 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
         `${entry.path}: new accessibility violations — fix them; the allowlist only shrinks`).toEqual([]);
       expect(stale.map(keyOf),
         `${entry.path}: allowlist entries that no longer fire — remove them from web/gates/a11y-allowlist.json`).toEqual([]);
+    });
+  }
+});
+
+test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
+  const pairs = loadSpaRoutes().filter((r) => r.spa);
+  test.skip(pairs.length === 0, 'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React');
+  for (const route of pairs) {
+    const entry = manifest.pages.find((p) => p.path === route.path);
+    test(`${route.path} adds no violation over /_legacy${route.path}`, async ({ page }) => {
+      // The per-page allowlist is what RECORD writes; this comparison has no baseline of its
+      // own to record, and the page it audits is already covered by the recording pass.
+      test.skip(RECORD, 'recording writes the per-page baseline; the twin comparison has none');
+      expect(entry, `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`).toBeDefined();
+      test.skip(Boolean(entry!.skip), entry!.skip);
+
+      // Both audits run on the same `page`: `runSeed` and `installClock` are idempotent per
+      // page (render.ts tracks them in WeakSets), so the second navigation inherits the same
+      // seeded state and the same frozen clock the first one measured.
+      const react = await auditPage(page, entry!, route.path);
+      const legacy = await auditPage(page, entry!, `/_legacy${route.path}`);
+
+      // Counted per RULE, not per (rule, node): the React page wraps its content in
+      // `#agnes-spa`, so every selector legitimately differs from the Jinja mirror's and a
+      // key-by-key comparison would report the wrapper as a regression on every rule. What
+      // the SPA plan promises is the count — a rewrite may not introduce a violation the
+      // page it replaces did not have.
+      const byRule = (vs: { id: string }[]) =>
+        vs.reduce<Record<string, number>>((acc, v) => ({ ...acc, [v.id]: (acc[v.id] ?? 0) + 1 }), {});
+      const before = byRule(legacy);
+      const regressions = Object.entries(byRule(react))
+        .filter(([id, count]) => count > (before[id] ?? 0))
+        .map(([id, count]) => `${id}: ${count} on the React page, ${before[id] ?? 0} on the Jinja mirror`);
+
+      expect(regressions,
+        `${route.path}: the React page has accessibility violations its /_legacy Jinja twin does not — `
+        + `fix them before the route ships; the rewrite may not regress accessibility`).toEqual([]);
     });
   }
 });

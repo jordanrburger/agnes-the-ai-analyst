@@ -15,6 +15,10 @@ Key responsibilities:
   read each other's state nor delete each other's database.
 - A server that is alive is not therefore ready: an unhealthy one is reported,
   never adopted, and one that never becomes healthy is not left running.
+- A live pid and a healthy port are two facts about possibly two different
+  processes; ``start`` reports a server only when they are about the same one.
+- Every health probe is bounded, so a listener that never answers fails the
+  command instead of hanging it past any timeout.
 
 Design constraints:
 - No uvicorn: the script resolves it from ``$VIRTUAL_ENV/bin/uvicorn`` first, so
@@ -30,17 +34,20 @@ import socket
 import subprocess
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 SERVE = REPO / "web" / "gates" / "serve.sh"
+# Same lookup the script gets: `run_start` hands it a fixed PATH, so a machine without lsof
+# there is one where serve.sh cannot tell who owns a port and the test has nothing to assert.
+LSOF = next((p for p in ("/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof") if Path(p).exists()), None)
 
 
 class _Health(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802 — BaseHTTPRequestHandler's own spelling
+    def do_GET(self) -> None:  # BaseHTTPRequestHandler's own spelling
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -61,6 +68,63 @@ def occupied_port():
     finally:
         server.shutdown()
         server.server_close()
+
+
+class _Stall(BaseHTTPRequestHandler):
+    """Accepts the request and never answers it — an HTTP listener, not a working server."""
+
+    release = threading.Event()
+
+    def do_GET(self) -> None:  # BaseHTTPRequestHandler's own spelling
+        self.release.wait(120)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def stalled_port():
+    """A port held by a server that accepts /api/health and then goes quiet."""
+    _Stall.release.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Stall)
+    server.daemon_threads = True  # a blocked handler must not hold the interpreter at exit
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        _Stall.release.set()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def live_pid():
+    """A process that is alive and serves nothing: what a wedged or dispossessed server looks like."""
+    proc = subprocess.Popen(["/bin/sh", "-c", "exec sleep 120"])
+    try:
+        yield proc.pid
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+@pytest.fixture
+def planted_pidfile():
+    """Write a pid into the per-port pidfile, the way an earlier `start` would have left it."""
+    written: list[Path] = []
+
+    def plant(port: int, pid: int) -> Path:
+        out = REPO / "web" / "gates" / "output"
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"uvicorn-{port}.pid"
+        path.write_text(f"{pid}\n")
+        written.append(path)
+        return path
+
+    yield plant
+    for path in written:
+        path.unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -112,7 +176,7 @@ def run_start(
     if venv is not None:
         env["VIRTUAL_ENV"] = str(venv)
     return subprocess.run(
-        [str(SERVE), "start"], capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO)
+        [str(SERVE), "start"], capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO), check=False
     )
 
 
@@ -181,26 +245,48 @@ def test_each_port_gets_its_own_data_directory(free_port, tmp_path, stub_venv) -
     assert (out / f"data-{free_port}").is_dir(), sorted(p.name for p in out.glob("data*"))
 
 
-def test_a_live_but_unhealthy_server_is_never_reported_as_ready(free_port, tmp_path) -> None:
+def test_a_live_but_unhealthy_server_is_never_reported_as_ready(free_port, tmp_path, live_pid, planted_pidfile) -> None:
     """`running` means a pid is alive, which is not the same as the gates having a server.
 
     A start that timed out, or a server wedged after binding, leaves exactly this state: the
     next `start` takes the short-circuit, prints "already running" and exits 0, and the gates
     then measure something that never answered /api/health.
     """
-    idle = subprocess.Popen(["/bin/sh", "-c", "exec sleep 120"])
-    out = REPO / "web" / "gates" / "output"
-    out.mkdir(parents=True, exist_ok=True)
-    pidfile = out / f"uvicorn-{free_port}.pid"
-    pidfile.write_text(f"{idle.pid}\n")
-    try:
-        result = run_start(free_port, tmp_path)
-        assert result.returncode != 0, f"reported a server that answers nothing as usable:\n{result.stdout}"
-        assert "stop" in (result.stdout + result.stderr), result.stdout + result.stderr
-    finally:
-        idle.kill()
-        idle.wait()
-        pidfile.unlink(missing_ok=True)
+    planted_pidfile(free_port, live_pid)
+    result = run_start(free_port, tmp_path)
+    assert result.returncode != 0, f"reported a server that answers nothing as usable:\n{result.stdout}"
+    assert "stop" in (result.stdout + result.stderr), result.stdout + result.stderr
+
+
+@pytest.mark.skipif(LSOF is None, reason="without lsof the script cannot tell which process owns the port")
+def test_start_refuses_a_port_its_own_pid_does_not_own(occupied_port, tmp_path, live_pid, planted_pidfile) -> None:
+    """A live pid and a healthy port are two facts, and they can be about two different processes.
+
+    `running` asks only whether the recorded pid still exists; `healthy` asks only whether SOME
+    server answers the port. A gate server that is alive but has lost its port, next to a
+    developer's own instance that took it, satisfies both — and the short-circuit then hands the
+    gates that instance to measure while reporting our own pid as the server.
+    """
+    planted_pidfile(occupied_port, live_pid)
+    result = run_start(occupied_port, tmp_path)
+    assert result.returncode != 0, f"adopted a server that merely answers the port:\n{result.stdout}{result.stderr}"
+    combined = result.stdout + result.stderr
+    assert str(live_pid) in combined, f"the refusal must name the pid it was told to trust:\n{combined}"
+
+
+def test_a_stalled_health_endpoint_cannot_hang_start(stalled_port, tmp_path, live_pid, planted_pidfile) -> None:
+    """The timeout counts iterations of a loop whose probe has no deadline of its own.
+
+    A listener that accepts the connection and never answers blocks curl indefinitely, so neither
+    the readiness timeout nor the cleanup it guards can ever be reached: `start` hangs rather than
+    failing, which is the one outcome a gate runner cannot recover from on its own.
+    """
+    planted_pidfile(stalled_port, live_pid)
+    started = time.monotonic()
+    result = run_start(stalled_port, tmp_path, extra={"AGNES_GATES_READY_TIMEOUT": "3"})
+    elapsed = time.monotonic() - started
+    assert result.returncode != 0, result.stdout
+    assert elapsed < 60, f"the health probe blocked for {elapsed:.0f}s with no deadline"
 
 
 def test_a_server_that_never_becomes_healthy_is_not_left_running(free_port, tmp_path, idle_venv) -> None:

@@ -44,7 +44,29 @@ fi
 
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
-healthy() { curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; }
+# Bounded on purpose. A listener that accepts the connection and never answers holds curl
+# open with no deadline of its own, and every timeout below counts iterations rather than
+# seconds — so one stalled probe would hang `start` past the readiness deadline it is
+# supposed to enforce, instead of killing the server and printing its log.
+healthy() { curl -fsS --connect-timeout 2 --max-time 5 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; }
+# Which pid is LISTENING on $PORT. `lsof` is the only portable way to ask; where it is not
+# installed we return "cannot tell" (exit 1) rather than guess, so the checks below keep
+# their previous behavior instead of refusing every reuse.
+port_owner() { command -v lsof >/dev/null 2>&1 || return 1; lsof -t -i "TCP:$PORT" -sTCP:LISTEN 2>/dev/null | head -1; }
+# True only when we can SEE the port is held by a process other than $1. A health answer is
+# a fact about whoever holds the port, not about our pid: the two can be different processes,
+# and then every green gate is a measurement of someone else's server.
+port_stolen() { local owner; owner="$(port_owner)" || return 1; [ -n "$owner" ] && [ "$owner" != "$1" ]; }
+# Do not leave a server we started behind: a live pid that never answers health is exactly
+# the state the `running` guard above exists for, and the next `start` would inherit it.
+give_up() {
+  echo "$1" >&2
+  kill "$2" 2>/dev/null || true
+  wait "$2" 2>/dev/null || true
+  rm -f "$PIDFILE"
+  tail -40 "$LOG" >&2 || true
+  exit 1
+}
 
 case "${1:-}" in
   start)
@@ -52,8 +74,22 @@ case "${1:-}" in
       # A live pid is not a usable server: a wedged one, or one whose startup timed out
       # before this guard existed, would be adopted here and the gates would run against
       # a server that never answered. Say so and stop rather than hand it to them.
-      if healthy; then echo "gates server already running (pid $(cat "$PIDFILE"))"; exit 0; fi
-      echo "pid $(cat "$PIDFILE") is alive on port $PORT but /api/health does not answer." >&2
+      RUNNING_PID="$(cat "$PIDFILE")"
+      # Health first, ownership second: a healthy answer only proves SOMETHING is serving
+      # this port. If that something is not our pid, the gates would measure the other
+      # session's server — its data, its switches, its session — and report green.
+      if healthy; then
+        if ! port_stolen "$RUNNING_PID"; then
+          echo "gates server already running (pid $RUNNING_PID)"; exit 0
+        fi
+        echo "port $PORT answers /api/health, but it is held by pid $(port_owner), not by" >&2
+        echo "our pid $RUNNING_PID. The gates would measure that server instead of this one." >&2
+        echo "Clear the stale pidfile and give this session a port of its own:" >&2
+        echo "  AGNES_GATES_PORT=$PORT web/gates/serve.sh stop" >&2
+        echo "  AGNES_GATES_PORT=8101 web/gates/serve.sh start" >&2
+        exit 1
+      fi
+      echo "pid $RUNNING_PID is alive on port $PORT but /api/health does not answer." >&2
       echo "Refusing to hand the gates an unhealthy server. Take it down first:" >&2
       echo "  AGNES_GATES_PORT=$PORT web/gates/serve.sh stop" >&2
       exit 1
@@ -93,18 +129,17 @@ case "${1:-}" in
         exit 1
       fi
       if healthy; then
+        # Same reason as the short-circuit above: our pid being alive and the port
+        # answering are two facts about what may be two processes. A server that lost
+        # the bind race keeps running and dying slowly while the other one answers.
+        if port_stolen "$PID"; then
+          give_up "port $PORT is answering, but it is held by pid $(port_owner), not by our pid $PID; killing ours. Tail of $LOG:" "$PID"
+        fi
         echo "gates server ready on http://127.0.0.1:$PORT"; exit 0
       fi
       sleep 1
     done
-    # Take it with us. Left running, it is a live pid that never answers health — which
-    # the next `start` would find, and which is the state the guard above exists for.
-    echo "gates server did not become healthy in ${READY_TIMEOUT}s; killing pid $PID. Tail of $LOG:" >&2
-    kill "$PID" 2>/dev/null || true
-    wait "$PID" 2>/dev/null || true
-    rm -f "$PIDFILE"
-    tail -40 "$LOG" >&2 || true
-    exit 1 ;;
+    give_up "gates server did not become healthy in ${READY_TIMEOUT}s; killing pid $PID. Tail of $LOG:" "$PID" ;;
   stop)
     if running; then kill "$(cat "$PIDFILE")"; echo "stopped"; fi
     rm -f "$PIDFILE" ;;
