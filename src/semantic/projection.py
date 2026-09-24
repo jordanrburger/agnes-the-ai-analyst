@@ -589,17 +589,15 @@ def _synonyms_of(ai_context: Any) -> list[str]:
     return []
 
 
-def _model_synonyms(model: dict) -> list[str] | None:
-    """Model-level and dataset-level `ai_context.synonyms`, combined onto
-    every metric of the model.
+def _model_synonyms(model: dict) -> list[str]:
+    """Model-level `ai_context.synonyms` only — the vocabulary every metric of
+    the model gets regardless of which dataset it is bound to.
 
-    Ossie metrics are declared at model scope and may span multiple datasets
-    (the spec: "Quantifiable measures spanning datasets") — there is no
-    per-dataset metric link to key a narrower cascade off. So a dataset's
-    synonym context enriches the whole model's metrics, the same as the
-    model's own `ai_context.synonyms` — this is "today's behavior" the
-    Keboola importer already has for its (single-dataset-per-metric) shape,
-    generalized to Ossie's cross-dataset one.
+    Deliberately NOT combined with every dataset's synonyms here (TEAG-219):
+    a metric is bound to at most one dataset (`table_id`, resolved per-metric
+    in `project_document`'s metric loop from `custom_extensions[AGNES].dataset`),
+    so a dataset's synonym context belongs only to metrics bound to THAT
+    dataset — see `_dataset_synonyms` — never to every metric in the model.
     """
     combined: list[str] = []
     seen: set[str] = set()
@@ -607,12 +605,62 @@ def _model_synonyms(model: dict) -> list[str] | None:
         if syn not in seen:
             seen.add(syn)
             combined.append(syn)
-    for dataset in model.get("datasets") or []:
-        for syn in _synonyms_of(dataset.get("ai_context")):
-            if syn not in seen:
-                seen.add(syn)
-                combined.append(syn)
+    return combined
+
+
+def _dataset_synonyms(model_synonyms: list[str], dataset: dict) -> list[str] | None:
+    """The synonyms a metric bound to ONE dataset gets: the model's own,
+    plus that dataset's — never another dataset's.
+
+    Replaces unconditionally unioning every dataset's synonyms onto every
+    metric in the model (TEAG-219): with ~20 datasets and 114 synonyms total,
+    every metric carried the whole union and synonyms stopped telling
+    metrics apart at all.
+    """
+    combined = list(model_synonyms)
+    seen = set(combined)
+    for syn in _synonyms_of(dataset.get("ai_context")):
+        if syn not in seen:
+            seen.add(syn)
+            combined.append(syn)
     return combined or None
+
+
+_IDENTIFIER_NAME = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
+
+
+def _looks_like_identifier(name: str) -> bool:
+    """True for a raw column/metric-style id (`actual_hours`), false for
+    anything a human already wrote as a name (spaces, mixed case, punctuation
+    other than `_`).
+
+    Ossie's `Metric` has no display-name field of its own — `name` IS the
+    id — so this is what tells "someone already wrote a title" apart from
+    "this is just the identifier" (TEAG-219).
+    """
+    return bool(_IDENTIFIER_NAME.fullmatch(name))
+
+
+def _humanize_metric_name(name: str) -> str:
+    """`actual_hours` -> `Actual Hours` — the floor for a metric whose model
+    never declared a nicer name, so chat landing's starter questions
+    ("What is {name} right now?") and the catalog never show a bare
+    identifier verbatim (TEAG-219)."""
+    words = [w for w in name.replace("-", "_").split("_") if w]
+    return " ".join(w.capitalize() for w in words) or name
+
+
+def _metric_display_name(metric: dict, metric_name: str) -> str:
+    """A model author may declare an explicit `display_name` through the
+    AGNES `custom_extensions` escape hatch (docs/semantic-layer.md) — that
+    always wins. Otherwise an id-like `name` is humanized; a name already
+    written as a title is left as-is (TEAG-219)."""
+    declared = _agnes_payload(metric).get("display_name")
+    if isinstance(declared, str) and declared.strip():
+        return declared.strip()
+    if _looks_like_identifier(metric_name):
+        return _humanize_metric_name(metric_name)
+    return metric_name
 
 
 def _glossary_entries(model: dict) -> list[dict]:
@@ -727,7 +775,7 @@ def project_document(
         seen_model_keys.add(model_key)
         model_prefixes.add(_scoped_id(source, source_ref, model_key) + "/")
 
-        synonyms = _model_synonyms(model)
+        model_synonyms = _model_synonyms(model)
         constraints = _agnes_payload(model).get("constraints") or []
         # Per model: its own relationships resolve its metrics' JOINs, never a
         # merged pool (a relationship in one model must not satisfy another's).
@@ -737,6 +785,12 @@ def project_document(
         # would restate it as a fact about the metric's own time dimension.
         grain_by_table = {
             (d.get("source") or d.get("name") or ""): _agnes_payload(d).get("grain")
+            for d in model.get("datasets") or []
+        }
+        # A metric's synonyms are scoped to the ONE dataset it is bound to
+        # (see `_dataset_synonyms`) — keyed the same way as `grain_by_table`.
+        synonyms_by_table = {
+            (d.get("source") or d.get("name") or ""): _dataset_synonyms(model_synonyms, d)
             for d in model.get("datasets") or []
         }
 
@@ -757,6 +811,11 @@ def project_document(
             # block on the model list's All-metrics tab still has something to render.
             fragment = sql
             table_id = _agnes_payload(metric).get("dataset") or ""
+            # A metric with no declared binding (`table_id` empty, or one
+            # that names no dataset in this model) cannot be scoped to a
+            # single dataset — it falls back to the model's own synonyms,
+            # never the union of every dataset's (TEAG-219).
+            synonyms = synonyms_by_table.get(table_id, model_synonyms or None)
             if locally_runnable:
                 bound = _bind_metric(sql, table_id, binder, kb_lookups, rel_lookup)
                 if bound is None:
@@ -794,7 +853,7 @@ def project_document(
             metric_repo().create(
                 id=metric_id,
                 name=metric_name,
-                display_name=metric_name,
+                display_name=_metric_display_name(metric, metric_name),
                 category=model_name or "semantic_model",
                 sql=sql,
                 expression=fragment,
