@@ -482,8 +482,16 @@ approved author (no model spend on data that could not be served anyway).
   dynamic code, reflection). A sink whose argument is not a fixed string (or
   a `const` bound to one, or a local `blob:`/`data:` URL), in code that reads
   the live-data helper, and any string-built global access, is a **hard
-  hit**: `flagged` without a model call. A document with no script of its
-  own is approved without one. Everything else is context for the model.
+  hit**: `flagged` without a model call. A document with no active content
+  at all is approved without one — decided by a deliberately over-eager,
+  parser-independent text rule (`active_content_markers`: any `<script`,
+  `on…=` handler, `javascript:`/`vbscript:` URL, `srcdoc`, frame/object/
+  embed, SVG animation, `http-equiv`, `<base>`, link hints, `import(`, CSS
+  expressions, in raw or entity-decoded text), never by whether the scan's
+  HTML parser found a script, because that parser is not a browser
+  (`<script/>` opens a script in a browser; every WHATWG JavaScript MIME
+  type, `text/javascript1.0`–`1.5` included, runs, and an unknown `type` is
+  read as code). Everything else is context for the model.
 - **The model** (the instance's server-side LLM, the same `ai:` resolution
   summaries use) is asked one question — can data from the live-data helper,
   or anything derived from it, leave the reader's page by any means — with
@@ -491,7 +499,9 @@ approved author (no model spend on data that could not be served anyway).
   may lie; safety is never inferred from intent). It answers strict JSON:
   `approve` | `reject` | `unknown`, each finding with a source-to-effect
   trace. A document that fits one chunk goes whole; a larger one goes as its
-  code only, in chunks. **Only HTML/code is sent, never a data row** — the
+  code only, in chunks — unless the raw text shows code the parser did not
+  extract (more `<script` tags than it saw, a handler or script URL with no
+  matching segment), which holds the version for an Admin (`needs_admin`). **Only HTML/code is sent, never a data row** — the
   stored document holds none.
 - **Outcome per version**: `approved` (data flows), `flagged` (any `reject`,
   or a hard scan hit), `needs_admin` (any `unknown`; no model configured;
@@ -528,7 +538,12 @@ the findings with their traces, who checked it (model id, `scan`, or
 *Re-run check*. An Editor may re-run only a failed (`error`), never-run or
 stuck (`pending` for over 15 minutes) check — re-running a `flagged` verdict
 until a model happens to approve it is exactly what the rule prevents; fix
-the code and publish a new version. An **Admin** may re-run any state and
+the code and publish a new version. Each Editor re-run is a model call, so it
+is also bounded: only for a version whose author is an approved live-data
+author (`409 viewer_data_author_not_approved`), not within
+`error_cooldown_seconds` of a failed check (`429 code_review_cooldown`), and
+at most `rerun_limit` times per version per `rerun_window_seconds` (`429
+code_review_rerun_budget`). An **Admin** may re-run any state and
 decides per version with a required reason: **Approve anyway** (also the
 only way to release data when no model is configured or the check is off)
 or **Revoke approval** (back to `needs_admin`). The reason is stored on the
@@ -554,6 +569,9 @@ Group membership uses the existing group tools. Audit:
 | `timeout_seconds` | `120` | the whole review's budget, all chunks |
 | `max_input_chars` | `200000` | more code than this is not reviewed automatically (`needs_admin`) |
 | `chunk_chars` | `60000` | a document up to this size goes to the model whole; larger ones as code chunks |
+| `rerun_limit` | `3` | an Editor's re-runs of one version's check per window (`429 code_review_rerun_budget`); admins are not counted |
+| `rerun_window_seconds` | `86400` | the rolling window for `rerun_limit` |
+| `error_cooldown_seconds` | `600` | no Editor re-run this soon after a failed check (`429 code_review_cooldown`) |
 
 **Known limits — be honest about them.** The scan is a tripwire, not a
 proof: a determined author can write a data flow no pattern follows (values

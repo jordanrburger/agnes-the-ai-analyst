@@ -30,7 +30,12 @@
   (`code_review_pending`/`_flagged`/`_needs_admin`/`_error`) before any query
   runs, and the reader chrome says why. Approvals are bound to the version's
   exact content and the review policy. The Data section shows the check, its
-  findings and *Re-run check*; Admins get *Approve anyway* / *Revoke
+  findings and *Re-run check* (an Editor's re-runs are limited to an
+  approved author's versions, with a cooldown after a failed check and a
+  per-version budget — `artifacts.code_review.rerun_limit` /
+  `rerun_window_seconds` / `error_cooldown_seconds`, `429` when spent);
+  a version is approved without a model only when it holds no active
+  content at all by a conservative text rule. Admins get *Approve anyway* / *Revoke
   approval* with a required, audited reason. `agnes artifact code-review`,
   `agnes admin artifacts code-review`, MCP `artifact_code_review` /
   `admin_artifacts_code_review`. Shared mode is unaffected. See

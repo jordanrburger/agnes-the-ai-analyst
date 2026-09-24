@@ -893,6 +893,35 @@ class ArtifactsPgRepository:
             )
         return bool(result.rowcount)
 
+    def claim_code_review_rerun(self, artifact_id: str, number: int, *, limit: int, window_seconds: int) -> bool:
+        """Spend one of an Editor's ``limit`` re-runs of a LIVE version's
+        review in the rolling ``window_seconds`` (migration ``0158``). A
+        window older than that starts over at this re-run. Atomic: two
+        concurrent claims cannot both take the last one. Returns whether the
+        re-run may go ahead."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """
+                    UPDATE artifact_versions
+                       SET code_review_reruns = CASE
+                               WHEN code_review_rerun_window_at IS NULL
+                                 OR code_review_rerun_window_at < now() - make_interval(secs => :window)
+                               THEN 1 ELSE COALESCE(code_review_reruns, 0) + 1 END,
+                           code_review_rerun_window_at = CASE
+                               WHEN code_review_rerun_window_at IS NULL
+                                 OR code_review_rerun_window_at < now() - make_interval(secs => :window)
+                               THEN now() ELSE code_review_rerun_window_at END
+                     WHERE artifact_id = :pid AND number = :n AND state = 'live'
+                       AND (code_review_rerun_window_at IS NULL
+                            OR code_review_rerun_window_at < now() - make_interval(secs => :window)
+                            OR COALESCE(code_review_reruns, 0) < :limit)
+                    """
+                ),
+                {"pid": artifact_id, "n": number, "window": int(window_seconds), "limit": int(limit)},
+            )
+        return bool(result.rowcount)
+
     def set_code_review_result(
         self,
         artifact_id: str,

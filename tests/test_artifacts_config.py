@@ -46,6 +46,9 @@ def test_artifacts_config_defaults(monkeypatch):
         "code_review_timeout_seconds": 120,
         "code_review_max_input_chars": 200_000,
         "code_review_chunk_chars": 60_000,
+        "code_review_rerun_limit": 3,
+        "code_review_rerun_window_seconds": 86_400,
+        "code_review_error_cooldown_seconds": 600,
     }
 
 
