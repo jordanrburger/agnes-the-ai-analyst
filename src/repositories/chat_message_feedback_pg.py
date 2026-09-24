@@ -58,7 +58,7 @@ class ChatMessageFeedbackPgRepository:
         ``source`` is ``'user'`` for a person's thumb (the default, and every
         pre-0152 row) or ``'external_outcome'`` for what became of an agent
         run's work, which the outcome endpoint files under
-        ``user_id='external:<kind>'`` — so the same ``(turn, user)`` identity
+        ``user_id='external:<run_id>:<kind>'`` — so the same ``(turn, user)`` identity
         makes a re-report of one outcome kind an update, never a second row.
         ``external_ref`` is that outcome's reference (a pull request URL).
         """
@@ -127,7 +127,7 @@ class ChatMessageFeedbackPgRepository:
         verdict revised today on a turn rated last week (review finding).
 
         External-outcome rows are included and LABELLED by their ``source``
-        column (and ``user_id='external:<kind>'``) rather than filtered out:
+        column (and ``user_id='external:<run_id>:<kind>'``) rather than filtered out:
         "an agent's PR was reverted" belongs in the same review queue as a
         thumbs-down, and a reader can tell the two apart.
         """

@@ -380,6 +380,42 @@ class TestFire:
         assert again.json() == {"status": "accepted", "run_id": first.json()["run_id"]}
         assert len(_jobs(env)) == 1
 
+    def test_a_run_row_that_failed_to_record_is_repaired_by_the_retry(self, trig_env, monkeypatch):
+        """The job was queued but the run insert failed: the delivery answers
+        503, and the sender's retry opens the run bound to that same job."""
+        env = trig_env
+        t = _created(env)
+        import app.api.agent_triggers as mod
+        from src.repositories import agent_runs_repo
+
+        real = mod.agent_runs_repo
+        calls = {"n": 0}
+
+        class _FailFirstOpen:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def open_run(self, **kw):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise RuntimeError("run table briefly unavailable")
+                return self._inner.open_run(**kw)
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        monkeypatch.setattr(mod, "agent_runs_repo", lambda: _FailFirstOpen(real()))
+        first = _agnes_fire(env, t, delivery="lost-row")
+        assert first.status_code == 503, first.text
+        assert first.json()["detail"]["code"] == "run_not_recorded"
+        retry = _agnes_fire(env, t, delivery="lost-row")
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["status"] == "duplicate"
+        run = agent_runs_repo().get(retry.json()["run_id"])
+        assert run is not None and run["job_id"]
+        assert len(_jobs(env)) == 1
+        assert agent_runs_repo().get_by_job_id(run["job_id"])["id"] == run["id"]
+
     def test_a_bad_signature_is_401_and_audited(self, trig_env):
         env = trig_env
         t = _created(env)

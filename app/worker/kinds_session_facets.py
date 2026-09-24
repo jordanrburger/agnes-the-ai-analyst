@@ -238,20 +238,35 @@ def _is_external_outcome(entry: dict) -> bool:
     return entry.get("source") == EXTERNAL_OUTCOME_SOURCE
 
 
-def _external_outcome_rating(feedback: Any) -> int | None:
-    """The newest external outcome's rating, or None when there is none.
+def _outcome_run_key(f: dict) -> str:
+    """The run an external-outcome row belongs to. Rows are keyed
+    ``user_id="external:<run_id>:<kind>"`` (``app/api/agent_runtime.py::
+    record_agent_run_outcome``); an older ``external:<kind>`` row has no run
+    and groups under ``""``."""
+    user_id = str(f.get("user_id") or "")
+    parts = user_id.split(":")
+    return parts[1] if len(parts) >= 3 and parts[0] == "external" else ""
 
-    Latest wins, NOT pessimistic like :func:`_feedback_rating`: external
-    outcomes are a timeline of one piece of work — merged then reverted did
-    not land, reopened and merged again did — so an older failure must not
-    outvote the outcome that superseded it. Ordered by ``updated_at`` (a
-    re-report of the same kind rewrites that, not ``created_at``); an entry
-    with no usable timestamp orders below every stamped one, and a tie keeps
-    list order.
+
+def _external_outcome_rating(feedback: Any) -> int | None:
+    """The conversation's external-outcome rating, or None when there is none.
+
+    Two rules, because a conversation can hold several agent runs:
+
+    - **within one run, latest wins** — its outcomes are a timeline of one
+      piece of work (merged then reverted did not land; reopened and merged
+      again did), so an older failure must not outvote the outcome that
+      superseded it. Ordered by ``updated_at`` (a re-report of the same kind
+      rewrites that, not ``created_at``); an entry with no usable timestamp
+      orders below every stamped one, and a tie keeps list order;
+    - **across runs, pessimistic** — independent runs are independent pieces
+      of work, and when report time says nothing about which superseded which,
+      one run whose work failed means the conversation did not fully land.
+      The same safe read :func:`_feedback_rating` takes for human thumbs.
     """
     if not isinstance(feedback, list) or not feedback:
         return None
-    best: tuple[datetime, int, int] | None = None
+    latest: dict[str, tuple[datetime, int, int]] = {}
     floor = datetime.min.replace(tzinfo=UTC)
     for position, f in enumerate(feedback):
         if not isinstance(f, dict) or not _is_external_outcome(f):
@@ -269,9 +284,13 @@ def _external_outcome_rating(feedback: Any) -> int | None:
             # database writes UTC, so read it as UTC rather than raise.
             stamp = stamp.replace(tzinfo=UTC)
         candidate = (stamp, position, rating)
+        key = _outcome_run_key(f)
+        best = latest.get(key)
         if best is None or candidate[:2] >= best[:2]:
-            best = candidate
-    return best[2] if best is not None else None
+            latest[key] = candidate
+    if not latest:
+        return None
+    return min(entry[2] for entry in latest.values())
 
 
 def _feedback_rating(feedback: Any) -> int | None:

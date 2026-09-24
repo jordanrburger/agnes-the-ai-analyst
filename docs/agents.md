@@ -129,6 +129,14 @@ A delivery redelivered with the same id starts no second run — it is answered
 for a transient reason (rate limit, enqueue failure) is not a duplicate and
 may be retried. Delivery history is kept for 30 days.
 
+That retention is also the replay boundary for the `github` verifier. GitHub
+signs only the body, with no timestamp, so the delivery id is the only thing
+that stops a captured delivery being sent again: after 30 days the same signed
+delivery would start a new run. The `agnes` and `linear` verifiers sign a
+timestamp and refuse anything older than five minutes. If a GitHub trigger's
+secret may have leaked with a captured payload, rotate it (`agnes agent trigger
+rotate`); every earlier signature then fails.
+
 Sending an `agnes`-verifier delivery from a script:
 
 ```bash
@@ -196,6 +204,7 @@ curl -sS -X POST "$FIRE_URL" \
 | `429 rate_limited` | the trigger accepted `rate_limit_per_hour` deliveries in the last hour (default 60) |
 | `422 prompt_render_failed` | the template could not be rendered for this payload |
 | `503 enqueue_failed` | the run could not be queued; the sender may retry |
+| `503 run_not_recorded` | the run was queued but its run row could not be written; a retry of the same delivery records it against the same job and never queues a second run |
 
 Every accepted delivery writes an `agent_trigger.fire` audit row, every
 refusal an `agent_trigger.rejected` row — with the trigger, agent, event,

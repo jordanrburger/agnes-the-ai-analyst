@@ -477,11 +477,16 @@ def _existing_run(run_id: str) -> dict[str, Any] | None:
         return None
 
 
-def _open_run(agent: dict[str, Any], trigger_id: str, run_id: str, prompt: str, job_id: str, now: datetime) -> None:
-    """Record the ``agent_runs`` row for a dispatched delivery — the same
-    best-effort shape as a schedule tick
-    (``app/api/agent_schedules.py::_open_run_for_schedule``): recording a
-    run must never be able to stop it."""
+def _job_key(trigger_id: str, delivery_id: str) -> str:
+    return f"agent-trigger:{trigger_id}:{delivery_id}"
+
+
+def _open_run(agent: dict[str, Any], trigger_id: str, run_id: str, prompt: str, job_id: str, now: datetime) -> bool:
+    """Record the ``agent_runs`` row for a dispatched delivery. Recording a
+    run never stops it (the job is already queued), so a failure is
+    reported, not raised: the caller answers ``503`` and the sender's retry
+    repairs the row (:func:`_repair_missing_run`). Returns whether the row
+    now exists."""
     try:
         agent_runs_repo().open_run(
             id=run_id,
@@ -494,11 +499,31 @@ def _open_run(agent: dict[str, Any], trigger_id: str, run_id: str, prompt: str, 
             started_at=now,
         )
     except Exception:
-        logger.warning("agent_trigger %s: could not open an agent_runs row (non-fatal)", trigger_id, exc_info=True)
-        return
+        logger.warning("agent_trigger %s: could not open an agent_runs row", trigger_id, exc_info=True)
+        return False
     from app.chat.agent_run_close import reconcile_run_with_job
 
     reconcile_run_with_job(job_id)
+    return True
+
+
+def _repair_missing_run(agent: dict[str, Any], trigger_id: str, delivery_id: str, run_id: str, now: datetime) -> bool:
+    """A retried delivery whose job was queued but whose run row never landed
+    (the insert failed after enqueue): open the row now, bound to that job.
+    Returns whether the run row exists afterwards."""
+    if _existing_run(run_id) is not None:
+        return True
+    key = _job_key(trigger_id, delivery_id)
+    try:
+        jobs = [j for j in jobs_repo().list_by_idempotency_prefix(key) if j.get("idempotency_key") == key]
+    except Exception:
+        logger.warning("agent_trigger %s: could not look up the job for run %s", trigger_id, run_id, exc_info=True)
+        return False
+    if not jobs:
+        return False
+    job = jobs[0]
+    prompt = str((job.get("payload_json") or {}).get("prompt") or "")
+    return _open_run(agent, trigger_id, run_id, prompt, job["id"], now)
 
 
 @public_router.post("/{trigger_id}/fire", status_code=202)
@@ -550,7 +575,10 @@ async def fire_trigger(trigger_id: str, request: Request):
 
     existing = repo.get_delivery(trigger_id, delivery.delivery_id)
     if existing is not None and existing["status"] == "accepted":
-        return JSONResponse({"status": "duplicate", "run_id": existing.get("run_id")}, status_code=202)
+        dup_run = existing.get("run_id")
+        if dup_run and not _repair_missing_run(agent, trigger_id, delivery.delivery_id, dup_run, now):
+            raise _err(503, "run_not_recorded", "the run was queued but could not be recorded; retry the delivery")
+        return JSONResponse({"status": "duplicate", "run_id": dup_run}, status_code=202)
 
     window_start = now - timedelta(hours=1)
 
@@ -633,7 +661,7 @@ async def fire_trigger(trigger_id: str, request: Request):
                 },
                 "response_format": None,
             },
-            idempotency_key=f"agent-trigger:{trigger_id}:{delivery.delivery_id}",
+            idempotency_key=_job_key(trigger_id, delivery.delivery_id),
         )
     except Exception:
         logger.exception("agent_trigger %s: enqueue failed", trigger_id)
@@ -641,7 +669,7 @@ async def fire_trigger(trigger_id: str, request: Request):
         repo.record_fire(trigger_id, "failed_enqueue", at=now)
         raise _err(503, "enqueue_failed", "the run could not be queued; retry the delivery")
 
-    _open_run(agent, trigger_id, run_id, prompt, job["id"], now)
+    recorded = _open_run(agent, trigger_id, run_id, prompt, job["id"], now)
     repo.record_fire(trigger_id, "accepted", at=now)
     log_safe(
         user_id=None,
@@ -659,4 +687,9 @@ async def fire_trigger(trigger_id: str, request: Request):
         result="success",
         client_ip=trusted_client_ip(request),
     )
+    if not recorded:
+        # The job is queued and will run; only its run row is missing. A 503
+        # makes the sender retry, and the retry's duplicate path opens the row
+        # bound to this same job (`_repair_missing_run`) — never a second job.
+        raise _err(503, "run_not_recorded", "the run was queued but could not be recorded; retry the delivery")
     return JSONResponse({"status": "accepted", "run_id": run_id}, status_code=202)

@@ -2,7 +2,8 @@
 
 A ``chat_message_feedback`` row with ``source='external_outcome'`` (written by
 ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome``) is NOT a human thumb:
-it feeds ``ConversationRecord.external_outcome_rating`` (latest wins), while
+it feeds ``ConversationRecord.external_outcome_rating`` (latest wins per run,
+pessimistic across runs), while
 human rows keep feeding ``explicit_feedback_rating`` (pessimistic merge). The
 late-feedback sweep applies the new rung with no LLM call.
 """
@@ -13,10 +14,10 @@ from app.worker.kinds_session_facets import record_from_conversation, run_sessio
 from tests.test_session_facets_worker import _CONV, _enable, _feedback_at, _stored
 
 
-def _ext(verdict: str, updated_at: str, kind: str = "pr_merged") -> dict:
+def _ext(verdict: str, updated_at: str, kind: str = "pr_merged", run: str = "run_a") -> dict:
     return {
         "verdict": verdict,
-        "user_id": f"external:{kind}",
+        "user_id": f"external:{run}:{kind}",
         "source": "external_outcome",
         "created_at": updated_at,
         "updated_at": updated_at,
@@ -148,3 +149,36 @@ def test_an_external_verdict_row_keeps_the_models_own_diagnosis_on_a_flip(monkey
     row = facets.rows["c1"]
     assert row["failure_type"] == "misunderstanding"
     assert row["failure_detail"] == "Fixed the wrong bug."
+
+
+def test_a_late_report_on_an_older_run_does_not_hide_a_newer_runs_failure():
+    """Run A's PR merges on Wednesday, after run B's PR was closed unmerged on
+    Tuesday. Report time says nothing about which work superseded which, so
+    B's failure still counts: the conversation did not fully land."""
+    conv = dict(
+        _CONV,
+        feedback_json=[
+            _ext("down", "2026-09-02T09:00:00+00:00", "pr_closed", run="run_b"),
+            _ext("up", "2026-09-03T09:00:00+00:00", "pr_merged", run="run_a"),
+        ],
+    )
+    assert record_from_conversation(conv).external_outcome_rating == -1
+
+
+def test_every_run_succeeding_is_a_success():
+    conv = dict(
+        _CONV,
+        feedback_json=[
+            _ext("up", "2026-09-02T09:00:00+00:00", "pr_merged", run="run_b"),
+            _ext("down", "2026-09-01T09:00:00+00:00", "pr_closed", run="run_a"),
+            _ext("up", "2026-09-03T09:00:00+00:00", "custom", run="run_a"),
+        ],
+    )
+    assert record_from_conversation(conv).external_outcome_rating == 1
+
+
+def test_a_legacy_row_without_a_run_groups_on_its_own():
+    legacy = _ext("up", "2026-09-01T09:00:00+00:00")
+    legacy["user_id"] = "external:pr_merged"
+    conv = dict(_CONV, feedback_json=[legacy])
+    assert record_from_conversation(conv).external_outcome_rating == 1

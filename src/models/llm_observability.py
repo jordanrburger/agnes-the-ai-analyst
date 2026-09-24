@@ -113,7 +113,7 @@ class ChatMessageFeedback(Base):
     )
     #: ``'user'`` — a person's thumb — or ``'external_outcome'`` — what became
     #: of an agent run's work, written by the agent-runs outcome endpoint with
-    #: ``user_id='external:<kind>'`` (migration 0152). Session analysis
+    #: ``user_id='external:<run_id>:<kind>'`` (migration 0152). Session analysis
     #: reconciles the two on different rungs.
     source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'user'"))
     #: The outcome's reference (e.g. the pull request URL); NULL for a thumb.

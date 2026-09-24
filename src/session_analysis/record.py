@@ -138,12 +138,12 @@ class ConversationRecord:
     total_tokens: int | None
     total_cost: float | None
     primary_model: str | None
-    #: -1 / +1 from the LATEST ``chat_message_feedback`` row with
+    #: -1 / +1 from the ``chat_message_feedback`` rows with
     #: ``source='external_outcome'`` — what happened to the work after the
     #: conversation (a pull request merged, closed, reverted), reported by
-    #: ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome``. Latest wins, not
-    #: pessimistic: outcomes are a timeline (merged, then reverted, is a
-    #: failure; reopened and merged again is a success). Defaults to None so
+    #: ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome``. Within one run the
+    #: latest wins (a timeline: merged, then reverted, is a failure); across
+    #: runs the merge is pessimistic (independent work). Defaults to None so
     #: a driver without the signal — the analyst corpus — need not know it.
     external_outcome_rating: int | None = None
 

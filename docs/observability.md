@@ -522,7 +522,7 @@ comment). The web chat renders thumbs on every completed assistant bubble
 read the queue with `agnes admin telemetry feedback` (never prints the comment
 text in its table — use `--json` for that). The queue also lists external
 outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),
-labelled by `source='external_outcome'` and `user_id='external:<kind>'`.
+labelled by `source='external_outcome'` and `user_id='external:<run_id>:<kind>'`.
 
 ### Suggested actions
 

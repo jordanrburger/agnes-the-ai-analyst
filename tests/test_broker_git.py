@@ -402,3 +402,40 @@ def test_repo_allowed_matching():
     assert not repo_allowed(["acme/app"], "acme", "app2")
     assert not repo_allowed([], "acme", "app")
     assert not repo_allowed(None, "acme", "app")
+
+
+# ── repository aliases ──────────────────────────────────────────────────────
+#
+# GitHub resolves a repository case-insensitively and renamed repositories by
+# redirect. The allowlist is compared case-insensitively, a `.git` suffix is
+# stripped exactly once, and no redirect is ever followed — so no alternate
+# spelling can reach a repository the allowlist does not name.
+
+
+@pytest.mark.parametrize("spelling", ["ACME/App", "acme/APP.git", "Acme/app"])
+def test_a_case_variant_of_an_allowed_repo_is_the_same_repo(git_env, spelling):
+    tok, agent_id = _seed()
+    git_env.vault.put(agent_id, "github.com", ["acme/app"])
+    r = _call(git_env.app, "GET", f"/api/broker/git/github.com/{spelling}/info/refs?service=git-upload-pack", tok)
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("spelling", ["acme/app.git.git", "acme/app-", "acme/app.", "acme/app_"])
+def test_a_suffixed_alias_is_not_the_allowed_repo(git_env, spelling):
+    tok, agent_id = _seed()
+    git_env.vault.put(agent_id, "github.com", ["acme/app"])
+    r = _call(git_env.app, "GET", f"/api/broker/git/github.com/{spelling}/info/refs?service=git-upload-pack", tok)
+    assert r.status_code in (400, 403), r.text
+    assert git_env.upstream.requests == []
+
+
+def test_a_rename_redirect_is_refused_not_followed(git_env):
+    """An allowed old name GitHub redirects to a renamed repository must not
+    carry the credential to the redirect target."""
+    tok, agent_id = _seed()
+    git_env.vault.put(agent_id, "github.com", ["acme/app"])
+    git_env.upstream.status = 301
+    r = _call(git_env.app, "GET", "/api/broker/git/github.com/acme/app/info/refs?service=git-upload-pack", tok)
+    assert r.status_code == 502
+    assert r.json()["detail"] == "git_upstream_redirect"
+    assert len(git_env.upstream.requests) == 1

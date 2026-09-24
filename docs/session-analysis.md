@@ -208,14 +208,17 @@ to the rule that produced it rather than being a black box:
    `source='external_outcome'`, filed by
    `POST /api/v1/agents/{slug}/runs/{run_id}/outcome` (MCP
    `agent_run_report_outcome`, CLI `agnes agent run outcome`) on the agent
-   run's last turn under `user_id='external:<kind>'` — its pull request
+   run's last turn under `user_id='external:<run_id>:<kind>'` — its pull request
    merged (`success`), closed unmerged or reverted (`failure`), reopened, or
    a `custom` outcome. That is fact about whether the work landed, so it
    outranks every signal read off the conversation itself, a recovered
    error included — but never a person's own thumb (Rule 1). Several
-   outcomes on one conversation are a timeline, not a vote: the **latest**
+   outcomes of ONE run are a timeline, not a vote: that run's **latest**
    wins (merged, then reverted, is a failure; merged again after a reopen is
-   a success). A failure is `behavioral` (the work was wrong, not the
+   a success). Outcomes of DIFFERENT runs in one conversation are
+   independent pieces of work, so they merge pessimistically: one run whose
+   work failed means the conversation did not fully land, however late
+   another run's success was reported. A failure is `behavioral` (the work was wrong, not the
    machinery), carrying the model's own `failure_type` when it gave one,
    else `quality_issue`. The analyst corpus has no agent runs and always
    contributes `None`.
