@@ -52,11 +52,16 @@ export function DigestTable({ digests, filter, loading, loadingText, onEdit, onD
               </td>
             </tr>
           )}
+          {/* The spans and the .row-actions wrapper are not decoration: the shared
+              stylesheet (app/web/static/css/knowledge_digests.css) styles the cells
+              through them, so a row without them renders unlike its Jinja twin. */}
           {rows.map((d) => (
             <tr key={d.id}>
-              <td>{d.title}</td>
               <td>
-                <code>{d.slug}</code>
+                <span className="kd-title">{d.title}</span>
+              </td>
+              <td>
+                <span className="kd-slug">{d.slug}</span>
               </td>
               <td>
                 {d.source_corpus_ids.length > 0 ? (
@@ -71,23 +76,25 @@ export function DigestTable({ digests, filter, loading, loadingText, onEdit, onD
               <td>{d.generated_at ? d.generated_at : <span style={MUTED}>never</span>}</td>
               <td>{d.model ? d.model : <span style={MUTED}>—</span>}</td>
               <td className="num">
-                <button
-                  className="icon-btn primary"
-                  data-act="edit"
-                  data-id={d.id}
-                  onClick={() => onEdit(d)}
-                >
-                  Edit
-                </button>
-                <button
-                  className="icon-btn danger"
-                  data-act="delete"
-                  data-id={d.id}
-                  data-title={d.title}
-                  onClick={() => onDelete(d)}
-                >
-                  Delete
-                </button>
+                <div className="row-actions">
+                  <button
+                    className="icon-btn primary"
+                    data-act="edit"
+                    data-id={d.id}
+                    onClick={() => onEdit(d)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    className="icon-btn danger"
+                    data-act="delete"
+                    data-id={d.id}
+                    data-title={d.title}
+                    onClick={() => onDelete(d)}
+                  >
+                    Delete
+                  </button>
+                </div>
               </td>
             </tr>
           ))}

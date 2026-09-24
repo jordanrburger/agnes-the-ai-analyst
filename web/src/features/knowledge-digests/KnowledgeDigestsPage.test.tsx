@@ -114,6 +114,20 @@ describe('KnowledgeDigestsPage', () => {
     expect(screen.getAllByText('never')).toHaveLength(2)
   })
 
+  it('wraps each row in the markup the shared stylesheet targets', async () => {
+    mount()
+    await screen.findByText('Architecture')
+    const row = rowOf('Architecture')
+    expect(row.querySelector('.kd-title')).toHaveTextContent('Architecture')
+    expect(row.querySelector('.kd-slug')).toHaveTextContent('arch')
+    const actions = row.querySelector('.row-actions') as HTMLElement
+    expect(
+      within(actions)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Edit', 'Delete'])
+  })
+
   it('shows the empty state when there are no digests', async () => {
     mount({ 'GET /api/admin/knowledge-digests': () => json({ items: [] }) })
     await screen.findByText('No maintained digests yet')
@@ -258,6 +272,30 @@ describe('KnowledgeDigestsPage', () => {
     finishDelete?.(new Response(null, { status: 204 }))
     await screen.findByText('Digest deleted')
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1)
+  })
+
+  it('keeps a later confirmation open when an earlier delete finishes', async () => {
+    let finishFirst: ((r: Response) => void) | undefined
+    mount({
+      'DELETE /api/admin/knowledge-digests/d2': () =>
+        new Promise<Response>((resolve) => {
+          finishFirst = resolve
+        }),
+    })
+    await screen.findByText('Operations')
+    const confirm = document.getElementById('confirm-modal') as HTMLElement
+    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
+    await userEvent.click(document.getElementById('confirm-ok-btn') as HTMLElement)
+    await waitFor(() => expect(document.getElementById('confirm-ok-btn')).toBeDisabled())
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(rowOf('Security')).getByRole('button', { name: 'Delete' }))
+    expect(screen.getByText(/Remove "Security"/)).toBeInTheDocument()
+
+    finishFirst?.(new Response(null, { status: 204 }))
+    await screen.findByText('Digest deleted')
+
+    expect(confirm).toHaveClass('is-open')
+    expect(screen.getByText(/Remove "Security"/)).toBeInTheDocument()
   })
 
   it('closes a modal on a backdrop click but not on a click inside the card', async () => {

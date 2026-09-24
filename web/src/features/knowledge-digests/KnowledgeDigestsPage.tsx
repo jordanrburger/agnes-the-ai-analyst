@@ -64,9 +64,13 @@ export function KnowledgeDigestsPage({ api }: { api: ApiClient }) {
 
   const remove = useMutation({
     mutationFn: (id: string) => client.remove(id),
-    onSuccess: () => {
+    // The modal stays dismissible while the request runs, so by the time one
+    // delete answers the admin may have opened a confirmation for a different
+    // digest: only the deletion still on screen closes it. Refreshing the list
+    // is about the table, not the modal, so it happens either way.
+    onSuccess: (_result, id) => {
       toast('Digest deleted', 'success')
-      setDeleting(null)
+      setDeleting((current) => (current?.id === id ? null : current))
       void invalidate()
     },
     onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
