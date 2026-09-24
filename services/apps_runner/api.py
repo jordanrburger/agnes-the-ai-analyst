@@ -458,14 +458,18 @@ def _exec_with_deadline(container, cmd, deadline_s: int):
             _probe_slots.release()
 
     try:
-        return _probe_executor().submit(_work).result(timeout=deadline_s)
+        future = _probe_executor().submit(_work)
+    except BaseException:
+        # `_work` never ran, so nothing will return the slot. Without this a
+        # handful of failed submits -- a shut-down executor, a host that
+        # cannot spawn the thread -- strand every slot permanently and no
+        # container without a health block is ever reported ready again.
+        _probe_slots.release()
+        raise
+    try:
+        return future.result(timeout=deadline_s)
     except concurrent.futures.TimeoutError as exc:
         raise TimeoutError(f"readiness probe exceeded {deadline_s}s") from exc
-
-
-#: Ceiling on one readiness exec, comfortably under the 60s the caller
-#: (`src.data_apps.runner_client`) waits and far under the Docker client's own.
-_READY_PROBE_DEADLINE_S = 10
 
 
 def _ready(container) -> bool:

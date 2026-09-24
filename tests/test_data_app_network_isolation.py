@@ -340,6 +340,29 @@ class TestTheReadinessProbeIsBounded:
         finally:
             release.set()
 
+    def test_a_failed_submit_returns_its_slot(self):
+        """`_work` carries the release, so a submit that never runs it would
+        keep the slot forever — a few of those and nothing without a health
+        block is ever reported ready again."""
+        import services.apps_runner.api as runner
+
+        before = runner._probe_slots._value
+
+        class _Broken:
+            def submit(self, *a, **k):
+                raise RuntimeError("cannot schedule new futures")
+
+        original = runner._probe_pool
+        runner._probe_pool = _Broken()
+        try:
+            for _ in range(runner._PROBE_POOL_WORKERS + 2):
+                with pytest.raises(RuntimeError):
+                    runner._exec_with_deadline(object(), ["true"], 1)
+        finally:
+            runner._probe_pool = original
+
+        assert runner._probe_slots._value == before
+
     def test_the_probe_deadline_is_under_the_callers_timeout(self):
         """`exec_run` has no transport timeout of its own, so a wedged daemon
         would hold a worker for the Docker client's full timeout while the
@@ -362,14 +385,32 @@ class TestNoShadowedDefinitions:
         "module_path",
         ["services/apps_runner/api.py", "src/data_apps/spec.py", __file__],
     )
-    def test_no_top_level_name_is_defined_twice(self, module_path):
-        source = Path(module_path).read_text()
-        tree = ast.parse(source)
+    def test_no_top_level_name_is_bound_twice(self, module_path):
+        """Assignments count, not only `def` and `class`.
+
+        The first version of this test checked definitions alone and missed a
+        duplicate `_READY_PROBE_DEADLINE_S` sitting a few lines away from it —
+        the exact failure it was written for. A constant bound twice is worse
+        than a function: editing the earlier one looks like it worked and
+        changes nothing.
+        """
+        tree = ast.parse(Path(module_path).read_text())
         seen: dict[str, int] = {}
         duplicates = []
+
+        def _note(name: str, lineno: int) -> None:
+            if name in seen:
+                duplicates.append(f"{name} (lines {seen[name]} and {lineno})")
+            seen[name] = lineno
+
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if node.name in seen:
-                    duplicates.append(f"{node.name} (lines {seen[node.name]} and {node.lineno})")
-                seen[node.name] = node.lineno
-        assert not duplicates, f"{module_path} defines the same name twice: {duplicates}"
+                _note(node.name, node.lineno)
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        _note(target.id, node.lineno)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                _note(node.target.id, node.lineno)
+
+        assert not duplicates, f"{module_path} binds the same name twice: {duplicates}"
