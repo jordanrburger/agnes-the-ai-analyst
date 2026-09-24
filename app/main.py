@@ -2474,6 +2474,15 @@ async def lifespan(app):
             await close_mcp_sessions()
         except Exception:
             logger.exception("MCP session pool close failed during shutdown (non-fatal)")
+        # The broker's shared keep-alive client for the LLM forward
+        # (app/api/broker.py::_upstream_client) holds pooled upstream
+        # connections on THIS loop; close them while it is still running.
+        try:
+            from app.api.broker import close_upstream_clients
+
+            await close_upstream_clients()
+        except Exception:
+            logger.exception("broker upstream client close failed during shutdown (non-fatal)")
         # Flush buffered OTLP spans while the loop is still up (no-op when
         # export is off) — a BatchSpanProcessor's own atexit hook would run
         # too late for a graceful compose stop.
