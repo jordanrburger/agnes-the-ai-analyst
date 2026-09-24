@@ -1,4 +1,4 @@
-"""`/agents/activity` — what the caller has scheduled, and how it has gone.
+"""`/agents/schedules` (the Schedules tab on /agents) — what the caller has scheduled, and how it has gone.
 
 Three contracts:
 
@@ -81,7 +81,7 @@ def _schedule(sid: str, agent_id: str, name: str, schedule: str = "daily 06:00",
 
 
 def _get(web_client, admin_cookie) -> str:
-    resp = web_client.get("/agents/activity", cookies=admin_cookie)
+    resp = web_client.get("/agents/schedules", cookies=admin_cookie)
     assert resp.status_code == 200, resp.text
     return resp.text
 
@@ -94,18 +94,18 @@ class TestThePage:
         import app.web.router as wr
 
         monkeypatch.setattr(wr, "get_agent_profiles_enabled", lambda: False)
-        resp = web_client.get("/agents/activity", cookies=admin_cookie, follow_redirects=False)
+        resp = web_client.get("/agents/schedules", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
         assert resp.headers["location"] == "/"
 
     def test_both_tabs_are_offered_and_this_one_is_current(self, web_client, admin_cookie):
         html = _get(web_client, admin_cookie)
         assert 'href="/agents"' in html
-        assert 'href="/agents/activity"' in html
+        assert 'href="/agents/schedules"' in html
         # The strip is one macro used by both pages, so neither can end up with
         # no tab marked.
-        assert re.search(r'href="/agents/activity"[^>]*aria-selected="true"', html) or re.search(
-            r'is-active[^>]*href="/agents/activity"', html
+        assert re.search(r'href="/agents/schedules"[^>]*aria-selected="true"', html) or re.search(
+            r'is-active[^>]*href="/agents/schedules"', html
         ), "the Activity tab does not mark itself current"
 
     def test_one_row_per_schedule_across_every_agent(self, web_client, admin_cookie):
@@ -263,7 +263,7 @@ class TestTheClientScript:
     def _js() -> str:
         from pathlib import Path
 
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
             encoding="utf-8"
         )
 
@@ -300,7 +300,7 @@ def test_the_page_and_the_api_serve_the_same_assembly():
 
 def test_the_route_is_registered(shared_app):
     paths = {r.path for r in shared_app.routes if isinstance(getattr(r, "path", None), str)}
-    assert "/agents/activity" in paths
+    assert "/agents/schedules" in paths
 
 
 class TestTheRailBadge:
@@ -374,7 +374,7 @@ class TestTheRailBadge:
 
         assert "tab-strip__count" in html
         assert "2 runs need you" in html, "the bare digit has no accessible name"
-        assert 'href="/agents/activity"' in html
+        assert 'href="/agents/schedules"' in html
 
     def test_no_count_on_the_tab_when_nothing_is_waiting(self, web_client, admin_cookie):
         assert "tab-strip__count" not in self._rail(web_client, admin_cookie)
@@ -485,7 +485,7 @@ class TestTheRowMenuIsUsable:
     def _js() -> str:
         from pathlib import Path
 
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
             encoding="utf-8"
         )
 
@@ -509,7 +509,7 @@ class TestTheRowMenuIsUsable:
         with a zero-width icon in unthemed black."""
         from pathlib import Path
 
-        css = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "agent_activity.css").read_text(
+        css = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "agent_schedules.css").read_text(
             encoding="utf-8"
         )
         assert ".act-actions .chat-rowmenu-btn" in css
@@ -1007,7 +1007,7 @@ class TestDismissMovesEveryCount:
     def _js() -> str:
         from pathlib import Path
 
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
             encoding="utf-8"
         )
 
@@ -1048,7 +1048,7 @@ class TestTheRowMenuFollowsTheRow:
     def _js() -> str:
         from pathlib import Path
 
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
             encoding="utf-8"
         )
 
@@ -1171,7 +1171,7 @@ class TestTheOpenedRowAgreesWithTheRowAboveIt:
     def _js() -> str:
         from pathlib import Path
 
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
             encoding="utf-8"
         )
 
@@ -1213,7 +1213,7 @@ class TestPauseAndResumeFollowTheSwitch:
     def _js() -> str:
         from pathlib import Path
 
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
             encoding="utf-8"
         )
 
@@ -1264,7 +1264,7 @@ class TestEditScheduleLandsOnSchedules:
     def _js() -> str:
         from pathlib import Path
 
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js").read_text(
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
             encoding="utf-8"
         )
 

@@ -1,7 +1,7 @@
 """What an owner has scheduled, and how it has been going.
 
 ONE assembly, because two surfaces render it: ``GET /api/v1/agent-schedules``
-(which the CLI and MCP call) and the ``/agents/activity`` page, which
+(which the CLI and MCP call) and the ``/agents/schedules`` page, which
 server-renders so its first paint is already correct rather than a spinner.
 Building it twice is how the `/chats` agent column and the rail's list came to
 disagree about a deleted agent — see ``app/chat/agent_display.py``.
@@ -192,7 +192,7 @@ def _iso(value: Any) -> Any:
 
     `agent_runs_pg` returns real `datetime`s. The API path serialised them on
     its way out, but the PAGE consumed the raw row and sliced the value like a
-    string — so `/agents/activity` raised `TypeError: 'datetime.datetime'
+    string — so `/agents/schedules` raised `TypeError: 'datetime.datetime'
     object is not subscriptable` the moment any schedule had a recorded run.
     Every test missed it because they run on the DuckDB backend, where
     `agent_runs` does not exist and `last_run` is always None.

@@ -1,6 +1,6 @@
 ### Added
 
-- **Activity**, a second tab on `/agents`: every schedule you own across every
+- **Schedules**, a second tab on `/agents`: every schedule you own across every
   agent, with when it next runs, how its last run went, and — on opening a row
   — that schedule's recent runs with what each produced. Until now a scheduled
   agent disappeared the moment you created it: the only record of a run was a

@@ -317,7 +317,7 @@
                          or _path.startswith('/apps/detail')
                          or _path.startswith('/marketplace'))
                          and not (rail_library_bands and (_on_data_packages or _on_memory or _on_marketplace)) %}
-    {# Both halves of the Agents surface light the same row — /agents/activity
+    {# Both halves of the Agents surface light the same row — /agents/schedules
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
 

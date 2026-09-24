@@ -1,7 +1,7 @@
 /* =====================================================================
-   agent_activity.css — /agents/activity, the schedules table.
+   agent_schedules.css — /agents/schedules, the schedules table.
 
-   Page-local (loaded from agents_activity.html's `head_extra`), because only
+   Page-local (loaded from agents_schedules.html's `head_extra`), because only
    this page draws it. The pieces that are NOT page-local are deliberately not
    restyled here: `.ds-table` is the canonical table, `.badge--*` the status
    vocabulary, `.agent-mark` the agent's own mark from the chat work, and

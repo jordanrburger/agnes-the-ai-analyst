@@ -67,7 +67,7 @@ TRIGGER_KINDS = frozenset(
 UNATTENDED_TRIGGER_KINDS = frozenset({"schedule", "webhook", "delegation"})
 
 #: The kinds the rail's attention badge counts: the unattended kinds that
-#: have a SURFACE — a row on /agents/activity a reader can open, pause, edit
+#: have a SURFACE — a row on /agents/schedules a reader can open, pause, edit
 #: or dismiss from. Today that is `schedule` alone. `webhook` and `delegation`
 #: are reserved and record no run yet; when they do, they join here together
 #: with the row that shows them, never before it. A badge that counts a run

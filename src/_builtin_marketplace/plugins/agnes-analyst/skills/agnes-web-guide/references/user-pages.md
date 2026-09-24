@@ -36,7 +36,7 @@ user sees there, and when to send them.
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
   via the `agnes agent` CLI or the API, not on this page.
-- `/agents/activity` — the second tab on `/agents`: every schedule the user
+- `/agents/schedules` — the second tab on `/agents`: every schedule the user
   owns, across all of their agents, with when each next runs and how its
   last run went. Opening a row shows that schedule's recent runs — what
   each one concluded, what it cost, how long it took, and a link into the

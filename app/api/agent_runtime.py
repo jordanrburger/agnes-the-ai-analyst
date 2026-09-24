@@ -1061,7 +1061,7 @@ async def list_owner_schedules(
 
     The row shape, and why `last_dispatch_status` and `last_run` are two
     separate fields rather than one, live in `app.services.agent_activity` —
-    the `/agents/activity` page server-renders from the same assembly, and the
+    the `/agents/schedules` page server-renders from the same assembly, and the
     two must not be able to drift.
     """
     if isinstance(user, PRINCIPAL_TYPES):

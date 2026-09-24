@@ -205,7 +205,7 @@ class TestAttention:
         assert repo.count_attention_for_owner("u_owner") == 2
 
     def test_only_a_run_the_activity_page_can_show_asks_for_the_owner(self, repo, pg_engine):
-        """The badge counts runs a reader can act on from /agents/activity —
+        """The badge counts runs a reader can act on from /agents/schedules —
         a schedule's, while that schedule exists. A chat turn that failed did
         so in front of the person typing it; an API caller got its error
         back; a webhook or delegation records no run yet and has no row; a

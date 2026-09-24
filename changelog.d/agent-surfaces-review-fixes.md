@@ -1,6 +1,6 @@
 ### Fixed
 
-- **`/agents/activity` returned a 500 on Postgres as soon as any schedule had
+- **`/agents/schedules` returned a 500 on Postgres as soon as any schedule had
   run once.** The page and the API consumed the same rows but only the API
   serialised them, so the page sliced a `datetime` like a string. Every test
   missed it: they run on the backend where run history does not exist, so that

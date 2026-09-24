@@ -4885,7 +4885,7 @@ class TestAgentActivitySmoke:
 
     COVERED_ROUTES = {
         "GET /api/v1/agent-schedules",
-        "GET /agents/activity",
+        "GET /agents/schedules",
     }
 
     def test_schedule_listing_answers_on_both_backends(self, seeded_app_both):
@@ -4903,7 +4903,7 @@ class TestAgentActivitySmoke:
 
     def test_the_activity_page_renders(self, seeded_app_both):
         r = seeded_app_both["client"].get(
-            "/agents/activity",
+            "/agents/schedules",
             cookies={"access_token": seeded_app_both["analyst_token"]},
             follow_redirects=False,
         )

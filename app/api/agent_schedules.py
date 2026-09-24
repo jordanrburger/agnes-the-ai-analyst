@@ -337,7 +337,7 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     #
     # The tick is NOT claimed and no dispatch is recorded: `last_run_at` must
     # keep meaning "last actually ran", and the schedule resumes on its own
-    # the moment the agent is marked Ready. `/agents/activity` derives the
+    # the moment the agent is marked Ready. `/agents/schedules` derives the
     # explanation from the same `status`, so the row says why instead of
     # showing a Next run that will never arrive.
     #

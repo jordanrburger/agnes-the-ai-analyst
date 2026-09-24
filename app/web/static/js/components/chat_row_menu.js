@@ -19,7 +19,7 @@
  *   window.chatRowMenu.trigger({ label, actions: [{id, label, run, danger?}] })
  *   window.chatRowMenu.trigger({ label, actions: () => [ …the same… ] })
  *       -> the same button for a caller whose row is NOT a conversation and
- *          whose verbs are its own (/agents/activity's schedules). Supplying
+ *          whose verbs are its own (/agents/schedules's schedules). Supplying
  *          `actions` replaces the conversation vocabulary wholesale; the
  *          popover, focus handling and outside-click are shared either way.
  *   window.chatRowMenu.close()   -> close whatever is open (renderers call
@@ -226,7 +226,7 @@
       // A caller with its OWN verbs supplies them whole. The conversation
       // vocabulary below (Pin / Rename / Archive / Delete) is this menu's
       // original and still its main job, but it is not the only row in the
-      // product that needs a "⋮" — /agents/activity has schedules, whose
+      // product that needs a "⋮" — /agents/schedules has schedules, whose
       // actions are Run now / Pause / Open agent. Giving that caller the same
       // popover, focus handling and outside-click as everything else beats a
       // second menu that drifts from this one.

@@ -1,7 +1,7 @@
 /* =====================================================================
- * agent_activity.js — /agents/activity.
+ * agent_schedules.js — /agents/schedules.
  *
- * The table itself is SERVER-RENDERED (agents_activity.html), so this file
+ * The table itself is SERVER-RENDERED (agents_schedules.html), so this file
  * owns only the two things a server render cannot: opening a row to see that
  * schedule's run history, and the row menu.
  *

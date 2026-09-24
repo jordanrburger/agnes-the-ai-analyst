@@ -2,7 +2,7 @@
 {% import "macros/_agent_tabs.html" as agent_tabs %}
 {% import "macros/_state.html" as state %}
 
-{# Activity — every schedule the caller owns, across every agent, with when it
+{# Schedules — every schedule the caller owns, across every agent, with when it
    next runs and how its last run went.
 
    SERVER-RENDERED. The rows come from `app.services.agent_activity`, the same
@@ -19,7 +19,7 @@
    shape of data.
 
    Run history for one schedule loads on demand when a row is opened
-   (agent_activity.js). That is the only part worth a round trip: it is the
+   (agent_schedules.js). That is the only part worth a round trip: it is the
    detail behind one row, and fetching every schedule's history up front would
    be one request per row for data most callers never open. #}
 
@@ -69,10 +69,10 @@
 {%- endif -%}
 {% endmacro %}
 
-{% block title %}Activity — Agents{% endblock %}
+{% block title %}Schedules — Agents{% endblock %}
 
 {% block head_extra %}
-<link rel="stylesheet" href="{{ static_url('css/agent_activity.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/agent_schedules.css') }}">
 {% endblock %}
 
 {% block page_head %}
@@ -90,7 +90,7 @@
 {% if load_failed %}
   {{ state.panel('failed', "Couldn't load your schedules",
                  body='The request did not complete. Nothing is wrong with the schedules themselves — they keep running on their own cadence while this page is down.',
-                 cta_label='Retry', cta_href='/agents/activity') }}
+                 cta_label='Retry', cta_href='/agents/schedules') }}
 
 {% elif not schedules %}
   {# `empty`, not `nothing_found` — no query ran, the collection itself is
@@ -278,5 +278,5 @@
 
 {% block scripts %}
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
-<script src="{{ static_url('js/agent_activity.js') }}" defer></script>
+<script src="{{ static_url('js/agent_schedules.js') }}" defer></script>
 {% endblock %}

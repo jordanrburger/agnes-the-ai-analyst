@@ -3083,12 +3083,12 @@ async def agents_page(
     return templates.TemplateResponse(request, "agents.html", ctx)
 
 
-@router.get("/agents/activity", response_class=HTMLResponse)
+@router.get("/agents/schedules", response_class=HTMLResponse)
 async def agents_activity_page(
     request: Request,
     user: dict = Depends(get_current_user),
 ):
-    """Activity — what the caller has scheduled, and how it has been going.
+    """Schedules — what the caller has scheduled, and how it has been going.
 
     The second tab on /agents. The builder answers "what should this agent
     be"; this answers "what has been happening", which is a different question
@@ -3099,7 +3099,7 @@ async def agents_activity_page(
     SERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the
     same assembly `GET /api/v1/agent-schedules` serves, so the first paint is
     already the answer rather than a spinner over a fetch. Run history for one
-    schedule loads on demand when a row is opened (`agent_activity.js`), which
+    schedule loads on demand when a row is opened (`agent_schedules.js`), which
     is the only part that is worth a round trip.
     """
     if not get_agent_profiles_enabled():
@@ -3115,7 +3115,7 @@ async def agents_activity_page(
         # The page still renders — as the `failed` state, never as an empty
         # one. Collapsing a failed read into "you have nothing scheduled" is
         # the exact confusion `macros/_state.html` exists to prevent.
-        logger.exception("/agents/activity: assembling the schedule list failed")
+        logger.exception("/agents/schedules: assembling the schedule list failed")
         rows, runs_available, failed = [], False, True
         attention_total = 0
 
@@ -3129,9 +3129,9 @@ async def agents_activity_page(
         # sentence and the table cannot disagree.
         attention_total=attention_total,
         load_failed=failed,
-        active_tab="activity",
+        active_tab="schedules",
     )
-    return templates.TemplateResponse(request, "agents_activity.html", ctx)
+    return templates.TemplateResponse(request, "agents_schedules.html", ctx)
 
 
 @router.get("/skills", response_class=HTMLResponse)
