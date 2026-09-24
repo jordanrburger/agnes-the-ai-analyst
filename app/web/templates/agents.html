@@ -84,14 +84,20 @@
      area is 26px without pushing the name down, and sized here because the
      shared component leaves its trigger for each host to size. Same metrics
      as the Activity table's, so it is the same control. */
-  .ag-card-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin: -4px -8px 0 0; }
+  /* The header's right side — the Draft pill and the menu — is the MARK's
+     height and centres in it, so pill, menu, mark and a one-line name all sit
+     on one axis. (It used to hang off the top with a negative margin, which
+     put the pill a few pixels above the name it labels.) Only the horizontal
+     margin pulls the 26px trigger into the card's padding. */
+  .ag-card-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 38px; margin: 0 -8px 0 0; }
   .ag-card-side .ag-status { font-size: 11px; padding: 1px 8px; line-height: 1.5; }
-  .ag-card-menu { flex: 0 0 auto; }
-  /* A draft card as a whole: the sunken surface says "unfinished" before the
-     pill is read. Same border and hover as its neighbours — it is still a
-     card that opens the builder. */
-  .ag-card.is-draft { background: var(--ds-surface-sunken); }
-  .ag-card.is-draft .ag-card-foot { border-top-color: color-mix(in srgb, var(--ds-border) 70%, transparent); }
+  .ag-card-menu { flex: 0 0 auto; display: flex; align-items: center; }
+  /* A draft card as a whole: a dashed outline says "not finished yet" before
+     the pill is read, in the same surface as every other card — a different
+     fill read as a different KIND of thing, and a draft is the same kind of
+     thing, unfinished. Hover keeps the solid primary edge its neighbours get. */
+  .ag-card.is-draft { border-style: dashed; }
+  .ag-card.is-draft:hover { border-style: solid; }
   .ag-card-menu .chat-rowmenu-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: none; border-radius: 7px; background: none; color: var(--ds-text-muted); line-height: 1; cursor: pointer; }
   .ag-card-menu .chat-rowmenu-btn svg { width: 15px; height: 15px; }
   .ag-card-menu .chat-rowmenu-btn:hover,
