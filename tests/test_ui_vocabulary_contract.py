@@ -31,6 +31,25 @@ def vocab() -> dict:
 #: instead of silently escaping it.
 _PANEL_CALL_RE = re.compile(r"""state\.panel\(\s*(?:kind\s*=\s*)?(['"])([a-z_]+)\1""")
 _PANEL_ANY_RE = re.compile(r"state\.panel\(")
+#: Jinja comments are documentation, not markup — nothing inside `{# … #}`
+#: renders. The scans below read template source, so without this a commented
+#: example counted as a call site: `_state.html`'s own header comment documents
+#: the vocabulary with `state.panel('empty', …)`, which meant editing prose
+#: could fail the contract though no rendered panel had moved — and, the other
+#: way round, an example could stand in for a call site that had been deleted.
+_JINJA_COMMENT_RE = re.compile(r"\{#.*?#\}", re.DOTALL)
+
+
+def _markup(template: Path) -> str:
+    """What the template actually renders: its source minus Jinja comments."""
+    return _JINJA_COMMENT_RE.sub("", template.read_text(encoding="utf-8"))
+
+
+def _panel_calls(markup: str) -> tuple[list[str], int]:
+    """The kinds ``state.panel()`` is called with, and how many of its calls
+    this guard could not read."""
+    literals = [kind for _quote, kind in _PANEL_CALL_RE.findall(markup)]
+    return literals, len(_PANEL_ANY_RE.findall(markup)) - len(literals)
 
 
 def _enum(vocab: dict, name: str) -> set[str]:
@@ -38,7 +57,7 @@ def _enum(vocab: dict, name: str) -> set[str]:
 
 
 def test_state_kinds_match_the_state_macro(vocab):
-    html = (REPO / "app/web/templates/macros/_state.html").read_text(encoding="utf-8")
+    html = _markup(REPO / "app/web/templates/macros/_state.html")
     in_macro = set(re.findall(r"kind == '([a-z_]+)'", html)) | {"empty"}  # `empty` is the macro's default branch
     assert _enum(vocab, "stateKind") == in_macro, (
         f"stateKind enum {sorted(_enum(vocab, 'stateKind'))} != macro branches {sorted(in_macro)}; "
@@ -56,12 +75,10 @@ def test_state_kinds_cover_every_panel_caller(vocab):
     called: dict[str, str] = {}
     unreadable: list[str] = []
     for template in sorted((REPO / "app/web/templates").rglob("*.html")):
-        text = template.read_text(encoding="utf-8")
         where = str(template.relative_to(REPO))
-        literals = _PANEL_CALL_RE.findall(text)
-        for _quote, kind in literals:
+        literals, missed = _panel_calls(_markup(template))
+        for kind in literals:
             called.setdefault(kind, where)
-        missed = len(_PANEL_ANY_RE.findall(text)) - len(literals)
         if missed:
             unreadable.append(f"{where} ({missed})")
     assert called, "no state.panel() call sites found; update this test's extraction"
@@ -77,6 +94,25 @@ def test_state_kinds_cover_every_panel_caller(vocab):
         + "; add the kind to config/schemas/ui-vocabulary.json, _state.html's `_icon` and the "
         "design spec together, or use an existing kind"
     )
+
+
+def test_documentation_examples_in_jinja_comments_are_not_call_sites(tmp_path):
+    """A `{# … #}` block never reaches the renderer, so it can neither add a
+    call site nor stand in for one. `_state.html`'s header comment documents the
+    whole vocabulary by example, so scanning raw source made that prose part of
+    the contract: renaming an example kind failed the guard with no rendered
+    panel changed, and a documented example would have masked the deletion of
+    the last real call."""
+    template = tmp_path / "doc.html"
+    template.write_text(
+        "{# the vocabulary, by example:\n"
+        "     {{ state.panel('not_a_real_kind', title='…') }}\n"
+        "     {{ state.panel(kind) }}  — and one this guard cannot read\n"
+        "#}\n"
+        "{{ state.panel('empty', title='Nothing yet') }}\n",
+        encoding="utf-8",
+    )
+    assert _panel_calls(_markup(template)) == (["empty"], 0)
 
 
 def test_ag_ui_events_match_the_sse_emitter(vocab):
