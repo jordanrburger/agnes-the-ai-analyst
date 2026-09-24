@@ -32,6 +32,7 @@ _ENV = (
     "AGNES_SUPPORT_RETRY_INTERVAL",
     "AGNES_SUPPORT_INTAKE_SECRET",
     "AGNES_SUPPORT_PUSH_SECRET",
+    "AGNES_CONFIG_ENDPOINT_LOCKS",
 )
 
 
@@ -234,3 +235,81 @@ def test_the_page_renders_the_section_and_the_secrets_card(seeded_app):
     assert 'data-secret="AGNES_SUPPORT_INTAKE_SECRET"' in body
     assert 'data-secret="AGNES_SUPPORT_PUSH_SECRET"' in body
     assert "support: {" in body  # SECTION_META entry
+
+
+def test_the_panel_renders_the_in_force_static_values_as_defaults(seeded_app, monkeypatch):
+    """`collectSection` posts every rendered leaf: a registry literal would
+    overwrite a static-only value on the next save of a sibling."""
+    import app.instance_config as instance_config
+
+    static = {"intake_url": "https://static.example.com/x", "cutover_at": "2026-01-01", "retry_interval": 120}
+    real_get_value = instance_config.get_value
+
+    def fake_get_value(*path, default=None):
+        if path[0] == "support" and len(path) == 2:
+            return static.get(path[1], default)
+        return real_get_value(*path, default=default)
+
+    monkeypatch.setattr(instance_config, "get_value", fake_get_value)
+    fields = _get(seeded_app)["known_fields"]["support"]
+    assert fields["intake_url"]["default"] == "https://static.example.com/x"
+    assert fields["cutover_at"]["default"] == "2026-01-01"
+    assert fields["retry_interval"]["default"] == 120
+
+
+def test_the_intake_url_is_a_lockable_credential_endpoint(seeded_app, monkeypatch):
+    """The intake secret is sent to this host, so a deployment can pin it the
+    way it pins the other credential endpoints (#2515)."""
+    assert _post(seeded_app, {"intake_url": "https://admin.example.com/x"}).status_code == 200
+    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "support.intake_url=https://pinned.example.com/x")
+
+    assert support_config.intake_url() == "https://pinned.example.com/x"
+    field = _get(seeded_app)["known_fields"]["support"]["intake_url"]
+    assert field["env_locked"] is True
+    assert field["env_var"] == "AGNES_CONFIG_ENDPOINT_LOCKS"
+    resp = _post(seeded_app, {"intake_url": "https://elsewhere.example.com/x"})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["error"] == "field_locked_by_deployment"
+
+
+def test_the_pin_wins_over_the_environment_variable_and_the_panel_shows_it(seeded_app, monkeypatch):
+    """Both are deployment-level, but the pin is what bounds where the secret may go."""
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://env.example.com/x")
+    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "support.intake_url=https://pinned.example.com/x")
+    assert support_config.intake_url() == "https://pinned.example.com/x"
+    body = _get(seeded_app)
+    assert body["sections"]["support"]["intake_url"] == "https://pinned.example.com/x"
+    assert body["known_fields"]["support"]["intake_url"]["env_var"] == "AGNES_CONFIG_ENDPOINT_LOCKS"
+
+
+@pytest.mark.parametrize(
+    ("static", "expected"),
+    [
+        ({"intake_url": "http://intake.example.com/x"}, {"intake_url": ""}),
+        ({"intake_url": True}, {"intake_url": ""}),
+        ({"cutover_at": "not-a-date"}, {"cutover_at": ""}),
+        ({"cutover_at": True}, {"cutover_at": ""}),
+        ({"retry_interval": "120"}, {"retry_interval": 120}),
+        ({"retry_interval": 65}, {"retry_interval": 120}),
+        ({"retry_interval": "soon"}, {"retry_interval": 900}),
+    ],
+)
+def test_a_default_is_what_the_runtime_uses_and_never_fails_the_save(seeded_app, monkeypatch, static, expected):
+    """A value the runtime reads (a string number, an off-minute interval) renders as
+    the runtime reads it; one it cannot use renders blank, so posting it back saves."""
+    import app.instance_config as instance_config
+
+    real_get_value = instance_config.get_value
+
+    def fake_get_value(*path, default=None):
+        if path[0] == "support" and len(path) == 2:
+            return static.get(path[1], default)
+        return real_get_value(*path, default=default)
+
+    monkeypatch.setattr(instance_config, "get_value", fake_get_value)
+    monkeypatch.setattr(support_config, "_get_value", fake_get_value)
+    fields = _get(seeded_app)["known_fields"]["support"]
+    for key, value in expected.items():
+        assert fields[key]["default"] == value
+    posted = {key: fields[key]["default"] for key in ("intake_url", "cutover_at", "retry_interval")}
+    assert _post(seeded_app, posted).status_code == 200

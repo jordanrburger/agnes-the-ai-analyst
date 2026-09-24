@@ -769,3 +769,16 @@ class TestTheRealVaultSeam:
     def test_it_refuses_a_name_outside_the_allow_list(self, real):
         with pytest.raises(ValueError):
             support_config._vault_secret("DATABASE_URL")
+
+
+class TestAPinnedIntakeUrl:
+    def test_a_pin_alone_is_a_touched_setting(self, monkeypatch, config):
+        """URL pinned by the deployment, no secret, no cutover: part configured, not untouched."""
+        monkeypatch.setattr(support_config, "pinned_intake_url", lambda: "https://pinned.example.com/x")
+        assert support_config.outbound_is_untouched() is False
+        assert support_config.outbound_status() == "warning"
+
+    def test_the_pin_wins_over_the_environment_variable(self, monkeypatch, config):
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://env.example.com/x")
+        monkeypatch.setattr(support_config, "pinned_intake_url", lambda: "https://pinned.example.com/x")
+        assert support_config.intake_url() == "https://pinned.example.com/x"

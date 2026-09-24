@@ -923,6 +923,7 @@ _LOCKABLE_ENDPOINT_PATHS: frozenset[tuple[str, ...]] = frozenset(
         ("auth", "keboola", "oauth_host"),
         ("data_source", "keboola", "stack_url"),
         ("data_source", "databricks", "host"),
+        ("support", "intake_url"),
     }
 )
 

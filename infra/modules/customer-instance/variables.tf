@@ -883,10 +883,10 @@ variable "config_endpoint_locks" {
     everything that convenience flag does not cover: `data_source.databricks.
     host`, or a deployment whose auth stack differs from its data stack.
 
-    Only these four paths are lockable — `auth.keboola.stack_url`,
+    Only these five paths are lockable — `auth.keboola.stack_url`,
     `auth.keboola.oauth_host`, `data_source.keboola.stack_url`,
-    `data_source.databricks.host`. Anything else is dropped by the app with a
-    warning naming the path.
+    `data_source.databricks.host`, `support.intake_url`. Anything else is
+    dropped by the app with a warning naming the path.
   EOT
   type        = string
   default     = ""

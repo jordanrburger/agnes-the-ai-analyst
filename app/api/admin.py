@@ -1031,6 +1031,30 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _resolve_support_defaults(fields: dict[str, Any]) -> None:
+    """Render each ``support`` leaf's in-force value as its default.
+
+    ``collectSection`` posts every rendered leaf, so the registry literal
+    would overwrite a static-only value on the next save of any sibling: a
+    blank ``intake_url`` would switch the mirror off, and a 900 would replace
+    the operator's retry cadence. Each value is read with the parser the
+    runtime uses, and one the runtime cannot use renders blank, so posting it
+    back never fails the save validator.
+    """
+    from app.instance_config import get_value
+
+    support = fields["support"]
+    url = str(get_value("support", "intake_url", default="") or "").strip()
+    support["intake_url"]["default"] = url if support_config.intake_url_is_usable(url) else ""
+    cutover = str(get_value("support", "cutover_at", default="") or "").strip()
+    try:
+        support_config.parse_cutover(cutover)
+    except ValueError:
+        cutover = ""
+    support["cutover_at"]["default"] = cutover
+    support["retry_interval"]["default"] = support_config.retry_interval_seconds()
+
+
 def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
     """Show the value an ``AGNES_SUPPORT_*`` variable pins, not the
     ``instance.yaml`` value under it, for GET /server-config.
@@ -1045,6 +1069,8 @@ def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
         return
     for key, env_var in _SUPPORT_ENV_LOCKS.items():
         pinned = support_config.env_override(env_var)
+        if key == "intake_url" and support_config.pinned_intake_url():
+            pinned = support_config.pinned_intake_url()
         if pinned is not None:
             support[key] = pinned
 
@@ -1066,6 +1092,8 @@ def _apply_support_env_locks(fields: dict[str, Any]) -> None:
     for key, env_var in _SUPPORT_ENV_LOCKS.items():
         spec = support.get(key)
         if not isinstance(spec, dict):
+            continue
+        if key == "intake_url" and support_config.pinned_intake_url():
             continue
         spec["env_var"] = env_var
         pinned = support_config.env_override(env_var)
@@ -4447,6 +4475,7 @@ def _known_fields_resolved() -> dict:
     from app.instance_config import get_nav_style
 
     fields["instance"]["nav_style"]["default"] = get_nav_style()
+    _resolve_support_defaults(fields)
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
