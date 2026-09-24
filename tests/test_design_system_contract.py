@@ -1243,13 +1243,6 @@ _RAW_HEX_BG_ALLOWLIST_SELECTORS: dict[tuple[str, str], str] = {
     ("css/home.css", ".home-mock .incomplete-callout"): (
         "same `.home-mock` mockup exception as .home-news-head above."
     ),
-    ("css/marketplace.css", ".mp-card .photo"): (
-        "dead code — no template renders `.mp-card` outside the retired "
-        "standalone marketplace browse page; the comment two rules below "
-        "this one already documents the pink gradient as the deliberate "
-        "'unknown type' fallback, distinct by design from the "
-        "--ds-accent-* per-type tints it sits beside."
-    ),
 }
 
 
