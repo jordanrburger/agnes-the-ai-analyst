@@ -117,38 +117,81 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
 
 #: Keywords that make a schema depend on a lookup which can fail — jsonschema
 #: only performs it when an answer reaches the reference, i.e. after the turn.
-_REFERENCE_KEYWORDS = frozenset({"$ref", "$dynamicRef", "$recursiveRef"})
+_REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
 
-#: Keywords whose value is DATA (an instance), not a subschema: a literal
-#: ``{"$ref": ...}`` inside one is not a reference.
-_DATA_KEYWORDS = frozenset({"enum", "const", "default", "examples"})
-
-#: Keywords whose value maps NAMES to subschemas. The names are the caller's
-#: own — a property may well be called ``default`` or ``$ref`` — so they are
-#: never read as keywords.
-_SCHEMA_MAP_KEYWORDS = frozenset(
+#: The ONLY keywords whose value holds subschemas. jsonschema ignores every
+#: other keyword, so their values — extension keywords, annotations, ``enum`` /
+#: ``const`` / ``default`` / ``examples`` data — are opaque: a literal
+#: ``{"$ref": ...}`` inside one is neither evaluated nor a reference.
+_SUBSCHEMA_KEYWORDS = frozenset(  # ONE subschema (draft-07 ``items`` may be a list of them)
+    {
+        "items",
+        "additionalItems",
+        "additionalProperties",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+        "not",
+        "if",
+        "then",
+        "else",
+        "contains",
+        "propertyNames",
+        "contentSchema",
+    }
+)
+_SUBSCHEMA_LIST_KEYWORDS = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+#: Map NAMES to subschemas. The names are the caller's own — a property may well
+#: be called ``default``, ``pattern`` or ``$ref`` — so they are never keywords.
+_SUBSCHEMA_MAP_KEYWORDS = frozenset(
     {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"}
 )
 
+#: A schema is repeated in the prompt of every tick and stored in every job
+#: payload, so an oversized one is itself a recurring cost.
+_MAX_SCHEDULED_SCHEMA_CHARS = 20_000
 
-def _reference_keyword(node: Any) -> Optional[str]:
-    """The first reference keyword used anywhere in the (sub)schema ``node``,
-    or ``None``. Position-aware: a name under ``properties``/``$defs`` and a
-    value under ``enum``/``const``/``default``/``examples`` are not keywords."""
-    if isinstance(node, list):
-        return next((found for item in node if (found := _reference_keyword(item))), None)
-    if not isinstance(node, dict):
+
+def _regex_problem(pattern: str) -> Optional[str]:
+    """Why Python's ``re`` — which jsonschema evaluates ``pattern`` and
+    ``patternProperties`` with — cannot compile ``pattern``, or ``None``."""
+    try:
+        re.compile(pattern)
+    except (re.error, RecursionError, OverflowError) as exc:
+        return str(exc)
+    return None
+
+
+def _schema_problem(schema: Any) -> Optional[str]:
+    """The first thing in the (sub)schema ``schema`` that would only fail when
+    an answer reaches it — after the turn was paid for — or ``None``: a
+    reference keyword, or a regex that does not compile. Descends only through
+    the keywords that hold subschemas, so property names and annotation or
+    extension data are never mistaken for keywords."""
+    if not isinstance(schema, dict):
         return None
-    for keyword, value in node.items():
-        if keyword in _REFERENCE_KEYWORDS and isinstance(value, str):
-            return keyword
-        if keyword in _DATA_KEYWORDS:
-            continue
-        subschemas = value.values() if keyword in _SCHEMA_MAP_KEYWORDS and isinstance(value, dict) else (value,)
-        for sub in subschemas:
-            found = _reference_keyword(sub)
-            if found is not None:
-                return found
+    for keyword in _REFERENCE_KEYWORDS:
+        if isinstance(schema.get(keyword), str):
+            return f"uses {keyword}, which a scheduled schema may not (inline the definition instead)"
+    pattern = schema.get("pattern")
+    if isinstance(pattern, str) and (problem := _regex_problem(pattern)) is not None:
+        return f"has a pattern that is not a valid regular expression ({problem}): {pattern[:80]!r}"
+    pattern_properties = schema.get("patternProperties")
+    if isinstance(pattern_properties, dict):
+        for name in pattern_properties:
+            if (problem := _regex_problem(name)) is not None:
+                return f"has a patternProperties key that is not a valid regular expression ({problem}): {name[:80]!r}"
+    children: list[Any] = []
+    for keyword, value in schema.items():
+        if keyword in _SUBSCHEMA_KEYWORDS:
+            children.extend(value if isinstance(value, list) else [value])
+        elif keyword in _SUBSCHEMA_LIST_KEYWORDS and isinstance(value, list):
+            children.extend(value)
+        elif keyword in _SUBSCHEMA_MAP_KEYWORDS and isinstance(value, dict):
+            children.extend(value.values())
+    for child in children:
+        problem = _schema_problem(child)
+        if problem is not None:
+            return problem
     return None
 
 
@@ -163,14 +206,15 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     spend a turn on every tick. Such callers check the format here, when it is
     saved. ``None`` means no structured output was requested, which is fine.
 
-    Beyond the shape and the JSON Schema itself, references (``$ref`` and its
-    dynamic/recursive kin) are refused outright rather than checked. A
-    reference that dangles, points outside the schema or lands on something that
-    is not a schema only fails when an answer reaches it — after the turn was
-    paid for, on every tick — and telling those cases apart soundly means
-    re-implementing JSON Schema's own reference resolution. A scheduled schema
-    is small and runs unattended, so inlining the definition is the cheaper
-    rule.
+    Beyond the shape and the JSON Schema itself, three more things are refused
+    because each only fails when an answer reaches it — after the turn was paid
+    for, on every tick: a reference (``$ref`` and its dynamic/recursive kin —
+    checking one soundly means re-implementing JSON Schema's own resolution,
+    and a scheduled schema is small enough to inline), a ``pattern`` or
+    ``patternProperties`` key that Python's ``re`` cannot compile
+    (``check_schema`` only refuses one when the installed jsonschema applies
+    the metaschema's ``regex`` format, which this must not depend on), and a
+    schema so large that repeating it in every prompt is itself the cost.
     """
     if response_format is None:
         return None
@@ -180,18 +224,22 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     if not isinstance(schema, dict):
         return "response_format.schema must be a JSON Schema object"
     try:
+        size = len(json.dumps(schema))
+        if size > _MAX_SCHEDULED_SCHEMA_CHARS:
+            return (
+                f"response_format.schema is too large for a scheduled run ({size} characters serialised; "
+                f"the limit is {_MAX_SCHEDULED_SCHEMA_CHARS})"
+            )
         # The same class jsonschema.validate() picks for this schema, so this
         # accepts exactly what validate() can later enforce.
         jsonschema.validators.validator_for(schema).check_schema(schema)
-        keyword = _reference_keyword(schema)
+        problem = _schema_problem(schema)
     except jsonschema.SchemaError as exc:
         return f"response_format.schema is not a valid JSON Schema: {exc.message}"
     except RecursionError:
         return "response_format.schema is nested too deeply"
-    if keyword is not None:
-        return (
-            f"response_format.schema uses {keyword}, which a scheduled schema may not (inline the definition instead)"
-        )
+    if problem is not None:
+        return f"response_format.schema {problem}"
     return None
 
 

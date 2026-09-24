@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
-from app.chat.structured_output import response_format_error, schema_directive, validate
+from app.chat.structured_output import _schema_problem, response_format_error, schema_directive, validate
 
 # ---------------------------------------------------------------------------
 # structured_output.validate / schema_directive — pure unit tests
@@ -568,9 +568,49 @@ def test_response_format_error_does_not_mistake_names_or_data_for_references():
             "$ref": {"type": "string"},  # a property literally called "$ref"
             "kind": {"const": {"$ref": "not-a-reference"}, "default": {"$ref": "x"}, "examples": [{"$ref": "y"}]},
             "pick": {"enum": [{"$ref": "z"}, 1]},
+            # An extension keyword is opaque data: jsonschema never evaluates it.
+            "note": {"type": "string", "x-doc": {"$ref": "elsewhere"}},
         },
+        "x-example": {"$ref": "example-id", "pattern": "["},
     }
     assert response_format_error({"type": "json_schema", "schema": schema}) is None
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "string", "pattern": "["},
+        {"properties": {"x": {"type": "string", "pattern": "(unclosed"}}},
+        {"patternProperties": {"[": {"type": "string"}}},
+        {"items": {"pattern": "*bad"}},
+    ],
+)
+def test_response_format_error_refuses_a_regex_python_cannot_compile(schema):
+    """A malformed `pattern` only fails when an answer reaches it — every tick,
+    after the paid turn. Whether `check_schema` itself already refuses it depends
+    on the installed jsonschema's handling of the metaschema's `regex` format, so
+    the walker's own compile is pinned directly as well."""
+    assert response_format_error({"type": "json_schema", "schema": schema})
+    assert "regular expression" in _schema_problem(schema)
+
+
+def test_response_format_error_accepts_valid_regexes_and_properties_named_like_keywords():
+    schema = {
+        "type": "object",
+        "properties": {
+            "code": {"type": "string", "pattern": "^[A-Z]{3}-[0-9]+$"},
+            "pattern": {"type": "string"},  # a property NAMED pattern is not the keyword
+            "patternProperties": {"type": "integer"},
+        },
+        "patternProperties": {"^x-": {"type": "string"}},
+    }
+    assert response_format_error({"type": "json_schema", "schema": schema}) is None
+
+
+def test_response_format_error_refuses_a_schema_too_large_to_repeat_in_every_prompt():
+    big = {"type": "object", "properties": {f"p{i}": {"type": "string"} for i in range(2000)}}
+    message = response_format_error({"type": "json_schema", "schema": big})
+    assert message and "too large" in message
 
 
 def test_validate_reports_an_unresolvable_ref_as_a_verdict_not_a_crash():
