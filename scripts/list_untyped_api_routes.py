@@ -25,12 +25,18 @@ Design constraints:
   typing gap — it is not an API payload. That is also why the widening needs
   no bodyless-status exclusion list: such a response declares no
   ``application/json`` content, so it contributes nothing to the census.
-- ``$ref``, a NON-EMPTY ``properties``, ``anyOf``/``oneOf``/``allOf``,
-  ``enum`` and any scalar ``type`` count as typed; the ratchet is about "says
-  nothing", not about how good the type is. Emptiness is the whole point:
-  ``properties: {}`` and ``additionalProperties: {}`` are present but
-  constrain nothing, and reading presence alone let a route that returns an
-  arbitrary JSON object pass as typed.
+- ``$ref``, a NON-EMPTY ``properties``, ``enum`` and any scalar ``type``
+  count as typed; the ratchet is about "says nothing", not about how good the
+  type is. Emptiness is the whole point: ``properties: {}`` and
+  ``additionalProperties: {}`` are present but constrain nothing, and reading
+  presence alone let a route that returns an arbitrary JSON object pass as
+  typed.
+- A composition (``anyOf``/``oneOf``/``allOf``) is only as typed as what it
+  composes — the keyword itself adds no shape. ``anyOf: [{model}, {null}]`` is
+  the common Optional and is typed; ``anyOf: [{"type": "object"}, {null}]``
+  says exactly as little as the bare object it wraps, so it stays in the
+  census. ``null`` branches are ignored on both sides: they are how a schema
+  spells "may be absent", never the payload's type.
 """
 
 from __future__ import annotations
@@ -49,18 +55,27 @@ _METHODS = ("get", "post", "put", "patch", "delete")
 #: Any success status. ``2XX`` is the OpenAPI range form; FastAPI does not
 #: emit it, but the snapshot is read as an OpenAPI document, not as our own.
 _SUCCESS = re.compile(r"^2(?:[0-9]{2}|XX)$", re.IGNORECASE)
-_TYPED_KEYS = ("$ref", "properties", "anyOf", "oneOf", "allOf", "enum")
+_TYPED_KEYS = ("$ref", "properties", "enum")
+#: Schema composition. Untyped when everything it composes is untyped.
+_COMPOSITION_KEYS = ("anyOf", "oneOf", "allOf")
 
 
 def is_untyped_schema(schema: dict | None) -> bool:
     """True when ``schema`` describes a JSON body but constrains it to nothing."""
     if schema is None:
         return False
-    # Presence is not enough: `properties: {}`, `enum: []` and an empty
-    # `anyOf` are all present and all say nothing, so they must not buy a
-    # route out of the census.
+    # Presence is not enough: `properties: {}` and `enum: []` are both present
+    # and both say nothing, so they must not buy a route out of the census.
     if any(schema.get(key) for key in _TYPED_KEYS):
         return False
+    for key in _COMPOSITION_KEYS:
+        branches = [b for b in schema.get(key) or [] if isinstance(b, dict) and b.get("type") != "null"]
+        if branches:
+            # A union is typed when some branch types it; an intersection when
+            # some member does. Both are "not every branch says nothing", so
+            # one rule covers all three keywords. The `null` branches dropped
+            # above are how a schema spells optionality, not a payload type.
+            return all(is_untyped_schema(branch) for branch in branches)
     kind = schema.get("type")
     if kind is None:
         return True  # {} or only title/description

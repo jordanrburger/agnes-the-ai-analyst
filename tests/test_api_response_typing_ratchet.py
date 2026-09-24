@@ -43,6 +43,13 @@ def mod():
         ({"type": "object", "additionalProperties": {"type": "string"}}, False),
         ({"enum": []}, True),
         ({"anyOf": []}, True),
+        # A composition is only as typed as what it composes.
+        ({"anyOf": [{"type": "object"}, {"type": "null"}]}, True),
+        ({"anyOf": [{"$ref": "#/components/schemas/Job"}, {"type": "null"}]}, False),
+        ({"oneOf": [{"type": "object"}, {"type": "object", "additionalProperties": True}]}, True),
+        ({"allOf": [{"type": "object"}]}, True),
+        ({"allOf": [{"type": "object"}, {"$ref": "#/components/schemas/Job"}]}, False),
+        ({"anyOf": [{"type": "null"}]}, True),
         ({"$ref": "#/components/schemas/ConfigSurfaceResponse"}, False),
         ({"type": "array", "items": {}}, True),
         ({"type": "array", "items": {"type": "object"}}, True),
