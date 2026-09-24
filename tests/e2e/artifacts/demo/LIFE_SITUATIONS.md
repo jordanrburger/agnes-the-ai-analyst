@@ -1,6 +1,6 @@
 # Artifacts — user test guide
 
-Thirteen situations, one test artifact each. Every situation says who you are, what to do and
+Fifteen situations, one test artifact each. Every situation says who you are, what to do and
 what you should see. They are independent: do them in any order.
 
 Every test artifact opens with a light-blue **Test note** box. It says in one sentence what the
@@ -46,6 +46,10 @@ Leadership. **Review assistant** is the identity an AI assistant writes its comm
 1. View as **Bob**: *Latest deals* lists only `bob@example.com` rows, region EU.
 2. View as **Carol**: only her rows, region NA.
 3. As yourself (or as Alice): every rep and region.
+4. On the artifact page open **Data**: the panel *Security check for per-reader data* says
+   "Approved — readers see their own data." and "Checked by admin:… — Local demo stack: no LLM
+   configured, approved by the seed". This stack has no model for the automatic check, so every
+   per-reader version waits for an Admin; the seed approved this one with that reason.
 
 ## 3. A public report
 
@@ -162,6 +166,50 @@ The numbers come from the technical account, allowed for Finance and Leadership 
 1. The artifact page: *People & access* says "Not shared with any group yet"; *Who sees what*
    says **Only you**.
 2. View as **Alice**: the artifact is not in her list and its page is not found.
+
+## 14. Per-reader data held by the security check
+
+[Artifact page]({{P15_PAGE}}) · [Reader link]({{P15_READER}})
+
+Each reader should see their own deals, but the page's button would put those rows into a link
+to another site. The automatic scan finds that without any model and holds the data. Sales are
+Readers, Alice (Finance) is an Editor.
+
+1. View as **Bob**: instead of "Data as of …" the page says "Live data is held: the security
+   check flagged this version. The owner has been told why."; no numbers, no Refresh. The reader
+   menu (**?**) says the same under *Live data*.
+2. As yourself: the same. The hold applies to every reader, Admins included.
+3. On the artifact page open **Data**: "Held — the check found a way this version's script could
+   send readers' data off the page.", checked by the scan, and the finding: where
+   (`inline script #1 …`) and why (`location.href = with a computed value (…) in code that reads
+   the live-data helper`).
+4. View as **Alice** (Editor): she sees the finding but gets neither **Re-run check** nor
+   **Approve anyway**. An Editor may re-run only a check that failed or never ran; for a flagged
+   version the API refuses it (`403 code_review_rerun_forbidden`). The way out is a new version,
+   or an Admin.
+5. As yourself (Admin): write a reason and press **Approve anyway**: "Approved — readers see
+   their own data." with your reason. View as **Bob**: his own deals appear.
+6. Write a reason and press **Revoke approval**: "Held until an Admin approves this version.";
+   Bob is held again. (The seed puts the scan's verdict back.)
+
+## 15. An author not approved for per-reader data
+
+[Artifact page]({{P16_PAGE}}) · [Reader link]({{P16_READER}})
+
+Alice owns this page and published its current version. She is not in the group **Artifact
+live-data authors**, so no reader gets data, although an Admin approved the code. Sales are
+Readers. It is not in your *All I can see* list (it is Alice's, shared with Sales only); as an
+Admin you find it under **All on instance**.
+
+1. View as **Bob**: "Live data is held: the author of this version is not approved for
+   per-reader data."
+2. On the artifact page open **Data**: the code check is approved (the seed's reason), but the
+   author line says "Held: the author of v2 is not approved for per-reader data — an Admin adds
+   them to the “Artifact live-data authors” group in Admin → Access."
+3. Admin → Access → **Artifact live-data authors** → *People in this group* → search `alice` →
+   **Add**.
+4. View as **Bob** again: his own deals appear. Nothing else changed.
+5. Remove Alice from the group again: Bob is held again at once. (The seed also leaves her out.)
 
 ## Also try
 

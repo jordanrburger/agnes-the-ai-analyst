@@ -2,7 +2,7 @@
 
 Seeds the local Artifacts compose stack (`tests/e2e/artifacts/`) with the
 Artifacts **user-test set**: demo data, people, groups, two service accounts and
-thirteen test artifacts ("Test 01 — …" to "Test 13 — …", plus "Test 14" left in
+fifteen test artifacts ("Test 01 — …" to "Test 16 — …", with "Test 14" left in
 the trash), so every Artifacts behaviour (live data, row policies, public links
 and passwords, roles and comments, watches, webhooks, readership, the audience
 rule, lifecycle, version history) can be clicked through by hand.
@@ -48,7 +48,7 @@ What it creates:
 | Groups | Finance, Sales, Leadership, AI assistants |
 | People | alice@example.com (Finance), bob@example.com and carol@example.com (Sales), dan@example.com (Leadership); the tester is dev@localhost (Admin) |
 | Service accounts | `artifacts-demo` (member of Finance, artifact audience Finance + Leadership) runs shared live data; `review-assistant` (member of AI assistants) is the identity the seeded assistant comments are written under |
-| Artifacts | 01 Finance dashboard (shared live data), 02 Sales rep view (each reader's own data), 03 Public report, 04 Password-protected public link, 05 Review with comments, 06 Editors-only comments, 07 Shared with me (owned by Alice, for watching), 08 Webhook and access analytics, 09 Over-sharing guard, 10 Company knowledge (Final), 11 Long history (7 versions), 12 Agent exchange, 13 Draft in progress (private), 14 In the trash, plus the guide |
+| Artifacts | 01 Finance dashboard (shared live data), 02 Sales rep view (each reader's own data), 03 Public report, 04 Password-protected public link, 05 Review with comments, 06 Editors-only comments, 07 Shared with me (owned by Alice, for watching), 08 Webhook and access analytics, 09 Over-sharing guard, 10 Company knowledge (Final), 11 Long history (7 versions), 12 Agent exchange, 13 Draft in progress (private), 14 In the trash, 15 Held by the security check (viewer data flagged by the scan), 16 Author not approved (Alice's version, Alice outside "Artifact live-data authors"), plus the guide |
 
 Who does what: the admin's calls go to the main origin (dev mode signs them in
 as `dev@localhost`); everything a non-admin does (passage and document

@@ -12,8 +12,9 @@ What it does, in order:
 3. sweep: every artifact on the instance that is not part of the test set
    (any owner, trashed or not) is moved to the trash and purged, and each
    removal is printed. Duplicates of a test-set title are purged too;
-4. the test set: artifacts "Test 01" .. "Test 13", the in-app guide, and
-   "Test 14" left in the trash so restoring can be tried;
+4. the test set: artifacts "Test 01" .. "Test 13", the in-app guide,
+   "Test 14" left in the trash so restoring can be tried, and "Test 15" /
+   "Test 16" for the gate on per-reader ("viewer") data;
 5. a summary table with every page and reader link.
 
 Idempotent: a re-run converges instead of duplicating. A plain artifact gets a
@@ -31,6 +32,19 @@ seed does that through the app's own PAT code (`demo_common.mint_user_pat`).
 Test 07 belongs to Alice: dev mode signs every main-origin request in as the
 admin, so the seed creates it and hands it to her through the admin
 ownership transfer (`POST /api/admin/artifacts/{id}/transfer-ownership`).
+
+Per-reader ("viewer") data is served for a version only when its publisher
+is an approved live-data author and its code passed the security check (or
+an Admin approved it). This stack has no model, so every viewer version
+lands in `needs_admin`: the seed approves the heads of Test 02, 03 and 16
+through the real Admin API (`POST /api/admin/artifacts/{id}/code-review`)
+with a stated reason. Test 15 is flagged by the deterministic scan (its
+script navigates with a reader's rows). Test 16 is Alice's and its head
+version is PUBLISHED by Alice: dev mode ignores bearer tokens on the main
+origin, so that one version goes through the app's own service code inside
+the container (`alice_publishes`, like `mint_user_pat`). Alice is kept OUT of
+the "Artifact live-data authors" group, so Test 16's data stays held until a
+tester adds her.
 
 Env:
   DEMO_WEBHOOK_URL   public https URL of your webhook receiver (e.g. an
@@ -93,9 +107,15 @@ T = {
     "12": "Test 12 — Agent exchange",
     "13": "Test 13 — Draft in progress",
     "14": "Test 14 — In the trash",
+    "15": "Test 15 — Held by the security check",
+    "16": "Test 16 — Author not approved",
     "guide": "Artifacts — user test guide",
 }
 TRASHED_TITLE = T["14"]
+
+AUTHORS_GROUP = "Artifact live-data authors"  # system group, seeded by migration 0157
+APPROVAL_REASON = "Local demo stack: no LLM configured, approved by the seed"
+REVIEW_WAIT_S = 90
 
 # Optional: a tester's own step-by-step plan (a Markdown or HTML file, e.g. a
 # translated copy) published as a private artifact next to the guide, so it
@@ -481,6 +501,97 @@ def rebuild(c, state: dict, title: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# the viewer-data gate: security check + approved live-data authors
+# ---------------------------------------------------------------------------
+
+
+def review(c, art_id: str) -> dict:
+    """The head version's security check (state, findings, author approval)."""
+    return dc.expect(c.get(f"/api/artifacts/{art_id}/code-review"), 200)
+
+
+def approve_head(c, art_id: str) -> str:
+    """Admin "Approve anyway" for the head version, unless it already holds an
+    approval under the current check policy. Returns what happened."""
+    st = review(c, art_id)
+    if st.get("state") == "approved" and st.get("policy") == st.get("current_policy"):
+        return f"v{st['version']} already approved"
+    dc.expect(
+        c.post(
+            f"/api/admin/artifacts/{art_id}/code-review",
+            json={"decision": "approve", "reason": APPROVAL_REASON},
+        ),
+        200,
+    )
+    return f"v{st['version']} approved by the admin (was {st.get('state') or 'not checked'})"
+
+
+def wait_review(c, art_id: str, timeout_s: int = REVIEW_WAIT_S) -> dict:
+    """Wait until the head's check has left `pending` (the worker runs it)."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        st = review(c, art_id)
+        if st.get("state") not in (None, "pending"):
+            return st
+        if time.monotonic() > deadline:
+            dc.die(
+                f"the security check of {art_id} v{st.get('version')} is still {st.get('state')!r} - is the worker up?"
+            )
+        time.sleep(2)
+
+
+def authors_group(c) -> str:
+    groups = {g["name"]: g["id"] for g in dc.expect(c.get("/api/admin/groups"), 200)}
+    if AUTHORS_GROUP not in groups:
+        dc.die(f"no {AUTHORS_GROUP!r} group on this stack (migration 0157 seeds it)")
+    return groups[AUTHORS_GROUP]
+
+
+def remove_member(c, group_id: str, email: str, user_id: str) -> bool:
+    if email.lower() not in member_emails(c, group_id):
+        return False
+    dc.expect(c.delete(f"/api/admin/groups/{group_id}/members/{user_id}"), 204)
+    return True
+
+
+_ALICE_PUBLISHES = r"""
+import json, sys
+from src.artifacts.service import service
+from src.repositories import users_repo
+args = json.loads(sys.argv[2])
+u = users_repo().get_by_email_ci(sys.argv[1])
+if not u:
+    raise SystemExit("no such user: " + sys.argv[1])
+v = service().submit_version(
+    actor={"id": u["id"]},
+    artifact_id=args["id"],
+    content={"html": args["html"]},
+    note=args["note"],
+    base_version=args["base"],
+    title=None,
+    design_system_ref=None,
+    queries=args["queries"],
+)
+print(json.dumps({"number": v["number"]}))
+"""
+
+
+def alice_publishes(art: dict, content: dict, note: str) -> int:
+    """Publish one version AS ALICE through the app's own service code in the
+    container (dev mode signs every main-origin request in as the admin, so a
+    PAT cannot act as her there). The version's publisher is then Alice."""
+    args = {
+        "id": art["id"],
+        "html": content["html"],
+        "queries": content["queries"],
+        "note": note,
+        "base": art["head_version"],
+    }
+    out = dc.compose_exec_python(_ALICE_PUBLISHES, "alice@example.com", json.dumps(args))
+    return int(json.loads(out.strip().splitlines()[-1])["number"])
+
+
+# ---------------------------------------------------------------------------
 # the test set
 # ---------------------------------------------------------------------------
 
@@ -515,6 +626,7 @@ def seed_02(c, state, g) -> dict:
     share(c, art["id"], {g["Sales"]: "reader", g["Finance"]: "commenter"})
     data_settings(c, art["id"], data_mode="viewer", refresh_min_interval_s=60)
     my_tags(c, art["id"], ["sales", "live-data"])
+    art["_review"] = approve_head(c, art["id"])
     return art
 
 
@@ -526,7 +638,8 @@ def seed_03(c, state, g) -> dict:
     share(c, art["id"], {g["Sales"]: "reader"})
     data_settings(c, art["id"], data_mode="viewer", refresh_min_interval_s=60)
     my_tags(c, art["id"], ["marketing", "public"])
-    return dc.expect(c.get(f"/api/artifacts/{art['id']}"), 200)
+    note = approve_head(c, art["id"])
+    return {**dc.expect(c.get(f"/api/artifacts/{art['id']}"), 200), "_review": note}
 
 
 def seed_04(c, state) -> dict:
@@ -828,6 +941,69 @@ def seed_14(c) -> dict:
     return art
 
 
+def seed_15(c, state, g) -> tuple[dict, str]:
+    """Viewer data, owner dev (Admin, so an approved author), whose script
+    sends a reader's rows off the page: the scan flags it, no model needed.
+    A tester's "Approve anyway" / "Revoke approval" leaves another state;
+    an admin re-run puts it back to the scan's verdict."""
+    art = upsert(
+        c,
+        state,
+        T["15"],
+        {"html": pages.HELD_HTML, "queries": pages.GATE_QUERIES},
+        visibility="instance",
+        instance_audience="shared",
+    )
+    settings(c, art["id"], instance_audience="shared", comments_open=False, comments_visible=True)
+    share(c, art["id"], {g["Sales"]: "reader", g["Finance"]: "editor"})
+    data_settings(c, art["id"], data_mode="viewer", refresh_min_interval_s=60)
+    my_tags(c, art["id"], ["security"])
+    st = review(c, art["id"])
+    if st.get("state") not in ("pending", "flagged"):
+        # never checked, or an admin decision from an earlier test run
+        dc.expect(c.post(f"/api/artifacts/{art['id']}/code-review/rerun", json={}), 200)
+    st = wait_review(c, art["id"])
+    if st.get("state") != "flagged":
+        dc.die(f"{T['15']}: the security check answered {st.get('state')!r}, expected 'flagged'")
+    return art, f"v{st['version']} flagged by the {st.get('reviewer')} ({len(st.get('findings') or [])} finding(s))"
+
+
+def seed_16(c, state, g, users) -> tuple[dict, str]:
+    """Alice's artifact, viewer data switched on by the Admin, head version
+    published by Alice and approved by the Admin; Alice is not an approved
+    live-data author, so readers' data is held on the author rule alone."""
+    alice = users["alice@example.com"]
+    content = {"html": pages.UNAPPROVED_HTML, "queries": pages.GATE_QUERIES}
+    digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+    art = find_artifact(c, T["16"])
+    if art is None:
+        art = create(c, T["16"], content, visibility="instance", instance_audience="shared")
+    settings(c, art["id"], instance_audience="shared", comments_open=False, comments_visible=True)
+    share(c, art["id"], {g["Sales"]: "reader"})
+    data_settings(c, art["id"], data_mode="viewer", refresh_min_interval_s=60)
+    if art.get("owner_user_id") != alice["id"]:
+        dc.expect(
+            c.post(f"/api/admin/artifacts/{art['id']}/transfer-ownership", json={"new_owner_user_id": alice["id"]}),
+            200,
+        )
+    my_tags(c, art["id"], ["security"])
+    art = dc.expect(c.get(f"/api/artifacts/{art['id']}"), 200)
+    if (review(c, art["id"]).get("author") or {}).get("user_id") != alice["id"] or state.get(art["id"]) != digest:
+        if art["status"] == "final":
+            settings(c, art["id"], status="draft")
+        alice_publishes(art, content, "Alice's version for the sales team")
+    state[art["id"]] = digest
+    removed = remove_member(c, authors_group(c), alice["email"], alice["id"])
+    approved = approve_head(c, art["id"])
+    st = review(c, art["id"])
+    if (st.get("author") or {}).get("user_id") != alice["id"] or st["author"]["approved"] or st["data_released"]:
+        dc.die(f"{T['16']}: expected the head published by Alice, not approved, data held; got {st}")
+    return dc.expect(c.get(f"/api/artifacts/{art['id']}"), 200), (
+        f"head v{st['version']} published by alice@example.com; {approved}; "
+        f"alice {'removed from' if removed else 'not in'} {AUTHORS_GROUP!r}"
+    )
+
+
 _GUIDE_STUB = "# Artifacts — user test guide\n\nThe full guide is version 2 of this artifact.\n"
 
 
@@ -860,7 +1036,7 @@ def seed_guide(c, state, rows: list[dict], links: dict[str, str]) -> dict:
         T["guide"],
         {
             "markdown": markdown,
-            "summary": "Thirteen situations to try Artifacts end to end on this test stack, with a link to each.",
+            "summary": "Fifteen situations to try Artifacts end to end on this test stack, with a link to each.",
             # `artifacts-guide` is what the /artifacts landing's "Try it"
             # dialogs look for (app/web/router.py `_ARTIFACTS_GUIDE_KEYWORD`).
             "keywords": ["artifacts-guide", "test", "walkthrough"],
@@ -935,12 +1111,18 @@ def main() -> None:
     step(f"{T['13']}: private Draft")
     arts["14"] = seed_14(c)
     step(f"{T['14']}: in the trash")
+    step(f"{T['02']}: security check {arts['02'].pop('_review')}")
+    step(f"{T['03']}: security check {arts['03'].pop('_review')}")
+    arts["15"], msg15 = seed_15(c, state, g)
+    step(f"{T['15']}: {msg15}")
+    arts["16"], msg16 = seed_16(c, state, g, users)
+    step(f"{T['16']}: {msg16}")
     save_state(state)
 
     def page(a: dict) -> str:
         return f"{dc.MAIN}/artifacts/{a['id']}"
 
-    owner = {k: ("alice@example.com" if k == "07" else "dev@localhost") for k in arts}
+    owner = {k: ("alice@example.com" if k in ("07", "16") else "dev@localhost") for k in arts}
     rows = []
     links: dict[str, str] = {"PASSWORD": PASSWORD}
     for key in sorted(arts):

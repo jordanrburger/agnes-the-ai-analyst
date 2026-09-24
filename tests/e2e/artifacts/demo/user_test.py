@@ -24,7 +24,9 @@ results.json, summary.txt, screenshots/.
 State: seed.py runs first (a fresh baseline). Checks that change state undo it
 or are undone by the next seed: demo data is reset to the baseline before
 section 1, the comment added in 5.4 and the webhook added in 8.3 are deleted
-afterwards, Test 14 goes back to the trash after X.2, Test 10 back to Final.
+afterwards, Test 14 goes back to the trash after X.2, Test 10 back to Final,
+Test 15's check is re-run by the admin after 14.5/14.6 (the scan flags it
+again) and Alice leaves "Artifact live-data authors" after 15.3.
 Two plan steps are adapted on purpose: 8.2/8.3 never call webhook.site (the
 webhook goes to https://example.com/agnes-test), and 7.6 accepts "chat is
 turned off" as the agent channel's status on a stack without a model.
@@ -63,6 +65,10 @@ PASSWORD = "partner-2027"
 WEBHOOK_URL = "https://example.com/agnes-test"
 LOCAL_WEBHOOK_URL = "http://localhost:8765/hook"
 COMMENT_MARKER = "Automated user test comment"
+AUTHORS_GROUP = "Artifact live-data authors"
+SEED_APPROVAL_REASON = "Local demo stack: no LLM configured, approved by the seed"
+UT_APPROVAL_REASON = "Automated user test: approved anyway to see the override work"
+UT_REVOKE_REASON = "Automated user test: approval revoked again"
 WATCH_POLL_S = 300
 
 T = {
@@ -80,6 +86,8 @@ T = {
     "12": "Test 12 — Agent exchange",
     "13": "Test 13 — Draft in progress",
     "14": "Test 14 — In the trash",
+    "15": "Test 15 — Held by the security check",
+    "16": "Test 16 — Author not approved",
     "guide": "Artifacts — user test guide",
     "plan": "User test plan",
 }
@@ -435,12 +443,16 @@ def c0_1(r: Run) -> str:
     page = r.admin(f"{MAIN}/artifacts")
     list_filter(page, "All I can see")
     titles = list_titles(page)
-    expected = {T[k] for k in T if k != "14"}
+    # Test 16 is Alice's and shared with Sales only: not "All I can see" for
+    # the admin, who finds it under the admin-only "All on instance".
+    expected = {T[k] for k in T if k not in ("14", "16")}
     extra = sorted(set(titles) - expected)
     missing = sorted(expected - set(titles))
     need(not missing, f"missing from All I can see: {missing}")
     need(not extra, f"unexpected rows: {extra}")
-    return f"{len(titles)} rows: Test 01-13, the guide and the plan"
+    list_filter(page, "All on instance")
+    need(T["16"] in list_titles(page), "Test 16 is not in All on instance")
+    return f"{len(titles)} rows: Test 01-13, 15, the guide and the plan; Test 16 under All on instance"
 
 
 @check("0.2")
@@ -634,6 +646,41 @@ def c2_3(r: Run) -> str:
     need(len(reps) == 4, f"reps in Latest deals: {sorted(reps)}")
     need(regions == {"EU", "NA", "APAC", "LATAM"}, f"regions in Latest deals: {sorted(regions)}")
     return f"Deals {doc_numbers(page, 'Deals')}; 4 reps, 4 regions"
+
+
+def review_panel(page: Page) -> dict[str, str]:
+    """The Data section's security-check panel, once it has loaded."""
+    open_section(page, "Data")
+    page.wait_for_function(
+        "() => { const e = document.getElementById('pd-review-summary');"
+        " return e && e.textContent.trim() && !/^Loading/.test(e.textContent.trim()); }"
+    )
+    page.wait_for_timeout(300)
+
+    def txt(sel: str) -> str:
+        loc = page.locator(sel)
+        return norm(loc.inner_text()) if loc.count() and loc.is_visible() else ""
+
+    return {
+        "summary": txt("#pd-review-summary"),
+        "author": txt("#pd-review-author"),
+        "note": txt("#pd-review-note"),
+        "findings": txt("#pd-review-findings"),
+        "header": section_title(page, "Data"),
+    }
+
+
+@check("2.4")
+def c2_4(r: Run) -> str:
+    page = r.admin(r.detail_url("02"))
+    panel = review_panel(page)
+    need(panel["summary"].startswith("Approved — readers see their own data."), f"check state: {panel['summary']!r}")
+    need("approved for per-reader data" in panel["author"] and "not approved" not in panel["author"], f"author: {panel['author']!r}")
+    need(panel["note"].startswith("Checked by admin:"), f"who checked: {panel['note']!r}")
+    need(SEED_APPROVAL_REASON in panel["note"], f"the admin's reason is not shown: {panel['note']!r}")
+    need(panel["header"].endswith("data released"), f"Data header: {panel['header']!r}")
+    r.shot("2.4-review-panel", page)
+    return f"'Approved — readers see their own data.'; {panel['note'][:40]}… — reason '{SEED_APPROVAL_REASON}'; data released"
 
 
 # -- 3 Public report ------------------------------------------------------------
@@ -1345,6 +1392,213 @@ def c13_2(r: Run) -> str:
     return f"not in her list ({len(titles)} rows); the link says 'This page doesn't exist'"
 
 
+# -- 14 Held by the security check (Test 15) ----------------------------------
+
+HELD_FLAGGED = "Live data is held: the security check flagged this version."
+HELD_ADMIN = "Live data is held until an admin approves this version."
+HELD_AUTHOR = "Live data is held: the author of this version is not approved for per-reader data."
+
+
+def review_api(r: Run, key: str) -> dict:
+    return dc.expect(r.api.get(f"/api/artifacts/{r.arts[key]['id']}/code-review"), 200)
+
+
+def held_reader(page: Page, url: str, message: str) -> str:
+    """The reader page of a held viewer version: the document says why, no
+    panel shows data, and the reader menu's Live data row says the same."""
+    goto(page, url)
+    wait_live(page, needle=message, timeout_ms=20_000)
+    t = text(page)
+    need("Latest deals" in t, "the document did not render")
+    need(not re.search(r"@example\.com", t), "reader rows are shown although the data is held")
+    need(page.get_by_role("button", name="Refresh").filter(visible=True).count() == 0, "a Refresh button is shown")
+    menu = open_reader_menu(page)
+    m = norm(menu.inner_text())
+    need("Live data is not shown yet" in m and message in m, f"reader menu Live data: {m[:200]!r}")
+    return f"'{message}' in the document and the reader menu; no rows, no Refresh"
+
+
+def own_rows(page: Page, url: str, email: str, region: str) -> str:
+    goto(page, url)
+    _wait_rep_view(page)
+    reps, regions = set(table_column(page, "Rep")), set(table_column(page, "Region"))
+    need(reps == {email}, f"Latest deals reps: {sorted(reps)}")
+    need(regions == {region}, f"Latest deals regions: {sorted(regions)}")
+    return f"Deals {doc_numbers(page, 'Deals')}; only {email}, {region}"
+
+
+def admin_decision(page: Page, button: str, reason: str) -> None:
+    page.locator("#pd-review-reason").fill(reason)
+    page.get_by_role("button", name=button, exact=True).click()
+    page.wait_for_load_state("networkidle")
+    page.wait_for_timeout(800)
+
+
+@teardown("14")
+def t14(r: Run) -> None:
+    st = review_api(r, "15")
+    if st.get("state") != "flagged":
+        dc.expect(r.api.post(f"/api/artifacts/{r.arts['15']['id']}/code-review/rerun", json={}), 200)
+        deadline = time.monotonic() + 90
+        while review_api(r, "15").get("state") in (None, "pending") and time.monotonic() < deadline:
+            time.sleep(2)
+        r.note("14", f"cleanup: Test 15 re-run by the admin, check now {review_api(r, '15').get('state')}")
+
+
+@check("14.1")
+def c14_1(r: Run) -> str:
+    return "Bob: " + held_reader(r.view_as("bob@example.com"), r.reader_url("15"), HELD_FLAGGED)
+
+
+@check("14.2")
+def c14_2(r: Run) -> str:
+    return "you (Admin): " + held_reader(r.admin(), r.reader_url("15"), HELD_FLAGGED)
+
+
+@check("14.3")
+def c14_3(r: Run) -> str:
+    page = r.admin(r.detail_url("15"))
+    panel = review_panel(page)
+    need(panel["summary"].startswith("Held — the check found a way"), f"check state: {panel['summary']!r}")
+    need(panel["note"].startswith("Checked by scan"), f"who checked: {panel['note']!r}")
+    need(panel["findings"].startswith("[high]") and "location.href" in panel["findings"], f"finding: {panel['findings'][:160]!r}")
+    need("in code that reads the live-data helper" in panel["findings"], f"finding: {panel['findings'][:200]!r}")
+    need(panel["header"].endswith("data held"), f"Data header: {panel['header']!r}")
+    r.shot("14.3-flagged", page)
+    return f"Held — flagged by the scan; finding {panel['findings'][:70]}…"
+
+
+@check("14.4")
+def c14_4(r: Run) -> str:
+    page = r.view_as("alice@example.com")
+    goto(page, r.detail_url("15"))
+    panel = review_panel(page)
+    need(panel["summary"].startswith("Held — the check found a way"), f"Alice sees: {panel['summary']!r}")
+    need("location.href" in panel["findings"], "Alice does not see the finding")
+    need(not page.locator("#pd-review-rerun").is_visible(), "Re-run check is offered to an Editor on a flagged version")
+    need(page.locator("#pd-review-approve").count() == 0, "Approve anyway is offered to a non-admin")
+    return "Alice (Editor) sees the finding; no Re-run check, no Approve anyway (the API refuses an Editor's re-run of a flagged check: 403)"
+
+
+@check("14.5")
+def c14_5(r: Run) -> str:
+    page = r.admin(r.detail_url("15"))
+    review_panel(page)
+    admin_decision(page, "Approve anyway", UT_APPROVAL_REASON)
+    panel = review_panel(page)
+    need(panel["summary"].startswith("Approved — readers see their own data."), f"after Approve anyway: {panel['summary']!r}")
+    need(UT_APPROVAL_REASON in panel["note"], f"reason not shown: {panel['note']!r}")
+    need(panel["header"].endswith("data released"), f"Data header: {panel['header']!r}")
+    bob = own_rows(r.view_as("bob@example.com"), r.reader_url("15"), "bob@example.com", "EU")
+    return f"approved with the reason shown; Bob now: {bob}"
+
+
+@check("14.6")
+def c14_6(r: Run) -> str:
+    page = r.admin(r.detail_url("15"))
+    review_panel(page)
+    admin_decision(page, "Revoke approval", UT_REVOKE_REASON)
+    panel = review_panel(page)
+    need(panel["summary"].startswith("Held until an Admin approves this version."), f"after Revoke: {panel['summary']!r}")
+    need(panel["header"].endswith("data held"), f"Data header: {panel['header']!r}")
+    bob = held_reader(r.view_as("bob@example.com"), r.reader_url("15"), HELD_ADMIN)
+    return f"'Held until an Admin approves this version.'; Bob: {bob}"
+
+
+# -- 15 Author not approved (Test 16) ------------------------------------------
+
+
+def _authors_group(r: Run) -> str:
+    groups = {g["name"]: g["id"] for g in dc.expect(r.api.get("/api/admin/groups"), 200)}
+    return groups[AUTHORS_GROUP]
+
+
+def _alice(r: Run) -> dict:
+    return next(u for u in dc.expect(r.api.get("/api/users"), 200) if u["email"].lower() == "alice@example.com")
+
+
+def _authors(r: Run) -> set[str]:
+    body = dc.expect(r.api.get(f"/api/admin/groups/{_authors_group(r)}/members"), 200)
+    rows = body if isinstance(body, list) else body.get("members") or body.get("data") or []
+    return {(m.get("email") or "").lower() for m in rows}
+
+
+@setup("15")
+def s15(r: Run) -> None:
+    if "alice@example.com" in _authors(r):
+        dc.expect(r.api.delete(f"/api/admin/groups/{_authors_group(r)}/members/{_alice(r)['id']}"), 204)
+        r.note("15", "setup: Alice removed from the authors group (she was in it)")
+
+
+@teardown("15")
+def t15(r: Run) -> None:
+    if "alice@example.com" in _authors(r):
+        dc.expect(r.api.delete(f"/api/admin/groups/{_authors_group(r)}/members/{_alice(r)['id']}"), 204)
+        r.note("15", f"cleanup: Alice removed from {AUTHORS_GROUP!r} again")
+
+
+@check("15.1")
+def c15_1(r: Run) -> str:
+    return "Bob: " + held_reader(r.view_as("bob@example.com"), r.reader_url("16"), HELD_AUTHOR)
+
+
+@check("15.2")
+def c15_2(r: Run) -> str:
+    page = r.admin(r.detail_url("16"))
+    panel = review_panel(page)
+    need(panel["summary"].startswith("Approved"), f"check state: {panel['summary']!r}")
+    need(SEED_APPROVAL_REASON in panel["note"], f"the admin's approval note: {panel['note']!r}")
+    need(
+        panel["author"].startswith("Held: the author of v") and f"“{AUTHORS_GROUP}”" in panel["author"],
+        f"author line: {panel['author']!r}",
+    )
+    need(panel["header"].endswith("data held"), f"Data header: {panel['header']!r}")
+    st = review_api(r, "16")
+    need(st["author"]["user_id"] == _alice(r)["id"], "the head version was not published by Alice")
+    r.shot("15.2-author-held", page)
+    return f"code approved by the admin; '{panel['author'][:60]}…'; v{st['version']} published by Alice; data held"
+
+
+def _group_person(r: Run, button: str) -> Page:
+    """Admin -> Access -> the authors group -> People in this group -> find
+    alice -> `button` (Add / Remove), the way the tester does it."""
+    page = r.admin(f"{MAIN}/admin/access")
+    page.get_by_text(AUTHORS_GROUP, exact=True).first.click()
+    page.get_by_role("button", name="People in this group").click()
+    page.locator("#ax-find").fill("alice")
+    target = page.get_by_role("button", name=button, exact=True)
+    target.first.wait_for()
+    target.first.click()
+    confirm = page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^" + button))
+    if confirm.count() and confirm.first.is_visible():
+        confirm.first.click()
+    page.wait_for_load_state("networkidle")
+    page.wait_for_timeout(800)
+    return page
+
+
+@check("15.3")
+def c15_3(r: Run) -> str:
+    page = _group_person(r, "Add")
+    need("alice@example.com" in _authors(r), f"Alice is not in {AUTHORS_GROUP!r} after Add")
+    r.shot("15.3-alice-added", page)
+    return f"Admin → Access → {AUTHORS_GROUP} → People in this group → alice → Add: she is a member"
+
+
+@check("15.4")
+def c15_4(r: Run) -> str:
+    need("alice@example.com" in _authors(r), "precondition: Alice is not in the group (15.3 failed)")
+    return "Bob: " + own_rows(r.view_as("bob@example.com"), r.reader_url("16"), "bob@example.com", "EU")
+
+
+@check("15.5")
+def c15_5(r: Run) -> str:
+    need("alice@example.com" in _authors(r), "precondition: Alice is not in the group (15.3 failed)")
+    _group_person(r, "Remove")
+    need("alice@example.com" not in _authors(r), f"Alice is still in {AUTHORS_GROUP!r} after Remove")
+    return "Alice removed; Bob: " + held_reader(r.view_as("bob@example.com"), r.reader_url("16"), HELD_AUTHOR)
+
+
 # -- X Trash, search, tags -----------------------------------------------------
 
 
@@ -1422,8 +1676,8 @@ def cX_4(r: Run) -> str:
     page.get_by_role("link", name="Has live data").click()
     page.wait_for_load_state("networkidle")
     live = sorted(list_titles(page))
-    need(live == sorted(T[k] for k in ("01", "02", "03", "09")), f"Has live data: {live}")
-    return "tag live-data: Test 01, 02, 09; Has live data: Test 01, 02, 03, 09"
+    need(live == sorted(T[k] for k in ("01", "02", "03", "09", "15")), f"Has live data: {live}")
+    return "tag live-data: Test 01, 02, 09; Has live data: Test 01, 02, 03, 09, 15"
 
 
 @check("X.5")
@@ -1432,7 +1686,7 @@ def cX_5(r: Run) -> str:
     if "/artifacts" not in page.url:
         goto(page, f"{MAIN}/artifacts?live=1")
     _clear_all(page)
-    everything = {T[k] for k in T if k != "14" or r.state.get("restored_14")}
+    everything = {T[k] for k in T if k != "16" and (k != "14" or r.state.get("restored_14"))}
     got = {}
     for tab, want in (
         ("Mine", everything - {T["07"]}),
@@ -1453,7 +1707,7 @@ def cX_5(r: Run) -> str:
     need(page.get_by_role("link", name=re.compile(r"^Clear tag")).count() >= 1, f"no tag chip; clear links: {chips}")
     need(page.get_by_role("link", name="Clear all").count() == 1, "no 'Clear all'")
     _clear_all(page)
-    return f"Mine {got['Mine']} (all but Test 07), Shared with me 1 (Test 07), All I can see {got['All I can see']}; filters shown as chips"
+    return f"Mine {got['Mine']} (all but Test 07, 16), Shared with me 1 (Test 07), All I can see {got['All I can see']} (all but Test 16); filters shown as chips"
 
 
 # ---------------------------------------------------------------------------
