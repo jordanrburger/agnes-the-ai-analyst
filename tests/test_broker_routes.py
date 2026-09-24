@@ -1785,7 +1785,10 @@ def test_anthropic_sse_upstream_closed_even_when_stream_breaks(broker_app, monke
 
     asyncio.run(_run())
     assert calls.get("resp_closed") is True, "upstream response must close when the stream breaks"
-    assert calls.get("client_closed") is True, "per-request client must close when the stream breaks"
+    # The client is the process-wide keep-alive pool (``_upstream_client``):
+    # closing the RESPONSE returns its connection; closing the client would
+    # break every other call in flight.
+    assert calls.get("client_closed") is None, "the shared upstream client must stay open"
 
 
 def test_anthropic_sse_stream_records_agent_usage(broker_app, broker_agent_session, monkeypatch):
