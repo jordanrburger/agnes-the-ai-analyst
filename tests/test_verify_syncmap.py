@@ -14,6 +14,7 @@ repo; ``main()`` is the only part that shells out to git.
 
 from __future__ import annotations
 
+import json
 import textwrap
 
 import pytest
@@ -533,8 +534,23 @@ _AUTHN_ONLY = textwrap.dedent(
 # ---------------------------------------------------------------------------
 
 
+def _snapshot(*, version: str = "0.1", schema: str = "string") -> str:
+    return json.dumps(
+        {
+            "openapi": "3.1.0",
+            "info": {"title": "Agnes", "version": version},
+            "paths": {"/api/thing": {"get": {"responses": {}}}},
+            "components": {"schemas": {"Thing": {"type": schema}}},
+        }
+    )
+
+
 def test_openapi_snapshot_without_regenerated_spa_types_is_blocking():
-    findings = check_openapi_spa_types(["app/api/chat.py", "tests/snapshots/openapi.json"])
+    findings = check_openapi_spa_types(
+        ["app/api/chat.py", "tests/snapshots/openapi.json"],
+        _snapshot(),
+        _snapshot(schema="integer"),
+    )
     assert len(findings) == 1
     assert findings[0].severity == BLOCKING
     assert findings[0].mirror == "web/src/api/schema.d.ts"
@@ -544,7 +560,9 @@ def test_openapi_snapshot_without_regenerated_spa_types_is_blocking():
 def test_openapi_snapshot_with_regenerated_spa_types_is_clean():
     assert (
         check_openapi_spa_types(
-            ["app/api/chat.py", "tests/snapshots/openapi.json", "web/src/api/schema.d.ts"]
+            ["app/api/chat.py", "tests/snapshots/openapi.json", "web/src/api/schema.d.ts"],
+            _snapshot(),
+            _snapshot(schema="integer"),
         )
         == []
     )
@@ -552,11 +570,34 @@ def test_openapi_snapshot_with_regenerated_spa_types_is_clean():
 
 def test_spa_types_regenerated_alone_is_clean():
     """A regeneration catching up with an earlier snapshot change is the fix, not a finding."""
-    assert check_openapi_spa_types(["web/src/api/schema.d.ts"]) == []
+    assert check_openapi_spa_types(["web/src/api/schema.d.ts"], "", "") == []
 
 
 def test_openapi_check_ignores_a_diff_touching_neither():
-    assert check_openapi_spa_types(["app/api/chat.py"]) == []
+    assert check_openapi_spa_types(["app/api/chat.py"], "", "") == []
+
+
+def test_openapi_metadata_only_refresh_needs_no_regeneration():
+    """`openapi-typescript` reads `paths` and `components`; a version bump moves
+    neither, so demanding a regenerated file would be a finding no command clears."""
+    assert (
+        check_openapi_spa_types(
+            ["tests/snapshots/openapi.json"],
+            _snapshot(version="0.1"),
+            _snapshot(version="0.2"),
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize("before", ["", "{ truncated", "[]"])
+def test_openapi_unreadable_previous_snapshot_still_blocks(before: str):
+    """Fail closed: unable to prove the refresh was metadata-only is not proof it was."""
+    findings = check_openapi_spa_types(
+        ["tests/snapshots/openapi.json"], before, _snapshot(schema="integer")
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKING
 
 
 def test_entity_scoped_authz_warns_on_authn_only_parameterised_route():

@@ -176,18 +176,48 @@ def parse_added_lines(diff_text: str) -> dict[str, list[tuple[int, str]]]:
 # ---------------------------------------------------------------------------
 
 
-def check_openapi_spa_types(changed_paths: list[str]) -> list[Finding]:
+# `openapi-typescript` reads the schema out of these two keys and nothing else,
+# so a refresh that leaves both untouched — a version bump, a description, a
+# tag reordering — cannot produce a diff in the generated types. Demanding one
+# anyway would be a BLOCKING finding no command can clear.
+TYPE_BEARING_SNAPSHOT_KEYS = ("paths", "components")
+
+
+def _type_bearing(snapshot: str) -> object | None:
+    """The part of an OpenAPI snapshot the type generator actually reads.
+
+    `None` means "could not tell" — unparseable, or not an object — which the
+    caller treats as a reason to demand regeneration rather than to excuse it.
+    """
+    try:
+        document = json.loads(snapshot)
+    except ValueError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    return {key: document.get(key) for key in TYPE_BEARING_SNAPSHOT_KEYS}
+
+
+def check_openapi_spa_types(
+    changed_paths: list[str], snapshot_before: str, snapshot_after: str
+) -> list[Finding]:
     """Refreshing the OpenAPI snapshot must regenerate the SPA's API types.
 
-    Diff-scoped by necessity: the two files can only be compared by running
-    the generator, which needs node, and this verifier is stdlib-only and runs
-    before the venv. Pairing them in the diff is the decidable half, and it is
-    the half that fails in practice — the drift has always come from a snapshot
-    refreshed on its own, never from types regenerated against nothing.
+    Diff-scoped by necessity: the two files can only be compared exactly by
+    running the generator, which needs node, and this verifier is stdlib-only
+    and runs before the venv. Pairing them in the diff is the decidable half,
+    and it is the half that fails in practice — the drift has always come from
+    a snapshot refreshed on its own, never from types regenerated against
+    nothing. The one exception is read out of the snapshot itself: when the
+    refresh touched no schema, regeneration has nothing to write and the pair
+    is not required to move together.
     """
     if OPENAPI_SNAPSHOT_PATH not in changed_paths:
         return []
     if SPA_API_TYPES_PATH in changed_paths:
+        return []
+    before, after = _type_bearing(snapshot_before), _type_bearing(snapshot_after)
+    if before is not None and before == after:
         return []
     return [
         Finding(
@@ -678,6 +708,13 @@ def _git_or_empty(*args: str) -> str:
         return ""
 
 
+def _read_or_empty(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def _resolve_base(explicit: str | None) -> str:
     if explicit:
         _git("rev-parse", "--verify", explicit)  # raises → exit 2 upstream
@@ -750,7 +787,11 @@ def collect_findings(base: str) -> list[Finding]:
             added_fragments=added_fragments,
             version_bumped=_version_bumped(base),
         )
-    findings += check_openapi_spa_types(changed_paths)
+    findings += check_openapi_spa_types(
+        changed_paths,
+        _git_or_empty("show", f"{base}:{OPENAPI_SNAPSHOT_PATH}"),
+        _read_or_empty(REPO_ROOT / OPENAPI_SNAPSHOT_PATH),
+    )
     findings += check_scope_flags(added, sources)
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)
