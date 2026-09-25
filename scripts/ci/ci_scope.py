@@ -18,9 +18,10 @@ _ROOT_FILES = frozenset({"LICENSE"})
 _RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors", "config", "scripts")
 _SELF = "scripts/ci/ci_scope.py"
 # Basenames too common to identify a file on their own: runtime code names
-# them in unrelated senses (a workspace allowlist holding "README.md"), so a
+# them in unrelated senses (a workspace allowlist holding "README.md"). A
 # markdown file inside a tree with one of these names counts as read only when
-# the code names its full path.
+# one runtime file names its full path, or names both the basename and the
+# tree root (a path joined from parts, e.g. ROOT / "docs" / "README.md").
 _GENERIC_BASENAMES = frozenset({"README.md", "CLAUDE.md", "AGENTS.md", "SKILL.md", "CHANGELOG.md", "index.md"})
 
 ALWAYS_RUN = (
@@ -115,11 +116,16 @@ def tracked_runtime_files(repo_dir: Path) -> list[str]:
     ]
 
 
-def _runtime_matcher(path: str) -> Matcher:
+def _runtime_matcher(path: str) -> Callable[[set[str]], bool]:
     relative = _relative_to_tree(path)
-    if relative != path and relative in _GENERIC_BASENAMES:
-        return lambda literal: path in literal
-    return _names_file(relative)
+    names = _names_file(relative)
+    if relative == path or relative not in _GENERIC_BASENAMES:
+        return lambda literals: any(names(literal) for literal in literals)
+    names_root = _tree_matcher(path.split("/", 1)[0])
+    return lambda literals: (
+        any(path in literal for literal in literals)
+        or (any(names(literal) for literal in literals) and any(names_root(literal) for literal in literals))
+    )
 
 
 def runtime_consumer(repo_dir: Path, changed: Iterable[str]) -> tuple[str, str] | None:
@@ -127,7 +133,7 @@ def runtime_consumer(repo_dir: Path, changed: Iterable[str]) -> tuple[str, str] 
     for source in tracked_runtime_files(repo_dir):
         literals = string_literals((repo_dir / source).read_text(encoding="utf-8"))
         for path, matcher in matchers:
-            if any(matcher(literal) for literal in literals):
+            if matcher(literals):
                 return path, source
     return None
 

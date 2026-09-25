@@ -207,3 +207,11 @@ def test_generic_basename_named_by_full_path_still_escalates(repo: Path, base: s
     scope, _, reason = decide(repo, start, head)
     assert scope == FULL
     assert reason == "docs/README.md is read at runtime by cli/help.py"
+
+
+def test_generic_basename_joined_with_its_tree_root_still_escalates(repo: Path, base: str) -> None:
+    start = _commit(repo, {"cli/help.py": 'INDEX = ROOT / "docs" / "README.md"\n'}, "cli")
+    head = _commit(repo, {"docs/README.md": "# index\n"}, "docs index")
+    scope, _, reason = decide(repo, start, head)
+    assert scope == FULL
+    assert reason == "docs/README.md is read at runtime by cli/help.py"
