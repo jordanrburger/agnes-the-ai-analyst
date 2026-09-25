@@ -1492,6 +1492,37 @@ assistant can work out what it is holding and how to get in.
   share id already in the URL and on instance-level values — and a share id
   that does not exist still answers the same plain `404` as before.
 
+## Invariants
+
+Binding rules for anyone — person or agent — changing artifacts code. Each
+names the check that fails when it is broken. The rationale for viewer mode is
+in `src/artifacts/viewer_authors.py`.
+
+- **ART-1 — Data settings change only through the service.** Data mode, data
+  identity and the other live-data settings are written only by
+  `ArtifactsService.set_data_settings`, which is where switching to `viewer`
+  requires an approved author (the `Artifact live-data authors` group or an
+  Admin) and `shared` requires an audience-covering account. A new surface — an
+  MCP tool, a CLI command, a bulk or clone endpoint — calls that method, never
+  the repository. *Check:* `tests/test_artifacts_invariants.py`.
+- **ART-2 — A version's author is the account that publishes it.** Versions
+  are created only by `ArtifactsService._write_version`, which records the
+  publishing actor as author (an agent publishes as its human owner). Copying
+  content into another artifact — a clone, an import, a hand-over — publishes
+  a new version authored by the **target owner**, never by the original
+  author: the target owner must be an approved author, and the copied version
+  needs a fresh security review before any viewer data reaches it. *Check:*
+  `tests/test_artifacts_invariants.py`.
+- **ART-3 — Viewer data is served only while the version's author is
+  approved.** Checked against current group membership on every read
+  (`version_author_approved`); removing someone from the group holds the data
+  of their versions at once. *Check:* `tests/test_artifacts_data_routes.py`,
+  `tests/db_pg/test_artifacts_data_reader_pg.py`.
+- **ART-4 — Author content never talks to the network.** Every reader
+  response carrying author content sends `CONTENT_CSP` (`connect-src 'none'`,
+  sandboxed, own origin); data reaches the page only through the trusted
+  chrome. *Check:* `tests/test_artifacts_headers.py`.
+
 ## Security model
 
 The artifacts host serves **author-controlled HTML** at a stable link —

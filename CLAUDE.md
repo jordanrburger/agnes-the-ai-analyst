@@ -575,6 +575,17 @@ HTML dashboard pages use the design-system **page shell** (#367/#482): `{% exten
 
 A hosted app can also declare **app-owned tables** and append rows to them (`agnes app tables …`, REST `/api/data-apps/{slug}/tables*`, MCP `data_app_table*`) — the only sanctioned write-back path: rows land as parquet under the same `extract.duckdb` contract as a normal `server_only` catalog table (`app_<slug>_<table>`), readable by the app owner and Admins, Postgres-only (A3), with `agnes-config/tables.json` applied additively at deploy and a daily compaction job. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) → *App-owned tables*.
 
+### Artifacts
+
+Author-written HTML and JavaScript published at a stable link
+(`src/artifacts/`, `app/artifacts/`, `app/api/artifacts*.py`). Before changing
+any of it, read [`docs/artifacts.md`](docs/artifacts.md) → *Invariants*: data
+settings change only through `ArtifactsService.set_data_settings` (viewer mode
+needs an approved author), a version's author is always the account that
+publishes it (a clone or import is authored by the target owner and re-reviewed),
+and author content never reaches the network. `tests/test_artifacts_invariants.py`
+fails a repository call that bypasses the service.
+
 ## Key Implementation Details
 
 ### DuckDB Schema (src/db.py)
