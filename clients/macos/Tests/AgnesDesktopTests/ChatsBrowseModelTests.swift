@@ -457,6 +457,25 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertEqual(model.rows.first { $0.id == "s1" }?.title, "First")
     XCTAssertEqual(model.rows.first { $0.id == "s2" }?.title, "Second")
   }
+
+  /// The archive route answers only the fields it changed
+  /// (`{"id", "archived"}`), so whether the row was pinned comes from the
+  /// row itself: archiving a pinned conversation still unpins it.
+  func testArchivingAPinnedRowUnpinsItWhenTheAnswerOmitsPinned() async {
+    let cli = ChatTestCLI()
+    cli.setSessions([ConversationRow(id: "s1", title: "T", pinned: true)], forScope: .active)
+    let chats = ChatsBrowseModel(cli: cli)
+    await chats.refresh(executable: URL(fileURLWithPath: "/tmp/agnes"))
+    cli.conversationRowResultsQueue = [
+      .success(ConversationRow(id: "s1", archived: true)),
+      .success(ConversationRow(id: "s1", pinned: false)),
+    ]
+
+    await chats.setArchived(chats.rows[0], on: true, executable: URL(fileURLWithPath: "/tmp/agnes"))
+
+    XCTAssertEqual(cli.pinCalls.map(\.id), ["s1"])
+    XCTAssertEqual(cli.pinCalls.map(\.pinned), [false])
+  }
 }
 
 /// A tiny `Equatable` tuple stand-in — Swift tuples cannot conform to

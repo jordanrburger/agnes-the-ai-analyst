@@ -189,10 +189,7 @@ public final class ChatsBrowseModel: ObservableObject {
   public func setArchived(_ row: ConversationRow, on archived: Bool, executable: URL) async {
     // `mutate`'s return tells us whether the archive call actually
     // succeeded — a failed call must never fall through to the unpin
-    // follow-up or the local-removal line below (both of which used to run
-    // unconditionally, "correct by accident of the predicate" per the
-    // review, since a failed mutation leaves `rows` unchanged and the
-    // removal predicate then just happened not to match).
+    // follow-up or the local-removal line below.
     guard
       let updated = await mutate({
         try await self.cli.setConversationArchived(
@@ -201,13 +198,13 @@ public final class ChatsBrowseModel: ObservableObject {
     else { return }
     onConversationPinnedOrArchived?(updated)
     // Mirrors `chats_page.js:131` — archiving a pinned row unpins it. The
-    // server's own answer to the archive call is trusted first (a server
-    // that already clears `pinned` on archive needs no follow-up); only a
-    // still-`pinned` row after an `archived: true` mutation gets an
-    // explicit unpin call, so a server that behaves correctly costs
-    // nothing extra.
+    // archive route answers only the fields it changed (`{"id",
+    // "archived"}`), so whether the row is still pinned is read from the
+    // row merged with that answer: a server that already cleared `pinned`
+    // says so and needs no follow-up; an answer that is silent on it leaves
+    // the row's own pin, which is then removed explicitly.
     let epoch = workspaceEpoch
-    if archived, updated.pinned == true,
+    if archived, row.merging(updated).pinned == true,
       let unpinned = await mutate({
         try await self.cli.pinConversation(
           executable: executable, conversationID: row.id, pinned: false)
