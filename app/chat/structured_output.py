@@ -26,6 +26,7 @@ Callers (`app/api/agent_runtime.py`'s `/responses`, `app/worker/kinds.py`'s
 
 from __future__ import annotations
 
+import collections
 import itertools
 import json
 import math
@@ -39,32 +40,15 @@ from app.chat.sources import strip_block, strip_next_actions_block
 #: The marker that opens and closes a fenced code block.
 _FENCE = "```"
 
+#: A fence opens a line (indentation allowed) — CommonMark's rule, and the reason a
+#: ``` inside a string of a JSON value is never one: a JSON string cannot hold a raw
+#: newline, so nothing inside it starts a line. Group 1 is the info string's word
+#: (``json`` for ```json), possibly empty.
+_FENCE_LINE_RE = re.compile(r"^[ \t]*```([A-Za-z0-9_+-]*)", re.MULTILINE)
 
-def _fenced_bodies(text: str) -> list[str]:
-    """The body of every complete fenced code block in ``text``, in order, with
-    the ``json`` info string and the surrounding whitespace removed. An
-    unterminated fence is not a block.
-
-    Agents commonly wrap a JSON answer in a ```json fence even when instructed
-    to emit raw JSON only; this keeps that common case parseable. Scans with
-    ``str.find`` rather than a non-greedy regex — the repo's rule for scans over
-    model output (``app/chat/sources.py``): a lazy ``(.*?)`` rescans to the end
-    of the string for every opening fence that never closes.
-    """
-    bodies: list[str] = []
-    position = 0
-    while True:
-        start = text.find(_FENCE, position)
-        if start == -1:
-            return bodies
-        end = text.find(_FENCE, start + len(_FENCE))
-        if end == -1:
-            return bodies
-        body = text[start + len(_FENCE) : end]
-        if body[:4].lower() == "json":
-            body = body[4:]
-        bodies.append(body.strip())
-        position = end + len(_FENCE)
+#: How many untagged fences :func:`_fenced_json` tries, last first, when none is
+#: tagged ``json``.
+_MAX_UNTAGGED_FENCE_ATTEMPTS = 16
 
 
 #: An answer nested deeper than this is refused. Real structured answers are a
@@ -125,6 +109,19 @@ _JSON_LINE_START_RE = re.compile(r"^[ \t]*[\[{]", re.MULTILINE)
 #: its prose, not after dozens of decoys.
 _MAX_TRAILING_JSON_STARTS = 64
 
+_WHITESPACE_RE = re.compile(r"\s*")
+
+
+class _NoFencedJson(ValueError):
+    """The answer has no fenced block to take a value from."""
+
+
+def _decode_at(text: str, position: int) -> Tuple[Any, int]:
+    """The JSON value that starts at ``position`` (whitespace skipped) and the index
+    it ends at. Refuses what :func:`_loads` refuses."""
+    decoder = json.JSONDecoder(parse_constant=_refuse, parse_float=_finite)
+    return decoder.raw_decode(text, _WHITESPACE_RE.match(text, position).end())
+
 
 def _trailing_json(text: str) -> Any:
     """The JSON value that ends ``text``, however much prose comes before it.
@@ -137,20 +134,69 @@ def _trailing_json(text: str) -> Any:
     So look where a person would put the value: opening a line, and running to the end
     of the answer — or to the fence it sat in. The leftmost such value wins, which is the
     outermost, so a nested object that happens to open its own line is never mistaken
-    for the answer. Prose AFTER the value is not tolerated here (a fenced value is, see
-    :func:`_parse_answer`); nor is a value that starts mid-line ("The result is {...}").
+    for the answer. A scalar (a number, ``true``, a string) cannot open a line the scan
+    would find in prose, but it can BE the last line, so that one line is tried too.
+    Prose AFTER the value is not tolerated here (a fenced value is, see
+    :func:`_fenced_json`); nor is a value that starts mid-line ("The result is {...}").
 
     Raises ``ValueError`` when there is none.
     """
-    decoder = json.JSONDecoder(parse_constant=_refuse, parse_float=_finite)
-    for opener in itertools.islice(_JSON_LINE_START_RE.finditer(text), _MAX_TRAILING_JSON_STARTS):
+    starts = [m.end() - 1 for m in itertools.islice(_JSON_LINE_START_RE.finditer(text), _MAX_TRAILING_JSON_STARTS)]
+    starts.append(text.rstrip().rfind("\n") + 1)
+    for start in starts:
         try:
-            value, end = decoder.raw_decode(text, opener.end() - 1)
+            value, end = _decode_at(text, start)
         except (ValueError, RecursionError):
             continue
         if text[end:].strip() in ("", _FENCE):
             return value
     raise ValueError("no JSON value ends the answer")
+
+
+def _closed_value_after(text: str, opener: "re.Match[str]") -> Any:
+    """The JSON value that follows the fence ``opener``, which its closing fence must follow."""
+    value, end = _decode_at(text, opener.end())
+    if not text[end:].lstrip().startswith(_FENCE):
+        raise ValueError("the fenced JSON value is not closed by its fence")
+    return value
+
+
+def _fenced_json(text: str) -> Any:
+    """The JSON value in a fenced block — for the answers :func:`_trailing_json` cannot
+    take, chiefly a fenced value with prose after it.
+
+    The value is parsed FROM the opening fence, not sliced out between two ``` markers:
+    a string inside the value may hold a fence of its own, and only the parser knows
+    where the value ends. The closing fence has to follow it; what follows THAT does not
+    matter.
+
+    The LAST ```json block is the outcome, and if it is malformed the answer is invalid:
+    an earlier block is a quoted example, and falling back to it would record the example
+    as the run's outcome. Only when no block is tagged json are untagged ones tried, last
+    first, and one that does not parse is simply not a candidate.
+
+    Raises :class:`_NoFencedJson` when there is nothing to try, ``ValueError`` (or
+    ``RecursionError``) when what there is does not hold a JSON value.
+    """
+    last_json = None
+    untagged: "collections.deque[re.Match[str]]" = collections.deque(maxlen=_MAX_UNTAGGED_FENCE_ATTEMPTS)
+    for opener in _FENCE_LINE_RE.finditer(text):
+        tag = opener.group(1).lower()
+        if tag == "json":
+            last_json = opener
+        elif not tag:
+            untagged.append(opener)
+    if last_json is not None:
+        return _closed_value_after(text, last_json)
+    if not untagged:
+        raise _NoFencedJson("no fenced block")
+    error: Exception = ValueError("no fenced JSON value")
+    for opener in reversed(untagged):
+        try:
+            return _closed_value_after(text, opener)
+        except (ValueError, RecursionError) as exc:
+            error = exc
+    raise error
 
 
 def _parse_answer(answer: str) -> Any:
@@ -161,13 +207,12 @@ def _parse_answer(answer: str) -> Any:
        an embedded ``` snippet (a schema field holding example code, say) must parse
        as-is, not be mangled into the text between the embedded fences.
     2. The JSON value that ends the answer (:func:`_trailing_json`) — the normal shape
-       of a tool-using turn, prose then JSON.
-    3. A fenced block, the LAST one that parses: a fenced value with prose after it, or
-       on one line, or after an earlier fenced example the prose quoted.
+       of a tool-using turn, prose then JSON, fenced or not.
+    3. The value in a fenced block (:func:`_fenced_json`): a fenced value with prose
+       after it. The last ```json block is authoritative — no fallback to an earlier one.
 
-    The error raised is the whole-answer parse's, or — when the answer holds fenced
-    blocks — the first block's, so a caller sees what was wrong with the JSON it most
-    plausibly meant.
+    The error raised is the whole-answer parse's, or that of the fenced block the answer
+    was judged by, so a caller sees what was wrong with the JSON it most plausibly meant.
     """
     text = answer.strip()
     try:
@@ -178,12 +223,10 @@ def _parse_answer(answer: str) -> Any:
         return _trailing_json(text)
     except ValueError:
         pass
-    for body in reversed(_fenced_bodies(text)):
-        try:
-            return _loads(body)
-        except (ValueError, RecursionError) as exc:
-            error = exc
-    raise error
+    try:
+        return _fenced_json(text)
+    except _NoFencedJson:
+        raise error from None
 
 
 def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
@@ -195,8 +238,8 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     handling applies unchanged.
 
     For ``{"type": "json_schema", ...}``: finds the JSON ``answer`` carries — the
-    whole answer, or the value that ends it after any prose, or a fenced block; see
-    :func:`_parse_answer` — and validates the result against
+    whole answer, or the value that ends it after any prose, or the value in a fenced
+    block; see :func:`_parse_answer` — and validates the result against
     ``response_format["schema"]`` via ``jsonschema``. Returns
     ``(True, parsed_object, None)`` on success, ``(False, None, error_message)`` on
     either a JSON parse failure or a schema violation.

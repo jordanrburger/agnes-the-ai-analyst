@@ -196,11 +196,106 @@ def test_validate_takes_a_fenced_value_whose_own_strings_hold_a_fence():
     assert parsed == {**_PERSON, "code": "```py\npass\n```"}
 
 
-def test_validate_takes_a_fenced_value_on_one_line_after_prose():
-    answer = 'Done. ```json {"name": "Ada", "age": 30} ``` Bye.'
+def test_validate_takes_a_fenced_value_written_on_the_fence_line():
+    answer = 'Done.\n```json {"name": "Ada", "age": 30} ```\nBye.'
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
     assert ok is True, err
     assert parsed == _PERSON
+
+
+def test_validate_does_not_treat_a_fence_in_the_middle_of_a_line_as_a_fence():
+    """A fence opens a line (CommonMark's rule). That is also why a ``` inside a
+    string of a JSON value is never mistaken for one."""
+    ok, parsed, err = validate('Done. ```json {"name": "Ada", "age": 30} ``` Bye.', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_takes_a_fenced_value_with_backticks_in_its_strings_and_prose_after_it():
+    """The value is parsed from its opening fence, so a ``` inside one of its strings
+    does not end it; pairing up the ``` markers would cut the value in half."""
+    answer = 'Notes.\n```json\n{"name": "Ada", "age": 30, "code": "```py\\npass\\n```"}\n```\nHope this helps!'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == {**_PERSON, "code": "```py\npass\n```"}
+
+
+def test_validate_takes_the_last_json_block_when_prose_follows_it():
+    answer = (
+        'Example:\n```json\n{"name": "Draft", "age": 1}\n```\n'
+        'Outcome:\n```json\n{"name": "Ada", "age": 30}\n```\nHope this helps!'
+    )
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_does_not_fall_back_to_an_earlier_example_when_the_last_json_block_is_malformed():
+    """The example matches the schema; the outcome after it was cut off. Recording the
+    example as the run's outcome would report a success the run never had."""
+    answer = 'Example:\n```json\n{"name": "Draft", "age": 1}\n```\nOutcome:\n```json\n{"name": "Ada",\n```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_refuses_a_last_json_block_that_its_fence_does_not_close():
+    answer = 'Working.\n```json\n{"name": "Ada", "age": 30} and then some prose\n'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_takes_an_untagged_fenced_value_with_prose_after_it():
+    answer = 'Here:\n```\n{"name": "Ada", "age": 30}\n```\nBye.'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_is_not_thrown_by_json_looking_prose_after_the_closing_fence():
+    """A closing fence followed by a line that opens with a bracket is not another
+    fenced block to be judged."""
+    answer = 'Done.\n```json\n{"name": "Ada", "age": 30}\n```\n[1] see the linked review'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+@pytest.mark.parametrize(
+    ("schema", "tail", "expected"),
+    [
+        ({"type": "integer"}, "42", 42),
+        ({"type": "number"}, "-1.5e3", -1500.0),
+        ({"type": "boolean"}, "true", True),
+        ({"type": "string"}, '"done"', "done"),
+        ({"type": "array"}, "[1, 2]", [1, 2]),
+    ],
+)
+def test_validate_takes_a_value_that_is_the_last_line_after_prose(schema, tail, expected):
+    """A scalar cannot open a line the scan would find in prose, but a schema may ask
+    for one and it can BE the last line."""
+    ok, parsed, err = validate(f"Checking the prior run.\n\n{tail}", {"type": "json_schema", "schema": schema})
+    assert ok is True, err
+    assert parsed == expected
+
+
+def test_validate_takes_a_fenced_scalar_after_prose():
+    ok, parsed, err = validate(
+        "Checking.\n\n```json\n42\n```\n", {"type": "json_schema", "schema": {"type": "integer"}}
+    )
+    assert ok is True, err
+    assert parsed == 42
+
+
+@pytest.mark.parametrize(
+    "last_line",
+    ["1. **the first item**", "2026-09-25 was a Friday", "true story: nothing changed", "- 42", "Done."],
+)
+def test_validate_does_not_mistake_a_prose_last_line_for_a_scalar(last_line):
+    ok, parsed, err = validate(f"Checking.\n{last_line}", {"type": "json_schema", "schema": {}})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
 
 
 def test_validate_survives_prose_json_and_the_trailers():
@@ -261,7 +356,9 @@ def test_validate_looks_at_a_bounded_number_of_brace_led_lines():
     is what keeps hostile text from costing a parse per line."""
     from app.chat.structured_output import _MAX_TRAILING_JSON_STARTS
 
-    person = '{"name": "Ada", "age": 30}'
+    # Multi-line, so what has to be found is the line that OPENS the value: the
+    # last line is always tried, and here it is just a closing brace.
+    person = '{\n"name": "Ada",\n"age": 30\n}'
     within = "[1]\n" * (_MAX_TRAILING_JSON_STARTS - 1) + person
     ok, parsed, err = validate(within, _RESPONSE_FORMAT)
     assert ok is True, err
