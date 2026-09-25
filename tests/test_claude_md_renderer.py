@@ -159,6 +159,51 @@ def test_a_stale_marker_without_the_rule_still_gets_it(conn):
     assert out.count("Write American English") == 1
 
 
+def test_override_without_the_period_bound_rule_gets_it_appended(conn):
+    """TEAG-221: an admin override replaces the shipped template wholesale,
+    and with it the open-period date-bound rule the template carries. The
+    rule is a platform convention, so the rendered override carries it
+    regardless — same mechanism as the spelling convention (#2499)."""
+    ClaudeMdTemplateRepository(conn).set(
+        "# {{ instance.name }} Workspace\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "bound the upper end of the date range to today's actual date" in out
+    assert out.index("Hello ") < out.index("bound the upper end of the date range")
+    assert out.count("bound the upper end of the date range to today's actual date") == 1
+
+
+def test_override_carrying_the_period_bound_marker_is_left_alone(conn):
+    """An admin who started from the shipped template keeps its paragraph —
+    and the machine-owned marker inside it — so nothing is appended twice."""
+    from src.claude_md import PERIOD_BOUND_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\nAn open period "
+        + PERIOD_BOUND_MARKER
+        + " should bound the upper end of the date range to today's actual date.\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert out.count("bound the upper end of the date range to today's actual date") == 1
+    assert "## Open periods default to today" not in out
+
+
+def test_a_stale_period_bound_marker_without_the_rule_still_gets_it(conn):
+    """The admin deleted the paragraph and overlooked the HTML comment: the
+    marker alone is a leftover, not a statement of the rule."""
+    from src.claude_md import PERIOD_BOUND_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\n" + PERIOD_BOUND_MARKER + "\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "## Open periods default to today" in out
+    assert out.count("bound the upper end of the date range to today's actual date") == 1
+
+
 def test_override_that_only_mentions_or_negates_the_rule_still_gets_it(conn):
     """The phrase in prose is not the rule: an override that quotes or negates
     it does not carry the marker, so the platform floor is appended anyway."""
