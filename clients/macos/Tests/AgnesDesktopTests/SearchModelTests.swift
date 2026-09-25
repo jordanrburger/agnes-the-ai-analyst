@@ -82,9 +82,8 @@ final class SearchModelTests: XCTestCase {
   /// loaded page. The plugin hit's own `marketplace_id`/`slug` land on the
   /// exact curated marketplace page the server's `_result_web_path` would
   /// compute for the same hit (`app/api/knowledge_search.py`, verified
-  /// read-only), never a guessed route — and
-  /// `openPendingLibraryFallback`/`discardPendingLibraryFallback` are the
-  /// only two ways it is consumed.
+  /// read-only), never a guessed route. Taking the reveal consumes the key
+  /// and its fallback together; staging alone opens nothing.
   func testNativeHitStagesAMarketplaceFallbackAndOpensItOnlyWhenAskedTo() async throws {
     let cli = ChatTestCLI()
     cli.searchResult = .success(
@@ -100,18 +99,47 @@ final class SearchModelTests: XCTestCase {
     XCTAssertEqual(app.pendingLibraryRowFallbackWebURL, "https://agnes.example.com")
     XCTAssertTrue(openedLinks.isEmpty, "staging the fallback must not open it")
 
-    // A found reveal discards the fallback unused.
-    app.discardPendingLibraryFallback()
+    // A found reveal simply drops what it took.
+    _ = try XCTUnwrap(app.takePendingLibraryReveal())
+    XCTAssertNil(app.pendingLibraryRowKey)
     XCTAssertNil(app.pendingLibraryRowFallbackPath)
+    XCTAssertNil(app.takePendingLibraryReveal(), "consumed exactly once")
     XCTAssertTrue(openedLinks.isEmpty)
 
     // Re-stage and simulate a reveal that came back empty-handed.
     app.openSearchResult(plugin, webUrl: "https://agnes.example.com")
-    app.openPendingLibraryFallback()
+    let reveal = try XCTUnwrap(app.takePendingLibraryReveal())
+    app.openLibraryFallback(for: reveal)
     XCTAssertEqual(openedLinks.count, 1)
     XCTAssertEqual(openedLinks.first?.webUrl, "https://agnes.example.com")
     XCTAssertEqual(openedLinks.first?.path, "/marketplace/curated/mkt_1/crm-helper")
-    XCTAssertNil(app.pendingLibraryRowFallbackPath, "consumed exactly once")
+  }
+
+  /// Two hits opened in quick succession: the first reveal, still running
+  /// when the second hit is staged, falls back to its OWN destination, and
+  /// the second hit's pending reveal is left intact for its own consumer.
+  func testOverlappingRevealsEachKeepTheirOwnFallback() async throws {
+    let cli = ChatTestCLI()
+    cli.searchResult = .success(
+      try AgnesCLIOutputParser.parseSearch(CLIFixture.text("handauthored_search")))
+    var openedLinks: [String] = []
+    let app = AppModel(cli: cli, linkOpener: { openedLinks.append($1) })
+    app.railSearchTerm = "crm"
+    await app.runSearch(executable: executable)
+    let first = try XCTUnwrap(app.searchResults?.groups.first { $0.key == "plugin" }?.results.first)
+    let second = try AgnesCLIOutputParser.decode(
+      SearchResultRow.self,
+      from: #"{"type": "plugin", "id": "orphan", "open": {"native": {"destination": "library", "key": "plugin:orphan"}}}"#)
+
+    app.openSearchResult(first, webUrl: "https://agnes.example.com")
+    let firstReveal = try XCTUnwrap(app.takePendingLibraryReveal())
+    app.openSearchResult(second, webUrl: "https://agnes.example.com")
+    app.openLibraryFallback(for: firstReveal)
+
+    XCTAssertEqual(openedLinks, ["/marketplace/curated/mkt_1/crm-helper"])
+    let secondReveal = try XCTUnwrap(app.takePendingLibraryReveal())
+    XCTAssertEqual(secondReveal.key, "plugin:orphan")
+    XCTAssertEqual(secondReveal.fallbackPath, "/library?section=plugin")
   }
 
   /// A native kind with no marketplace identity (hypothetical future kind,

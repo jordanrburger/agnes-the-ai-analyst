@@ -525,13 +525,10 @@ struct LibraryView: View {
   /// the browser destination `AppModel` staged for the same hit rather
   /// than leaving the search result a dead click.
   private func consumePendingReveal(executable: URL) async {
-    guard let key = app.pendingLibraryRowKey else { return }
-    app.pendingLibraryRowKey = nil
-    let found = await model.reveal(rowKey: key, executable: executable)
-    if found {
-      app.discardPendingLibraryFallback()
-    } else {
-      app.openPendingLibraryFallback()
+    guard let reveal = app.takePendingLibraryReveal() else { return }
+    let found = await model.reveal(rowKey: reveal.key, executable: executable)
+    if !found {
+      app.openLibraryFallback(for: reveal)
     }
   }
 

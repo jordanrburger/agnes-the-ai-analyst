@@ -463,22 +463,35 @@ final class AppModel: ObservableObject {
     return "/library?section=\(kind)"
   }
 
-  /// Consumed by `LibraryView` only when `LibraryBrowseModel.reveal` reports
-  /// the row was not found on the loaded page — opens the fallback
-  /// `openSearchResult` computed for that same hit.
-  func openPendingLibraryFallback() {
-    guard let path = pendingLibraryRowFallbackPath else { return }
-    let webUrl = pendingLibraryRowFallbackWebURL
-    pendingLibraryRowFallbackPath = nil
-    pendingLibraryRowFallbackWebURL = nil
-    linkOpener(webUrl, path)
+  /// One staged search-hit reveal: the Library row key and the browser
+  /// destination to fall back to if the loaded Library page does not hold
+  /// that row.
+  struct PendingLibraryReveal: Equatable {
+    let key: String
+    let fallbackPath: String?
+    let fallbackWebURL: String?
   }
 
-  /// Consumed by `LibraryView` when `reveal` DID find the row — discards
-  /// the fallback it never needed.
-  func discardPendingLibraryFallback() {
+  /// Takes the staged reveal — its key and its fallback together — and
+  /// clears it. Each reveal carries its own fallback from here on, so a hit
+  /// staged while an earlier reveal is still running can never swap that
+  /// earlier reveal's destination for its own.
+  func takePendingLibraryReveal() -> PendingLibraryReveal? {
+    guard let key = pendingLibraryRowKey else { return nil }
+    let reveal = PendingLibraryReveal(
+      key: key, fallbackPath: pendingLibraryRowFallbackPath,
+      fallbackWebURL: pendingLibraryRowFallbackWebURL)
+    pendingLibraryRowKey = nil
     pendingLibraryRowFallbackPath = nil
     pendingLibraryRowFallbackWebURL = nil
+    return reveal
+  }
+
+  /// Opens `reveal`'s browser fallback — called by `LibraryView` only when
+  /// `LibraryBrowseModel.reveal` did not find the row on the loaded page.
+  func openLibraryFallback(for reveal: PendingLibraryReveal) {
+    guard let path = reveal.fallbackPath else { return }
+    linkOpener(reveal.fallbackWebURL, path)
   }
 
   /// Agents "Chat": switches to the chat destination and opens a new
