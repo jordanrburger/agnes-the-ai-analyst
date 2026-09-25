@@ -584,7 +584,8 @@ public final class ChatModel: ObservableObject {
       try await controller.send(.send(opID: opID, input: text))
     } catch {
       // Never auto-retry a send.
-      failSend(opID: opID, key: key, code: "not sent: \(error.localizedDescription)")
+      failSend(
+        opID: opID, key: key, code: "not sent: \(error.localizedDescription)", sentText: text)
     }
   }
 
@@ -925,11 +926,20 @@ public final class ChatModel: ObservableObject {
     appendActivity("Command refused: \(label) — \(error.message)", raw: error.body, key: key)
   }
 
-  private func failSend(opID: String, key: String, code: String) {
-    let text = sendTexts.removeValue(forKey: opID)
-    turn = .idle
-    watchdog?.cancel()
-    watchdog = nil
+  /// Ends a send that never reached the CLI. The turn state is model-wide
+  /// and belongs to whichever connection is live NOW: a write still queued
+  /// on an old controller can fail after a switch has torn that connection
+  /// down and the next conversation has started its own turn, so only the
+  /// op that still owns `turn` may reset it (and its watchdog). The item tag
+  /// and the draft restore are keyed by `key` and always apply — `sentText`
+  /// carries the text because a teardown already emptied `sendTexts`.
+  private func failSend(opID: String, key: String, code: String, sentText: String? = nil) {
+    let text = sendTexts.removeValue(forKey: opID) ?? sentText
+    if turn.opID == opID {
+      turn = .idle
+      watchdog?.cancel()
+      watchdog = nil
+    }
     mutate(key) { state in
       if let index = state.items.firstIndex(where: { $0.id == opID }) {
         state.items[index].tags.append(code)

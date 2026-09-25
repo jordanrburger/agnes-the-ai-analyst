@@ -26,6 +26,8 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   private var _shutdownOutcome: ShutdownOutcome = .graceful
   private var _sendError: ChatCommandError?
   private var _shutdownDelay: TimeInterval = 0
+  private var _holdNextSend = false
+  private var _heldSend: CheckedContinuation<Void, Error>?
 
   var stderrText: String {
     get { lock.withLock { _stderrText } }
@@ -49,6 +51,26 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   var shutdownDelay: TimeInterval {
     get { lock.withLock { _shutdownDelay } }
     set { lock.withLock { _shutdownDelay = newValue } }
+  }
+
+  /// Makes the next `send` suspend until `failHeldSend(_:)` releases it —
+  /// the stand-in for a stdin write still queued behind the writer when the
+  /// model moves on to another conversation.
+  func holdNextSend() { lock.withLock { _holdNextSend = true } }
+  var hasHeldSend: Bool { lock.withLock { _heldSend != nil } }
+  func failHeldSend(_ error: Error) {
+    let held = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+      defer { _heldSend = nil }
+      return _heldSend
+    }
+    held?.resume(throwing: error)
+  }
+  func waitUntilSendIsHeld(maxAttempts: Int = 10_000) async {
+    var attempts = 0
+    while !hasHeldSend, attempts < maxAttempts {
+      await Task.yield()
+      attempts += 1
+    }
   }
 
   init(startError: ChatStartupError? = nil) {
@@ -154,6 +176,15 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
 
     func send(_ command: ChatCommand) async throws {
       if let error = owner.sendError { throw error }
+      let hold = owner.lock.withLock { () -> Bool in
+        defer { owner._holdNextSend = false }
+        return owner._holdNextSend
+      }
+      if hold {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+          owner.lock.withLock { owner._heldSend = continuation }
+        }
+      }
       owner.lock.withLock { owner.commands.append(command) }
     }
 
