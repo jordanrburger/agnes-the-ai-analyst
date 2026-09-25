@@ -1388,16 +1388,18 @@ async function saveTools() {
   // materialized pair share a table (and the later run overwrites the earlier), and only the
   // first of a passthrough pair is reachable by that name. The suggested name maps every
   // unsafe character to "_" and is cut at 64, so two different tools can suggest the same one.
+  // The requests below go out one at a time and each can fail on its own, so a name is free
+  // only when no other registered tool holds it right now. A swap, or a rename into a name
+  // another row of this save is giving up, would leave two rows on one name whenever the
+  // request that releases it fails.
   const owners = new Map((registered || []).map(t => [t.exposed_name, t.original_name]));
-  selections.forEach(sel => {
-    const row = (registered || []).find(t => t.original_name === sel.original_name);
-    if (row && owners.get(row.exposed_name) === row.original_name) owners.delete(row.exposed_name);
-  });
   const clashes = [];
+  let givenUp = false;
   selections.forEach(sel => {
     const owner = owners.get(sel.exposed_name);
     if (owner !== undefined && owner !== sel.original_name) {
       clashes.push(`${sel.exposed_name} (${owner} and ${sel.original_name})`);
+      if (selections.some(o => o.original_name === owner && o.exposed_name !== sel.exposed_name)) givenUp = true;
     }
     owners.set(sel.exposed_name, sel.original_name);
   });
@@ -1414,6 +1416,9 @@ async function saveTools() {
     }
     if (clashes.length) {
       parts.push(`Two tools would share one exposed name — rename one of them: ${clashes.join("; ")}.`);
+      if (givenUp) {
+        parts.push("A name a tool in this save is giving up stays taken until that rename is saved, so save such renames one at a time.");
+      }
     }
     toast(parts.join(" "), "error", 10000);
     return;

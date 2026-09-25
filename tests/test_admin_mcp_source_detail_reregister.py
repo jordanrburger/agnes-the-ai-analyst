@@ -549,17 +549,45 @@ def test_re_saving_a_tool_under_its_own_name_is_not_a_clash(seeded_app):
     assert len(res["calls"]) == 1 and res["calls"][0]["method"] == "PUT"
 
 
-def test_two_tools_can_swap_names_in_one_save(seeded_app):
-    """A rename that frees a name another tool takes in the same save is not a clash."""
-    res = _clash_run(
-        seeded_app,
-        [_row("a_tool", exposed="crm_b"), _row("b_tool", exposed="crm_a")],
-        registered=[
-            {"tool_id": "s7.a", "original_name": "a_tool", "exposed_name": "crm_a"},
-            {"tool_id": "s7.b", "original_name": "b_tool", "exposed_name": "crm_b"},
-        ],
-    )
-    assert len(res["calls"]) == 2, res["toasts"]
+_AB = [
+    {"tool_id": "s7.a", "original_name": "a_tool", "exposed_name": "crm_a"},
+    {"tool_id": "s7.b", "original_name": "b_tool", "exposed_name": "crm_b"},
+]
+_RELEASE_HINT = "one at a time"
+
+
+def test_a_swap_is_refused_because_the_second_request_can_fail(seeded_app):
+    """The requests go out one by one, so `a_tool` would take `crm_b` while `b_tool` still had it,
+    and a failure of the second request would leave two rows on one name. Nothing is sent."""
+    res = _clash_run(seeded_app, [_row("a_tool", exposed="crm_b"), _row("b_tool", exposed="crm_a")], registered=_AB)
+    assert res["calls"] == [], "a swap was sent"
+    kind, msg, _ms = res["toasts"][0]
+    assert kind == "error" and "crm_a" in msg and "crm_b" in msg and _RELEASE_HINT in msg, msg
+
+
+@pytest.mark.parametrize("a_first", [True, False], ids=["taker-first", "leaver-first"])
+def test_a_rename_into_a_name_another_row_is_giving_up_is_refused(seeded_app, a_first):
+    """Not only a swap: `a_tool` wants the name `b_tool` leaves in the same save, in either row order."""
+    rows = [_row("a_tool", exposed="crm_b"), _row("b_tool", exposed="crm_b2")]
+    res = _clash_run(seeded_app, rows if a_first else rows[::-1], registered=_AB)
+    assert res["calls"] == [], "a rename that relied on a later request was sent"
+    msg = res["toasts"][0][1]
+    assert "crm_b (b_tool and a_tool)" in msg and _RELEASE_HINT in msg, msg
+
+
+def test_a_name_no_one_gives_up_gets_no_release_hint(seeded_app):
+    """The hint is only true when the holder is moving off the name in this same save."""
+    held_elsewhere = _clash_run(seeded_app, [_row("a_tool", exposed="crm_b")], registered=_AB)
+    kept = _clash_run(seeded_app, [_row("a_tool", exposed="crm_b"), _row("b_tool", exposed="crm_b")], registered=_AB)
+    twins = _clash_run(seeded_app, [_row("get-docs", exposed="crm_x"), _row("get.docs", exposed="crm_x")])
+    for res in (held_elsewhere, kept, twins):
+        assert res["calls"] == [] and _RELEASE_HINT not in res["toasts"][0][1], res["toasts"]
+
+
+def test_renames_into_free_names_still_go_through(seeded_app):
+    """The rule refuses a name that is taken right now, not renaming."""
+    res = _clash_run(seeded_app, [_row("a_tool", exposed="crm_a2"), _row("b_tool", exposed="crm_b2")], registered=_AB)
+    assert [c["method"] for c in res["calls"]] == ["PUT", "PUT"], res["toasts"]
 
 
 def test_the_real_toast_honors_how_long_it_was_asked_to_stay(seeded_app):

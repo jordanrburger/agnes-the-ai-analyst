@@ -21,8 +21,9 @@
   materialized tool whose exposed name is not a safe table name is refused before
   it is sent, instead of being dropped silently by the sync engine (the suggested
   name is now always a safe one), two tools that would share one exposed name are
-  refused, and the registered-tools table marks a disabled row and does not offer
-  to run it.
+  refused, a swap of two names included (the requests go out one at a time, and a
+  failure between them would leave two rows on one name), and the registered-tools
+  table marks a disabled row and does not offer to run it.
 - **Tools registered from a source's page are no longer registered as reads unless
   the upstream declared them read-only.** The page never sent `mutating`, so the API
   defaulted it to false and a write tool was a plain read for every grant. The
