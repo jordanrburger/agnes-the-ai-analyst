@@ -70,6 +70,14 @@ public final class LibraryBrowseModel: ObservableObject {
   /// menu's kind toggles render from, so applying one kind filter cannot
   /// erase the other kinds' entries (and the way back to "all kinds").
   private var lastUnfilteredSections: [String: [LibrarySection]] = [:]
+  /// External review S3: bumped by `invalidate()`. A mutation, upload or
+  /// detail fetch stamps it before its CLI call and applies nothing — no
+  /// row, no error, no membership announcement — if it moved meanwhile.
+  private var workspaceEpoch = 0
+  /// Each `present(_:)` claims the next number; only the latest request may
+  /// fill the detail sheet, so an older, slower answer cannot replace the
+  /// row selected after it.
+  private var latestDetailRequest = 0
 
   /// Kinds grouped under each tab (spec 3.3's own grouping), used to route
   /// `reveal(rowKey:)` to the right tab from the row key's kind alone —
@@ -262,12 +270,22 @@ public final class LibraryBrowseModel: ObservableObject {
   }
 
   public func present(_ row: LibraryRow, executable: URL) async {
+    latestDetailRequest += 1
+    let request = latestDetailRequest
+    let epoch = workspaceEpoch
     presentedRow = row
     detail = nil
     detailError = nil
+    // Still this workspace, still the latest request, still the row on screen.
+    func isCurrent() -> Bool {
+      epoch == workspaceEpoch && request == latestDetailRequest && presentedRow?.key == row.key
+    }
     do {
-      detail = try await cli.libraryShow(executable: executable, kind: row.kind, id: row.id)
+      let fetched = try await cli.libraryShow(executable: executable, kind: row.kind, id: row.id)
+      guard isCurrent() else { return }
+      detail = fetched
     } catch {
+      guard isCurrent() else { return }
       if (error as? AgnesCLIError)?.isCommandUnavailable == true {
         detailError = Vocabulary.desktopUpdateCLI
       } else {
@@ -302,13 +320,16 @@ public final class LibraryBrowseModel: ObservableObject {
   /// silently drop it.
   public func upload(file: URL, executable: URL) async {
     guard !isMutating else { return }
+    let epoch = workspaceEpoch
     isMutating = true
-    defer { isMutating = false }
+    defer { if epoch == workspaceEpoch { isMutating = false } }
     do {
       let row = try await cli.libraryUpload(executable: executable, file: file)
+      guard epoch == workspaceEpoch else { return }
       upsert(row)
       onMembershipChanged?()
     } catch {
+      guard epoch == workspaceEpoch else { return }
       apply(error)
     }
   }
@@ -351,6 +372,10 @@ public final class LibraryBrowseModel: ObservableObject {
   /// workspace's list under the new one (spec 3.9).
   public func invalidate() {
     latestRefreshSequence += 1
+    workspaceEpoch += 1
+    latestDetailRequest += 1
+    // The previous workspace's in-flight mutation no longer owns the lock.
+    isMutating = false
     model = nil
     detail = nil
     presentedRow = nil
@@ -364,15 +389,20 @@ public final class LibraryBrowseModel: ObservableObject {
     _ row: LibraryRow, executable: URL, _ body: @escaping () async throws -> LibraryRow
   ) async {
     guard !isMutating else { return }
+    let epoch = workspaceEpoch
     isMutating = true
-    defer { isMutating = false }
+    defer { if epoch == workspaceEpoch { isMutating = false } }
     do {
-      upsert(try await body())
+      let updated = try await body()
+      guard epoch == workspaceEpoch else { return }
+      upsert(updated)
       if detail != nil, presentedRow?.key == row.key {
         await present(row, executable: executable)
       }
+      guard epoch == workspaceEpoch else { return }
       onMembershipChanged?()
     } catch {
+      guard epoch == workspaceEpoch else { return }
       apply(error)
     }
   }

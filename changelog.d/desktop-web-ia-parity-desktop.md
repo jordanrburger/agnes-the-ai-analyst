@@ -57,3 +57,7 @@
   one.** Output the old chat process had already written — its session, a
   late answer, its exit — is discarded instead of reappearing in the rail,
   and a conversation switch still in progress at the switch is cancelled.
+- **Library actions finish in the workspace that started them.** An add,
+  remove or upload still running when the workspace changes no longer edits
+  or reports errors into the next workspace's Library, and clicking two
+  Library items quickly always shows the one clicked last.
