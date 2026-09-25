@@ -28,9 +28,18 @@ from app.web import vocabulary
 
 logger = logging.getLogger(__name__)
 
-#: What a member reads for the marketplace Agnes ships with every instance,
-#: wherever marketplaces are named beside the ones an admin registered.
-BUILTIN_MARKETPLACE_LABEL = "From Agnes"
+def builtin_marketplace_label() -> str:
+    """What a member reads for the marketplace bundled with every instance,
+    wherever marketplaces are named beside the ones an admin registered.
+
+    Named after THIS instance ("From <instance name>"), never after the
+    product: a white-labelled instance is the only name its members know, and
+    `get_instance_name` already falls back to the brand when the name was left
+    at the shipped placeholder. Read per call, so a rename applies at once.
+    """
+    from app.instance_config import get_instance_name
+
+    return f"From {get_instance_name()}"
 
 
 # Artifact type facets for the /artefacts toolbar filter. A single-file
@@ -2314,9 +2323,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # only when a plugin row exists; a missing registry row falls back to
         # the id rather than dropping the plugin out of the facet.
         #
-        # The marketplace Agnes bundles with every instance is not a team or a
+        # The marketplace bundled with every instance is not a team or a
         # domain, and its admin-facing name read like one beside them, so a
-        # member sees it as `BUILTIN_MARKETPLACE_LABEL` and it sorts last.
+        # member sees it as `builtin_marketplace_label()` and it sorts last.
         _marketplace_names: dict = {}
         _builtin_marketplaces: set = set()
         if _granted_plugins:
@@ -2326,7 +2335,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 for m in marketplace_registry_repo().list_all():
                     if m.get("is_builtin"):
                         _builtin_marketplaces.add(m["id"])
-                        _marketplace_names[m["id"]] = BUILTIN_MARKETPLACE_LABEL
+                        _marketplace_names[m["id"]] = builtin_marketplace_label()
                     else:
                         _marketplace_names[m["id"]] = m.get("name") or m["id"]
             except Exception as e:

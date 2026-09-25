@@ -264,13 +264,9 @@
     //    behind the button) nor the chip row (a chip would restate a switch the
     //    user can already see). It stays a normal facet in every other respect —
     //    same state, same matching, same clearing.
-    //
-    //    `control` may match SEVERAL buttons — a row of at-rest options for one
-    //    category (the Marketplace page's marketplace chips) — each naming the
-    //    value it stands for in `data-facet-value`. A single toggle button is
-    //    the one-element case of the same thing.
-    function externalEls(f) { return f.control ? qsa(f.control) : []; }
-    function externalValue(f, el) {
+    function externalEl(f) { return f.control ? qs(f.control) : null; }
+    function externalValue(f) {
+      var el = externalEl(f);
       return (el && el.getAttribute('data-facet-value')) || f.value || 'on';
     }
     //: Push facet state back onto the external controls, so every path that can
@@ -278,11 +274,11 @@
     //: button showing the truth. Driven from apply(), the one funnel they share.
     function syncExternalControls() {
       facets.forEach(function (f) {
-        externalEls(f).forEach(function (el) {
-          var on = facetState[f.key].has(externalValue(f, el));
-          el.setAttribute('aria-pressed', on ? 'true' : 'false');
-          el.classList.toggle('is-active', on);
-        });
+        var el = externalEl(f);
+        if (!el) return;
+        var on = facetState[f.key].has(externalValue(f));
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+        el.classList.toggle('is-active', on);
       });
     }
 
@@ -634,7 +630,7 @@
       if (!chipsEl) return;
       var order = [];
       facets.forEach(function (f) {
-        // Its own toolbar button is the readout — see externalEls().
+        // Its own toolbar button is the readout — see externalEl().
         if (f.control) return;
         // A resting facet has nothing to say: an `exclusive` group always has
         // one option chosen, so its default would otherwise chip as a filter.
@@ -1115,10 +1111,10 @@
     // Toolbar-level facet buttons (facet.control). aria-pressed is the state, so
     // read the NEXT state off it rather than keeping a parallel flag.
     facets.forEach(function (f) {
-      externalEls(f).forEach(function (el) {
-        on(el, 'click', function () {
-          setFacet(f.key, externalValue(f, el), el.getAttribute('aria-pressed') !== 'true');
-        });
+      var el = externalEl(f);
+      if (!el) return;
+      on(el, 'click', function () {
+        setFacet(f.key, externalValue(f), el.getAttribute('aria-pressed') !== 'true');
       });
     });
 
@@ -1186,8 +1182,6 @@
       // Filter menu itself — /chats puts one next to the count, where the
       // number that says rows are hidden actually appears.
       setFacet: setFacet,
-      // Clear one category — what an at-rest row's "All" option does.
-      clearFacet: clearFacet,
       setView: setView, renderGrid: renderGrid, setSort: setSort,
       destroy: destroy,
     };
