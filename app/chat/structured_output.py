@@ -163,6 +163,8 @@ class _Block(NamedTuple):
     tag: str  # the info string's first word, lowercased; "" when there is none
     body_start: int  # the end of the opening fence's line
     body_end: int  # where the closing fence's line starts; the end of the text if it never closes
+    # A fence line tagged json inside the body: a stray, never-closed fence swallowed a real block.
+    nested_json: bool = False
 
 
 def _fence_blocks(text: str) -> list[_Block]:
@@ -172,14 +174,18 @@ def _fence_blocks(text: str) -> list[_Block]:
     to the end of the text."""
     blocks: list[_Block] = []
     opener = None
+    nested_json = False
     for fence in _FENCE_LINE_RE.finditer(text):
         if opener is None:
             opener = fence
+            nested_json = False
         elif not fence.group(1).strip():
-            blocks.append(_Block(_fence_tag(opener), opener.end(), fence.start()))
+            blocks.append(_Block(_fence_tag(opener), opener.end(), fence.start(), nested_json))
             opener = None
+        elif _fence_tag(fence).startswith("json"):
+            nested_json = True
     if opener is not None:
-        blocks.append(_Block(_fence_tag(opener), opener.end(), len(text)))
+        blocks.append(_Block(_fence_tag(opener), opener.end(), len(text), nested_json))
     return blocks
 
 
@@ -216,18 +222,29 @@ def _extent(text: str, position: int) -> int:
         return len(text)
 
 
+def _expects_value(text: str, position: int) -> bool:
+    """Whether a structure could be waiting for a value at ``position``: the last thing before
+    it is the bracket that opened it, or the comma or colon before a member (or an object's
+    brace, before a key). ``Progress [1`` then a value is not: the array is waiting for a comma."""
+    index = position - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    return index >= 0 and text[index] in "[{,:"
+
+
 class _OpenStructures:
     """The brackets still open at each position of a text, read once, front to back — so a
     question about a candidate does not look back a fixed distance and miss an opener far
     behind it (a long value opened mid-line and cut off after a lot of filler).
 
     :meth:`holds` says whether the value at a position sits inside a structure that has not
-    ended. Each unclosed bracket is judged by ONE forward parse from it, cached: if it
-    completes past the position, the position is inside it; if it runs out of text, the
-    answer was cut off there (:class:`_EndsUnfinished`); if it fails, the position is inside
-    the part that was read, or after a failure that came once the parse was past its first
-    token (a malformed structure; a stray bracket in prose fails at once and does not count).
-    An outcome is not inside anything: this is how a cut-off value that opened MID-LINE
+    ended: a structure that EXPECTS a value there (:func:`_expects_value`), and whose one
+    cached forward parse, from its opening bracket, read up to and past the position — it
+    completes past it, or fails after it, or runs out of text, which means the answer was cut
+    off there (:class:`_EndsUnfinished`). A parse that fails AT the position says the value is
+    not a legal continuation, and one that failed BEFORE it says the structure was already
+    malformed, which prose brackets ("Progress [1 of 3") are as well: neither is inside. An
+    outcome is not inside anything: this is how a cut-off value that opened MID-LINE
     (``Result: {``), where the scan looks for no openers, is told from an outcome. A bracket
     inside a string does not count, and a closer with nothing to close is ignored.
     """
@@ -249,13 +266,13 @@ class _OpenStructures:
             elif token in ("]", "}") and self._open:
                 self._open.pop()
             self._next = next(self._tokens, None)
+        if not self._open or not _expects_value(self._text, position):
+            return False
         for opener in reversed(self._open[-_STRUCTURE_OPENERS:]):
             kind, where = self._verdict(opener)
             if kind == "cut_off":
                 raise _EndsUnfinished("the answer ends inside a JSON value that was never finished")
-            if kind == "refused" or (kind == "complete" and where > position):
-                return True
-            if kind == "error" and (where > position or where > opener + 1):
+            if kind == "refused" or (kind in ("complete", "error") and where > position):
                 return True
         return False
 
@@ -278,10 +295,17 @@ class _OpenStructures:
         return verdict
 
 
-def _in_other_language(blocks: list[_Block], body_starts: list[int], position: int) -> bool:
-    """Whether ``position`` lies inside a fenced block that may not hold the outcome."""
+def _enclosing_block(blocks: list[_Block], body_starts: list[int], position: int) -> Optional[_Block]:
+    """The fenced block whose body holds ``position``, if any."""
     index = bisect.bisect_right(body_starts, position) - 1
-    return index >= 0 and position < blocks[index].body_end and not _is_outcome_tag(blocks[index].tag)
+    return blocks[index] if index >= 0 and position < blocks[index].body_end else None
+
+
+def _in_other_language(block: Optional[_Block]) -> bool:
+    """Whether ``block`` may not hold the outcome: it is in another language (a quoted shell
+    snippet) and has not swallowed a json fence — one that has is a stray, never-closed fence
+    that turned real blocks into its content, and what is inside it is judged like anything else."""
+    return block is not None and not _is_outcome_tag(block.tag) and not block.nested_json
 
 
 def _trailing_json(text: str, blocks: list[_Block]) -> Any:
@@ -303,10 +327,11 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
 
     A candidate must not be:
 
-    * inside a fenced block that may not hold the outcome — a COMPLETE value in a shell
-      snippet the prose quoted is not the outcome (it is read, so that the scan can move
-      past it, and skipped). One that runs out at the end of the answer is another matter:
-      see below;
+    * inside a fenced block that may not hold the outcome — a shell snippet the prose
+      quoted is not read at all, so JSON in it is not the outcome and an unfinished JSON-looking
+      line at its end says nothing about the outcome either. (A block that a stray, never-closed
+      fence turned into the swallower of a real json block is not such a snippet: what is inside
+      it is judged like anything else.)
     * inside a value an earlier candidate read: once one has been parsed (and did not end
       the answer), or has failed at some position, every candidate before where it stopped
       is inside what it read and is skipped (for a value refused only for its content, such
@@ -317,8 +342,7 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
       from an outcome.
 
     An answer is invalid, and nothing else is tried, when it ENDS inside a value that was
-    never finished or with a value that is not JSON (wherever that value opened — even inside
-    a block that a stray, never-closed fence line turned into "another language"), or when
+    never finished or with a value that is not JSON (wherever that value opened), or when
     the LAST JSON-looking value in it is malformed (it got past its opening character, or
     hit a quote, and no complete value follows it): it was cut off or broken where the
     outcome was, and an earlier block — a quoted example — is not the outcome. That is
@@ -335,20 +359,22 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
     for start in starts:
         if start < covered_until:
             continue
+        block = _enclosing_block(blocks, body_starts, start)
+        if _in_other_language(block):
+            continue
         attempts += 1
         if attempts > _MAX_TRAILING_JSON_ATTEMPTS:
             break
         if structures.holds(start):
             last_broken = (start, None)
             continue
-        in_other_language = _in_other_language(blocks, body_starts, start)
         try:
             value, end = _decode_at(text, start)
         except json.JSONDecodeError as exc:
             if _runs_out(text, exc):
                 raise _EndsUnfinished(f"the answer ends inside a JSON value that was never finished ({exc})") from None
             covered_until = max(covered_until, exc.pos)
-            if not in_other_language and (exc.pos > start + 1 or text[exc.pos : exc.pos + 1] in ("'", '"')):
+            if exc.pos > start + 1 or text[exc.pos : exc.pos + 1] in ("'", '"'):
                 last_broken = (start, exc)
             continue
         except (ValueError, RecursionError) as exc:
@@ -356,13 +382,12 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             if extent >= len(text):
                 raise _EndsUnfinished(f"the answer ends with a value that is not valid JSON ({exc})") from None
             covered_until = max(covered_until, extent)
-            if not in_other_language:
-                last_broken = (start, exc)
+            last_broken = (start, exc)
             continue
         covered_until = max(covered_until, end)
-        if in_other_language:
-            continue
         if text[end:].strip() in ("", _FENCE):
+            if block is not None and _is_outcome_tag(block.tag) and _follows_a_value_of(text, block, start):
+                raise _EndsUnfinished("the fenced block holds more than one JSON value")
             return value
         last_success_end = end
     if last_broken is not None and last_broken[0] >= last_success_end:
@@ -373,6 +398,18 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
         )
         raise _EndsUnfinished(f"the last JSON value in the answer is {why}")
     raise ValueError("no JSON value ends the answer")
+
+
+def _follows_a_value_of(text: str, block: _Block, position: int) -> bool:
+    """Whether ``block`` starts with a complete JSON value that ends before ``position``: a
+    fenced block that holds two values is not one outcome, and the second is not its value.
+    (What precedes the value in a block that is not one — prose a stray fence swallowed —
+    is not a value, and this is False.)"""
+    try:
+        _, end = _decode_at(text, block.body_start)
+    except (ValueError, RecursionError):
+        return False
+    return end <= position
 
 
 def _block_value(text: str, body_start: int, body_end: int) -> Any:

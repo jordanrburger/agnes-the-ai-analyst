@@ -92,6 +92,8 @@ _WELL_FORMED = {
     "bare_fence": lambda rnd, o: f"{_prose(rnd)}\n\n```\n{o}\n```",
     "json_fence_then_prose": lambda rnd, o: f"{_prose(rnd)}\n```json\n{o}\n```\n{_prose(rnd)}",
     "json_fence_then_shell_json": lambda rnd, o: f'{_prose(rnd)}\n```json\n{o}\n```\nRun:\n```bash\n{{"foo": 1}}\n```',
+    "after_a_stray_bash_fence": lambda rnd, o: f"{_prose(rnd)}\n```bash\nls\n{_prose(rnd)}\n```json\n{o}\n```",
+    "after_a_prose_bracket": lambda rnd, o: f"{_prose(rnd)}\nProgress [1\n{o}",
     "after_a_complete_midline_value": lambda rnd, o: f"{_prose(rnd)}\nResult: {json.dumps(_EXAMPLE)}\n\n{o}",
     "example_then_fence": lambda rnd, o: (
         f"{_prose(rnd)}\n{_EXAMPLE_FENCE}\n{_prose(rnd)}\n```json\n{o}\n```\n{_prose(rnd)}"
@@ -106,6 +108,7 @@ _CUT_OFF = {
     "midline": lambda rnd: _prose(rnd) + "\n\nResult: ",
     "midline_in_a_fence": lambda rnd: _prose(rnd) + "\n\n```json\nResult: ",
     "after_an_example": lambda rnd: _prose(rnd) + f"\n{_EXAMPLE_FENCE}\n" + _prose(rnd) + "\n\n",
+    "after_a_stray_bash_fence": lambda rnd: _prose(rnd) + "\n```bash\nls\n" + _prose(rnd) + "\n```json\n",
     # an outer value opened mid-line and far behind the cut-off outcome
     "far_behind_a_midline_opener": lambda rnd: _prose(rnd) + "\n\nResult: [\n" + "1,\n" * 500,
 }
@@ -148,7 +151,10 @@ def test_a_broken_outcome_after_a_quoted_example_never_yields_the_example(wrap, 
         assert not (ok and parsed == _EXAMPLE), f"the example was taken over a broken outcome\n{answer!r}"
 
 
-@pytest.mark.parametrize("shape", ["bare", "json_fence", "after_an_example", "midline", "far_behind_a_midline_opener"])
+@pytest.mark.parametrize(
+    "shape",
+    ["bare", "json_fence", "after_an_example", "midline", "far_behind_a_midline_opener", "after_a_stray_bash_fence"],
+)
 def test_every_prefix_of_the_outcome_is_refused(shape):
     """Random cuts miss the boundaries between tokens — a literal cut to `nul`, a number
     cut to `1.` — so here EVERY strict prefix of a few outcomes is tried."""
