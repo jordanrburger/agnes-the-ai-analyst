@@ -110,6 +110,12 @@ const plusMenu = null;
 const SAY = {};
 
 let _refuseFull = false;
+// Flipped from inside the POST mock below, to simulate a SECOND row's
+// attach filling the strip while this one's own request is still in
+// flight — the first `refuseIfFull` check (before any request) cannot see
+// that, only a re-check after the response can (Devin Review round 7 on
+// #2869).
+let _fillStripDuringAttach = false;
 let _refuseCoDrive = false;
 // `_attachExisting` reads this (TEAG-212, round 6) to notice a chat switch
 // that happened while its attach request was in flight — a real switch
@@ -141,6 +147,7 @@ async function fetch(url, opts) {
     });
   }
   // POST .../attach
+  if (_fillStripDuringAttach) _refuseFull = true;
   const body = _attachStatus === 200 ? _attachBody : { detail: _attachDetail };
   return new Response(JSON.stringify(body), {
     status: _attachStatus,
@@ -331,6 +338,32 @@ def test_switching_chats_mid_attach_does_not_drop_a_chip_into_the_new_one():
     """)
     assert out["restored"] == 0
     assert any("other conversation" in t for t, _ in out["toasts"])
+
+
+def test_the_cap_is_rechecked_after_a_concurrent_attach_fills_it():
+    """`refuseIfFull` at the top only refuses a click that was ALREADY over
+    the cap — it cannot see a second row's attach, on its own button, that
+    started concurrently and only fills the strip while this one is still
+    in flight. The file is attached server-side either way; only the chip
+    is refused (Devin Review round 7 on #2869)."""
+    out = _run("""
+      (async () => {
+        _listBody = [
+          { id: "cup_1", filename: "deck.pptx", owner_chat_id: "chat-other",
+            visible_chat_ids: ["chat-other"], created_at: null },
+        ];
+        await _loadExistingUploads();
+        const row = els["chat-existing-list"].kids[0];
+        const useBtn = row.kids[1];
+        _attachBody = { id: "cup_1", filename: "deck.pptx", visible_chat_ids: ["chat-other", "chat-current"] };
+        // A second row's attach (not modelled here) fills the strip while
+        // this one's request is in flight.
+        _fillStripDuringAttach = true;
+        await _attachExisting(_listBody[0], useBtn);
+        console.log(JSON.stringify({ restored: restoreCalls.length }));
+      })();
+    """)
+    assert out["restored"] == 0
 
 
 # ---------------------------------------------------------------------------

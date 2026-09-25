@@ -12261,6 +12261,18 @@ if (_recoveredDraftAttachments.length) {
       if (data.delivery_warning) {
         showToast(data.delivery_warning, "warn", { durationMs: 9000 });
       }
+      // Re-checked here, not just at the top: the first check only refuses
+      // a click that was already over the cap — it cannot see a SECOND
+      // row's attach that started concurrently and is only now resolving
+      // (each row has its own button, so both requests can be in flight at
+      // once). The file is already attached server-side either way; this
+      // only decides whether the strip also gets a chip for it, same as a
+      // paste/drop landing on an already-full strip (Devin Review round 7
+      // on #2869).
+      if (ChatAttachments.refuseIfFull()) {
+        closeOverlay(EXISTING_OVERLAY);
+        return;
+      }
       // Drop it straight in as a ready chip — the file is already on disk
       // (the flat per-user uploads directory), so there is nothing to
       // upload; only the visibility just changed server-side.
