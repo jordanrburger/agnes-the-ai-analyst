@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -675,7 +675,21 @@ class LiveSession:
     #: ``usage_turns.turn_uuid``, and published under ``chat:turn:{id}`` so
     #: the broker can attribute the completions it forwards to this turn.
     #: Survives the turn's end: the next delivery replaces it.
+    #:
+    #: This is the LAST DELIVERED turn, not necessarily the one the runner is
+    #: executing: the runner runs user messages in order and holds back one
+    #: that arrives mid-turn, so a message delivered while another turn is
+    #: still running moves this id ahead of the runner. Anything that must
+    #: name the turn actually running reads ``turns_undone`` instead.
     turn_id: str | None = None
+    #: The turns delivered to the CURRENT runner whose ``done`` has not come
+    #: back yet, oldest first. Every runner (``runner.py``,
+    #: ``kai_engine_provider.py``) answers each ``user_msg`` with exactly one
+    #: ``done``, in delivery order, so the head is the turn the runner is
+    #: EXECUTING and the rest are queued behind it. Frame labels, a
+    #: turn-targeted cancel and the one-delegation-per-turn budget key on the
+    #: head; emptied whenever the runner is replaced (``_install_runner``).
+    turns_undone: deque[str] = field(default_factory=deque)
     #: The open ``agnes.chat.turn`` span, or ``None`` between turns (and
     #: whenever OTLP export is off — then it is a non-recording stub).
     turn_span: Any = None
@@ -746,7 +760,9 @@ class LiveSession:
     agent_id: str | None = None
     #: Track C7 — one delegation per turn. Set the moment a delegation
     #: request clears the depth guard (``handle_delegation``); reset when
-    #: the NEXT user turn starts (``_deliver_local_user_message``).
+    #: the next turn starts EXECUTING — a delivery onto an idle runner, or
+    #: the ``done`` that lets a queued turn run — never merely when a message
+    #: is delivered behind a turn that is still running.
     delegated_this_turn: bool = False
     #: Fingerprint of the agent execution profile's runner-env overrides as
     #: of the last turn boundary (see ``_native_agent_exec_fingerprint`` /
@@ -995,6 +1011,14 @@ CANCEL_DELIVERED = "delivered"
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
+
+
+def _executing_turn_id(live: LiveSession) -> str | None:
+    """The turn ``live``'s runner is executing: the oldest delivered turn
+    whose ``done`` has not come back (``LiveSession.turns_undone``). With
+    nothing outstanding it is the last delivered turn, as before — the one
+    whose frames can still trickle in after its ``done``."""
+    return live.turns_undone[0] if live.turns_undone else live.turn_id
 
 
 def _approval_attended(live: LiveSession) -> bool:
@@ -4573,7 +4597,9 @@ class ChatManager:
                         llm_duration_ms=frame.get("llm_duration_ms"),
                         llm_ttfb_ms=frame.get("llm_ttfb_ms"),
                         model=frame.get("model"),
-                        turn_id=live.turn_id,
+                        # The turn that produced the answer, which is not the
+                        # last delivered one when a message waits behind it.
+                        turn_id=_executing_turn_id(live),
                     )
                 # Feed the turn's token delta into the shared daily-spend
                 # counters _daily_token_totals checks in send_user_message.
@@ -4608,6 +4634,11 @@ class ChatManager:
                 if not live.auto_title_started:
                     self._retry_auto_title_if_untitled(live)
             elif ftype == "done":
+                # The executing turn is over; the next queued one (if any)
+                # starts now, with its own delegation budget.
+                if live.turns_undone:
+                    live.turns_undone.popleft()
+                    live.delegated_this_turn = False
                 self._flush_pending_tool_audits(live)
                 # Closes a turn that ended without an assistant frame (a
                 # cancelled or errored turn); a no-op after one.
@@ -5077,8 +5108,15 @@ class ChatManager:
             # giving feedback about. `setdefault`: a frame that already
             # carries an id (a replay of a buffered frame from an earlier
             # turn) keeps its own.
-            if live.turn_id and frame.get("type") in _TURN_FRAME_TYPES:
-                frame.setdefault("turn_id", live.turn_id)
+            #
+            # The EXECUTING turn's id, not the last delivered one: a message
+            # delivered mid-turn waits behind the running turn, and labelling
+            # the running turn's answer with the waiting turn's id handed it
+            # to the wrong request (an agent-session POST ended with the
+            # previous turn's answer).
+            executing = _executing_turn_id(live)
+            if executing and frame.get("type") in _TURN_FRAME_TYPES:
+                frame.setdefault("turn_id", executing)
             stamp_frame(live.chat_id, frame)
             for entry in list(live.sinks):
                 try:
@@ -5494,7 +5532,6 @@ class ChatManager:
         this message.
         """
         await self._refresh_native_exec_profile(live)
-        payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
         try:
             async with live._stdin_lock:
                 # Turn bookkeeping runs INSIDE the lock, immediately before
@@ -5534,8 +5571,14 @@ class ChatManager:
                 # status this one ends on.
                 live.last_turn_outcome = None
                 self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
+                # The turn id rides the frame so a turn-targeted cancel can
+                # name a turn the runner has queued rather than started.
+                payload = json.dumps({"type": "user_msg", "text": text, "turn_id": live.turn_id}) + "\n"
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                # Still under the lock, so the queue order is the stdin order.
+                runner_was_idle = not live.turns_undone
+                live.turns_undone.append(live.turn_id)
                 # A pending tool-call-budget stall is what this message most
                 # likely resumes (the "continue" the Slack/web nudge asked
                 # for) — cleared unconditionally rather than only when the
@@ -5581,8 +5624,12 @@ class ChatManager:
         # call here is what tells a rail row anywhere that this conversation
         # started working, no matter which surface sent the message.
         self._publish_status(live)
-        # Track C7: a fresh turn gets its own one-delegation budget.
-        live.delegated_this_turn = False
+        # Track C7: a turn gets its own one-delegation budget when it starts
+        # EXECUTING. Delivered behind a running turn, it is only queued — the
+        # running turn keeps the budget it already spent, and the ``done``
+        # that lets this one run resets it (``_pump_frames``).
+        if runner_was_idle:
+            live.delegated_this_turn = False
         # Auto-title: the FIRST user message is the trigger (TCRD-290). Every
         # path that delivers one funnels through here with the row already
         # persisted — send_user_message and produce_inbound_user_message both
@@ -5744,6 +5791,9 @@ class ChatManager:
         to learn to suppress it (review finding on #1145).
         """
         live.handle = handle
+        # A new (or no) runner has no turns in flight: whatever the old one
+        # held is gone with it, and a redelivery re-queues it.
+        live.turns_undone.clear()
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
         for request_id in retired:
@@ -6119,8 +6169,9 @@ class ChatManager:
         One-delegate-per-turn: ``live.delegated_this_turn`` is set the
         moment a request clears the depth guard (regardless of whether the
         RBAC/budget checks that follow allow or deny it) and is reset only
-        when the delegating session's NEXT user turn starts
-        (``_deliver_local_user_message``).
+        when the delegating session's next turn starts EXECUTING — not when a
+        message is merely delivered behind the running turn
+        (``LiveSession.delegated_this_turn``).
 
         Returns a JSON-serializable result dict — ``{"status": "ok"|
         "denied"|"degraded", "reason": str | None, "agent_slug": str,
@@ -7012,14 +7063,16 @@ class ChatManager:
         live.tasks.append(new_wait)
 
     def current_turn_id(self, chat_id: str) -> str | None:
-        """The id of the turn this process's runner is executing for
-        ``chat_id``, or ``None`` when no live session/turn is held here.
+        """The id of the turn most recently DELIVERED for ``chat_id``, or
+        ``None`` when no live session/turn is held here.
 
-        Exists so a caller that started a turn can ask, later, whether the
-        runner is STILL running that same turn before acting on it — the
-        runner is per session, not per request, so "cancel the turn I started"
-        is only safe while this is unchanged (`app/api/agent_sessions.py`'s
-        lease-loss path, Devin review round 4).
+        Read synchronously right after ``send_user_message`` it is the id of
+        the turn the caller just sent — which is what
+        `app/api/agent_sessions.py` captures, to recognise its own turn's
+        frames and to name it in a lease-loss ``cancel(expected_turn_id=...)``.
+        It is NOT necessarily the turn the runner is executing: a message
+        delivered while another turn runs waits behind it
+        (``LiveSession.turns_undone``).
         """
         live = self._live.get(chat_id)
         return live.turn_id if live is not None else None
@@ -7030,12 +7083,19 @@ class ChatManager:
         :data:`CANCEL_PUBLISHED` or :data:`CANCEL_NO_RUNNER`.
 
         ``expected_turn_id`` makes this "cancel THAT turn, or nothing": the id
-        is compared against ``live.turn_id`` while holding ``_stdin_lock``,
+        is checked against the turns the runner still owes a ``done``
+        (``live.turns_undone``) while holding ``_stdin_lock``,
         the same lock a new turn holds while installing its own id
         (``_deliver_local_user_message``). A caller that checked the id itself
         and then called this would be checking outside the lock — a
         replacement turn can take the lock in between and be cancelled in
-        place of the one the caller meant (Devin review round 5). Omitted, the
+        place of the one the caller meant (Devin review round 5). A turn that
+        is still outstanding gets a cancel frame naming it: the runner
+        interrupts it if it is the one executing, or drops it unstarted if it
+        is still queued behind another turn — never the other turn (an
+        untargeted cancel interrupted whatever ran, so a turn that lost its
+        lease while queued stopped the turn ahead of it and then ran anyway).
+        A turn that already finished is ``CANCEL_TURN_CHANGED``. Omitted, the
         behaviour is exactly as before: cancel whatever is running.
 
         Multi-replica gate lift: a REST/webhook cancel (e.g. the Slack
@@ -7059,17 +7119,22 @@ class ChatManager:
                     await inbound.publish_control(chat_id, "cancel")
                     return CANCEL_PUBLISHED
             return CANCEL_NO_RUNNER
-        payload = json.dumps({"type": "cancel"}) + "\n"
+        frame: dict = {"type": "cancel"}
+        if expected_turn_id is not None:
+            frame["turn_id"] = expected_turn_id
+        payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
             # Inside the lock, never before it: this is the only point at
-            # which "the turn I mean is the turn that is running" is still
-            # true when the cancel frame goes out.
-            if expected_turn_id is not None and live.turn_id != expected_turn_id:
+            # which "the turn I mean is still outstanding" is still true when
+            # the cancel frame goes out.
+            if expected_turn_id is not None and not (
+                expected_turn_id in live.turns_undone or (not live.turns_undone and live.turn_id == expected_turn_id)
+            ):
                 logger.info(
-                    "cancel for %s skipped — turn %s is no longer the one running (%s)",
+                    "cancel for %s skipped — turn %s is no longer running or queued (executing: %s)",
                     chat_id,
                     expected_turn_id,
-                    live.turn_id,
+                    _executing_turn_id(live),
                 )
                 return CANCEL_TURN_CHANGED
             live.handle.stdin.write(payload.encode("utf-8"))
@@ -7084,6 +7149,10 @@ class ChatManager:
             "tool": "_cancel",
             "result": {"cancelled": True},
         }
+        # Labelled with the turn being cancelled, which is not the executing
+        # one when the target is still queued.
+        if expected_turn_id is not None:
+            synthetic["turn_id"] = expected_turn_id
         await self._broadcast(live, synthetic)
         self._repo.append_message(
             session_id=chat_id,
@@ -7091,12 +7160,18 @@ class ChatManager:
             content="",
             tool_calls=[{"cancelled": True}],
         )
-        await self._broadcast(live, {"type": "cancelled"})
+        cancelled_frame: dict = {"type": "cancelled"}
+        if expected_turn_id is not None:
+            cancelled_frame["turn_id"] = expected_turn_id
+        await self._broadcast(live, cancelled_frame)
         # The turn is still in flight here — the runner has the cancel on its
         # stdin and answers with its own ``done``. Record WHY it will end so
         # that ``done`` publishes idle/cancelled rather than idle/completed;
-        # the publish itself is a no-op until the state actually moves.
-        self._note_turn_outcome(live, "cancelled")
+        # the publish itself is a no-op until the state actually moves. The
+        # outcome slot belongs to the last delivered turn, so a cancel aimed at
+        # an earlier one that is still running leaves it alone.
+        if expected_turn_id is None or expected_turn_id == live.turn_id:
+            self._note_turn_outcome(live, "cancelled")
         self._publish_status(live)
         return CANCEL_DELIVERED
 

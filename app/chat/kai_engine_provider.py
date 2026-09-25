@@ -410,7 +410,15 @@ class KaiEngineHandle:
         #: which is the same lifetime the native runner's gate gives its own
         #: set: a pause/resume or a respawn starts over, and asks again.
         self._session_approved: set[str] = set()
-        self._pending_msgs: list[str] = []
+        #: ``(text, turn_id)`` of user messages waiting behind the running
+        #: turn; ``turn_id`` is the manager's id for that turn (``None`` when
+        #: the frame carries none).
+        self._pending_msgs: list[tuple[str, str | None]] = []
+        #: The manager's id for the running turn, and queued turns a
+        #: turn-targeted cancel dropped before they started — the same
+        #: bookkeeping the in-sandbox runner keeps (``runner._real_agent_loop``).
+        self._running_turn_id: str | None = None
+        self._dropped_turn_ids: set[str] = set()
         #: Fire-and-forget control posts (stop/approval) — held strongly (a
         #: bare create_task result is only weakly referenced and can be
         #: GC-collected mid-flight, silently dropping a stop or a deny) and
@@ -583,8 +591,8 @@ class KaiEngineHandle:
                 # order is preserved).
                 if frame is not None and frame.get("type") != "user_msg":
                     self._dispatch(frame)
-                if self._turn_task is None and self._pending_msgs:
-                    self._start_turn(self._pending_msgs.pop(0))
+                while self._turn_task is None and self._pending_msgs:
+                    self._start_turn(*self._pending_msgs.pop(0))
                 if frame is not None and frame.get("type") == "user_msg":
                     self._dispatch(frame)
         except asyncio.CancelledError:
@@ -615,11 +623,19 @@ class KaiEngineHandle:
                 self._emit_fail_reason()
                 return
             text = str(frame.get("text", ""))
+            turn_id = frame.get("turn_id")
             if self._turn_task is not None and not self._turn_task.done():
-                self._pending_msgs.append(text)
+                self._pending_msgs.append((text, turn_id))
             else:
-                self._start_turn(text)
+                self._start_turn(text, turn_id)
         elif kind == "cancel":
+            target = frame.get("turn_id")
+            if target and self._running_turn_id is not None and target != self._running_turn_id:
+                # A turn-targeted cancel never stops ANOTHER turn: a queued
+                # target is dropped before it starts; a finished one is moot.
+                if any(tid == target for _, tid in self._pending_msgs):
+                    self._dropped_turn_ids.add(target)
+                return
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
                 self._spawn_side_task(self._post_stop())
@@ -987,8 +1003,16 @@ class KaiEngineHandle:
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
 
-    def _start_turn(self, text: str) -> None:
+    def _start_turn(self, text: str, turn_id: str | None = None) -> None:
+        if turn_id is not None and turn_id in self._dropped_turn_ids:
+            # Cancelled while queued: never sent to the engine, but answered
+            # with its own `done` so the manager's in-order count of
+            # outstanding turns stays exact.
+            self._dropped_turn_ids.discard(turn_id)
+            self.stdout.feed_frame({"type": "done"})
+            return
         self._stop_requested = False
+        self._running_turn_id = turn_id
         self._turn_task = asyncio.create_task(self._run_turn(text))
 
     # --- engine HTTP -----------------------------------------------------------

@@ -3104,6 +3104,30 @@ async def _real_agent_loop(
         # user_msg, an _eof) — processed in order before the queue is read
         # again, preserving the pre-concurrency single-consumer semantics.
         pending_frames: list[dict] = []
+        # The manager's id for the turn being executed (the ``turn_id`` its
+        # ``user_msg`` carried; ``None`` from a manager that sends none), and
+        # the ids of queued turns a turn-targeted cancel already dropped.
+        running_turn_id: str | None = None
+        dropped_turn_ids: set[str] = set()
+
+        def _cancel_action(cancel: dict) -> str:
+            """What a ``cancel`` frame does: ``interrupt`` the executing turn,
+            ``drop`` a queued one before it starts, or ``ignore`` it.
+
+            An untargeted cancel (the Stop button, an older manager) — or one
+            whose running turn carries no id — interrupts whatever runs, as
+            before. A targeted one never touches ANOTHER turn: a cancel meant
+            for a message still waiting in ``pending_frames`` used to
+            interrupt the turn ahead of it, which then let the cancelled one
+            run to completion anyway.
+            """
+            target = cancel.get("turn_id")
+            if not target or running_turn_id is None or target == running_turn_id:
+                return "interrupt"
+            if any(f.get("type") == "user_msg" and f.get("turn_id") == target for f in pending_frames):
+                return "drop"
+            return "ignore"  # that turn already finished
+
         # Persistent queue.get() task. NEVER cancelled — cancelling a
         # Queue.get() that has already been handed an item loses the frame;
         # instead the outstanding task is carried across turns and awaited by
@@ -3128,6 +3152,12 @@ async def _real_agent_loop(
                 return
 
             if t == "cancel":
+                action = _cancel_action(frame)
+                if action == "drop":
+                    dropped_turn_ids.add(frame["turn_id"])
+                    continue
+                if action == "ignore":
+                    continue
                 # Between turns: nothing is running, but the interrupt may
                 # still race a just-finished turn — best-effort.
                 if gate is not None:
@@ -3154,7 +3184,16 @@ async def _real_agent_loop(
             if t != "user_msg":
                 continue
 
+            if frame.get("turn_id") in dropped_turn_ids:
+                # Cancelled while it waited: never started, but still answered
+                # with its own `done` so the manager's in-order count of
+                # outstanding turns stays exact.
+                dropped_turn_ids.discard(frame["turn_id"])
+                _emit({"type": "done"})
+                continue
+
             text = frame.get("text", "")
+            running_turn_id = frame.get("turn_id")
 
             await client.query(text)
 
@@ -3223,7 +3262,12 @@ async def _real_agent_loop(
                     if ft.done():
                         next_frame_task = None
                         mid = ft.result()
-                        if mid.get("type") == "cancel":
+                        mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
+                        if mid_action == "drop":
+                            dropped_turn_ids.add(mid["turn_id"])
+                        elif mid_action == "ignore":
+                            pass
+                        elif mid.get("type") == "cancel":
                             # Interrupt the LIVE turn; receive_response() then
                             # winds down and turn_task completes. Pending
                             # approvals/questions must resolve too — the SDK
