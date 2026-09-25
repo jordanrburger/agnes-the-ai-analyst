@@ -3829,10 +3829,6 @@ KNOWN_UNTESTED = {
     "POST /api/admin/data-packages/{pkg_id}/restore",
     "POST /api/admin/data-packages/{pkg_id}/tables",
     "POST /api/admin/data-packages/{pkg_id}/tools",
-    # Typed read model for one package (Task 5, 2026-09-25 archetypes plan) —
-    # behaviourally covered in tests/test_api_package_overview.py (404, RBAC,
-    # shape, arrival-context lenses, and Jinja/JSON parity), not in this file.
-    "GET /api/admin/data-packages/{pkg_id}/overview",
     # Admin adoption / analytics — DuckDB analytics panels
     "GET /api/admin/adoption/kpis",
     "GET /api/admin/adoption/series",
@@ -5210,6 +5206,63 @@ class TestAgentPromptBindingSmoke:
             return
         assert r.status_code == 200, r.text
         assert "agents" in r.json()
+
+
+class TestDataPackageOverviewSmoke:
+    """The read model behind the package detail page, on both backends.
+
+    `tests/test_api_package_overview.py` covers 404, RBAC, the arrival lenses and
+    Jinja parity on DuckDB. This is the happy path on both, because the service
+    reconciles naive (DuckDB) and aware (Postgres) timestamps for a table's last
+    sync and a member's last pull, and a mismatch would raise, not differ."""
+
+    COVERED_ROUTES = {"GET /api/admin/data-packages/{pkg_id}/overview"}
+
+    def test_overview_with_a_synced_table_and_a_member_who_pulled(self, seeded_app_both, registered_table_both):
+        from datetime import UTC, datetime
+
+        from src.repositories import users_repo
+
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        pkg = client.post(
+            "/api/admin/data-packages", json={"name": "Overview Smoke", "slug": "overview-smoke"}, headers=headers
+        )
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        rt = client.post(
+            f"/api/admin/data-packages/{pkg_id}/tables",
+            json={"table_id": registered_table_both["table_id"]},
+            headers=headers,
+        )
+        assert rt.status_code == 200, rt.text
+        grp = client.post("/api/admin/groups", json={"name": "OverviewSmokeGroup"}, headers=headers)
+        assert grp.status_code == 201, grp.text
+        group_id = grp.json()["id"]
+        client.post(f"/api/admin/groups/{group_id}/members", json={"email": "analyst@test.com"}, headers=headers)
+        rg = client.post(
+            "/api/admin/grants",
+            json={
+                "group_id": group_id,
+                "resource_type": "data_package",
+                "resource_id": pkg_id,
+                "requirement": "required",
+            },
+            headers=headers,
+        )
+        assert rg.status_code == 201, rg.text
+        users_repo().update(id="analyst1", last_pull_at=datetime.now(UTC))
+
+        r = client.get(f"/api/admin/data-packages/{pkg_id}/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert [t["missing"] for t in body["tables"]] == [False]
+        assert body["tables"][0]["last_sync"] is not None
+        assert body["tables"][0]["age_minutes"] >= 0
+        assert [g["group_name"] for g in body["sharing"]] == ["OverviewSmokeGroup"]
+        assert body["delivery"]["auto_people"] == 1
+        assert body["delivery"]["pulled"] == 1
 
 
 def _collect_covered_routes() -> set:

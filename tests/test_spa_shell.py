@@ -551,6 +551,21 @@ class TestFlippedPackageDetailOnTheRealApp:
         assert r.status_code == 200
         assert '<div id="agnes-spa"></div>' not in r.text
 
+    def test_the_bootstrap_tells_the_client_new_is_not_a_package(self, seeded_app) -> None:
+        """The client router matches the template too. Without the server's literal
+        siblings in the bootstrap, a client-side transition to `/new` would render
+        package "new" instead of handing off to the builder."""
+        import json
+        import re
+
+        r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
+        raw = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', r.text, re.DOTALL)
+        assert raw is not None
+        routes = {e["path"]: e for e in json.loads(raw.group(1))["routes"]}
+        entry = routes["/admin/data-packages/{package_id}"]
+        assert entry["spa"] is True
+        assert "/admin/data-packages/new" in entry["literal_siblings"]
+
 
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The variable names the origin the page loads its scripts from. A deployed

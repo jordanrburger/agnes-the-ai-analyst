@@ -31,8 +31,8 @@ def _mk_pkg(seeded_app, name: str = "Revenue Core") -> str:
 
 
 def _register_table(name: str) -> str:
-    from src.repositories.table_registry import TableRegistryRepository
     from src.db import get_system_db
+    from src.repositories.table_registry import TableRegistryRepository
 
     conn = get_system_db()
     repo = TableRegistryRepository(conn)
@@ -173,7 +173,8 @@ class TestOverviewMatchesTheJinjaPage:
         )
         try:
             api_body = c.get(f"/api/admin/data-packages/{pkg_id}/overview", headers=auth).json()
-            html = c.get(f"/admin/data-packages/{pkg_id}", headers=auth).text
+            # The canonical path is the React shell since the flip; the Jinja render is its twin.
+            html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=auth).text
             assert api_body["tables"][0]["name"] in html
             assert api_body["sharing"][0]["group_name"] in html
             assert api_body["package"]["name"] in html
