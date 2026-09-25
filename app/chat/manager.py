@@ -288,10 +288,14 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     if not client_msg_id:
         return True
     key = _msg_claim_key(chat_id, client_msg_id)
-    acquire = asyncio.ensure_future(
-        asyncio.to_thread(coordination().lease_acquire, key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC)
-    )
     try:
+        # `coordination()` itself can raise (backend unavailable) — built
+        # inside the try, same as the call it replaces, so that failure still
+        # falls through to the fail-open branch below instead of escaping
+        # before the task is even created.
+        acquire = asyncio.ensure_future(
+            asyncio.to_thread(coordination().lease_acquire, key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC)
+        )
         return await asyncio.shield(acquire)
     except asyncio.CancelledError:
         # Only this await was cancelled (shield's contract) — `acquire`
