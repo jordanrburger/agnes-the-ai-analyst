@@ -775,13 +775,33 @@ class KaiEngineHandle:
             # suppress — and leaving the flag up would swallow a genuine
             # engine error for the rest of a turn that is still running.
             self._stop_requested = False
+        if self._turn_state is not state:
+            # The SAME race as the check above, on the OTHER side of the
+            # await: `_stop_within_budget` posts to the engine and waits, and
+            # in that window this turn can finish on its own (`_finish_turn`
+            # clears `_turn_state`) — or even a queued message can already be
+            # running as the next turn. Emitting the `human_input_timeout`
+            # error now would persist an "interrupted" notice for a turn that
+            # actually completed, or worse, attach it to whatever turn is
+            # live by the time control returns. Nothing to post either way:
+            # a stop that landed here
+            # stopped a turn nobody is listening for any more, and a stop
+            # that didn't land has nothing to report.
+            logger.info(
+                "kai engine handle: question %s on %s stop resolved after its turn ended — not posting a notice",
+                request_id,
+                self._chat_id,
+            )
+            return
         self.stdout.feed_frame(
             {
                 "type": "error",
                 "kind": "human_input_timeout",
-                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+                "message": (
+                    runner.turn_stopped_no_answer_message() if stopped else runner.turn_stop_failed_no_answer_message()
+                ),
                 # Whether "pick up from here" is a safe offer — see the flag's
-                # note beside the two constants in app/chat/runner.py.
+                # note beside the two functions in app/chat/runner.py.
                 "resumable": stopped,
             }
         )
@@ -1480,6 +1500,17 @@ class KaiEngineHandle:
             # the broker-observed turn counters (ChatManager._hydrate_frame_usage
             # over app/chat/turn_usage.py), which is what meters the
             # token-derived caps for engine sessions.
+            #
+            # Emitted even when a graceful question/approval timeout just
+            # stopped this turn with nothing to say (the question's own tool
+            # call already left `state.tool_names` non-empty): the manager,
+            # not this provider, is what decides whether this frame still
+            # needs its own persisted row alongside the `human_input_timeout`
+            # notice it already wrote (#2834 / TEAG-215 follow-up; Devin
+            # review — suppressing the frame here also silently dropped this
+            # turn's broker-observed usage, since `_hydrate_frame_usage`
+            # drains only on an `assistant_message` frame reaching the
+            # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
         self.stdout.feed_frame({"type": "done"})
 

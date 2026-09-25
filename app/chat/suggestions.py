@@ -78,6 +78,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.auth_context import AuthContext
+from app.instance_config import get_instance_brand_short
 
 #: Semantic icon names. The catalog ships NAMES, not SVG: the web keeps its
 #: inline sprites (`ICONS` in chat_dashboard.js) and the desktop draws its
@@ -193,7 +194,7 @@ _ADMIN_ZERO_TASKS: tuple[dict[str, Any], ...] = (
         "id": "zero-how-to-connect",
         "label": "How do I connect our data?",
         "icon": "doc",
-        "description": "What Agnes needs from your warehouse, and in what order",
+        "description": "What {brand} needs from your warehouse, and in what order",
         "text": (
             "I am an admin setting this instance up and nothing is connected yet. Walk me "
             "through connecting our data: ask which system it lives in, then tell me what you "
@@ -205,7 +206,7 @@ _ADMIN_ZERO_TASKS: tuple[dict[str, Any], ...] = (
         "id": "zero-what-possible",
         "label": "What will people be able to ask?",
         "icon": "chat",
-        "description": "What Agnes can answer once data is connected",
+        "description": "What {brand} can answer once data is connected",
         "text": (
             "Nothing is connected here yet. Explain what my team will be able to ask you once "
             "our data is connected and shared — the kinds of questions you can answer well, and "
@@ -234,7 +235,7 @@ _MEMBER_ZERO_TASKS: tuple[dict[str, Any], ...] = (
         "icon": "person",
         "description": "Who grants it, and what to ask them for",
         "text": (
-            "I do not have access to any data here. Explain how access works in Agnes — who "
+            "I do not have access to any data here. Explain how access works in {brand} — who "
             "grants it, what the unit of access is called, and exactly what I should ask my "
             "admin for. Do not guess at a person's name unless you can find one."
         ),
@@ -282,14 +283,21 @@ def build_suggestions(auth: AuthContext, snapshot: dict[str, Any]) -> dict[str, 
     selection rule.
     """
     del auth  # not read by the current selection rule; see docstring above.
+    # `{brand}` in a task's description/text is resolved HERE, per request,
+    # rather than baked into the module-level tuples above — a white-labeled
+    # instance's configured brand must show up without a restart (the same
+    # reason app.chat.runner.turn_stopped_no_answer_message() resolves it at
+    # call time rather than at import). .format() is a no-op on a task with
+    # no placeholder, so this is safe for every set, not just the zero ones.
+    brand = get_instance_brand_short()
     return {
         "items": [
             {
                 "id": task["id"],
                 "label": task["label"],
                 "icon": task["icon"],
-                "description": task["description"],
-                "action": {"kind": _ACTION_PROMPT, "text": task["text"]},
+                "description": task["description"].format(brand=brand),
+                "action": {"kind": _ACTION_PROMPT, "text": task["text"].format(brand=brand)},
                 "sources": [],
             }
             for task in _select(snapshot)
