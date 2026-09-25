@@ -9113,9 +9113,11 @@ async def update_table(
 
     For BQ rows, schedules a background rebuild so the master view picks
     up changes (e.g. a renamed dataset) without waiting for the next
-    scheduled sync — only when the edit touches a field the rebuild reads
-    (`_BQ_EXTRACT_FIELDS`); a description-only edit schedules none.
+    scheduled sync.
     """
+    # Only when the edit touches a field the rebuild reads
+    # (`_BQ_EXTRACT_FIELDS`) — a description-only edit schedules none. Kept
+    # out of the docstring above, which is the endpoint's OpenAPI description.
     # R17-2 (review follow-up on PR #2023) — the WHOLE read -> validate ->
     # write sequence below runs under the per-table registry write lock, not
     # just the policy setters the lock was introduced for. This handler
