@@ -112,6 +112,30 @@ def test_writing_locale_rails_are_not_feature_gated(monkeypatch):
     assert agent_profile.WRITING_LOCALE_RAILS in agent_profile.build_profile(row).claude_md
 
 
+def test_build_profile_appends_period_bound_rails(monkeypatch):
+    """TEAG-221: a persona replaces the workspace CLAUDE.md wholesale, so
+    without its own copy of this rule a named agent (persona web chat, Slack,
+    `agnes chat`, the one-shot agent API — the exact surfaces with no
+    interactive question card to force an explicit period) silently reverted
+    to guessing an open period's upper bound."""
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    row = _agent_row(system_prompt="You write poems.")
+    md = agent_profile.build_profile(row).claude_md
+    assert agent_profile.PERIOD_BOUND_RAILS in md
+    assert "## Open periods default to today" in md
+    assert "bound the upper end of the date range to today's actual date" in agent_profile.PERIOD_BOUND_RAILS
+    # Additive, right after the spelling convention, before anything gated.
+    assert md.index(agent_profile.WRITING_LOCALE_RAILS) < md.index(agent_profile.PERIOD_BOUND_RAILS)
+
+
+def test_period_bound_rails_are_not_feature_gated(monkeypatch):
+    """Same reasoning as the spelling convention: there is no instance where
+    guessing an open period's bound without stating it is the honest answer."""
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
+    row = _agent_row(system_prompt="You write poems.")
+    assert agent_profile.PERIOD_BOUND_RAILS in agent_profile.build_profile(row).claude_md
+
+
 def test_workspace_prompt_also_settles_the_spelling_convention():
     """The default-agent carrier of the same instruction — a persona
     REPLACES `config/claude_md_template.txt` wholesale, so both must say
@@ -1127,9 +1151,7 @@ def test_spawn_live_falls_back_to_the_row_when_nothing_is_cached(spawn_env):
         live = await mgr._spawn_live(s)
         try:
             claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
-            assert claude_md.startswith("# Data Package Builder"), (
-                "a respawn must keep the persona the row names"
-            )
+            assert claude_md.startswith("# Data Package Builder"), "a respawn must keep the persona the row names"
         finally:
             await mgr.kill(s.id, reason="test_done")
             handle.emit_eof()

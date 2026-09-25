@@ -51,6 +51,19 @@ Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/
 └── tests/                  # Test suite
 ```
 
+**Where instances run.** This repo builds the image and the reusable
+Terraform module; it does not deploy anything. The Keboola-operated instances
+are defined in the private fleet repository `keboola/agnes-fleet` (one file per
+instance, releases and platforms, runbooks for deployments still released by
+hand). Releasing to an instance or changing what the fleet manages for it
+(release, platform, release channel, machine, fleet secrets) is fleet work;
+runtime settings an admin changes in `/admin/server-config` stay on the
+instance. A change here to `infra/modules/customer-instance/`, the VM startup
+script or the release channels reaches every fleet instance once the fleet
+adopts the release or infra tag carrying it. See
+[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. No access to the
+fleet repository: stop and ask, do not guess how an instance is deployed.
+
 ## Architecture: extract.duckdb Contract
 
 Every data source produces the same output:
@@ -380,10 +393,10 @@ git branch -d <branch-name>
 
 `agnes init` writes Claude Code hooks into `<workspace>/.claude/settings.json`:
 
-- `SessionStart` → one detached `agnes update --quiet` — the unified convergence: self-upgrade the CLI, apply the workspace template, re-assert the Agnes-owned hooks/statusLine/commands, refresh marketplace plugins, `agnes push` whatever the last SessionEnd hook missed, and `agnes pull` fresh parquets. Run in the background (`( nohup … & )`) so it never blocks session start; a freshly-installed CLI binary activates next session.
+- `SessionStart` → one detached `agnes update --quiet` — the unified convergence: self-upgrade the CLI, apply the workspace template, re-assert the Agnes-owned hooks/statusLine/commands, refresh marketplace plugins, `agnes push` whatever the last SessionEnd hook missed, and `agnes pull` fresh parquets. Run in the background (`( nohup … & )`) so it never blocks session start; a freshly-installed CLI binary activates next session. A second, synchronous entry, `agnes statusline --session-start`, reads the previous run's report and, only when it carries a problem (a failed step, an expiring or expired token), hands it to Claude as `additionalContext` so the user is told; it prints nothing otherwise.
 - `SessionEnd`   → `agnes push --quiet` — uploads session jsonl + `CLAUDE.local.md` to the server
 
-Both trail with `; true` and run detached (`( nohup … & )`) so a server outage or slow sync never blocks a session. Workspace-level (not user-home) so the hooks fire only when Claude Code opens this analyst workspace. `agnes update` is also the recommended manual command to repair a broken install or pick up a new release; it holds a single-instance lock so only one runs at a time. Engineers who work across many repos can enable the user-scope layer — skills + data everywhere — with `agnes global enable`; see [docs/global-distribution.md](docs/global-distribution.md).
+All trail with `; true`; the update and the push run detached (`( nohup … & )`) so a server outage or slow sync never blocks a session. Workspace-level (not user-home) so the hooks fire only when Claude Code opens this analyst workspace. `agnes update` is also the recommended manual command to repair a broken install or pick up a new release; it holds a single-instance lock so only one runs at a time. Engineers who work across many repos can enable the user-scope layer — skills + data everywhere — with `agnes global enable`; see [docs/global-distribution.md](docs/global-distribution.md).
 
 Admin RBAC for auto-sync flows through data packages (per-table `resource_grants` no longer surface tables in analyst manifests): the admin adds `query_mode IN ('local', 'materialized')` tables to a data package and grants the package to one of the analyst's groups; how the package then joins the analyst's stack depends on `features.stack_auto_membership` (default **on** since Wave 0, 2026-08). Auto-membership (the default): every granted package — required or available — is in the stack immediately, and a subscription (`agnes stack add data_package <id>`) only controls whether `agnes pull` keeps a local copy (required packages are always local). Classic (the explicit `false` opt-out, fully supported and it always wins): membership itself is `required ∪ subscribed` — an available grant surfaces only once the analyst subscribes (`agnes stack browse` / `agnes stack add`). Either way its tables land in their manifest for `agnes pull` to download. No per-user sync config; the admin layer plus the user's stack are the source of truth.
 
@@ -574,6 +587,17 @@ HTML dashboard pages use the design-system **page shell** (#367/#482): `{% exten
 `src/data_apps/` (registry + spec builders) + `services/apps_runner/` (the sidecar that alone holds the Docker socket) host user web apps next to the data — off by default (`data_apps.enabled`), compose profile `apps`. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) and [`docs/superpowers/specs/2026-07-21-data-apps-design.md`](docs/superpowers/specs/2026-07-21-data-apps-design.md).
 
 A hosted app can also declare **app-owned tables** and append rows to them (`agnes app tables …`, REST `/api/data-apps/{slug}/tables*`, MCP `data_app_table*`) — the only sanctioned write-back path: rows land as parquet under the same `extract.duckdb` contract as a normal `server_only` catalog table (`app_<slug>_<table>`), readable by the app owner and Admins, Postgres-only (A3), with `agnes-config/tables.json` applied additively at deploy and a daily compaction job. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) → *App-owned tables*.
+
+### Artifacts
+
+Author-written HTML and JavaScript published at a stable link
+(`src/artifacts/`, `app/artifacts/`, `app/api/artifacts*.py`). Before changing
+any of it, read [`docs/artifacts.md`](docs/artifacts.md) → *Invariants*: data
+settings change only through `ArtifactsService.set_data_settings` (viewer mode
+needs an approved author), a version's author is always the account that
+publishes it (a clone or import is authored by the target owner and re-reviewed),
+and author content reaches no network but its own reader host. `tests/test_artifacts_invariants.py`
+fails a repository call that bypasses the service.
 
 ## Key Implementation Details
 

@@ -40,6 +40,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.chat.structured_output import response_format_error, schema_directive
 from src.repositories import (
     agent_runs_repo,
     agent_schedules_repo,
@@ -98,6 +99,12 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])
+    # Both repo backends already return this key on every read (PG with the
+    # persisted value, DuckDB honestly `None` — see AgentSchedulesRepository,
+    # a frozen pre-A3 pair with no column for it). `setdefault` here makes
+    # that contract visible at the API layer too, rather than depending
+    # entirely on repo internals a future repo change could silently drop.
+    out.setdefault("response_format", None)
     return out
 
 
@@ -129,11 +136,30 @@ def _validate_prompt(prompt: str) -> str:
     return prompt
 
 
+def _validate_response_format(response_format: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    # A schedule fires unattended, so a format `validate()` can never satisfy
+    # would spend a paid turn on every tick — refuse it when it is saved.
+    error = response_format_error(response_format)
+    if error is not None:
+        raise _err(400, "invalid_response_format", error)
+    return response_format
+
+
 class CreateScheduleRequest(BaseModel):
     name: str
     schedule: str
     prompt: str
     enabled: bool = True
+    #: Same shape and contract as `AgentResponseRequest.response_format`
+    #: (`app/api/agent_runtime.py`) — `{"type": "json_schema", "schema":
+    #: {...}}`. Carried on every dispatched job so a scheduled run's
+    #: validated answer can be persisted to `agent_runs.outcome_json` and
+    #: read back by a LATER run of the same schedule. Postgres-only (A3
+    #: ratchet): on a DuckDB-backed instance the repository refuses a
+    #: non-null value with the typed 501. Checked when saved (`400
+    #: invalid_response_format`). REST-only for now: `agnes agent schedule
+    #: add` has no `--response-format`, just as `agnes agent ask` has none.
+    response_format: Optional[Dict[str, Any]] = None
 
 
 class UpdateScheduleRequest(BaseModel):
@@ -141,6 +167,7 @@ class UpdateScheduleRequest(BaseModel):
     schedule: Optional[str] = None
     prompt: Optional[str] = None
     enabled: Optional[bool] = None
+    response_format: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +206,7 @@ async def create_schedule(
     name = _validate_name(payload.name)
     schedule = _validate_schedule(payload.schedule)
     prompt = _validate_prompt(payload.prompt)
+    response_format = _validate_response_format(payload.response_format)
 
     if repo.get_by_name(agent["id"], name) is not None:
         raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
@@ -192,6 +220,7 @@ async def create_schedule(
             schedule=schedule,
             prompt=prompt,
             enabled=payload.enabled,
+            response_format=response_format,
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
@@ -238,6 +267,8 @@ async def update_schedule(
         updates["schedule"] = _validate_schedule(updates["schedule"])
     if "prompt" in updates:
         updates["prompt"] = _validate_prompt(updates["prompt"])
+    if updates.get("response_format") is not None:  # an explicit null is a "clear"
+        updates["response_format"] = _validate_response_format(updates["response_format"])
 
     if updates:
         try:
@@ -374,6 +405,20 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     # `src.repositories.jobs.JobsRepository.enqueue`).
     idempotency_key = f"agent-schedule:{row['id']}:{int(now.timestamp() // 60)}"
     try:
+        # Prompt-steering, exactly as the direct path does it
+        # (`_create_agent_response_impl`, "Prompt-steering (C12)"): the worker
+        # validates the final answer against `response_format` but never adds
+        # the JSON directive itself -- only whoever enqueues the job does.
+        # Without it a schedule's prose answer fails EVERY run with
+        # `schema_validation_failed`. `row["prompt"]` stays what
+        # `agent_runs.prompt` records (`_open_run_for_schedule`): the directive
+        # is transport, not authorship. Inside the `try` so a malformed stored
+        # schema is recorded as `failed_enqueue` like any other dispatch error
+        # rather than escaping after the tick has already been claimed.
+        response_format = row.get("response_format")
+        prompt = row["prompt"]
+        if response_format is not None:
+            prompt = f"{prompt}\n\n{schema_directive(response_format)}"
         job = jobs_repo().enqueue(
             _JOB_KIND,
             {
@@ -381,9 +426,16 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
                 "owner_user_id": agent["owner_user_id"],
                 "owner_email": owner["email"],
                 "agent_id": agent["id"],
-                "prompt": row["prompt"],
+                "prompt": prompt,
                 "metadata": {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]},
-                "response_format": None,
+                # The schedule's OWN response_format — was hardcoded to
+                # None, which meant a scheduled run could never request
+                # structured output, so nothing durable ever survived
+                # between two runs of the same schedule. See
+                # app/chat/agent_run_close.py::close_agent_run_for_job for
+                # the read-back half: the validated answer this produces
+                # lands in agent_runs.outcome_json.
+                "response_format": response_format,
             },
             idempotency_key=idempotency_key,
         )

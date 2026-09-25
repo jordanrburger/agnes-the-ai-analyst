@@ -3,6 +3,7 @@
 import logging
 import math
 import os
+import re
 from typing import Any
 
 from src.scheduler import parse_duration_minutes
@@ -1712,6 +1713,29 @@ def get_instance_brand() -> str:
     return value or "Agnes"
 
 
+# What a browser's URL parser drops before it looks for a scheme: tab and line breaks anywhere, and C0
+# controls plus space at either end. `java<TAB>script:` and `<0x01>javascript:` are `javascript:` to it.
+_URL_DROPPED = str.maketrans("", "", "\t\n\r")
+_URL_EDGE_CHARS = "".join(map(chr, range(0x21)))
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*(?=:)")
+_SAFE_LINK_SCHEMES = frozenset({"http", "https"})
+
+
+def is_safe_link_href(value: str) -> bool:
+    """False for an ``href`` whose scheme would run or load something instead of opening a page.
+
+    The privacy policy link is an ``<a href>`` on the pre-auth /login page and in every footer.
+    Jinja autoescape keeps a quote from leaving the attribute but does nothing about the SCHEME, so
+    ``javascript:`` or ``data:`` would run on click. Allowed: ``http:``, ``https:`` and anything with no
+    scheme (a path, ``//host/path``, ``?q``, ``#anchor``), which inherits the page's own; ``mailto:`` is not,
+    because ``/privacy`` redirects to this value and a crawler cannot follow it. The value is read the way a
+    browser's URL parser reads it (see ``_URL_DROPPED``).
+    """
+    candidate = str(value or "").translate(_URL_DROPPED).strip(_URL_EDGE_CHARS)
+    match = _URL_SCHEME_RE.match(candidate)
+    return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 
@@ -1728,11 +1752,16 @@ def get_privacy_policy_url() -> str:
 
     Resolution: ``AGNES_PRIVACY_POLICY_URL`` env > ``instance.privacy_policy_url``
     YAML > ``""`` (render the built-in page).
+
+    A scheme other than ``http(s):`` (see :func:`is_safe_link_href`) resolves to ``""`` so the
+    built-in page renders instead of a link a browser should not follow. ``str()`` because YAML
+    can hand back a scalar that is not a string.
     """
     raw = os.environ.get("AGNES_PRIVACY_POLICY_URL")
     if raw is None:
         raw = get_value("instance", "privacy_policy_url", default="")
-    return (raw or "").strip()
+    value = str(raw or "").strip()
+    return value if is_safe_link_href(value) else ""
 
 
 def get_instance_brand_short() -> str:
@@ -2078,6 +2107,22 @@ def get_custom_scripts() -> list[dict]:
     return out
 
 
+_WORKSPACE_DIR_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def is_safe_workspace_dir_name(value: str) -> bool:
+    """True for a single-segment folder name that the install guide's UNQUOTED commands can carry.
+
+    The guide prints it inside ``mkdir -p ~/<name>``, ``cd ~/<name>`` and a ``yolo()`` function it tells the
+    analyst to append to ``~/.zshrc`` (a PowerShell profile on Windows), and HTML escaping is not shell
+    quoting. ASCII letters and digits, ``_``, ``.`` and ``-`` (the first is a letter or digit), and nothing
+    else: a space splits the word, a parenthesis is enough for zsh to run code (``.(e:cmd:)`` is a glob
+    qualifier), and the launcher word (``src.launcher_word``) keeps ASCII alphanumerics only, so a name
+    without one would leave the guide with a blank command.
+    """
+    return _WORKSPACE_DIR_NAME_RE.fullmatch(value) is not None
+
+
 def get_workspace_dir_name() -> str:
     """Filesystem-safe folder name for the analyst's local workspace
     (``~/<workspace_dir_name>``). Defaults to :func:`get_instance_brand`
@@ -2093,9 +2138,15 @@ def get_workspace_dir_name() -> str:
     raw = os.environ.get("AGNES_WORKSPACE_DIR_NAME")
     if raw is None:
         raw = get_value("instance", "workspace_dir", default="")
-    explicit = (raw or "").strip()
+    explicit = str(raw or "").strip()
     if explicit:
-        return explicit
+        if is_safe_workspace_dir_name(explicit):
+            return explicit
+        # It is pasted into a shell command by the install guide, so an unusable name is not honoured.
+        _warn_once(
+            "workspace_dir",
+            f"instance.workspace_dir={explicit!r} is not a plain folder name; using the derived one",
+        )
     import re
 
     derived = re.sub(r"[^A-Za-z0-9]", "", get_instance_brand())
@@ -2198,6 +2249,35 @@ THEME_CSS_VAR_MAP: dict[str, tuple[str, ...]] = {
 }
 
 
+# A denylist, not a CSS parser. It names what can END a declaration or open a new construct: `;` `{` `}`,
+# the tag, at-rule and escape starters `<` `>` `@` `\`, comments, and the two functions people reach for
+# to load or run something (`url(`, `expression(`). It ALSO names the three characters Jinja autoescape
+# turns into entities (`'` `"` `&` become `&#39;` `&#34;` `&amp;`): `_theme.html` writes the value inside a
+# <style> element, which does not decode entities, so the `;` of the entity ends the declaration and what
+# follows it becomes a declaration of its own. A quoted font family therefore never worked; write
+# `Inter, system-ui, sans-serif`. A value that stays inside the declaration (`image-set(...)`) is not this
+# check's business, and an allowlist strict enough to stop it would refuse harmless values too
+# (`calc(1px + 2px)`), where a false positive blocks every theme save.
+_UNSAFE_CSS_VALUE_RE = re.compile(r"""[;{}<>@\\'"&]|/\*|\burl\s*\(|\bexpression\s*\(|javascript:""", re.IGNORECASE)
+
+
+def clean_css_value(value: object) -> str | None:
+    """``value`` as it may be written into a ``--x: <value>;`` declaration, or ``None`` when it cannot be.
+
+    A trailing ``;`` (and the blanks around it) is dropped: it is a common copy-paste from a stylesheet, it
+    rendered as an empty declaration and worked, so it stays working. Anything that could end the declaration
+    early, or that autoescape would turn into an entity, makes the whole value unusable. A number is text.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return str(value)
+    if not isinstance(value, str):
+        return None
+    text = value.strip().rstrip("; \t\r\n")
+    return None if _UNSAFE_CSS_VALUE_RE.search(text) else text
+
+
 def get_theme_css_overrides() -> dict[str, str]:
     """CSS custom-property overrides for ``_theme.html``.
 
@@ -2227,8 +2307,22 @@ def get_theme_css_overrides() -> dict[str, str]:
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
-        for css_var in THEME_CSS_VAR_MAP.get(key, ()):
-            overrides[css_var] = value
+        css_vars = THEME_CSS_VAR_MAP.get(key, ())
+        if not css_vars:
+            continue
+        cleaned = clean_css_value(value)
+        if cleaned is None:
+            # Already stored (before the write-time check existed) or set outside the editor. This runs on
+            # every page render, so it is reported once per key.
+            _warn_once(
+                f"theme.{key}",
+                f"theme.{key} ignored: it holds characters that could end its CSS declaration",
+            )
+            continue
+        if not cleaned:
+            continue
+        for css_var in css_vars:
+            overrides[css_var] = cleaned
     return overrides
 
 

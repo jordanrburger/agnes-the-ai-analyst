@@ -61,7 +61,7 @@ from app.auth.access import can_access, is_user_admin, require_agent_profiles_en
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.agent_run_close import measured_cost_usd, reconcile_run_with_job
+from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
@@ -490,12 +490,21 @@ def _close_sync_run(
     usage: dict[str, int],
     status_code: int,
     result_body: dict[str, Any],
+    outcome: Any = None,
 ) -> None:
     """Close the run for a synchronous turn that completed in-request.
 
     Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
     cache-aware price table in the codebase — never a second multiplication
     here.
+
+    ``outcome`` is the schema-validated ``parsed`` object from
+    ``response_format`` handling (never the raw/invalid shape — the caller
+    only passes it when validation actually succeeded) and lands in
+    ``agent_runs.outcome_json``, the durable state a LATER scheduled run of
+    the same agent can read back. A validated JSON ``null`` answer records
+    no outcome (``close_run`` treats ``None`` as absent) — documented in
+    ``docs/api-reference.md``.
     """
     ok = status_code == 200
     cost = measured_cost_usd(agent["id"], run_result.get("chat_id"))
@@ -507,11 +516,13 @@ def _close_sync_run(
     status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
     _run_repo_best_effort(
         "close_run",
+        close_run_with_outcome_fallback,
         agent_runs_repo().close_run,
         run_id,
         status,
         summary=summarize_answer(run_result.get("answer")) if ok else None,
         session_id=run_result.get("chat_id"),
+        outcome=outcome,
         attention_reason=attention_reason,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
         error_message=None if ok else (str(result_body.get("message") or "")[:2000] or None),
@@ -762,7 +773,30 @@ async def _create_agent_response_impl(
                 # session id (the C13 note above), and leaving it `queued`
                 # forever would show a phantom in-flight run on every surface.
                 if run_id:
-                    _close_sync_run(run_id, agent, run_result, usage, status_code, result_body)
+                    # `ok` alone is not enough here: `validate()` returns
+                    # `(True, None, None)` as a no-op pass-through when no
+                    # `response_format` was requested at all, so `parsed` is
+                    # always `None` in that case anyway — the explicit
+                    # `response_format is not None` guard documents that
+                    # this is never persisted as a *coincidentally* empty
+                    # outcome. A validation FAILURE (`ok` is False) must
+                    # never persist the raw/invalid shape either.
+                    #
+                    # A wait that timed out with a partial answer in hand is
+                    # served above, but it is not the turn's FINAL answer — the
+                    # turn is still generating server-side — so it is never
+                    # recorded as the run's outcome (the worker skips validation
+                    # on timed-out legs for the same reason).
+                    persist_outcome = response_format is not None and ok and not run_result.get("timed_out")
+                    _close_sync_run(
+                        run_id,
+                        agent,
+                        run_result,
+                        usage,
+                        status_code,
+                        result_body,
+                        outcome=parsed if persist_outcome else None,
+                    )
 
     response.status_code = status_code
 

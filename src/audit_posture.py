@@ -306,6 +306,9 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_slack_secrets -------------------------------------------
     "DELETE /api/admin/slack-secrets/{name}": "slack.secret.clear",
     "PUT /api/admin/slack-secrets/{name}": "slack.secret.set",
+    # -- app.api.admin_support_secrets -----------------------------------------
+    "DELETE /api/admin/support-secrets/{name}": "support.secret.clear",
+    "PUT /api/admin/support-secrets/{name}": "support.secret.set",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
     "DELETE /api/admin/source-connections/{connection_id}/chat-tools": "source_connection.chat_tools_disable",
@@ -1170,6 +1173,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
+    # -- app.api.admin_support_secrets --
+    "GET /api/admin/support-secrets": "support.secret.read",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
@@ -1625,6 +1630,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/schema/{table_id}": "catalog.schema",
     # -- app.api.welcome --
     "GET /api/admin/welcome-template": "exempt:ui_support",
+    # -- app.api.whats_new --
+    # Same posture as `GET /whats-new` above: a static, bundled document
+    # (the shipped CHANGELOG.md + this build's pending changelog.d/
+    # fragments), not user data.
+    "GET /api/whats-new": "exempt:static",
     # -- app.auth.mcp_oauth --
     "GET /api/mcp/oauth/consent": "exempt:ui_support",
     # -- app.auth.providers.email --
@@ -1755,6 +1765,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
+    "GET /whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
     "GET /library": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03

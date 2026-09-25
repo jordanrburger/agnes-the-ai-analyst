@@ -47,6 +47,7 @@ for role in \
     iam.serviceAccountAdmin \
     secretmanager.admin \
     storage.admin \
+    storage.hmacKeyAdmin \
     resourcemanager.projectIamAdmin \
     monitoring.editor; do
     gcloud projects add-iam-policy-binding "${PROJECT_ID}" \

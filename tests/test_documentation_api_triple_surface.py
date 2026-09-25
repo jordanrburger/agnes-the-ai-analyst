@@ -1404,6 +1404,22 @@ _EXEMPT: dict[str, str] = {
         "the credential a third-party tenant authenticates with is a "
         "privilege-escalation seam, not a convenience"
     ),
+    "/api/admin/support-secrets": (
+        "support-mirror shared secrets presence/source (never a value) - "
+        "CLI-reachable via `agnes admin support-secret status`, deliberately "
+        "never MCP-exposed per the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md: it reports where the "
+        "credentials that authenticate this instance to and from its support "
+        "tracker come from"
+    ),
+    "/api/admin/support-secrets/{name}": (
+        "support-mirror shared secret set/rotate/clear (write-only vault "
+        "write) - CLI-reachable via `agnes admin support-secret set|clear`, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md: an agent-invokable "
+        "tool that stores the credential an external tracker authenticates "
+        "with is a privilege-escalation seam, not a convenience"
+    ),
     "/api/admin/sso/test-config": (
         "external SSO discovery probe — CLI-reachable via `agnes admin sso "
         "test`, deliberately never MCP-exposed per the 'admin "
@@ -2766,6 +2782,19 @@ _EXEMPT: dict[str, str] = {
         "grandfathered POST /api/chat/sessions/{chat_id}/ticket. No terminal "
         "client keeps a status socket open (no CLI), and the same facts are "
         "already on GET /api/chat/sessions as `status` (no MCP tool)"
+    ),
+    # The product changelog (issue: CLI self-upgrade surfacing "what's new").
+    # CLI-reachable via `agnes changelog` — a human-awareness command, read
+    # after a self-upgrade to see what changed. Deliberately no MCP tool:
+    # there is no agent task this serves (an agent does not act on "what's
+    # new in the product"), and it would duplicate the standing `exempt:
+    # static` posture of the sibling web page (`GET /whats-new`) this
+    # endpoint mirrors — a static, bundled document, not user data.
+    "/api/whats-new": (
+        "CLI-reachable via `agnes changelog`; no MCP tool by design — a "
+        "human-awareness surface (self-upgrade's 'what changed'), not an "
+        "agent task, mirroring the exempt `GET /whats-new` web page it reads "
+        "the same parse as"
     ),
 }
 

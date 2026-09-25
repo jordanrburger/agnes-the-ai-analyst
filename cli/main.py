@@ -30,6 +30,7 @@ from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
+from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
@@ -63,7 +64,6 @@ from cli.commands.schema import schema_app
 from cli.commands.search import search_app
 from cli.commands.self_upgrade import self_upgrade_app
 from cli.commands.semantic_model import semantic_model_app
-from cli.commands.server import server_app
 from cli.commands.setup import setup_app
 from cli.commands.skills import skills_app
 from cli.commands.snapshot import snapshot_app
@@ -151,6 +151,22 @@ _MAINTENANCE_COMMANDS = frozenset(
 )
 
 
+# Commands that must not touch the network from the root callback. The
+# statusline runs on every status-bar refresh, and `agnes statusline
+# --session-start` is a SYNCHRONOUS SessionStart hook: the version probe's
+# 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
+# the session start. The detached SessionStart `agnes update` already covers
+# version drift.
+_NO_PROBE_COMMANDS = frozenset({"statusline"})
+
+
+def _first_command() -> str | None:
+    for arg in sys.argv[1:]:
+        if not arg.startswith("-"):
+            return arg
+    return None
+
+
 def _is_maintenance_command() -> bool:
     """True if the current invocation IS an update-family command.
 
@@ -223,7 +239,11 @@ def _maybe_warn_outdated() -> None:
     try:
         import os
 
-        if not os.environ.get("AGNES_NO_UPDATE_CHECK") and not _is_maintenance_command():
+        if (
+            not os.environ.get("AGNES_NO_UPDATE_CHECK")
+            and not _is_maintenance_command()
+            and _first_command() not in _NO_PROBE_COMMANDS
+        ):
             from cli.config import get_server_url
             from cli.update_check import check
 
@@ -305,62 +325,78 @@ def _maybe_warn_token_expiry() -> None:
         pass  # best-effort: never fail a command on the expiry probe
 
 
+# Rich-help panels for `agnes --help`: grouping ~50 flat top-level
+# commands into named sections. Typer/Click renders panels in the order
+# their first command is registered, so the registration order below
+# follows this list — reordering a registration reorders its panel.
+# `tests/test_cli_help_panels.py` pins the allowed set and requires every
+# non-hidden top-level command/group to carry one.
+_PANEL_GETTING_STARTED = "Getting Started"
+_PANEL_DATA_QUERIES = "Data & Queries"
+_PANEL_SEMANTICS_KNOWLEDGE = "Semantics & Knowledge"
+_PANEL_AGENTS_TOOLS = "Agents & Tools"
+_PANEL_LIBRARY_STACK = "Library & Stack"
+_PANEL_PUBLISHING_APPS = "Publishing & Apps"
+_PANEL_WORKSPACE_INTERNALS = "Workspace Internals"
+_PANEL_SUPPORT = "Support"
+_PANEL_ADMIN = "Admin"
+
 # Register subcommands
-app.add_typer(attachment_app, name="attachment")
-app.add_typer(auth_app, name="auth")
+
+# --- Getting Started ---
+app.add_typer(onboard_app, name="onboard", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(init_app, name="init", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(auth_app, name="auth", rich_help_panel=_PANEL_GETTING_STARTED)
 # `agnes whoami` is the SAME callback as `agnes auth whoami` — one
 # implementation, two names, exactly like self-upgrade / self-update above
 # (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
 # under `auth`).
 from cli.commands.auth import whoami as _whoami
 
-app.command("whoami")(_whoami)
-app.add_typer(chat_app, name="chat")
-app.add_typer(init_app, name="init")
-app.add_typer(onboard_app, name="onboard")
-app.add_typer(onboarded_app, name="onboarded")
-app.add_typer(pull_app, name="pull")
-app.add_typer(push_app, name="push")
-app.add_typer(mark_private_app, name="mark-private")
-app.add_typer(statusline_app, name="statusline")
-app.add_typer(update_workspace_app, name="update-workspace")
-app.add_typer(update_app, name="update")
-app.add_typer(refresh_marketplace_app, name="refresh-marketplace")
-app.command("query")(query_command)
-app.add_typer(status_app, name="status")
-app.add_typer(admin_app, name="admin")
-app.add_typer(diagnose_app, name="diagnose")
-app.add_typer(doctor_app, name="doctor")
-app.add_typer(skills_app, name="skills")
-app.add_typer(self_upgrade_app, name="self-upgrade")
+app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
+app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
 # Hidden verb alias: `agnes self-update` resolves to the SAME callback as
 # `agnes self-upgrade` (issue #617 asked for `self-update`; `self-upgrade`
 # stays canonical and is what the out-of-date banner recommends). Both
 # point at the one `self_upgrade_app` Typer, so they are byte-for-byte the
 # same implementation — idempotent, no divergence.
 app.add_typer(self_upgrade_app, name="self-update", hidden=True)
-app.add_typer(setup_app, name="setup")
-app.add_typer(server_app, name="server")
-app.add_typer(explore_app, name="explore")
-app.add_typer(catalog_app, name="catalog")
-app.add_typer(glossary_app, name="glossary")
-app.add_typer(semantic_model_app, name="semantic-model")
-app.add_typer(schema_app, name="schema")
-app.command("describe")(describe)
+app.add_typer(config_app, name="config", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
+
+# --- Data & Queries ---
+app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(schema_app, name="schema", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.
 # CLAUDE.md and the agent-rails protocol have referenced `sample` for a
 # while; AI analysts following docs literally now Just Work. Issue #254.
-app.command("sample")(sample)
+app.command("sample", rich_help_panel=_PANEL_DATA_QUERIES)(sample)
+app.add_typer(explore_app, name="explore", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command("query", rich_help_panel=_PANEL_DATA_QUERIES)(query_command)
+app.add_typer(search_app, name="search", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(snapshot_app, name="snapshot", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(disk_info_app, name="disk-info", rich_help_panel=_PANEL_DATA_QUERIES)
 # `agnes watch` — poll for sync completion (issue #2535, polling re-scope
 # of #412). Bare top-level command, same shape as `query`/`describe`/`sample`.
-app.command("watch")(watch_command)
-app.add_typer(snapshot_app, name="snapshot")
-app.add_typer(disk_info_app, name="disk-info")
-app.add_typer(store_app, name="store")
-app.add_typer(my_stack_app, name="my-stack")
-app.add_typer(marketplace_app, name="marketplace")
-app.add_typer(stack_app, name="stack")
-app.add_typer(library_app, name="library")
+app.command("watch", rich_help_panel=_PANEL_DATA_QUERIES)(watch_command)
+app.add_typer(pull_app, name="pull", rich_help_panel=_PANEL_DATA_QUERIES)
+
+# --- Semantics & Knowledge ---
+app.add_typer(semantic_model_app, name="semantic-model", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(glossary_app, name="glossary", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(collections_app, name="collections", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(facts_app, name="facts", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+
+# --- Agents & Tools ---
+app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
 # (docs/api-reference.md), and the server itself prints `agnes mcp my-secret
 # set <source-id>` as the remedy for a missing credential — hiding the group
@@ -369,22 +405,40 @@ app.add_typer(library_app, name="library")
 # stdio MCP server, which is now INTERNAL — the hosted chat sandbox spawns it
 # per session (app/chat/runner.py) and `agnes global enable` wires it into
 # Claude Code's user scope. Both keep working; only the advertising stops.
-app.add_typer(mcp_app, name="mcp")
-app.add_typer(docs_app, name="docs")
-app.add_typer(collections_app, name="collections")
-app.add_typer(facts_app, name="facts")
-app.add_typer(issue_app, name="issue")
+app.add_typer(mcp_app, name="mcp", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # `tools`, not `connectors`: "Connector" = data source (Keboola/BigQuery/…)
 # throughout the docs, while these are optional MCP *tools* (Asana,
 # Atlassian, …), a different concept.
-app.add_typer(connectors_app, name="tools")
-app.add_typer(data_apps_app, name="app")
-app.add_typer(search_app, name="search")
-app.add_typer(config_app, name="config")
-app.add_typer(agent_app, name="agent")
-app.add_typer(global_app, name="global")
-app.add_typer(artifact_app, name="artifact")
-app.add_typer(design_system_app, name="design-system")
+app.add_typer(connectors_app, name="tools", rich_help_panel=_PANEL_AGENTS_TOOLS)
+
+# --- Library & Stack ---
+app.add_typer(library_app, name="library", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(stack_app, name="stack", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(marketplace_app, name="marketplace", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(my_stack_app, name="my-stack", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(store_app, name="store", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(refresh_marketplace_app, name="refresh-marketplace", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(global_app, name="global", rich_help_panel=_PANEL_LIBRARY_STACK)
+
+# --- Publishing & Apps ---
+app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)
+
+# --- Workspace Internals ---
+app.add_typer(push_app, name="push", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(update_workspace_app, name="update-workspace", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(mark_private_app, name="mark-private", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(statusline_app, name="statusline", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(onboarded_app, name="onboarded", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+
+# --- Support ---
+app.add_typer(diagnose_app, name="diagnose", rich_help_panel=_PANEL_SUPPORT)
+app.add_typer(doctor_app, name="doctor", rich_help_panel=_PANEL_SUPPORT)
+app.add_typer(issue_app, name="issue", rich_help_panel=_PANEL_SUPPORT)
+
+# --- Admin ---
+app.add_typer(admin_app, name="admin", rich_help_panel=_PANEL_ADMIN)
 
 
 def main() -> None:

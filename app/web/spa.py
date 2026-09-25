@@ -40,7 +40,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 
 from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand
 from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
@@ -95,6 +95,19 @@ class SpaRoute:
     stylesheets: tuple[str, ...] = ()
 
 
+# Every field an entry may carry. A key outside this set is refused rather than
+# ignored: the fields below are the WHOLE contract this file offers, and a key
+# that looks like one it does not have -- ``stylesheet`` for ``stylesheets``, or
+# a field from the plan that was never built, such as a per-route opt-out of the
+# Jinja twin at ``/_legacy<path>`` -- is silently dropped otherwise. The author
+# gets the default behaviour while reading a file that says they asked for
+# something else, and the first symptom is somewhere downstream: the gates
+# visiting a twin the route no longer keeps, a stylesheet the page never loads.
+_ROUTE_KEYS: Final = frozenset(
+    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets"}
+)
+
+
 def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) -> Any:
     """One route field, or the default — never a coercion.
 
@@ -131,6 +144,12 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             raise ValueError(f"spa-routes.json: {where}: entry must be an object")
         if "path" not in raw:
             raise ValueError(f"spa-routes.json: {where}: missing 'path'")
+        unknown = sorted(set(raw) - _ROUTE_KEYS)
+        if unknown:
+            raise ValueError(
+                f"spa-routes.json: {where}: unknown field(s) {unknown}; a route may carry "
+                f"{sorted(_ROUTE_KEYS)}"
+            )
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
@@ -229,6 +248,21 @@ def _entry_tags(entry: Any) -> Markup | None:
     return Markup("".join(tags))
 
 
+def dev_server_from_env() -> str | None:
+    """The Vite dev server to load the SPA from, or ``None`` — dev mode only.
+
+    This value decides the origin every SPA page loads its scripts from, and it
+    reaches the process through the environment, which is not an admin-editable
+    surface but is one an operator can be talked into setting. A deployed
+    instance has no Vite server to point at, so outside ``LOCAL_DEV_MODE`` the
+    value has no legitimate meaning and is not read at all — validating it there
+    would still leave a pointable script origin in production.
+    """
+    if not is_local_dev_mode():
+        return None
+    return os.environ.get(DEV_SERVER_ENV) or None
+
+
 def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -> Markup:
     """``<link>``/``<script>`` tags for the bundle — dev server, built manifest, or a visible warning."""
     if dev_server:
@@ -306,7 +340,7 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     # value the shell can actually use replaces the manifest, though: a typo'd
     # one is ignored downstream, and skipping the read for it would hide a built
     # bundle behind the missing-build notice.
-    dev_server = os.environ.get(DEV_SERVER_ENV) or None
+    dev_server = dev_server_from_env()
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
     ctx.update(
         spa_title=route.title or route.path,

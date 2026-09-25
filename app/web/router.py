@@ -295,7 +295,9 @@ def _svg_scope(svg: str | None, scope: str) -> Markup:
         lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
         svg,
     )
-    out = re.sub(rf"""(url\(\s*["']?#)({alt})(["']?\s*\))""", lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}", out)
+    out = re.sub(
+        rf"""(url\(\s*["']?#)({alt})(["']?\s*\))""", lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}", out
+    )
     out = re.sub(
         rf"""(\bhref\s*=\s*["']#)({alt})(["'])""",
         lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
@@ -494,10 +496,11 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
 
     Unreadable config or app state answers "nothing to say" rather than
     guessing: this is a notice, and a notice nobody can act on is worse than
-    silence. Read live for the same reason the two helpers above are, though
-    not the same mechanism: ``support`` is not an editable /admin/server-config
-    section, but ``instance.yaml`` is re-read when the file changes on disk,
-    so a reload can clear this notice without a restart.
+    silence. Read live for the same reason the two helpers above are:
+    ``support`` is an editable /admin/server-config section, ``instance.yaml``
+    is re-read when the file changes on disk, and the secrets are read from
+    the vault on every call, so a save can clear this notice without a
+    restart.
     """
     try:
         from app import support_config
@@ -505,8 +508,9 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
 
         gap = support_config.outbound_gap()
         # Short-circuited, so an instance whose mirror works never pays for
-        # the read: the cheap, database-free question is asked first and only
-        # its answer can make the second one matter.
+        # the read: the cheap question (config plus, at most, one vault row
+        # per secret) is asked first and only its answer can make the second
+        # one matter.
         #
         # The cutover goes in because a report older than a configured one is
         # excluded for ever — naming variables whose repair could not drain
@@ -2090,6 +2094,39 @@ async def news_page(
     return templates.TemplateResponse(request, "news.html", ctx)
 
 
+@router.get("/whats-new", response_class=HTMLResponse)
+async def whats_new_page(
+    request: Request,
+    page: int = 1,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Product changelog of the running build, read from the bundled
+    ``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the
+    admin-authored news surface is on, its published version is pinned on top
+    so there is one "what's new" destination, not two."""
+    from app import whats_new
+
+    versions, total_pages = whats_new.page(page)
+    running = os.environ.get("AGNES_VERSION", "dev")
+    news = news_template_repo().get_current_published() if get_news_enabled() and page <= 1 else None
+    ctx = _build_context(
+        request,
+        user=user,
+        conn=conn,
+        is_admin=is_user_admin(user["id"], conn),
+        versions=versions,
+        page_no=min(max(1, page), total_pages),
+        total_pages=total_pages,
+        news=news,
+        running_version=whats_new.base_version(running),
+        running_build=running.partition("+")[2],
+        has_build=bool(versions) and versions[0].is_build,
+        preview=whats_new.PREVIEW_ENTRIES,
+    )
+    return templates.TemplateResponse(request, "whats_new.html", ctx)
+
+
 @router.get("/admin/news", response_class=HTMLResponse)
 async def admin_news_editor(
     request: Request,
@@ -2936,6 +2973,14 @@ async def _render_library(
     library_origins = _present("origin", "origin_label")
     library_requirements = _present("requirement", "requirement_label")
     library_owners = _present("owner_key", "owner_label")
+    #: Which registered marketplace a curated plugin came from — the filter an
+    #: organization with one marketplace per business domain browses by. Rows
+    #: built inside Agnes come from no marketplace and carry no value.
+    library_marketplaces = _present("marketplace_key", "marketplace_label")
+    # The marketplace Agnes bundles is not a domain; it trails the ones an
+    # admin registered rather than sorting among them by name.
+    _builtin_keys = {c.get("marketplace_key") for c in items if c.get("marketplace_builtin")}
+    library_marketplaces.sort(key=lambda o: o[0] in _builtin_keys)
 
     # Stack is a single "In stack only" TOGGLE, not a category: its two states
     # are complementary, so an Available/In-Stack submenu was a longer way to
@@ -3038,6 +3083,11 @@ async def _render_library(
         library_requirements = []
     if len(library_owners) < 2:
         library_owners = []
+    # One marketplace cannot be filtered BY: it would read as a choice with a
+    # single answer, and "everything not from a marketplace" is the Community
+    # tab's job, not this facet's.
+    if len(library_marketplaces) < 2:
+        library_marketplaces = []
     # Same rule for the Stack toggle: it renders only when flipping it would
     # actually change the page — something is in the Stack, and something isn't.
     # Unnarrowed Library: offer the toggle only when it would change the list.
@@ -3213,6 +3263,7 @@ async def _render_library(
         library_available_count=library_available_count,
         library_stack_toggle=library_stack_toggle,
         library_owners=library_owners,
+        library_marketplaces=library_marketplaces,
         library_tags=library_tags,
         library_entity_cats=library_entity_cats,
         #: The kind. Left out for a long time because "the list is already
@@ -14597,7 +14648,7 @@ async def ask_landing(user: dict = Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/artifacts/handoff")
+@router.get("/artifacts/handoff", response_class=HTMLResponse)
 def artifacts_handoff(
     request: Request,
     share: str = "",
@@ -15244,6 +15295,19 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         backing_accounts = _artifact_backing_accounts()
         remote_tables_available = _any_remote_table_registered()
     page_admin = is_user_admin(human_id(user))
+    # "Each reader sees their own" is limited to approved authors (the
+    # service refuses the switch with 403 otherwise); the card says up front
+    # whether THIS manager qualifies and which group grants it, instead of
+    # letting them find out from the error. Manage-only, like the panel.
+    viewer_authors: dict | None = None
+    if at_least(level, "manage"):
+        from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
+
+        viewer_authors = {
+            "approved": is_approved_author(human_id(user)),
+            "group": AUTHORS_GROUP,
+            "group_id": authors_group_id() if page_admin else None,
+        }
     other_service_accounts = (
         _artifact_unoffered_service_accounts(len(backing_accounts)) if page_admin and at_least(level, "manage") else 0
     )
@@ -15322,6 +15386,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "shared_with": shared_with,
             "reach": reach,
             "data_settings": data_settings,
+            "viewer_authors": viewer_authors,
             "backing_accounts": backing_accounts,
             # The warehouse-tables switch only means something when the
             # instance HAS a live-queried (`query_mode='remote'`) table;

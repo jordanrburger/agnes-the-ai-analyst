@@ -95,6 +95,39 @@ class TestAuthSmoke:
         assert "access_token" in r.json()
 
 
+class TestSupportSecretsSmoke:
+    """The support mirror's vault-backed secrets. Status + shape on both
+    backends: ``system_secrets`` is a frozen pre-A3 pair, so the round trip
+    works on DuckDB and Postgres alike."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/support-secrets",
+        "PUT /api/admin/support-secrets/{name}",
+        "DELETE /api/admin/support-secrets/{name}",
+    }
+
+    def test_round_trip(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/support-secrets/AGNES_SUPPORT_PUSH_SECRET"
+            assert c.put(path, json={"value": "p" * 40}, headers=h).status_code == 200
+            r = c.get("/api/admin/support-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["AGNES_SUPPORT_PUSH_SECRET"]["source"] == "vault"
+            assert "p" * 40 not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's
     contract: status + top-level shape. The default mode is ``disabled``,
@@ -3681,6 +3714,12 @@ KNOWN_UNTESTED = {
     # tests/test_web_nav_cowork.py.
     "GET /how-it-works",
     "GET /install",
+    # Changelog reader over the bundled CHANGELOG.md — no app-state read, so
+    # nothing backend-specific. Rendering covered by tests/test_whats_new.py.
+    "GET /whats-new",
+    # Same changelog parse as JSON (app/api/whats_new.py) — no app-state
+    # read either. Covered by tests/test_api_whats_new.py.
+    "GET /api/whats-new",
     # Logout (#1675): GET renders the CSRF confirm form, POST validates the
     # double-submit token, revokes server-side and clears the cookie. Both
     # verbs are covered behaviourally in tests/test_web_logout.py, and the

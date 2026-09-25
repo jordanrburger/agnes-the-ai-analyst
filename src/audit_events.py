@@ -447,6 +447,15 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
+    "support.secret.set": AuditEvent(
+        "support.secret.set", "mutation", "A support-mirror shared secret was set/rotated in the vault."
+    ),
+    "support.secret.clear": AuditEvent(
+        "support.secret.clear", "mutation", "A support-mirror shared secret was cleared from the vault."
+    ),
+    "support.secret.read": AuditEvent(
+        "support.secret.read", "read", "The support-mirror secrets' presence/source status was read."
+    ),
     "server_config.read": AuditEvent(
         "server_config.read", "read", "The admin server-config editor's current instance.yaml view was read."
     ),

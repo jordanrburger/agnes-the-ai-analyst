@@ -10,6 +10,8 @@ backend-owned and explicitly out of this spec's scope.
 - [`../plans/2026-09-23-frontend-parity-gates.md`](../plans/2026-09-23-frontend-parity-gates.md) — Plan B, visual-parity + accessibility gates over the existing pages
 - [`../plans/2026-09-23-frontend-spa-shell-and-pilot.md`](../plans/2026-09-23-frontend-spa-shell-and-pilot.md) — Plan C, the SPA shell, the first migrated route, the typed API client
 
+**Evidence behind ADR-FE-6:** [`2026-09-25-web-page-archetype-inventory.md`](2026-09-25-web-page-archetype-inventory.md) — every page template sorted by kind, with what each kind rebuilds page by page
+
 ---
 
 ## 1. Problem
@@ -49,17 +51,23 @@ API and has the same missing-contract problem from the other side.
 
 Rewrite the web frontend as a React + TypeScript single-page application on the
 company UI platform (`@keboola/design`, TanStack, Vite) **without any current
-user noticing**: same look, same behaviour, same URLs, same login, same
-keyboard paths — while every feature the frontend needs (brand, API shape, UI
+user losing anything**: same data, same actions, same permissions, same URLs,
+same login, same keyboard paths. What users *do* see change is intentional:
+pages of the same kind converge on one shared layout (ADR-FE-6), so a visual
+difference is the product becoming consistent, never an accident of the port —
+while every feature the frontend needs (brand, API shape, UI
 vocabulary, route ownership) becomes a **language-agnostic contract** that the
 web app, the native desktop client, the CLI and future MCP consumers all read.
 
 Success criteria, all machine-checked:
 
-1. Every migrated page passes the visual-parity gate against its legacy
-   rendering at the reviewed tolerance for that page (Plan B) and the
-   accessibility gate (no axe violation from the WCAG 2.1 AA tag set outside
-   the page's shrink-only allowlist, whatever axe's `impact` says).
+1. Every migrated page passes the **structural-parity** gate against its
+   legacy rendering — the same records and fields, every action, the same
+   answer per role (ADR-FE-6, §11) — and the accessibility gate (no axe
+   violation from the WCAG 2.1 AA tag set outside the page's shrink-only
+   allowlist, whatever axe's `impact` says; never more than its legacy twin).
+   Its visual baseline is its own, recorded deliberately in the flip PR and
+   guarded by the parity gate's `selftest` mode from then on.
 2. Every API route the SPA calls has a Pydantic `response_model`; the SPA's
    client is generated from the committed OpenAPI snapshot; the count of
    untyped routes can only shrink (Plan A ratchet).
@@ -78,7 +86,9 @@ Success criteria, all machine-checked:
 - **Flutter / Kotlin Multiplatform / one language for every head.** Web, native
   macOS and CLI stay separate thin heads over thick contracts; see §5.
 - **Looking like the company brand.** The product is white-label; the default
-  brand reproduces today's `paper` theme exactly.
+  brand reproduces today's `paper` theme's tokens — colour, type, radius,
+  spacing — exactly. Page *layout* is not a token and does converge
+  (ADR-FE-6).
 - **Module federation or runtime micro-frontends.** One Vite build, one
   manifest; gradual replacement happens route-by-route on the server side.
 - **Backend rewrite or router split.** `app/web/router.py` shrinks by deleting
@@ -140,6 +150,46 @@ React head. Without this rule every feature becomes an argument about which
 stack it belongs in, and the migration and the product backlog take turns
 blocking each other. See §7.
 
+**ADR-FE-6 — Pages compose from a closed set of archetypes, and parity is
+structural, not pixel.**
+The inventory counted 105 page templates: 32 index pages, 19 detail pages and
+14 form or settings pages hold 81 % of all template lines. The 32 index pages
+reach for five different page shells, name their empty state 31 different
+ways and carry 10 239 lines of page-local CSS; a shared table macro exists and
+no page calls it. That is what agents produce when every page is built from
+primitives: each new page is a fresh answer to "what does a list look like".
+A pixel-parity port would carry all 31 empty states into React, and into every
+page an agent later copies from.
+
+So the React head gets one layer between the design system and the routes:
+`web/src/patterns/` holds `IndexPage`, `DetailPage` and `FormPage` (settings is
+`FormPage` without an entity), built only from `@keboola/design` components.
+Each archetype owns the parts every page of its kind rebuilds today — header
+and primary action, toolbar, table or card body, the UI-vocabulary states
+(`nothing_found`, `empty`, `blocked`, `failed`) plus loading, confirm on
+destructive actions, save bar — and exposes them as typed slots, not as
+styling knobs. A route renders exactly one archetype at its root. A page that
+needs an element the archetypes lack gets it by extending the pattern in its
+own change, which then reaches every page of that kind; a page never builds it
+locally. `DashboardPage` and `ContentPage` wait until two pages of their kind
+migrate; the bespoke workspaces (chat, the ontology builder, the studio) are
+on an explicit allowlist and still use the archetypes' parts.
+
+This changes what parity means. The legacy page is the specification of what
+the user can *do*, not of how it looks: a flip must show the same records and
+fields, offer every action the legacy page offers, answer each seeded role the
+same way, and have no more axe violations. The screenshot diff against
+`/_legacy` stays, as a review aid in the flip PR. The React page's own baseline
+is recorded deliberately in that PR, and `selftest` guards it from then on.
+A change to an archetype re-records the baselines of every page built on it,
+in the same change, because that is the change working as intended.
+
+Rejected: *port first at pixel parity, unify later* — it doubles the work per
+page and the "later" pass is a second migration nobody schedules; *a style
+guide with no component* — the guide exists (`design-system.md`) and the
+inventory is what agents built beside it; *one generic `Page` with every
+option* — it moves the reinvention into props. See §7.3 and the inventory.
+
 ## 5. Architecture: thin heads, thick contracts
 
 ```
@@ -171,6 +221,7 @@ Each contract has one owner file, one validator, and one CI guard:
 | UI vocabulary | `config/schemas/ui-vocabulary.json` (state kinds `nothing_found`, `empty`, `blocked`, `failed`; AG-UI event names) | Jinja `macros/_state.html`, SPA `EmptyState`/`ErrorState` mapping, `agent_sse.py` | `tests/test_ui_vocabulary_contract.py` |
 | Route ownership | `web/spa-routes.json` | `app/web/spa.py`, `web/src/routeTree.gen.ts` | `tests/test_spa_shell.py` + `web/src/spa-routes.test.ts` |
 | Mirrors (which pages currently have two heads) | `web/mirrors.json` | `scripts/frontend_mirror_notice.py` (post-edit hook), `web/gates/pages.json`, `.claude/rules/frontend-mirrors.md` | `tests/test_frontend_mirrors.py` |
+| Page archetypes (what a page is made of) | `web/src/patterns/` + the bespoke allowlist `web/src/patterns/bespoke.json` | every route under `web/src/routes/`, `.claude/rules/frontend-patterns.md` | `web/src/patterns/archetype-guard.test.ts` + ESLint `no-restricted-imports` in `web/src/routes/**` |
 
 ## 6. SPA hosting: FastAPI serves it, no Node in production
 
@@ -200,7 +251,7 @@ Each contract has one owner file, one validator, and one CI guard:
   instead of being repainted paper. The SPA never fetches its own bootstrap.
 - Missing manifest (Node not run, Python-only test lane) renders the shared
   `failed` state panel instead of a 500; Python tests never need Node.
-- Dev: `AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the
+- Dev: `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the
   Vite dev server's module script; Vite proxies `/api`, `/auth` to `:8000`.
 - Docker: a `node:22-alpine AS web` stage runs `pnpm install --frozen-lockfile
   && pnpm build`; the `app` stage `COPY --from=web`s the output. Same in
@@ -289,6 +340,52 @@ Two rules make this hold rather than merely describe it:
 This means a new React-only page, which `web/spa-routes.json` must be able to
 express: `SpaRoute` carries `legacy: bool = True`, and `legacy: false` declares
 a route with no Jinja twin, no `/_legacy` registration and no mirror entry.
+
+### 7.3 Page archetypes (ADR-FE-6)
+
+```
+@keboola/design      components, tokens, a11y        (the company's)
+      │
+web/src/patterns/    IndexPage · DetailPage · FormPage
+      │              + parts: PageHeader, StateView, ConfirmAction, SaveBar
+      │
+web/src/routes/      one file per route: data hooks + one archetype
+```
+
+- **What an archetype is.** A React component with typed slots for the content
+  that differs between pages of its kind (columns, fields, actions, filters)
+  and fixed structure for what does not. `IndexPage` takes a query, a column
+  or card definition, filters, a primary action and a row link; it renders the
+  header, toolbar, body, pagination and all four vocabulary states itself.
+  `DetailPage` takes the entity query, header fields, actions and sections,
+  whose related-record tables reuse `IndexPage`'s body. `FormPage` takes a
+  schema of sections and fields bound to the API's request model and its error
+  payload; it renders validation, the save bar and the leave warning.
+- **The guard.** `archetype-guard.test.ts` parses every route file and fails
+  unless the route component's root is an archetype, or the route is in
+  `bespoke.json` with a one-line reason (reviewed like the a11y allowlist,
+  and expected to stay short: three entries at the time of the inventory).
+  ESLint's `no-restricted-imports` bars the design system's layout and table
+  components from `web/src/routes/**`, so those reach a page only through a
+  pattern; leaf components (badge, icon, link) stay importable.
+- **The rule for agents.** `.claude/rules/frontend-patterns.md`, loaded for
+  `web/src/**`: find the archetype first; a missing element is a pattern
+  change in its own PR with its own story and test, never a local component.
+  The post-edit hook names the rule when a route file grows a component the
+  patterns already provide.
+- **Parity at the flip.** The flip PR carries (a) a record-and-field check —
+  the same seeded rows and visible fields on both heads, compared as text, not
+  pixels; (b) an action inventory — the accessible names of every button, link
+  and form on the legacy page, each present on the React page or listed with a
+  reason; (c) the page's existing role tests (the four seeded
+  roles — admin, km_admin, analyst, viewer — plus anonymous) passing against the React head; (d) axe not worse than the twin;
+  (e) before/after screenshots for the reviewer, and the React page's own
+  baseline recorded in `web/gates/`.
+- **Order.** The pilot (`/admin/knowledge-digests`) lands at pixel parity as
+  built, then the first pattern change extracts `IndexPage` from it and
+  re-records its baseline — the pilot becomes the first archetype page rather
+  than a one-off. The second migrated page is a detail page, so both
+  foundational archetypes exist before the waves open.
 
 ## 8. Routing: TanStack Router
 
@@ -403,6 +500,21 @@ Docker on the critical path of every PR.
   tolerance is a reviewed number in a reviewed file, never a flag. The twin is
   rendered from the canonical page's manifest entry and never has one of its
   own — `/_legacy` is excluded from the manifest by construction.
+  **Planned (ADR-FE-6), not yet built:** the `legacy` mode becomes a **review
+  aid, not the flip gate** — its diff goes into the flip PR for a person to
+  read — and a migrated page is then guarded by `selftest` against a recorded
+  baseline of its own. Today `web/gates/parity.spec.ts` still fails a flip on
+  the legacy pixel diff, and `selftest` compares two renders of the current
+  head; both change in the same PR that adds the structural gate below, and
+  not before it, so a page is never left with neither gate.
+- **Structural parity** at the flip (ADR-FE-6, §7.3) — *planned, lands with
+  the `IndexPage` extraction*: the same seeded records and fields as text, an
+  action inventory by accessible name, the page's role tests against the React
+  head, axe not worse than the twin. Once it exists, this is the gate that
+  blocks a flip.
+- **Archetype guard** — *planned, same change*:
+  `web/src/patterns/archetype-guard.test.ts` and the `no-restricted-imports`
+  rule for `web/src/routes/**` (§7.3).
 - **Accessibility** (`@axe-core/playwright`, tags `wcag2a wcag2aa wcag21a
   wcag21aa`). Every violation in that tag set fails, regardless of axe's
   `impact` — impact is recorded on each finding for triage, never used as a
@@ -502,7 +614,7 @@ Docker on the critical path of every PR.
 | 1 Contracts | 1 | brand schema + default brand + `app/branding.py`; typing ratchet; UI vocabulary; desktop/web gap runbook | A |
 | 2 Gates | 1 | `web/` gates package; parity `selftest`; axe; CI workflow; hook `.html` branch | B |
 | 3 SPA shell + pilot | 1–2 | `web/` app scaffold; `spa.py`; `spa_shell.html`; `/admin/knowledge-digests` in React with typed client; `/_legacy` mirror; parity `legacy` mode; Docker + CI `web` job | C |
-| 4 Admin slices | 3–5 | Remaining `/admin/*` pages route-by-route (each: `response_model`s → regenerate → page → parity → flip `spa: true` → **register the mirror** → later delete template + `/_legacy` mirror); rail active-state sync | per-slice plans |
+| 4 Admin slices | 3–5 | First `IndexPage` (extracted from the pilot) and `DetailPage` (with the second page); then remaining `/admin/*` pages route-by-route (each: `response_model`s → regenerate → page **composed from an archetype** → structural parity → flip `spa: true` → **register the mirror** → later delete template + `/_legacy` mirror); rail active-state sync | per-slice plans |
 | 5 Chat | 3–5 | Chat on AIKit over AG-UI SSE (the WebSocket path stays available until parity); highest risk | dedicated plan |
 | 6 Everything else + chrome | 5–8 | Remaining routes; React `AppShell` chrome; `ThemeProvider` decision; Swift generated client + brand JSON; delete `/_legacy`, template-asserting tests, Jinja chrome | dedicated plans |
 
@@ -530,6 +642,13 @@ throughput comes from — the per-slice recipe is mechanical once Phase 3 exists
   `web/mirrors.json` plus its post-edit hook (§7.1) make it arrive at the moment
   an agent edits one side of a pair. This is the dominant recurring cost of the
   migration window, not the per-page rewrite.
+- Users will see pages change during the migration. ADR-FE-6 makes those
+  changes deliberate, but deliberate is not invisible: each wave's flips go
+  into the in-product "What's new" and the changelog fragment names them.
+- An archetype change touches every page built on it at once. That is the
+  point, and it is also the largest blast radius in the frontend; such a change
+  re-records every affected baseline in the same PR, and its reviewer looks at
+  each one.
 - Pixel tolerance is a number someone reviews; a too-loose tolerance hides
   regressions, a too-tight one blocks on antialiasing. It lives per page in a
   reviewed file.

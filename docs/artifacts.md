@@ -50,6 +50,22 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 - `google_storage_hmac_key.artifacts` — an S3-compatible (SigV4) key pair
   on the VM's own service account, scoped to that bucket only
   (`roles/storage.objectAdmin` on the bucket, nothing project-wide).
+
+  **Prerequisite — the Terraform deploy service account must be allowed to
+  create HMAC keys** (`storage.hmacKeys.create`). `roles/storage.admin` does
+  **not** include it; grant `roles/storage.hmacKeyAdmin` on the project:
+
+  ```bash
+  gcloud projects add-iam-policy-binding <project> \
+      --member="serviceAccount:agnes-deploy@<project>.iam.gserviceaccount.com" \
+      --role="roles/storage.hmacKeyAdmin" --condition=None
+  ```
+
+  Without it the first apply with `artifacts_enabled = true` fails on this
+  resource with `Error 403: ... does not have storage.hmacKeys.create
+  access`. `scripts/bootstrap-gcp.sh` grants the role to a newly
+  bootstrapped deploy SA; a project bootstrapped before it did, or whose
+  deploy SA was provisioned some other way, needs the one-off grant above.
 - Two Secret Manager secrets holding the key pair, auto-injected into every
   VM's `/opt/agnes/.env` as `AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY` /
   `AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY` through the module's existing
@@ -377,7 +393,12 @@ artifact's data. The content
 document's CSP `connect-src` is loosened from `'none'` to the reader host's
 own origin for exactly this one channel. The helper exposes
 `Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
-`Agnes.onData(fn)` and `Agnes.live(seconds)`. In `shared` mode
+`Agnes.onData(fn)` and `Agnes.live(seconds)`. It is appended after the
+author's own bytes, so a document must not touch `Agnes` before
+`DOMContentLoaded` — an inline script that calls it at the top level fails
+with `ReferenceError: Agnes is not defined`. In `viewer` mode a reader's
+first `Agnes.data(name)` answers `409 refresh_required` on the wire and the
+helper runs the queries for that reader once before resolving. In `shared` mode
 `Agnes.refresh()` waits for the worker job (polling `/data/jobs/{id}` with
 backoff, at most 60 s) before `onData` fires, and resolves with the final
 summary (`status`: `done`, `failed`, `pending` or `not_refreshed`); the reader chrome itself
@@ -498,7 +519,16 @@ approved author (no model spend on data that could not be served anyway).
   the author code framed as hostile input (comments, strings and filenames
   may lie; safety is never inferred from intent). It answers strict JSON:
   `approve` | `reject` | `unknown`, each finding with a source-to-effect
-  trace. A document that fits one chunk goes whole; a larger one goes as its
+  trace, plus a one-or-two-sentence `assessment` of what the code does with
+  the data and why that led to the verdict. The assessment is stored as the
+  version's check note, so a person sees the reasoning — for an approval
+  too, where there are no findings to read, and only the assessments of the
+  chunks whose verdict decided the outcome are used. It explains a verdict and
+  never decides one. It is *required in the JSON schema* sent to the model,
+  because OpenAI-compatible strict structured output rejects a schema whose
+  properties are not all required, but *optional to the parser*: a missing or
+  malformed assessment is ignored rather than failing the check, and without
+  one a held version keeps its fixed note. A document that fits one chunk goes whole; a larger one goes as its
   code only, in chunks — unless the raw text shows code the parser did not
   extract (more `<script` tags than it saw, a handler or script URL with no
   matching segment), which holds the version for an Admin (`needs_admin`). **Only HTML/code is sent, never a data row** — the
@@ -533,8 +563,8 @@ account's, identical for every reader, and never a reader's own.
 
 **What the owner and an Admin see.** The detail page's *Data* section shows,
 in `viewer` mode, a *Security check for per-reader data* panel: the state,
-the findings with their traces, who checked it (model id, `scan`, or
-`admin:<id>`) and when, whether the version's author is approved, and
+the findings with their traces, the model's own reasoning, who checked it
+(model id, `scan`, or `admin:<id>`) and when, whether the version's author is approved, and
 *Re-run check*. An Editor may re-run only a failed (`error`), never-run or
 stuck (`pending` for over 15 minutes) check — re-running a `flagged` verdict
 until a model happens to approve it is exactly what the rule prevents; fix
@@ -565,7 +595,7 @@ Group membership uses the existing group tools. Audit:
 | Key | Default | |
 |---|---|---|
 | `enabled` | `true` | env `AGNES_ARTIFACTS_CODE_REVIEW_ENABLED`; off = every version needs an Admin's approval (the scan still flags hard hits) |
-| `model` | the `ai:` block's | model override for this job only (when an `ai:` block is configured) |
+| `model` | the `ai:` block's | model override for this job only (when an `ai:` block is configured); the one `artifacts` key an Admin can change at runtime, in `/admin/server-config` → *Artifacts security check*, read on every check with no restart |
 | `timeout_seconds` | `120` | the whole review's budget, all chunks |
 | `max_input_chars` | `200000` | more code than this is not reviewed automatically (`needs_admin`) |
 | `chunk_chars` | `60000` | a document up to this size goes to the model whole; larger ones as code chunks |
@@ -1491,6 +1521,41 @@ assistant can work out what it is holding and how to get in.
   artifact's title, owner, version or content — the text depends only on the
   share id already in the URL and on instance-level values — and a share id
   that does not exist still answers the same plain `404` as before.
+
+## Invariants
+
+Binding rules for anyone — person or agent — changing artifacts code. Each
+names the check that fails when it is broken. The rationale for viewer mode is
+in `src/artifacts/viewer_authors.py`.
+
+- **ART-1 — Data settings change only through the service.** Data mode, data
+  identity and the other live-data settings are written only by
+  `ArtifactsService.set_data_settings`, which is where switching to `viewer`
+  requires an approved author (the `Artifact live-data authors` group or an
+  Admin) and `shared` requires an audience-covering account. A new surface — an
+  MCP tool, a CLI command, a bulk or clone endpoint — calls that method, never
+  the repository. *Check:* `tests/test_artifacts_invariants.py`.
+- **ART-2 — A version's author is the account that publishes it.** Versions
+  are created only by `ArtifactsService._write_version`, which records the
+  publishing actor as author (an agent publishes as its human owner). Copying
+  content into another artifact — a clone, an import, a hand-over — publishes
+  a new version authored by the **target owner**, never by the original
+  author: the target owner must be an approved author, and the copied version
+  needs a fresh security review before any viewer data reaches it. *Check:*
+  `tests/test_artifacts_invariants.py` guards the write path; which actor a
+  new caller passes to `_write_version` is a review item, since no structural
+  check can tell a target owner from a source author.
+- **ART-3 — Viewer data is served only while the version's author is
+  approved.** Checked against current group membership on every read
+  (`version_author_approved`); removing someone from the group holds the data
+  of their versions at once. *Check:* `tests/test_artifacts_data_routes.py`,
+  `tests/db_pg/test_artifacts_data_reader_pg.py`.
+- **ART-4 — Author content reaches no network but its own reader host.**
+  Every reader response carrying author content is sandboxed (opaque origin,
+  no `allow-same-origin`) and its `connect-src` names only the artifact's own
+  reader host, for its `/data` routes; the read-only embed gets
+  `connect-src 'none'`. No other origin is reachable from author code.
+  *Check:* `tests/test_artifacts_headers.py`.
 
 ## Security model
 

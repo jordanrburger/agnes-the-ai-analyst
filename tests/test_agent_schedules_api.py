@@ -231,6 +231,99 @@ def test_create_schedule_enforces_cap(owner_client):
     assert resp.json()["detail"]["code"] == "schedule_limit"
 
 
+_RESPONSE_FORMAT = {"type": "json_schema", "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}
+
+
+def test_create_schedule_without_response_format_defaults_to_none(owner_client):
+    resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+    assert resp.status_code == 201
+    assert resp.json()["response_format"] is None
+
+
+def test_create_schedule_with_response_format_is_a_typed_501_on_duckdb(owner_client, duckdb_backend_pinned):
+    """`agent_schedules.response_format` is Postgres-only (A3 ratchet): a
+    DuckDB-backed instance must refuse it with the typed 501, never accept it
+    and drop it — the schedule would run unvalidated while looking configured.
+    The PG round-trip half of this contract lives in
+    tests/db_pg/test_agent_schedules_contract.py."""
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules",
+        json={**_VALID_PAYLOAD, "response_format": _RESPONSE_FORMAT},
+    )
+    assert resp.status_code == 501
+    body = resp.json()
+    assert body["error"] == "requires_postgres_backend"
+    assert body["feature"] == "agent_schedules.response_format"
+    # Nothing half-configured was left behind.
+    assert owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"] == []
+
+
+def test_patch_schedule_with_response_format_is_a_typed_501_and_changes_nothing(owner_client, duckdb_backend_pinned):
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
+        json={"prompt": "changed", "response_format": _RESPONSE_FORMAT},
+    )
+    assert resp.status_code == 501
+    assert resp.json()["error"] == "requires_postgres_backend"
+    unchanged = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    assert unchanged["prompt"] == _VALID_PAYLOAD["prompt"]
+    assert unchanged["response_format"] is None
+
+
+def test_patch_schedule_with_a_null_response_format_is_accepted_on_duckdb(owner_client, duckdb_backend_pinned):
+    """An explicit null is a "clear", not a request for structured output — it
+    must not trip the Postgres-only refusal."""
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
+        json={"prompt": "changed", "response_format": None},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["prompt"] == "changed"
+    assert resp.json()["response_format"] is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"type": "json_schema", "schema": {"type": "not-a-type"}},
+        {"type": "json_object"},
+        {"type": "json_schema"},
+        {},
+        {"type": "json_schema", "schema": {"properties": {"x": {"$ref": "#/$defs/missing"}}}},
+        {"type": "json_schema", "schema": {"type": "string", "pattern": "^(a+)+$"}},
+        {
+            "type": "json_schema",
+            "schema": {"$defs": {"n": {"type": "integer"}}, "properties": {"x": {"$ref": "#/$defs/n"}}},
+        },
+    ],
+)
+def test_create_schedule_with_an_unusable_response_format_is_a_400(owner_client, bad):
+    """A schedule fires unattended: a format `validate()` can never satisfy would
+    spend a paid turn on every tick, so it is refused when saved (Devin Review on
+    #2760) — before the backend is consulted, so this holds on DuckDB and PG."""
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules",
+        json={**_VALID_PAYLOAD, "response_format": bad},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "invalid_response_format"
+    assert owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"] == []
+
+
+def test_patch_schedule_with_an_unusable_response_format_is_a_400_and_changes_nothing(owner_client):
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
+        json={"prompt": "changed", "response_format": {"type": "json_schema", "schema": {"type": "not-a-type"}}},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "invalid_response_format"
+    unchanged = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    assert unchanged["prompt"] == _VALID_PAYLOAD["prompt"]
+
+
 # ---------------------------------------------------------------------------
 # GET — list
 # ---------------------------------------------------------------------------
@@ -251,6 +344,12 @@ def test_list_schedules(owner_client):
 def test_list_schedules_cross_owner_returns_404(other_client):
     resp = other_client.get("/api/v1/agents/briefing-bot/schedules")
     assert resp.status_code == 404
+
+
+def test_list_schedules_includes_response_format_key(owner_client):
+    owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+    resp = owner_client.get("/api/v1/agents/briefing-bot/schedules")
+    assert "response_format" in resp.json()["data"][0]
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +504,91 @@ def test_run_due_dispatches_a_due_schedule(env, admin_client, owner_client):
     assert payload["agent_id"] == env["agent_id"]
     assert payload["prompt"] == "invoke the briefing skill"
     assert job["idempotency_key"].startswith(f"agent-schedule:{created['id']}:")
+    # No response_format on this schedule — the enqueued job carries None,
+    # not a stale/wrong value.
+    assert payload["response_format"] is None
+
+
+def test_run_due_passes_through_the_schedules_own_response_format(env, owner_client):
+    """Pins the Part A fix: dispatch must forward the SCHEDULE ROW's own
+    `response_format`, not hardcode `None` (the bug — see
+    app/api/agent_schedules.py's `_dispatch_if_due`). `response_format` is
+    overridden directly on the row dict rather than round-tripped through
+    the (DuckDB, frozen pre-A3) repo, which cannot persist it — see
+    tests/db_pg/test_agent_schedules_contract.py for the PG persistence
+    half; this test isolates the dispatch code path from that concern."""
+    from app.api.agent_schedules import _dispatch_if_due
+    from src.repositories import agent_schedules_repo, jobs_repo
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    row = dict(agent_schedules_repo().get(created["id"]))
+    row["response_format"] = _RESPONSE_FORMAT
+    now = datetime.now(timezone.utc)
+
+    assert _dispatch_if_due(row, now) is True
+
+    updated = agent_schedules_repo().get(created["id"])
+    job = jobs_repo().get(updated["last_job_id"])
+    assert job["payload_json"]["response_format"] == _RESPONSE_FORMAT
+
+
+def test_run_due_appends_the_schema_directive_to_a_schedules_prompt(env, owner_client):
+    """A schedule's `response_format` has to steer the MODEL, not only the
+    worker's validator. `_run_agent_response` (app/worker/kinds.py) validates
+    the final answer against `payload["response_format"]` and never adds the
+    JSON directive itself -- only the enqueuer does (`_create_agent_response_impl`,
+    "Prompt-steering (C12)"). Without it a prose answer fails EVERY scheduled
+    run with `schema_validation_failed` (Devin Review on #2760)."""
+    from app.api.agent_schedules import _dispatch_if_due
+    from app.chat.structured_output import schema_directive
+    from src.repositories import agent_schedules_repo, jobs_repo
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    row = dict(agent_schedules_repo().get(created["id"]))
+    row["response_format"] = _RESPONSE_FORMAT
+
+    assert _dispatch_if_due(row, datetime.now(timezone.utc)) is True
+
+    job = jobs_repo().get(agent_schedules_repo().get(created["id"])["last_job_id"])
+    payload = job["payload_json"]
+    assert payload["prompt"] == f"{_VALID_PAYLOAD['prompt']}\n\n{schema_directive(_RESPONSE_FORMAT)}"
+    assert "JSON" in payload["prompt"]
+    # The schema itself still rides along for the worker's validation.
+    assert payload["response_format"] == _RESPONSE_FORMAT
+
+
+def test_run_due_records_the_authored_prompt_not_the_directive(env, owner_client, monkeypatch):
+    """The directive is transport, not authorship: `agent_runs.prompt` keeps
+    the text a person wrote on the schedule, exactly as the direct path
+    records `body.input` (not the directive-suffixed input) -- so the run
+    history reads as what was asked, not as a wall of JSON Schema."""
+    import app.api.agent_schedules as schedules_module
+    from app.api.agent_schedules import _dispatch_if_due
+    from src.repositories import agent_schedules_repo
+
+    opened: list[dict] = []
+
+    class _FakeAgentRunsRepo:
+        def open_run(self, **kw):
+            opened.append(kw)
+
+    monkeypatch.setattr(schedules_module, "agent_runs_repo", lambda: _FakeAgentRunsRepo())
+    # `open_run` succeeding hands off to the reconcile step, which reaches for
+    # the (Postgres-only) real repo -- not what this test is about.
+    monkeypatch.setattr("app.chat.agent_run_close.reconcile_run_with_job", lambda job_id: None)
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    row = dict(agent_schedules_repo().get(created["id"]))
+    row["response_format"] = _RESPONSE_FORMAT
+
+    assert _dispatch_if_due(row, datetime.now(timezone.utc)) is True
+
+    assert len(opened) == 1
+    assert opened[0]["prompt"] == _VALID_PAYLOAD["prompt"]
+    assert "JSON Schema" not in opened[0]["prompt"]
 
 
 def test_run_due_skips_disabled_schedule(admin_client, owner_client):
