@@ -4852,6 +4852,9 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
   background: var(--ds-surface);
 }
 
+/* Deck preview island (ADR-FE-7): occupies the same track as the app preview pane. */
+.cloud-chat-shell > [data-agnes-island="deck-preview"] { min-width: 0; min-height: 0; overflow: hidden; }
+
 .cloud-chat-preview-head {
   flex: 0 0 auto;
   display: flex;
@@ -4922,7 +4925,8 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
    the 768px breakpoint below); overlay the preview pane full-screen
    there instead of fighting the stacked layout for space. */
 @media (max-width: 768px) {
-  .cloud-chat-preview-pane {
+  .cloud-chat-preview-pane,
+  .cloud-chat-shell > [data-agnes-island="deck-preview"] {
     position: fixed;
     inset: 72px 0 0 0;
     z-index: 1000;

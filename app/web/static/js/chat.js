@@ -9046,6 +9046,8 @@ let previewSlug = null;
  *  arrives. Idempotent — a second call just returns the existing pane. */
 function _ensurePreviewPane() {
   if (previewPaneEl) return previewPaneEl;
+  // One right-hand pane at a time: the deck preview island yields to an app preview.
+  document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
   const shell = document.querySelector(".cloud-chat-shell");
   if (!shell) return null;
 
@@ -9106,6 +9108,10 @@ function _teardownPreviewPane() {
   previewIframeEl = null;
   previewSlug = null;
 }
+
+document.addEventListener("chat:side-panel-open", (e) => {
+  if (e.detail === "deck-preview" && previewPaneEl) _teardownPreviewPane();
+});
 
 /** Install the preview cookie on the (same-site) app origin by hitting the
  *  preview-grant endpoint same-origin — the browser is already the chat user,
@@ -12125,11 +12131,26 @@ if (_recoveredDraftAttachments.length) {
     filesStatusEl.hidden = !msg;
   }
 
+  // Deck preview widget island (ADR-FE-7). Decks go to the React pane when
+  // it is on the page and mounted; otherwise to the text modal as before.
+  const DECK_ISLAND = '[data-agnes-island="deck-preview"][data-ready]';
+  function isDeck(f) {
+    return /\.pptx$/i.test(f.name || f.path || "");
+  }
+  function openDeckPreview(chatId, f, auto) {
+    if (!isDeck(f) || !document.querySelector(DECK_ISLAND)) return false;
+    document.dispatchEvent(new CustomEvent("agnes:deck-preview-open", {
+      detail: { chatId: chatId, path: f.path, name: f.name, auto: !!auto },
+    }));
+    return true;
+  }
+
   // Opens the shared preview modal on one session file. Defined here rather
   // than inline so the row's two entry points (the eye button, the name)
   // cannot drift apart. No-ops when file_preview.js has not loaded — the
   // download and save actions still work, which is the pre-preview behaviour.
   function openPreview(chatId, f) {
+    if (openDeckPreview(chatId, f, false)) return;
     if (typeof window.openFilePreview !== "function") return;
     window.openFilePreview({
       previewUrl:
@@ -12602,6 +12623,10 @@ if (_recoveredDraftAttachments.length) {
     // the header for everything the session has accumulated; it just stops
     // being the thing that interrupts the read.
     renderFileChips(chatId, fresh);
+    // A deck the turn just wrote is shown, not only mentioned — unless the
+    // user closed the pane in this chat (the island ignores `auto` then).
+    const newestDeck = fresh.filter(isDeck).pop();
+    if (newestDeck) openDeckPreview(chatId, newestDeck, true);
   });
 
   /** Attach file chips to the newest assistant bubble. Hovering (or focusing)
@@ -12663,6 +12688,16 @@ if (_recoveredDraftAttachments.length) {
     save.textContent = "Save to Library";
     save.addEventListener("click", () => saveChipToLibrary(chatId, f, save));
 
+    let preview = null;
+    if (isDeck(f)) {
+      preview = document.createElement("button");
+      preview.type = "button";
+      preview.className = "cloud-chat-file-chip-action";
+      preview.textContent = "Preview";
+      preview.addEventListener("click", () => openPreview(chatId, f));
+    }
+
+    if (preview) actions.appendChild(preview);
     actions.appendChild(dl);
     actions.appendChild(save);
     chip.appendChild(label);
