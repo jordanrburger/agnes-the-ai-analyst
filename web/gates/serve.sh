@@ -61,14 +61,14 @@ esac
 # never made: two ports pointed at the SAME explicit AGNES_GATES_DATA_DIR both find their own
 # marker, and the second `start` deletes the first server's live state underneath it.
 DATA_MARKER=".agnes-gate-data"
-LOCKDIR="$OUT/start-$PORT.lock"
+LOCKFILE="$OUT/start-$PORT.lock"
 # Beside the data directory rather than under $OUT, because it has to be the SAME lock for
 # every port pointed at that directory. The marker above says which port owns the data, but a
 # start that has stamped it and not yet launched uvicorn owns it invisibly: no pidfile, no
 # process to find, nothing `other_port_running` can see. A second port reads "owned by a server
 # that is not running" and deletes the state the first one is still building. This lock is what
 # spans that window.
-DATA_LOCKDIR="$DATA.lock"
+DATA_LOCKFILE="$DATA.lock"
 HELD_LOCK=""
 HELD_DATA_LOCK=""
 READY_TIMEOUT="${AGNES_GATES_READY_TIMEOUT:-90}"
@@ -171,32 +171,35 @@ give_up() {
   exit 1
 }
 
+# The locks themselves are the kernel's to drop, and it drops them when this process ends,
+# however it ends. All that is left here is to blank the line naming the holder, so a start
+# refused a moment from now cannot read a pid that has already gone. The files stay where they
+# are: unlinking a lock file while holding it hands the next contender a lock on an inode
+# nobody else will ever open.
 release_start_lock() {
-  [ -n "$HELD_LOCK" ] && rm -rf "$LOCKDIR"
-  [ -n "$HELD_DATA_LOCK" ] && rm -rf "$DATA_LOCKDIR"
+  [ -n "$HELD_LOCK" ] && : >"$LOCKFILE"
+  [ -n "$HELD_DATA_LOCK" ] && : >"$DATA_LOCKFILE"
   return 0
 }
 
-# How long a lock directory may sit with no pid in it before its holder counts as gone. Taking
-# a lock is two steps — `mkdir`, then the pid write — and a contender that looks in between
-# sees a directory nobody appears to own. Reading that as "stale" is how BOTH of them end up
-# holding the lock and deleting each other's data directory, which is the one thing the lock
-# exists to prevent. So an ownerless lock is waited on first, and only one that is STILL
-# ownerless after the grace period is treated as a corpse.
+# How long to wait for a lock that is held to say WHO holds it. Taking a lock is two steps —
+# the lock itself, then the pid write — and a contender refused in between finds a file with
+# nothing in it. Who to wait for is the whole of what a refusal has to offer, so it is worth a
+# few seconds rather than reporting "someone, somewhere". Nothing is DECIDED by this wait: the
+# refusal came from the kernel, which cannot be caught between the two steps.
 LOCK_PID_GRACE="${AGNES_GATES_LOCK_GRACE:-5}"
 
 # The pid holding lock $1, or nothing. A pid is a number: anything else in that file is a
 # half-written or foreign one, and says as little about who holds the lock as an empty file.
 lock_holder() {
   local holder
-  holder="$(cat "$1/pid" 2>/dev/null || true)"
+  holder="$(cat "$1" 2>/dev/null || true)"
   case "$holder" in ''|*[!0-9]*) return 1 ;; esac
   printf '%s\n' "$holder"
 }
 
-# The pid holding $1 once its creator has had the grace period to write it. `mkdir` and the
-# write that follows are two steps, so a lock caught between them looks ownerless; only one
-# still without a readable pid after the wait is a corpse.
+# The pid holding $1 once its holder has had the grace period to write it. Taking the lock and
+# naming yourself in it are two steps, so a lock caught between them looks ownerless.
 settled_holder() {
   local waited=0 holder=""
   while :; do
@@ -209,65 +212,64 @@ settled_holder() {
   printf '%s\n' "$holder"
 }
 
-# Reserve $1 for the length of this `start`, or explain and exit. `mkdir` either creates a
-# directory or fails, and that is the whole test-and-set; $2 names what is already in flight
-# and $3 says what to do instead.
+# The exclusive lock on file descriptor $1, or a non-zero exit if somebody else holds it. The
+# descriptor is inherited rather than opened here, and that is the point: an `flock` belongs to
+# the open file DESCRIPTION, so a lock taken through an inherited copy of one outlives the
+# child that took it and is released only when the last descriptor onto that description is
+# closed — which is this script exiting. `flock(1)` would say it in a word, but it ships with
+# util-linux and there is none on macOS; python3 is already what this repository is written in.
+flock_fd() {
+  python3 -c 'import fcntl, sys
+
+try:
+    fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(1)
+' "$1"
+}
+
+# Reserve $1 for the length of this `start`, or explain and exit. The reservation is an `flock`
+# on that file, taken through descriptor $2 and held by the kernel until this process ends —
+# finished, killed, or crashed. $3 names what is already in flight and $4 says what to do
+# instead.
+#
+# Why the kernel rather than a lock directory: a lock that outlives its holder has to be
+# recognised as abandoned and cleared, and "delete this if it is still the stale one I just
+# read" is not an operation a filesystem offers. The directory protocol this replaces built one
+# out of a second lock — an exclusive claim on the right to bury one particular corpse — and it
+# was wrong in the same way as the thing it was guarding: two starts that both found the CLAIM
+# abandoned could each delete what the other had just created, and both would then go on to
+# bury the lock, take the path, and wipe the data directory the other was filling. A kernel
+# lock cannot be observed between its halves and leaves nothing behind to reclaim, so none of
+# that has to be gotten right.
 take_lock() {
-  local dir="$1" busy="$2" advice="$3" holder="" claim="" burier="" attempt=0
-  mkdir -p "$(dirname "$dir")"
-  while :; do
-    if mkdir "$dir" 2>/dev/null; then
-      printf '%s\n' "$$" >"$dir/pid"
-      return 0
-    fi
-    holder="$(settled_holder "$dir")"
-    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+  local file="$1" fd="$2" busy="$3" advice="$4" holder=""
+  command -v python3 >/dev/null 2>&1 || {
+    echo "python3 is required to lock the gate server's port and data directory" >&2
+    exit 1
+  }
+  mkdir -p "$(dirname "$file")"
+  if [ -d "$file" ]; then
+    echo "$file is a directory — the lock an older version of this script took." >&2
+    echo "Nothing reads it any more. Remove it and start again:  rm -rf $file" >&2
+    exit 1
+  fi
+  # Opened for append, never truncated: `>` empties the file at the moment of opening, before
+  # the lock is so much as attempted, and what is in that file is the name of the holder every
+  # refusal owes its caller.
+  eval "exec $fd>>\"\$file\""
+  if ! flock_fd "$fd"; then
+    holder="$(settled_holder "$file")"
+    if [ -n "$holder" ]; then
       echo "$busy (pid $holder)." >&2
-      echo "$advice" >&2
-      exit 1
-    fi
-    # A start killed mid-sequence leaves its lock behind, and a lock whose holder is gone would
-    # otherwise have to be deleted by hand before this port could be started again. Only one
-    # contender may take it over, though: two processes replacing the same stale lock would both
-    # believe they hold it, which is the original race by another route.
-    #
-    # Renaming the lock is NOT that second test-and-set, which is what an earlier version of this
-    # got wrong: the winner immediately recreates the lock at the same path, so a contender still
-    # between its read and its rename carries away the WINNER'S live lock and acquires the path
-    # too -- both then wipe the data directory the other is filling. What is exclusive is the
-    # right to bury one particular corpse. `mkdir "$dir.dead.$holder"` claims exactly that, for
-    # the lock whose pid we just read and proved dead, and a lock whose pid is $holder can only
-    # stop being that lock through a burial, which only this claim's holder may perform. So the
-    # revalidation below cannot go stale under us: either the lock still holds $holder and is
-    # ours to carry away, or it never was and we leave it alone.
-    attempt=$((attempt + 1))
-    if [ "$attempt" -gt 3 ]; then
-      echo "could not take the lock at $dir" >&2
-      echo "If no \`serve.sh start\` is running, remove it by hand: rm -rf $dir $dir.dead.*" >&2
-      exit 1
-    fi
-    claim="$dir.dead.${holder:-unknown}"
-    if mkdir "$claim" 2>/dev/null; then
-      printf '%s\n' "$$" >"$claim/pid"
-      if [ "$(lock_holder "$dir" || true)" = "$holder" ]; then
-        mv "$dir" "$claim/corpse" 2>/dev/null || true
-      fi
-      rm -rf "$claim"
-      continue
-    fi
-    # The claim is taken: either a live contender is burying this very corpse -- let it finish --
-    # or the one that made it died inside the handful of syscalls the claim is meant to live for.
-    # Clearing an abandoned claim is safe and is not the race above by another name: clearing is
-    # idempotent, and whoever clears it still has to win the `mkdir` on the next pass, so the
-    # burial itself stays exclusive. Nothing an interrupted takeover leaves behind blocks a later
-    # start.
-    burier="$(settled_holder "$claim")"
-    if [ -n "$burier" ] && kill -0 "$burier" 2>/dev/null; then
-      sleep 1
     else
-      rm -rf "$claim"
+      echo "$busy." >&2
     fi
-  done
+    echo "$advice" >&2
+    exit 1
+  fi
+  printf '%s\n' "$$" >"$file"
+  return 0
 }
 
 # Reserve this port — and the directory it is about to empty — for the length of a `start`.
@@ -277,7 +279,7 @@ take_lock() {
 # green server on a database with half of itself missing.
 acquire_start_lock() {
   trap release_start_lock EXIT
-  take_lock "$LOCKDIR" \
+  take_lock "$LOCKFILE" 9 \
     "another \`serve.sh start\` is already starting port $PORT" \
     "Two starts on one port delete each other's data directory. Wait for it, or give
 this session a port of its own:
@@ -288,7 +290,7 @@ this session a port of its own:
   # abandoned one, but not from one a start on another port is still filling. Held from before
   # the wipe until this script exits — which, on the path that matters, is after the server is
   # up and answering, and so visible to every check that looks for a running process.
-  take_lock "$DATA_LOCKDIR" \
+  take_lock "$DATA_LOCKFILE" 8 \
     "another \`serve.sh start\` is already using $DATA" \
     "\`start\` empties its data directory before it launches, so this run would delete the
 state that start is still building. Wait for it, or give this port a directory of its own:
@@ -407,7 +409,7 @@ case "${1:-}" in
       AGNES_NAMED_BROWSE_DESTINATIONS=1 \
       JWT_SECRET_KEY="$(openssl rand -hex 32)" DATA_DIR="$DATA" \
       STATE_DIR="$DATA/state" CONFIG_DIR="$ROOT/config" \
-      "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
+      "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 9>&- 8>&- &
       echo $! >"$PIDFILE"
     )
     PID="$(cat "$PIDFILE")"

@@ -33,14 +33,13 @@ Key responsibilities:
 - Two concurrent ``start`` calls on one port do not both reach the wipe: the
   checks are reservations, not observations, so the second is refused with the
   first session's data directory still whole.
-- A lock is taken in two steps, and one seen between them — a directory with no
-  pid in it yet — is a start in mid-acquire, not a corpse: it is waited on, and
-  a lock nobody ever claims is taken over by one contender, not by every one.
-- Taking over an abandoned lock leaves nothing a later start has to get past, so
-  a takeover killed halfway through does not block the port for good.
-- Burying an abandoned lock is exclusive to one contender: a start that finds
-  another already burying that corpse stands down rather than carrying away the
-  live lock its winner put in the corpse's place.
+- A lock is taken in two steps — the lock itself, then the line naming its
+  holder — and one seen between them is held all the same: the refusal comes
+  from the kernel, and the wait buys only the pid the caller is told to wait for.
+- A lock whose holder is gone is not a lock: the kernel released it when that
+  process ended, so a start killed mid-sequence blocks nothing that follows it.
+- Several starts recovering one abandoned lock at the same instant produce
+  exactly one winner; the rest are refused, not admitted alongside it.
 - Two ports pointed at ONE ``AGNES_GATES_DATA_DIR`` are serialized on that
   directory, so a start that has stamped it but not yet launched its server —
   invisible to every check that looks for a running process — still keeps it.
@@ -180,22 +179,68 @@ def planted_pidfile():
 
 @pytest.fixture
 def planted_lock():
-    """Plant the per-port start lock, the way a `start` still in flight holds it."""
+    """Leave the per-port start lock behind the way a `start` killed mid-sequence does.
+
+    The file and the pid in it are all that survives such a start: the lock itself was the
+    kernel's, and it went when the process did. So this is an ABANDONED lock, not a held one —
+    for a held one, see `held_lock`, which needs a live process because nothing else can hold
+    an flock.
+    """
     planted: list[Path] = []
 
     def plant(port: int, pid: int) -> Path:
         out = REPO / "web" / "gates" / "output"
+        out.mkdir(parents=True, exist_ok=True)
         lock = out / f"start-{port}.lock"
-        lock.mkdir(parents=True, exist_ok=True)
-        (lock / "pid").write_text(f"{pid}\n")
+        lock.write_text(f"{pid}\n")
         planted.append(lock)
         return lock
 
     yield plant
     for lock in planted:
-        (lock / "pid").unlink(missing_ok=True)
-        if lock.exists():
-            lock.rmdir()
+        lock.unlink(missing_ok=True)
+
+
+@pytest.fixture
+def held_lock():
+    """Hold a lock file the way a `start` in flight holds it: flocked first, named second.
+
+    `delay` reproduces the gap between those two steps, which is the window a contender can
+    land in — the lock is held, and the file does not say by whom yet.
+    """
+    procs: list[subprocess.Popen] = []
+    paths: list[Path] = []
+
+    def hold(path: Path, delay: float = 0.0) -> int:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        code = (
+            "import fcntl, os, sys, time\n"
+            "path, delay = sys.argv[1], float(sys.argv[2])\n"
+            "fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)\n"
+            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+            "sys.stdout.write('locked\\n')\n"
+            "sys.stdout.flush()\n"
+            "time.sleep(delay)\n"
+            "open(path, 'w').write(f'{os.getpid()}\\n')\n"
+            "time.sleep(300)\n"
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-c", code, str(path), str(delay)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert proc.stdout is not None
+        assert proc.stdout.readline().strip() == "locked", "the holder never took the lock"
+        procs.append(proc)
+        paths.append(path)
+        return proc.pid
+
+    yield hold
+    for proc in procs:
+        proc.kill()
+        proc.wait()
+    for path in paths:
+        path.unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -231,6 +276,22 @@ def idle_venv(tmp_path) -> Path:
     binder.mkdir(parents=True)
     uvicorn = binder / "uvicorn"
     uvicorn.write_text('#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 120\n')
+    uvicorn.chmod(0o755)
+    return binder.parent
+
+
+@pytest.fixture
+def slow_venv(tmp_path) -> Path:
+    """A stub uvicorn that holds the start open a few seconds before failing to bind.
+
+    A lock is only interesting while somebody holds it: `stub_venv` exits so fast that a
+    contender arriving a moment later finds the lock free and takes it legitimately, which
+    would prove nothing about two of them arriving at once.
+    """
+    binder = tmp_path / "slow-venv" / "bin"
+    binder.mkdir(parents=True)
+    uvicorn = binder / "uvicorn"
+    uvicorn.write_text("#!/bin/sh\nsleep 6\necho 'ERROR: [Errno 48] Address already in use' >&2\nexit 1\n")
     uvicorn.chmod(0o755)
     return binder.parent
 
@@ -539,7 +600,7 @@ def test_a_directory_start_created_is_reset_without_complaint(free_port, tmp_pat
 
 
 def test_a_second_start_on_one_port_cannot_wipe_the_first_ones_data(
-    free_port, tmp_path, live_pid, planted_lock
+    free_port, tmp_path, held_lock
 ) -> None:
     """``running`` and ``port_busy`` are checks, not reservations.
 
@@ -548,7 +609,7 @@ def test_a_second_start_on_one_port_cannot_wipe_the_first_ones_data(
     to be refused while the first one's data is still whole, which is only true if the port is
     reserved across the whole sequence rather than merely observed at the top of it.
     """
-    planted_lock(free_port, live_pid)
+    holder = held_lock(REPO / "web" / "gates" / "output" / f"start-{free_port}.lock")
     data = tmp_path / "data"
     data.mkdir()
     (data / ".agnes-gate-data").touch()
@@ -559,7 +620,7 @@ def test_a_second_start_on_one_port_cannot_wipe_the_first_ones_data(
 
     assert sentinel.exists(), "a concurrent start wiped the data directory of the start already in flight"
     assert result.returncode != 0, result.stdout
-    assert str(live_pid) in result.stdout + result.stderr, "the refusal must name who holds the port"
+    assert str(holder) in result.stdout + result.stderr, "the refusal must name who holds the port"
 
 
 def test_a_start_lock_left_by_a_dead_process_is_taken_over(
@@ -615,55 +676,36 @@ def test_a_relative_data_dir_names_one_directory_not_two(free_port, tmp_path, re
 
 
 def test_a_lock_with_no_owner_yet_is_waited_on_rather_than_stolen(
-    free_port, tmp_path, live_pid
+    free_port, tmp_path, held_lock
 ) -> None:
-    """A lock directory and the pid inside it are written one after the other, not at once.
+    """A lock and the line naming its holder are written one after the other, not at once.
 
-    A contender that looks in that gap sees a directory nobody appears to own. Treating that
-    as abandoned is the race the lock exists to prevent, arriving by the recovery path: both
-    starts end up holding the lock, and both reach the wipe. So an ownerless lock is waited
-    on long enough for its holder to say who it is.
+    A contender that looks in that gap finds a lock file with nothing in it. Under the
+    directory protocol this replaced, that was a correctness hole — an ownerless lock looked
+    abandoned, and taking it over put both starts on the same port. The kernel now answers
+    first, so the refusal is never in doubt; what the wait still buys is the one thing a
+    refusal owes its caller, which pid to wait for.
     """
-    out = REPO / "web" / "gates" / "output"
-    out.mkdir(parents=True, exist_ok=True)
-    lock = out / f"start-{free_port}.lock"
-    lock.mkdir(exist_ok=True)
+    lock = REPO / "web" / "gates" / "output" / f"start-{free_port}.lock"
     data = tmp_path / "data"
     data.mkdir()
     (data / ".agnes-gate-data").write_text(f"{free_port}\n")
     sentinel = data / "system.duckdb"
     sentinel.write_text("the start that took the lock is still writing this")
 
-    finished: dict[str, subprocess.CompletedProcess] = {}
-
-    def start() -> None:
-        finished["result"] = run_start(
-            free_port, tmp_path, extra={"AGNES_GATES_LOCK_GRACE": "20"}
-        )
-
-    runner = threading.Thread(target=start)
-    runner.start()
-    try:
-        # Long enough that a start which steals on sight has already wiped, short enough to
-        # land well inside the grace period the waiting one is counting through.
-        time.sleep(2)
-        (lock / "pid").write_text(f"{live_pid}\n")
-        runner.join(60)
-    finally:
-        (lock / "pid").unlink(missing_ok=True)
-        if lock.exists():
-            lock.rmdir()
-    assert "result" in finished, "serve.sh start never returned"
-    result = finished["result"]
+    # Locked now, named two seconds from now: long enough that a contender which refuses on
+    # sight would have nothing to name, short enough to land inside the grace it counts through.
+    holder = held_lock(lock, delay=2)
+    result = run_start(free_port, tmp_path, extra={"AGNES_GATES_LOCK_GRACE": "20"})
 
     assert sentinel.exists(), "a lock seen mid-acquire was taken over, and the wipe followed"
     assert result.returncode != 0, result.stdout
     combined = result.stdout + result.stderr
-    assert str(live_pid) in combined, f"the refusal must name who holds the port:\n{combined}"
+    assert str(holder) in combined, f"the refusal must name who holds the port:\n{combined}"
 
 
 def test_a_start_in_flight_on_another_port_keeps_its_data_directory(
-    free_port, tmp_path, live_pid
+    free_port, tmp_path, held_lock
 ) -> None:
     """The marker says which port owns the directory; it does not say when that port is ready.
 
@@ -678,16 +720,14 @@ def test_a_start_in_flight_on_another_port_keeps_its_data_directory(
     (data / ".agnes-gate-data").write_text("8123\n")
     sentinel = data / "system.duckdb"
     sentinel.write_text("port 8123 is still initializing this")
-    holder = tmp_path / "data.lock"
-    holder.mkdir()
-    (holder / "pid").write_text(f"{live_pid}\n")
+    holder = held_lock(tmp_path / "data.lock")
 
     result = run_start(free_port, tmp_path)
 
     assert sentinel.exists(), "a start still in flight on another port lost its data directory"
     assert result.returncode != 0, result.stdout
     combined = result.stdout + result.stderr
-    assert str(live_pid) in combined, f"the refusal must name who holds the directory:\n{combined}"
+    assert str(holder) in combined, f"the refusal must name who holds the directory:\n{combined}"
 
 
 def _uvicorn_lookalike(port: int, on_term: str, ready: Path) -> int:
@@ -780,34 +820,46 @@ def _reap(pid: int) -> None:
         pass
 
 
-def test_a_takeover_killed_halfway_does_not_block_every_later_start(
-    free_port, tmp_path, stub_venv, dead_pid, planted_lock
+def test_several_starts_recovering_one_abandoned_lock_produce_one_winner(
+    free_port, tmp_path, slow_venv, planted_lock, dead_pid
 ) -> None:
-    """Taking over an abandoned lock must not be able to leave a second lock behind.
+    """Recovery has to be exclusive too, or the race comes back by way of the recovery path.
 
-    The takeover used to be a `mkdir "$lock.steal"` — a marker with no pid in it and no owner
-    to outlive. A start killed between creating it and removing the lock therefore left a
-    directory nothing could ever clear, and from then on every start on that port refused,
-    including the ones that would have found the port free. The takeover is an atomic rename
-    now, so what an interrupted one leaves is inert rubbish under a name no later start reads.
+    One contender finding an abandoned lock and taking it is the easy half. The half that
+    used to be wrong is several arriving at once: the protocol this replaced recovered by
+    burying the corpse under a second lock of its own, and two starts that both found THAT
+    one abandoned could each delete what the other had just created — after which both held
+    the port and both wiped the data directory the other was filling.
+
+    An `flock` cannot be observed between its halves and leaves nothing behind to reclaim, so
+    the abandoned file here is just a file: exactly one of these starts gets past it and
+    reaches its own uvicorn (which reports the port busy), and the rest are refused.
     """
-    lock = planted_lock(free_port, dead_pid)
-    corpses = [Path(f"{lock}.steal"), Path(f"{lock}.dead.{dead_pid}")]
-    for corpse in corpses:
-        corpse.mkdir()
-    try:
-        result = run_start(free_port, tmp_path, venv=stub_venv)
+    planted_lock(free_port, dead_pid)
+    contenders = 4
+    ready = threading.Barrier(contenders)
+    results: list[subprocess.CompletedProcess] = []
 
-        combined = result.stdout + result.stderr
-        assert "already starting" not in combined, f"an abandoned takeover still blocks a start:\n{combined}"
-        assert "Address already in use" in combined, f"the start never got as far as its own uvicorn:\n{combined}"
-        assert not lock.exists(), "the taken-over lock outlived the start that took it"
-    finally:
-        for corpse in corpses:
-            if corpse.exists():
-                corpse.rmdir()
-        for leftover in lock.parent.glob(f"{lock.name}.dead.*"):
-            subprocess.run(["rm", "-rf", str(leftover)], check=False)
+    def contend() -> None:
+        ready.wait()
+        results.append(run_start(free_port, tmp_path, venv=slow_venv))
+
+    threads = [threading.Thread(target=contend) for _ in range(contenders)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+
+    assert len(results) == contenders, "a contender never returned"
+    through = [r for r in results if "Address already in use" in r.stdout + r.stderr]
+    refused = [r for r in results if "already starting" in r.stderr]
+    assert len(through) == 1, (
+        f"{len(through)} starts recovered the same abandoned lock and ran concurrently"
+    )
+    assert len(refused) == contenders - 1, (
+        "every start but the winner has to be refused:\n"
+        + "\n---\n".join(r.stdout + r.stderr for r in results)
+    )
 
 
 def _unreapable_lookalike(port: int) -> tuple[subprocess.Popen, int]:
@@ -865,41 +917,6 @@ def test_stop_says_so_when_even_sigkill_did_not_free_the_port(free_port, tmp_pat
         _reap(pid)
         parent.kill()
         parent.wait()
-
-
-def test_a_start_will_not_bury_a_corpse_another_start_is_already_burying(
-    free_port, tmp_path, stub_venv, dead_pid, planted_lock, live_pid
-) -> None:
-    """Replacing a stale lock has to be exclusive, or two starts wipe each other's data.
-
-    The takeover used to be a plain rename of the lock, which is a test-and-set on the PATH and
-    not on the corpse: the winner recreates the lock at that same path immediately, so a second
-    contender still between its read of the dead pid and its own rename carries away the winner's
-    LIVE lock and acquires the path too. Both then hold what each believes is an exclusive lock,
-    and both call ``reset_data`` on the directory the other is filling — the very race the lock
-    exists to prevent, reached by way of the recovery path.
-
-    What is exclusive is the right to bury one particular corpse, claimed by creating
-    ``<lock>.dead.<the pid the lock holds>``. Here that claim is already held, by a process that
-    is alive: this start must leave the lock alone and fail, not bury it a second time.
-    """
-    lock = planted_lock(free_port, dead_pid)
-    claim = Path(f"{lock}.dead.{dead_pid}")
-    claim.mkdir()
-    (claim / "pid").write_text(f"{live_pid}\n")
-    try:
-        result = run_start(free_port, tmp_path, venv=stub_venv)
-
-        assert result.returncode != 0, "a start that never took the lock reported success"
-        assert "could not take the lock" in result.stderr, (
-            f"the refusal has to say the lock is what stopped it; got {result.stderr!r}"
-        )
-        assert (lock / "pid").read_text().strip() == str(dead_pid), (
-            "the lock was buried by a second contender while the first was burying it"
-        )
-        assert not (tmp_path / "data").exists(), "the data directory was wiped without the lock"
-    finally:
-        subprocess.run(["rm", "-rf", str(claim)], check=False)
 
 
 @pytest.fixture
