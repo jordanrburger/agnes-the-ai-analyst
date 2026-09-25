@@ -366,32 +366,32 @@ final class AppModel: ObservableObject {
 
   // MARK: - Rail search (spec 5.9)
 
-  /// Bumped by `invalidateWorkspace()`. A search stamps it when it starts
-  /// and drops its own completion if it moved meanwhile, so hits (or an
-  /// error) from the previous workspace never land in the new one.
-  private var searchWorkspaceEpoch = 0
+  /// Each submitted search, cleared field and workspace change claims the
+  /// next number. Only the latest may publish results, an error or the end
+  /// of the spinner, so a slower earlier term never shows under a later one
+  /// and hits from a previous workspace never land in the new one.
+  private var latestSearch = 0
 
   func runSearch(executable: URL) async {
+    latestSearch += 1
+    let request = latestSearch
     let term = railSearchTerm.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !term.isEmpty else {
+      isSearching = false
       searchResults = nil
       searchError = nil
       return
     }
-    guard !isSearching else { return }
-    let epoch = searchWorkspaceEpoch
     isSearching = true
-    // Only the search that still owns the spinner may clear it: after a
-    // workspace change the new workspace's own search may be running.
-    defer { if epoch == searchWorkspaceEpoch { isSearching = false } }
+    defer { if request == latestSearch { isSearching = false } }
     do {
       let results = try await cli.search(
         executable: executable, term: term, limit: Self.searchResultLimit)
-      guard epoch == searchWorkspaceEpoch else { return }
+      guard request == latestSearch else { return }
       searchResults = results
       searchError = nil
     } catch {
-      guard epoch == searchWorkspaceEpoch else { return }
+      guard request == latestSearch else { return }
       searchResults = nil
       searchError = error.localizedDescription
     }
@@ -403,7 +403,7 @@ final class AppModel: ObservableObject {
   /// flight. `RefreshCoordinator.invalidateCaches()` calls this alongside
   /// every other cache it drops.
   func invalidateWorkspace() {
-    searchWorkspaceEpoch += 1
+    latestSearch += 1
     isSearching = false
     railSearchTerm = ""
     searchResults = nil

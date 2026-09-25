@@ -78,6 +78,32 @@ final class WorkspaceIsolationTests: XCTestCase {
     XCTAssertFalse(app.isSearching)
   }
 
+  /// A term submitted while an earlier search is still running supersedes
+  /// it: the later term's results are shown, and the earlier completion is
+  /// dropped whenever it lands.
+  func testTheLatestSubmittedSearchWinsOverAnEarlierSlowerOne() async throws {
+    let cli = ChatTestCLI()
+    cli.searchResult = .success(try searchFixture())
+    let (app, _, coordinator) = makeWorld(cli: cli)
+    defer { withExtendedLifetime(coordinator) {} }
+    cli.blockNext("search")
+    app.railSearchTerm = "finance"
+    async let first: Void = app.runSearch(executable: executable)
+    await cli.waitUntilBlocked("search")
+
+    app.railSearchTerm = "marketing"
+    await app.runSearch(executable: executable)
+    XCTAssertNotNil(app.searchResults, "the later term must not be dropped")
+    XCTAssertFalse(app.isSearching)
+
+    cli.searchResult = .failure(AgnesCLIError.invalidJSON("finance"))
+    cli.resume("search")
+    await first
+    XCTAssertNotNil(app.searchResults)
+    XCTAssertNil(app.searchError, "the superseded search's answer must be dropped")
+    XCTAssertFalse(app.isSearching)
+  }
+
   // MARK: - Late records from the previous workspace's chat child
 
   private static let hello = """
