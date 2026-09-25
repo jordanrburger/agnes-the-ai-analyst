@@ -33,6 +33,13 @@ Design notes:
   old entries are stripped from a pre-existing settings.json on the next
   `agnes init` / self-upgrade refresh.
 
+- SessionStart gets a second, SYNCHRONOUS entry: `agnes statusline
+  --session-start`. Because the update above discards its output, a failing
+  sync (an expired PAT 401ing every step for days) was invisible. This entry
+  reads the last `update.log` report and, only when it carries a problem,
+  prints the hook JSON whose `additionalContext` asks Claude to tell the
+  user. Local file read, no network; prints nothing when all is well.
+
 - SessionEnd gets one entry: `agnes push --quiet` wrapped to detach into
   the background.
 
@@ -80,6 +87,10 @@ from pathlib import Path
 # carries those SessionStart/SessionEnd entries — matching them here lets the
 # next install / refresh strip them instead of leaving a dead entry that
 # shells out to a deleted script.
+# Synchronous SessionStart entry that tells the model about a failing
+# background update. Matched by the "agnes statusline" marker below.
+SESSION_START_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
+
 _OUR_COMMAND_MARKERS = (
     "agnes self-upgrade",
     "agnes update",
@@ -210,10 +221,17 @@ def install_claude_hooks(workspace: Path) -> None:
     # auto-migrate here: `_replace_or_add` strips entries whose commands match
     # `_OUR_COMMAND_MARKERS` (which covers `agnes self-upgrade` / `agnes pull` /
     # `agnes refresh-marketplace` / `agnes update`) and re-adds just this one.
+    #
+    # The second entry is synchronous on purpose — its stdout IS the product:
+    # Claude Code reads the hook JSON and adds `additionalContext` to the
+    # session. It reports problems from the previous update run (the one
+    # above is still in flight) and prints nothing when there are none.
+    # stdin is left attached: it carries the SessionStart payload.
     _replace_or_add(
         "SessionStart",
         [
             'bash -c "( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true"',
+            SESSION_START_CONTEXT_HOOK_CMD,
         ],
     )
     # SessionEnd runs the detached push. Claude Code in `-p` (headless) mode

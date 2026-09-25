@@ -10,13 +10,20 @@ This command:
 2. Extracts ``session_id``.
 3. Checks the workspace private list.
 4. Prints ``🔒 agnes-private`` if the session is private; otherwise, when
-   the last `agnes update` convergence (#744, see below) changed something
-   and hasn't been shown yet, prints a one-line summary; otherwise prints
-   nothing (empty status bar segment — lets other tools paint the rest).
+   the last `agnes update` convergence (#744, see below) hit a problem
+   (a failed step, an expiring or expired token) prints it on every render
+   until a later run clears it; when it only changed something, prints a
+   one-line summary for the session it landed in; otherwise prints nothing
+   (empty status bar segment — lets other tools paint the rest).
 
 Performance: this is invoked on EVERY status-bar refresh, which can be
 once per second or more. The implementation is intentionally minimal —
 stdlib-only, single file read, no API calls, no heavy imports.
+
+``agnes statusline --session-start`` is the same reader wired as a
+synchronous SessionStart hook: when the last `agnes update` report carries a
+problem it prints Claude Code's hook JSON with ``additionalContext``, so the
+model tells the user at the top of the session (see ``_session_start_context``).
 
 All failure modes (malformed JSON, missing session_id, unreadable list)
 end with exit 0 + empty stdout. Polluting Claude Code's status bar with
@@ -69,10 +76,19 @@ def _deferred_update_in_progress() -> bool:
 # The writer is unchanged: `agnes update` (cli/commands/update.py) already
 # appends one JSON line per run to `<workspace>/.claude/agnes/update.log`:
 # `{ts, agnes_version, workspace, steps: [{stage, status, detail}, ...]}`.
-# This reads the LAST line and, when it is a fresh convergence that actually
-# changed something (any step whose status isn't "ok"/"skipped") and hasn't
-# been shown yet, renders a compact summary line — once, gated on the report
-# `ts` via a small marker file next to the log.
+# This reads the LAST line and renders a compact line from every step whose
+# status isn't "ok"/"skipped". Two kinds of line, with different lifetimes:
+#
+# - PROBLEMS (a step that errored, a token about to expire or already
+#   expired) render on every refresh for as long as the last report carries
+#   them, and come first so truncation never cuts them. The update runs
+#   detached with its output discarded, so this line is the only place a
+#   user learns their sync has stopped — a PAT that expired silently for
+#   days, with every authenticated step 401ing, is the case this exists for.
+#   An auth failure collapses to one actionable line naming the fix.
+# - NEWS (CLI upgraded, workspace refreshed, plugins enabled) renders for the
+#   rest of the session in which it was first seen, then stops: the marker
+#   next to the log records the report `ts` and the session that saw it.
 #
 # CLI honesty nuance: a freshly-installed CLI binary only activates on the
 # NEXT `agnes` invocation (the running interpreter can't replace itself), so
@@ -126,24 +142,62 @@ def _read_last_update_entry(workspace: Path) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
-def _already_shown(workspace: Path, ts: str) -> bool:
+def _seen_in_earlier_session(workspace: Path, ts: str, session_id: str) -> bool:
+    """True iff the report `ts` was already shown in a DIFFERENT session.
+
+    The marker holds ``<ts>\n<session_id>``. A marker from before sessions
+    were recorded holds just ``<ts>`` and so reads as an earlier session.
+    """
     try:
-        return _summary_marker_path(workspace).read_text(encoding="utf-8").strip() == ts
+        lines = _summary_marker_path(workspace).read_text(encoding="utf-8").splitlines()
     except OSError:
         return False
+    if not lines or lines[0].strip() != ts:
+        return False
+    seen_session = lines[1].strip() if len(lines) > 1 else ""
+    return seen_session != session_id
 
 
-def _mark_shown(workspace: Path, ts: str) -> None:
+def _mark_shown(workspace: Path, ts: str, session_id: str) -> None:
     try:
         marker = _summary_marker_path(workspace)
+        current = marker.read_text(encoding="utf-8") if marker.exists() else ""
+        wanted = f"{ts}\n{session_id}"
+        if current == wanted:
+            return  # hot path: every refresh of the same session
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(ts, encoding="utf-8")
+        marker.write_text(wanted, encoding="utf-8")
     except OSError:
-        pass  # best-effort — worst case the line repeats once more
+        pass  # best-effort — worst case the line repeats in one more session
 
 
 _VERSION_ARROW_RE = re.compile(r"^(\S+)\s*->\s*(\S+)")
 _PLUGIN_COUNT_RE = re.compile(r"re-enabled (\d+)")
+_DAYS_LEFT_RE = re.compile(r"\((\d+) days?\)")
+_AUTH_FAILURE_RE = re.compile(r"\b401\b|unauthori[sz]ed", re.IGNORECASE)
+_CLI_FAILED = "CLI update failed"
+
+
+def _same_version(a: str, b: str) -> bool:
+    """Compare as PEP 440 versions: the server reports the normalised form
+    (``2026.9.1``) while the installed metadata keeps the build's spelling
+    (``2026.09.1``) — a string compare calls the running CLI stale."""
+    if a == b:
+        return True
+    try:
+        from packaging.version import InvalidVersion, Version
+    except ImportError:
+        return False
+    try:
+        return Version(a) == Version(b)
+    except InvalidVersion:
+        return False
+
+
+def _short_version(v: str) -> str:
+    """Drop the build's local segment for display: ``1.3.0+2026.9.36006967932``
+    → ``1.3.0``. Every push stamps one, and it alone ate most of the line."""
+    return v.split("+", 1)[0]
 
 
 def _cli_phrase(step: dict) -> Optional[str]:
@@ -151,7 +205,7 @@ def _cli_phrase(step: dict) -> Optional[str]:
     status = step.get("status")
     detail = step.get("detail")
     if status == "error":
-        return "CLI update failed"
+        return _CLI_FAILED
     if status not in ("updated", "staged", "deferred"):
         return None
     if not isinstance(detail, str):
@@ -160,20 +214,47 @@ def _cli_phrase(step: dict) -> Optional[str]:
     if not match:
         return None
     from_version, to_version = match.group(1), match.group(2)
+    shown_from, shown_to = _short_version(from_version), _short_version(to_version)
+    if shown_from == shown_to:
+        shown_from, shown_to = from_version, to_version  # a build-only bump: keep the difference visible
     if status == "deferred":
         # The update was intentionally not applied this run (e.g. no safe
         # rollback artifact yet) — "active next session" would overpromise.
-        return f"CLI {from_version} -> {to_version} (deferred, retrying next session)"
+        return f"CLI {shown_from} -> {shown_to} (deferred, retrying next session)"
     if status == "staged":
         # Windows: the real outcome lands later, written by the detached
         # helper to upgrade_status.json — `update.log`'s "staged" line alone
         # can't tell success from failure.
         if read_status().get("last_outcome") == "failure":
-            return "CLI update failed"
+            return _CLI_FAILED
     running = _running_version()
-    if running and running == to_version:
-        return f"CLI now {to_version}"
-    return f"CLI {from_version} -> {to_version} (active next session)"
+    if running and _same_version(running, to_version):
+        return f"CLI now {shown_to}"
+    return f"CLI {shown_from} -> {shown_to} (active next session)"
+
+
+def _token_expired(step: dict) -> bool:
+    if step.get("stage") != "token":
+        return False
+    if step.get("status") == "expired":
+        return True
+    # Reports written before the "expired" status existed filed a dead token
+    # under "renew-soon"; the detail still says so.
+    detail = step.get("detail")
+    return step.get("status") == "renew-soon" and isinstance(detail, str) and detail.startswith("expired")
+
+
+def _token_phrase(step: dict) -> Optional[str]:
+    if _token_expired(step):
+        return "token expired"
+    if step.get("status") != "renew-soon":
+        return None
+    detail = step.get("detail")
+    match = _DAYS_LEFT_RE.search(detail) if isinstance(detail, str) else None
+    if match:
+        n = int(match.group(1))
+        return f"token expires in {n} day{'s' if n != 1 else ''}"
+    return "token expires soon"
 
 
 def _stage_phrase(step: dict) -> Optional[str]:
@@ -202,13 +283,41 @@ def _stage_phrase(step: dict) -> Optional[str]:
         if status == "error":
             return "marketplace error"
         return None
-    if stage == "pull" and status == "error":
-        return "data pull error"
-    if stage == "env" and status == "error":
-        return "env error"
-    if stage == "config" and status == "error":
-        return "config error"
+    if stage == "token":
+        return _token_phrase(step)
+    if status == "error":
+        if stage == "pull":
+            return "data pull error"
+        if stage == "push":
+            return "session upload error"
+        # Every stage's failure is worth a word; an unnamed one must not
+        # vanish just because nobody gave it a phrase here.
+        return f"{stage} error" if isinstance(stage, str) and stage else "update error"
     return None
+
+
+def _is_problem(step: dict, phrase: str) -> bool:
+    return step.get("status") == "error" or phrase == _CLI_FAILED or step.get("stage") == "token"
+
+
+def _is_auth_failure(step: dict) -> bool:
+    detail = step.get("detail")
+    return step.get("status") == "error" and isinstance(detail, str) and bool(_AUTH_FAILURE_RE.search(detail))
+
+
+def _auth_failure_line(steps: list[dict]) -> Optional[str]:
+    """One actionable line when sync is failing because the credential is bad.
+
+    An expired PAT fails every authenticated step at once; listing them one
+    by one ("workspace error · marketplace error · data pull error · …")
+    overflows the line and never names the fix."""
+    expired = any(_token_expired(s) for s in steps)
+    if not expired and not any(_is_auth_failure(s) for s in steps):
+        return None
+    failing = sum(1 for s in steps if s.get("status") == "error")
+    head = "token expired" if expired else "sign-in rejected"
+    tail = f", sync failing ({failing} step{'s' if failing != 1 else ''})" if failing else ""
+    return f"Agnes: {head}{tail} — run `agnes auth login`"
 
 
 def _truncate(line: str, max_len: int) -> str:
@@ -217,14 +326,12 @@ def _truncate(line: str, max_len: int) -> str:
     return line[: max_len - 1].rstrip() + "…"
 
 
-def _update_summary_line(workspace: Path) -> Optional[str]:
+def _update_summary_line(workspace: Path, session_id: str) -> Optional[str]:
     entry = _read_last_update_entry(workspace)
     if entry is None:
         return None
     ts = entry.get("ts")
     if not isinstance(ts, str) or not ts:
-        return None
-    if _already_shown(workspace, ts):
         return None
 
     steps = entry.get("steps")
@@ -232,32 +339,144 @@ def _update_summary_line(workspace: Path) -> Optional[str]:
         return None
     changed = [s for s in steps if isinstance(s, dict) and s.get("status") not in _NOISE_STATUSES]
     if not changed:
-        return None  # nothing actually changed — render nothing (do not mark shown)
+        return None  # nothing actually changed — render nothing
 
-    parts = [phrase for phrase in (_stage_phrase(step) for step in changed) if phrase]
-    if not parts:
+    auth_line = _auth_failure_line(changed)
+    if auth_line:
+        return _truncate(auth_line, _MAX_SUMMARY_LEN)  # sticky: never marked shown
+
+    problems: list[str] = []
+    news: list[str] = []
+    for step in changed:
+        phrase = _stage_phrase(step)
+        if phrase:
+            (problems if _is_problem(step, phrase) else news).append(phrase)
+
+    if problems:
+        # Sticky until a later `agnes update` report no longer carries them;
+        # problems lead so truncation only ever cuts the good news.
+        return _truncate("Agnes: " + " · ".join(problems + news), _MAX_SUMMARY_LEN)
+    if not news or _seen_in_earlier_session(workspace, ts, session_id):
         return None
+    _mark_shown(workspace, ts, session_id)
+    return _truncate("Agnes: " + " · ".join(news), _MAX_SUMMARY_LEN)
 
-    _mark_shown(workspace, ts)  # show at most once for this report
-    return _truncate("Agnes: " + " · ".join(parts), _MAX_SUMMARY_LEN)
 
-
-def _update_summary_line_safe(workspace: Path) -> Optional[str]:
+def _update_summary_line_safe(workspace: Path, session_id: str) -> Optional[str]:
     """Never-raise wrapper — statusline must stay best-effort."""
     try:
-        return _update_summary_line(workspace)
+        return _update_summary_line(workspace, session_id)
     except Exception:
         return None
 
 
+# --------------------------------------------------------------------------- #
+# SessionStart context — the same problems, told to the model.
+#
+# The status bar is easy to miss, so a synchronous SessionStart hook
+# (`agnes statusline --session-start`, installed by cli/lib/hooks.py next to
+# the detached `agnes update`) hands the problems to Claude as
+# `additionalContext` and asks it to tell the user. It reads the report of the
+# PREVIOUS run — the one starting alongside it is still in flight — which is
+# fine for what it is for: a failure that persists across sessions.
+#
+# News never goes here, only problems: context in every session is paid for
+# in every session. And a token renewed since that report (`agnes auth login`
+# between sessions) drops the auth findings — telling the user to log in
+# again right after they did would train them to ignore the message.
+# --------------------------------------------------------------------------- #
+
+_CONTEXT_DETAIL_MAX = 160
+
+
+def _token_renewed_since() -> bool:
+    """True iff the token stored NOW is valid and outside the renewal window."""
+    try:
+        from cli.config import get_token
+        from cli.token_status import days_remaining, get_renew_days
+
+        token = get_token()
+        if not token:
+            return False
+        left = days_remaining(token)
+        return left is not None and left > max(get_renew_days(), 0)
+    except Exception:
+        return False
+
+
+def _one_line(text: object) -> str:
+    flat = " ".join(str(text).split())
+    return _truncate(flat, _CONTEXT_DETAIL_MAX)
+
+
+def _session_start_context(workspace: Path) -> Optional[str]:
+    entry = _read_last_update_entry(workspace)
+    if entry is None:
+        return None
+    steps = entry.get("steps")
+    if not isinstance(steps, list):
+        return None
+    problems = []
+    for step in steps:
+        if not isinstance(step, dict) or step.get("status") in _NOISE_STATUSES:
+            continue
+        phrase = _stage_phrase(step)
+        if phrase and _is_problem(step, phrase):
+            problems.append(step)
+    if problems and _token_renewed_since():
+        problems = [s for s in problems if s.get("stage") != "token" and not _is_auth_failure(s)]
+    if not problems:
+        return None
+
+    auth = any(_token_expired(s) or _is_auth_failure(s) for s in problems)
+    # The ask comes first: measured against a small model, an instruction
+    # trailing the step list was skipped in some sessions.
+    lines = [
+        "IMPORTANT — start your first reply by telling the user, in one or two sentences, that Agnes "
+        "background sync is failing and how to fix it (below); then answer what they asked. "
+        "Do not attempt the fix unless they ask.",
+        "Why they don't know: `agnes update` runs detached at every session start with its output "
+        f"discarded. Last run ({_one_line(entry.get('ts', 'unknown time'))}) reported:",
+    ]
+    for step in problems:
+        lines.append(
+            f"- {_one_line(step.get('stage', '?'))}: {_one_line(step.get('status', '?'))} "
+            f"— {_one_line(step.get('detail', ''))}"
+        )
+    if auth:
+        lines.append(
+            "Fix: the user runs `agnes auth login` (it opens their browser, so do not run it for them), "
+            "then `agnes update`."
+        )
+    else:
+        lines.append("To retry and see the full output: `agnes update` (without --quiet).")
+    return "\n".join(lines)
+
+
+def _emit_session_start_context(workspace: Path) -> None:
+    try:
+        context = _session_start_context(workspace)
+    except Exception:
+        return  # a hook must never fail the session start
+    if context:
+        typer.echo(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}))
+
+
 statusline_app = typer.Typer(
     help="Status-line helper for Claude Code — prints '🔒 agnes-private' when the current session is private, "
-    "or a one-line summary of what the last `agnes update` convergence changed.",
+    "or a one-line summary of what the last `agnes update` convergence changed or failed at.",
 )
 
 
 @statusline_app.callback(invoke_without_command=True)
-def statusline() -> None:
+def statusline(
+    session_start: bool = typer.Option(
+        False,
+        "--session-start",
+        hidden=True,
+        help="Run as the SessionStart hook: hand update problems to the model as additionalContext.",
+    ),
+) -> None:
     """Read stdin session JSON; emit private indicator or update-summary line."""
     # Windows deferred self-update in flight: step aside at once so this render
     # isn't relaunching (and re-locking) the tool venv the swap must replace.
@@ -271,6 +490,12 @@ def statusline() -> None:
         return  # silent — never poison the status bar
 
     if not isinstance(payload, dict):
+        return
+
+    if session_start:
+        from cli.lib.workspace_resolve import resolve_data_workspace
+
+        _emit_session_start_context(resolve_data_workspace() or Path.cwd().resolve())
         return
 
     session_id = payload.get("session_id")
@@ -290,6 +515,6 @@ def statusline() -> None:
     # Private marker takes precedence over the update summary (both are
     # single-line status segments; showing both would blow the width budget
     # and the private indicator is the higher-priority signal).
-    line = _update_summary_line_safe(workspace)
+    line = _update_summary_line_safe(workspace, session_id)
     if line:
         typer.echo(line)

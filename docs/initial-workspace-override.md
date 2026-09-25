@@ -344,9 +344,11 @@ entries; foreign hook entries and a custom statusLine are preserved):
 
 - **SessionStart** → one detached `agnes update --quiet` (the convergence:
   self-upgrade + template + Agnes-owned hooks/commands + marketplace + session
-  push catch-up + pull).
+  push catch-up + pull), plus a synchronous `agnes statusline --session-start`
+  that tells Claude when the previous update run failed, so it tells the user.
 - **SessionEnd** → detached `agnes push`.
-- **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator).
+- **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator, or
+  the last update's problems and news).
 - **Slash commands** → `/update-agnes-plugins`, `/agnes-private`.
 - **Permission allow-rules** → `Bash(agnes:*)` + `Bash(agnes *)` appended to
   `permissions.allow` so Claude Code's auto-mode classifier never pauses on

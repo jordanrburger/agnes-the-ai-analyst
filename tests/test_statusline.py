@@ -126,7 +126,7 @@ def _entry(ts="20260707T120000Z", steps=None, agnes_version="0.73.0"):
     }
 
 
-def test_statusline_shows_changed_summary_once(tmp_path, monkeypatch):
+def test_statusline_shows_changed_summary_for_one_session(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     _write_update_log(
         tmp_path,
@@ -146,9 +146,15 @@ def test_statusline_shows_changed_summary_once(tmp_path, monkeypatch):
     assert "workspace refreshed" in first.output
     assert first.output.strip().startswith("Agnes:")
 
+    # Claude Code re-renders the status bar constantly; news must survive
+    # the next refresh of the same session, not flash once and vanish.
     second = runner.invoke(statusline_app, [], input=payload)
     assert second.exit_code == 0
-    assert second.output.strip() == ""
+    assert "workspace refreshed" in second.output
+
+    later_session = runner.invoke(statusline_app, [], input=json.dumps({"session_id": "def-456"}))
+    assert later_session.exit_code == 0
+    assert later_session.output.strip() == ""
 
 
 def test_statusline_all_ok_summary_renders_nothing(tmp_path, monkeypatch):
@@ -288,3 +294,248 @@ def test_statusline_private_marker_takes_precedence_over_summary(tmp_path, monke
     assert result.exit_code == 0
     assert "agnes-private" in result.output
     assert "Agnes:" not in result.output
+
+
+# --------------------------------------------------------------------------- #
+# Problems are sticky and lead the line — a PAT that expired silently for days,
+# with every authenticated step 401ing, is what this has to surface.
+# --------------------------------------------------------------------------- #
+
+
+def _render(session="abc-123"):
+    result = runner.invoke(statusline_app, [], input=json.dumps({"session_id": session}))
+    assert result.exit_code == 0
+    return result.output.strip()
+
+
+def test_statusline_expired_token_run_is_one_actionable_sticky_line(tmp_path, monkeypatch):
+    import cli.commands.statusline as sl
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setattr(sl, "_running_version", lambda: "0.83.4")
+    # The shape of a real report from an old CLI: the dead token is filed
+    # under "renew-soon", and the long CLI version string comes first.
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {
+                    "stage": "cli",
+                    "status": "updated",
+                    "detail": "0.83.4 -> 1.3.0+2026.9.36006967932 (active next run)",
+                },
+                {"stage": "token", "status": "renew-soon", "detail": "expired 4 days ago (2026-09-21)"},
+                {"stage": "workspace", "status": "error", "detail": "HTTPStatusError: 401 Unauthorized"},
+                {"stage": "marketplace", "status": "error", "detail": "check exit=1"},
+                {"stage": "pull", "status": "error", "detail": "exit_code=1"},
+                {"stage": "push", "status": "error", "detail": "HTTP 401; errors=1"},
+            ]
+        ),
+    )
+    first = _render()
+    assert first.startswith("Agnes: token expired")
+    assert "agnes auth login" in first
+    assert "4 steps" in first
+    assert len(first) <= 80
+    # Sticky: every refresh, every later session, until a run clears it.
+    assert _render() == first
+    assert _render("def-456") == first
+
+
+def test_statusline_token_only_warning_renders(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[{"stage": "token", "status": "renew-soon", "detail": "valid until 2026-09-26 (5 days)"}]),
+    )
+    assert _render() == "Agnes: token expires in 5 days"
+    assert _render("def-456") == "Agnes: token expires in 5 days"
+
+
+def test_statusline_new_expired_status_renders(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[{"stage": "token", "status": "expired", "detail": "expired 1 day ago (2026-09-24)"}]),
+    )
+    line = _render()
+    assert line.startswith("Agnes: token expired")
+    assert "agnes auth login" in line
+
+
+def test_statusline_errors_lead_so_truncation_cuts_news(tmp_path, monkeypatch):
+    import cli.commands.statusline as sl
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setattr(sl, "_running_version", lambda: "0.83.4")
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {
+                    "stage": "cli",
+                    "status": "updated",
+                    "detail": "0.83.4 -> 1.3.0+2026.9.36006967932 (active next run)",
+                },
+                {"stage": "workspace", "status": "merged", "detail": "template merged"},
+                {"stage": "marketplace", "status": "error", "detail": "check exit=1"},
+                {"stage": "pull", "status": "error", "detail": "ConnectError: timed out"},
+                {"stage": "push", "status": "error", "detail": "HTTP 500; errors=1"},
+            ]
+        ),
+    )
+    line = _render()
+    assert line.startswith("Agnes: marketplace error · data pull error · session upload error")
+    assert "36006967932" not in line  # build segment dropped from display
+    assert _render("def-456") == line  # sticky across sessions
+
+
+def test_statusline_unnamed_stage_error_is_not_dropped(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[{"stage": "global", "status": "error", "detail": "sub-step failed"}]),
+    )
+    assert _render() == "Agnes: global error"
+
+
+def test_statusline_cli_now_despite_normalised_version_spelling(tmp_path, monkeypatch):
+    import cli.commands.statusline as sl
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    # Installed metadata keeps the zero-padded spelling; the server's is normalised.
+    monkeypatch.setattr(sl, "_running_version", lambda: "1.3.0+2026.09.36006967932")
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {
+                    "stage": "cli",
+                    "status": "updated",
+                    "detail": "0.83.4 -> 1.3.0+2026.9.36006967932 (active next run)",
+                }
+            ]
+        ),
+    )
+    assert _render() == "Agnes: CLI now 1.3.0"
+
+
+# --------------------------------------------------------------------------- #
+# `--session-start`: the same problems handed to the model as SessionStart
+# `additionalContext`, so Claude tells the user instead of a status bar they
+# may never look at.
+# --------------------------------------------------------------------------- #
+
+
+def _session_start(monkeypatch, *, token=None):
+    import cli.config as cfg
+
+    monkeypatch.setattr(cfg, "get_token", lambda: token)
+    result = runner.invoke(
+        statusline_app,
+        ["--session-start"],
+        input=json.dumps({"session_id": "abc-123", "hook_event_name": "SessionStart", "source": "startup"}),
+    )
+    assert result.exit_code == 0
+    return result.output.strip()
+
+
+def _jwt(days_left):
+    from datetime import UTC, datetime, timedelta
+
+    import jwt as pyjwt
+
+    exp = datetime.now(UTC) + timedelta(days=days_left)
+    return pyjwt.encode({"email": "a@b.c", "exp": int(exp.timestamp())}, "s" * 32, algorithm="HS256")
+
+
+_EXPIRED_RUN = [
+    {"stage": "cli", "status": "ok", "detail": "already current"},
+    {"stage": "token", "status": "expired", "detail": "expired 4 days ago (2026-09-21)"},
+    {"stage": "workspace", "status": "error", "detail": "HTTPStatusError: 401 Unauthorized"},
+    {"stage": "marketplace", "status": "error", "detail": "check exit=1"},
+    {"stage": "pull", "status": "error", "detail": "exit_code=1"},
+    {"stage": "push", "status": "error", "detail": "HTTP 401; errors=1"},
+]
+
+
+def test_session_start_hands_expired_token_to_the_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(tmp_path, _entry(ts="20260925T060000Z", steps=_EXPIRED_RUN))
+
+    out = json.loads(_session_start(monkeypatch, token=_jwt(-4)))
+    hook = out["hookSpecificOutput"]
+    assert hook["hookEventName"] == "SessionStart"
+    ctx = hook["additionalContext"]
+    assert "20260925T060000Z" in ctx
+    for stage in ("token", "workspace", "marketplace", "pull", "push"):
+        assert f"- {stage}:" in ctx
+    assert "- cli:" not in ctx  # an "ok" step is not a problem
+    assert "agnes auth login" in ctx
+    assert "do not run it for them" in ctx
+
+
+def test_session_start_silent_when_last_run_was_clean(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {"stage": "cli", "status": "updated", "detail": "0.1.0 -> 0.2.0 (active next run)"},
+                {"stage": "workspace", "status": "refreshed", "detail": "CLAUDE.md updated"},
+            ]
+        ),
+    )
+    # News is the status bar's job; context is paid for in every session.
+    assert _session_start(monkeypatch) == ""
+
+
+def test_session_start_silent_without_update_log(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    assert _session_start(monkeypatch) == ""
+
+
+def test_session_start_drops_auth_findings_after_relogin(tmp_path, monkeypatch):
+    # The user ran `agnes auth login` since that report: telling them to log
+    # in again would be wrong. A failure unrelated to auth still gets through.
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(tmp_path, _entry(steps=_EXPIRED_RUN))
+    ctx = json.loads(_session_start(monkeypatch, token=_jwt(90)))["hookSpecificOutput"]["additionalContext"]
+    assert "- token:" not in ctx
+    assert "- workspace:" not in ctx  # its detail was a 401
+    assert "- marketplace:" in ctx
+    assert "agnes auth login" not in ctx
+    assert "agnes update" in ctx
+
+
+def test_session_start_silent_when_relogin_cleared_everything(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[{"stage": "token", "status": "expired", "detail": "expired 1 day ago (2026-09-24)"}]),
+    )
+    assert _session_start(monkeypatch, token=_jwt(90)) == ""
+
+
+def test_session_start_flattens_and_caps_step_details(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[{"stage": "pull", "status": "error", "detail": "line one\nline two " + "x" * 500}]),
+    )
+    ctx = json.loads(_session_start(monkeypatch))["hookSpecificOutput"]["additionalContext"]
+    pull_line = next(ln for ln in ctx.splitlines() if ln.startswith("- pull:"))
+    assert "line one line two" in pull_line
+    assert len(pull_line) < 220
+
+
+def test_session_start_ignores_private_sessions_marker(tmp_path, monkeypatch):
+    # The status bar yields to the private marker; the context hook does not —
+    # a broken sync is worth knowing about in a private session too.
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    add_private(tmp_path, "abc-123")
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "boom"}]))
+    assert "additionalContext" in _session_start(monkeypatch)

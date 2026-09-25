@@ -718,6 +718,21 @@ def test_step_token_renew_soon_inside_window(monkeypatch):
     assert "valid until" in report[0]["detail"]
 
 
+def test_step_token_expired_is_its_own_status(monkeypatch):
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    report: list[dict] = []
+    upd._step_token(_make_token(-4), report)
+    assert report[0]["status"] == "expired"
+    assert report[0]["detail"].startswith("expired")
+
+
+def test_step_token_expired_even_when_renew_disabled(monkeypatch):
+    monkeypatch.setenv("AGNES_TOKEN_RENEW_DAYS", "0")
+    report: list[dict] = []
+    upd._step_token(_make_token(-1), report)
+    assert report[0]["status"] == "expired"  # the window governs the warning, not the fact
+
+
 def test_step_token_ok_when_renew_disabled(monkeypatch):
     monkeypatch.setenv("AGNES_TOKEN_RENEW_DAYS", "0")
     report: list[dict] = []
