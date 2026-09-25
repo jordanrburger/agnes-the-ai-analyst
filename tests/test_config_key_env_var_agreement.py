@@ -223,6 +223,43 @@ class TestNotFoundHintsStayMirrored:
         )
         assert cli_named, "neither hint names a tool or flag at all — the guard would be vacuous"
 
+    def test_both_point_at_the_real_search_tool(self):
+        """Equality alone permits SHARED drift.
+
+        The previous cut asserted only that the two hints name the same
+        things, which passes if BOTH are changed to the same wrong tool
+        (review finding — the complement of the one before it, where
+        presence passed divergence). Agreement and correctness are separate
+        properties and this pair needs both.
+
+        Derived from the tool registry rather than written as a literal: the
+        hint's job is to tell a caller how to find a valid id, so it must
+        name the graph family's search tool, whatever that tool is called.
+        A literal here is what let an earlier guard on this PR certify the
+        staleness it sat next to.
+        """
+        from app.api.mcp.foundation_tools import GRAPH_TOOL_NAMES
+
+        search_tools = {n for n in GRAPH_TOOL_NAMES if n.endswith("_search")}
+        assert len(search_tools) == 1, (
+            f"expected exactly one search tool in the graph family, found {sorted(search_tools)} — "
+            "this guard derives the expected name from the registry and needs it to be unambiguous"
+        )
+        search_tool = search_tools.pop()
+
+        for label, hint in zip(("cli", "mcp"), self._hints()):
+            named = self._named(hint)
+            assert search_tool in named, (
+                f"the {label} not-found hint no longer names {search_tool!r}, the tool that "
+                f"answers the question it is asked ('how do I find a valid id?'); it names "
+                f"{sorted(named)}"
+            )
+            stray_tools = {n for n in named if "_" in n} - set(GRAPH_TOOL_NAMES)
+            assert not stray_tools, (
+                f"the {label} hint names {sorted(stray_tools)}, which is not a registered graph "
+                "tool — a caller following it would call something that does not exist"
+            )
+
     def test_both_describe_the_same_subject_vocabulary(self):
         cli_hint, mcp_hint = self._hints()
         assert "node/edge" in cli_hint and "node/edge" in mcp_hint
