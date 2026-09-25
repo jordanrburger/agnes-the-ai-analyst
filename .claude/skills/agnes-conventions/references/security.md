@@ -83,11 +83,21 @@ analyst-supplied SQL or free text is in scope.
 When the **pattern itself** is caller-supplied (a `pattern` in a `response_format` JSON
 Schema) you cannot make it disjoint, and a thread does not help: `re` holds the GIL for the
 whole match. Evaluate the untrusted schema in a killable child under a wall-clock bound and a
-memory cap (`app/chat/structured_output.py` -> `src/_schema_eval_worker.py`, through
+memory cap (`src/schema_evaluation.py` -> `src/_schema_eval_worker.py`, through
 `src/_subprocess_runner.py`: `RLIMIT_AS` as headroom above the child's own address
 space, on a small pool of its own), and never let jsonschema fetch a `$ref` from a URL. Do not
 answer with a hand-rolled "safe regex" check: `^(a+)+$` and its relatives are not the only
 way a schema costs unbounded time (a `$ref` chain over `anyOf` needs no regex at all).
+
+Whose schema it is does not matter, only that it is not ours. The two callers today are a
+`response_format` schema (`app/chat/structured_output.py`) and an upstream MCP server's tool
+`outputSchema`, which the MCP SDK checks with `jsonschema.validate` in the calling process
+unless told otherwise (`mcp/client/session.py::_validate_tool_result`, default registry, on the
+event loop): every session the connector opens is a
+`connectors/mcp/bounded_session.py::BoundedClientSession`, whose one override hands that check
+to `src/schema_evaluation.py`, and `tests/test_mcp_output_schema_bound.py` fails on a module that
+builds the SDK's `ClientSession` itself. A new caller of a schema it did not write goes through
+`src.schema_evaluation.evaluate` / `evaluate_async` and does not import `jsonschema` for it.
 
 Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
 `(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was

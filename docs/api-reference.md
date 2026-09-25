@@ -5288,6 +5288,21 @@ routing note) redeems the code and redirects to `/me/connections`; `DELETE
 .../oauth/connection` drops the caller's stored token. `agnes mcp connect` /
 `agnes mcp disconnect` are the CLI equivalents.
 
+A tool that declares an `outputSchema` is held to it: the result's `structuredContent` is
+checked against the schema the upstream published in its own `tools/list`, and a result that does
+not satisfy it fails the call (`502 upstream call failed: RuntimeError: Invalid structured content
+returned by tool …`), as does a schema that is not valid JSON Schema (`Invalid schema for tool …`).
+That schema is the upstream's code, so it is never evaluated in the API process
+(`src/schema_evaluation.py`, through `connectors/mcp/bounded_session.py`): a separate process,
+killed after about 5 seconds and capped in memory (Linux), that resolves nothing outside the
+schema it was given. A schema that has not finished by then, outgrows its allowance, or refers to
+a document outside itself by URL or `file:` path (`#/$defs/…`, `$anchor` and `$id` still
+resolve), and a result too large to be checked in that time (on the order of 20 MB of JSON), fail
+the call the same way: `502 upstream call failed: RuntimeError: Could not check the structured
+content returned by tool … against its output schema: <reason>`. The check covers the passthrough
+route below, the SSE and Streamable-HTTP MCP transports, and scheduled materialization; a tool
+that declares no schema, and a result the upstream flags as an error, cost no evaluation.
+
 - /api/mcp/oauth-client/callback
 - /api/mcp/passthrough/tools
 - /api/mcp/passthrough/tools/{tool_id}/call
