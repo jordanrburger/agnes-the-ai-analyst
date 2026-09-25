@@ -43,6 +43,40 @@ from src.mcp_tooling import (
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
 
+def _path_segment(value: object) -> str:
+    """Percent-encode ONE caller-controlled URL path segment.
+
+    Every foundation tool builds its request as an f-string over ``base_url``
+    and the tool's own arguments, and an LLM-controlled argument interpolated
+    raw is a path-traversal primitive: ``job_status(job_id="../admin/users")``
+    became ``GET /api/jobs/../admin/users``, which httpx's URL parser (RFC
+    3986 §5.2.4 dot-segment removal) collapses to ``GET /api/admin/users``
+    with the caller's own bearer token — a tool declared ``read_only`` and
+    scoped to one resource turned into "GET any server path as the caller".
+    ``_library_path`` closed this for the Library tools; this helper is the
+    one place every other interpolated segment in the file goes through.
+
+    ``quote(value, safe="")`` alone is not enough: ``.`` is in ``quote()``'s
+    hardcoded always-safe set (``safe=`` can only ADD characters), so a
+    segment that is exactly ``.`` or ``..`` survives quoting verbatim and
+    still gets normalized away. Those two are spelled ``%2E``/``%2E%2E`` by
+    hand: the wire request then never carries dot-segment syntax for httpx
+    or any proxy to collapse, while FastAPI decodes ``%2E`` back to ``.``
+    when it reads the path parameter, so a legitimate id that happens to be
+    ``.`` round-trips unchanged and the route answers 404/400 for it as it
+    would for any unknown id — never another route.
+
+    Non-string values (a version ``number``) are stringified first; a segment
+    that legitimately contains ``/`` (a curated plugin's ``<mid>/<name>``,
+    a metric's ``<category>/<name>``) is encoded per ``/``-delimited
+    component by the caller, never as one string with ``/`` left safe.
+    """
+    raw = str(value)
+    if raw in (".", ".."):
+        return raw.replace(".", "%2E")
+    return quote(raw, safe="")
+
+
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
     """``raise_for_status()`` that keeps the response body in the message.
 
@@ -1336,7 +1370,7 @@ def register_foundation_tools(
             params["q"] = q
         async with httpx.AsyncClient() as c:
             detail_r = await c.get(
-                f"{base_url}/api/collections/{collection_id}",
+                f"{base_url}/api/collections/{_path_segment(collection_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -1344,7 +1378,7 @@ def register_foundation_tools(
             detail = detail_r.json()
 
             files_r = await c.get(
-                f"{base_url}/api/collections/{collection_id}/files",
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/files",
                 headers=headers_fn(),
                 params=params,
                 timeout=30,
@@ -1699,7 +1733,7 @@ def register_foundation_tools(
         # start a query or a fragment and silently truncate the request, and
         # nothing in `MetricCreate.id` or the YAML importer rejects them
         # (caught in review on this PR).
-        quoted = quote(metric_id.lstrip("/"), safe="/")
+        quoted = "/".join(_path_segment(part) for part in metric_id.lstrip("/").split("/"))
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -1790,7 +1824,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/semantic-models/{slug}.yaml",
+                f"{base_url}/api/semantic-models/{_path_segment(slug)}.yaml",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -2079,7 +2113,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/collections/{collection_id}/files/{file_id}/preview",
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/files/{_path_segment(file_id)}/preview",
                 params={"offset": offset},
                 headers=headers_fn(),
                 timeout=30,
@@ -2101,7 +2135,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/collections/{collection_id}/files/{file_id}/reingest",
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/files/{_path_segment(file_id)}/reingest",
                 json={},
                 headers=headers_fn(),
                 timeout=30,
@@ -2145,7 +2179,7 @@ def register_foundation_tools(
             body["description"] = description
         async with httpx.AsyncClient() as c:
             r = await c.patch(
-                f"{base_url}/api/collections/{collection_id}",
+                f"{base_url}/api/collections/{_path_segment(collection_id)}",
                 json=body,
                 headers=headers_fn(),
                 timeout=30,
@@ -2560,7 +2594,7 @@ def register_foundation_tools(
         sql_flavor and where_dialect_hints where relevant.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/v2/schema/{table_id}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/v2/schema/{_path_segment(table_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -2584,10 +2618,10 @@ def register_foundation_tools(
         """
         rows = min(max(1, rows), 50)
         async with httpx.AsyncClient() as c:
-            rs = await c.get(f"{base_url}/api/v2/schema/{table_id}", headers=headers_fn(), timeout=30)
+            rs = await c.get(f"{base_url}/api/v2/schema/{_path_segment(table_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(rs)
             rm = await c.get(
-                f"{base_url}/api/v2/sample/{table_id}",
+                f"{base_url}/api/v2/sample/{_path_segment(table_id)}",
                 headers=headers_fn(),
                 params={"n": rows},
                 timeout=30,
@@ -2889,15 +2923,8 @@ def register_foundation_tools(
         whole string at once — one dot-segment component must not escape
         just because its neighbours in the same `item_id` are ordinary text.
         """
-        from urllib.parse import quote
-
-        def _segment(raw: str) -> str:
-            if raw in (".", ".."):
-                return raw.replace(".", "%2E")
-            return quote(raw, safe="")
-
-        kind_enc = _segment(kind)
-        item_enc = "/".join(_segment(part) for part in item_id.split("/"))
+        kind_enc = _path_segment(kind)
+        item_enc = "/".join(_path_segment(part) for part in item_id.split("/"))
         return f"{kind_enc}/{item_enc}"
 
     @tool(read_only=True)
@@ -3097,7 +3124,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/stack/subscription/{resource_type}/{resource_id}",
+                f"{base_url}/api/stack/subscription/{_path_segment(resource_type)}/{_path_segment(resource_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -3142,7 +3169,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/stack/artefacts/{corpus_id}",
+                f"{base_url}/api/stack/artefacts/{_path_segment(corpus_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -3162,7 +3189,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/stack/artefacts/{corpus_id}",
+                f"{base_url}/api/stack/artefacts/{_path_segment(corpus_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -3187,7 +3214,7 @@ def register_foundation_tools(
             raise ValueError("vote must be 1, -1, or 0")
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/store/entities/{entity_id}/rate",
+                f"{base_url}/api/store/entities/{_path_segment(entity_id)}/rate",
                 json={"vote": vote},
                 headers=headers_fn(),
                 timeout=30,
@@ -3214,7 +3241,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/store/entities/{entity_id}/status",
+                f"{base_url}/api/store/entities/{_path_segment(entity_id)}/status",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -3288,7 +3315,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/store/entities/{entity_id}/markdown",
+                f"{base_url}/api/store/entities/{_path_segment(entity_id)}/markdown",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -3330,7 +3357,7 @@ def register_foundation_tools(
             payload["category"] = category
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/store/entities/{entity_id}/from-markdown",
+                f"{base_url}/api/store/entities/{_path_segment(entity_id)}/from-markdown",
                 json=payload,
                 headers=headers_fn(),
                 timeout=60,
@@ -3445,9 +3472,9 @@ def register_foundation_tools(
         """
         source, part1, part2 = _split_marketplace_id(item_id)
         if source == "curated":
-            path = f"/api/marketplace/curated/{part1}/{part2}"
+            path = f"/api/marketplace/curated/{_path_segment(part1)}/{_path_segment(part2)}"
         else:
-            path = f"/api/marketplace/flea/{part1}/detail"
+            path = f"/api/marketplace/flea/{_path_segment(part1)}/detail"
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -3473,9 +3500,9 @@ def register_foundation_tools(
         """
         source, part1, part2 = _split_marketplace_id(item_id)
         if source == "curated":
-            path = f"/api/marketplace/curated/{part1}/{part2}/install"
+            path = f"/api/marketplace/curated/{_path_segment(part1)}/{_path_segment(part2)}/install"
         else:
-            path = f"/api/store/entities/{part1}/install"
+            path = f"/api/store/entities/{_path_segment(part1)}/install"
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}{path}", json={}, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -3498,9 +3525,9 @@ def register_foundation_tools(
         """
         source, part1, part2 = _split_marketplace_id(item_id)
         if source == "curated":
-            path = f"/api/marketplace/curated/{part1}/{part2}/install"
+            path = f"/api/marketplace/curated/{_path_segment(part1)}/{_path_segment(part2)}/install"
         else:
-            path = f"/api/store/entities/{part1}/install"
+            path = f"/api/store/entities/{_path_segment(part1)}/install"
         async with httpx.AsyncClient() as c:
             r = await c.delete(f"{base_url}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -3569,7 +3596,7 @@ def register_foundation_tools(
             }
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/store/entities/{entity_id}",
+                f"{base_url}/api/store/entities/{_path_segment(entity_id)}",
                 data=data,
                 headers=headers_fn(),
                 timeout=30,
@@ -3592,7 +3619,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/store/entities/{entity_id}",
+                f"{base_url}/api/store/entities/{_path_segment(entity_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -3764,7 +3791,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/admin/contributed-skills/{name}",
+                f"{base_url}/api/admin/contributed-skills/{_path_segment(name)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -4175,7 +4202,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/admin/semantic-model/coverage/tags/{tag_id}",
+                f"{base_url}/api/admin/semantic-model/coverage/tags/{_path_segment(tag_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -4267,7 +4294,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/admin/semantic-layer/mutes/{mute_id}",
+                f"{base_url}/api/admin/semantic-layer/mutes/{_path_segment(mute_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -4411,7 +4438,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/admin/semantic-sources/{source_id}/sync",
+                f"{base_url}/api/admin/semantic-sources/{_path_segment(source_id)}/sync",
                 headers=headers_fn(),
                 # A sync clones a repository or queries an upstream system;
                 # the CLI gives it room and so does this.
@@ -4443,7 +4470,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/admin/semantic-sources/{source_id}",
+                f"{base_url}/api/admin/semantic-sources/{_path_segment(source_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -4475,7 +4502,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/admin/semantic-models/{model_ref}/detach",
+                f"{base_url}/api/admin/semantic-models/{_path_segment(model_ref)}/detach",
                 json={"confirm_detach": confirm_detach},
                 headers=headers_fn(),
                 timeout=30,
@@ -4508,7 +4535,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/admin/semantic-models/{model_ref}/reattach",
+                f"{base_url}/api/admin/semantic-models/{_path_segment(model_ref)}/reattach",
                 json={"confirm_reattach": confirm_reattach},
                 headers=headers_fn(),
                 timeout=30,
@@ -4540,7 +4567,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/admin/semantic-models/{slug}/packages",
+                f"{base_url}/api/admin/semantic-models/{_path_segment(slug)}/packages",
                 json={"package_id": package_id},
                 headers=headers_fn(),
                 timeout=30,
@@ -4571,7 +4598,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/admin/semantic-models/{slug}/packages/{package_id}",
+                f"{base_url}/api/admin/semantic-models/{_path_segment(slug)}/packages/{_path_segment(package_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -4705,7 +4732,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/admin/semantic-feedback/{feedback_id}/resolve",
+                f"{base_url}/api/admin/semantic-feedback/{_path_segment(feedback_id)}/resolve",
                 json={"resolution_note": resolution_note or None},
                 headers=headers_fn(),
                 timeout=30,
@@ -4729,9 +4756,7 @@ def register_foundation_tools(
         saw no id at all (#2402). Percent-encoding what is
         left also keeps a stray `/` or `?` from re-shaping the request.
         """
-        from urllib.parse import quote
-
-        return quote(str(issue_id).strip().lstrip("#"), safe="")
+        return _path_segment(str(issue_id).strip().lstrip("#"))
 
     @tool(read_only=False, idempotent=False)
     async def report_issue(
@@ -5011,7 +5036,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/admin/knowledge-digests/{digest_id}",
+                f"{base_url}/api/admin/knowledge-digests/{_path_segment(digest_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -5096,7 +5121,7 @@ def register_foundation_tools(
             payload["source_corpus_ids"] = source_corpus_ids
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/admin/knowledge-digests/{digest_id}",
+                f"{base_url}/api/admin/knowledge-digests/{_path_segment(digest_id)}",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -5121,7 +5146,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/admin/knowledge-digests/{digest_id}",
+                f"{base_url}/api/admin/knowledge-digests/{_path_segment(digest_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -5198,7 +5223,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/mcp/sources/{source_id}/my-secret/test",
+                f"{base_url}/api/mcp/sources/{_path_segment(source_id)}/my-secret/test",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -5260,7 +5285,7 @@ def register_foundation_tools(
         Requires an admin PAT. 404 if the job doesn't exist.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/jobs/{job_id}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/jobs/{_path_segment(job_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5554,7 +5579,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/agents/{agent_id}/builder/engine-reply",
+                f"{base_url}/api/agents/{_path_segment(agent_id)}/builder/engine-reply",
                 json={"patch": patch},
                 headers=headers_fn(),
                 timeout=30,
@@ -5618,7 +5643,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/v1/agents/{slug}/responses",
+                f"{base_url}/api/v1/agents/{_path_segment(slug)}/responses",
                 json={"input": prompt, "timeout_s": timeout_s},
                 headers=headers_fn(),
                 timeout=timeout_s + 10,
@@ -5654,7 +5679,7 @@ def register_foundation_tools(
         for you. Mirrors ``GET /api/v1/jobs/{job_id}``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/v1/jobs/{job_id}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/v1/jobs/{_path_segment(job_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5685,7 +5710,7 @@ def register_foundation_tools(
         params: dict[str, Any] = {"period": period} if period else {}
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/usage",
+                f"{base_url}/api/v1/agents/{_path_segment(slug)}/usage",
                 headers=headers_fn(),
                 params=params,
                 timeout=30,
@@ -5739,7 +5764,9 @@ def register_foundation_tools(
         if cursor:
             params["cursor"] = cursor
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs", params=params, headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5759,7 +5786,11 @@ def register_foundation_tools(
         ``agnes agent run show``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5807,7 +5838,7 @@ def register_foundation_tools(
             body["note"] = note
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/v1/agents/{slug}/runs/{run_id}/outcome",
+                f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}/outcome",
                 json=body,
                 headers=headers_fn(),
                 timeout=30,
@@ -5891,7 +5922,7 @@ def register_foundation_tools(
         Mirrors ``GET /api/data-apps/{slug}`` and ``agnes app show``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/data-apps/{slug}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5924,7 +5955,7 @@ def register_foundation_tools(
             payload["mode"] = mode
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{slug}/deploy",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/deploy",
                 json=payload,
                 headers=headers_fn(),
                 timeout=60,
@@ -5989,7 +6020,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{slug}/drafts",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/drafts",
                 headers=headers_fn(),
                 json={"branch": branch},
                 timeout=60,
@@ -6017,7 +6048,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.request(
                 "DELETE",
-                f"{base_url}/api/data-apps/{slug}/drafts/{draft_slug}",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/drafts/{_path_segment(draft_slug)}",
                 headers=headers_fn(),
                 timeout=60,
             )
@@ -6055,7 +6086,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{slug}/git-credential",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/git-credential",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -6075,7 +6106,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/data-apps/{slug}/logs",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/logs",
                 headers=headers_fn(),
                 params={"tail": tail},
                 timeout=30,
@@ -6103,7 +6134,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.patch(
-                f"{base_url}/api/data-apps/{slug}",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}",
                 json={"description": description},
                 headers=headers_fn(),
                 timeout=30,
@@ -6169,7 +6200,7 @@ def register_foundation_tools(
         and ``agnes app share <slug>``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/sharing/data_app/{slug}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/sharing/data_app/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             state = r.json()
         available = await _fetch_share_groups()
@@ -6216,7 +6247,7 @@ def register_foundation_tools(
             group_ids.append("everyone")
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/sharing/data_app/{slug}",
+                f"{base_url}/api/sharing/data_app/{_path_segment(slug)}",
                 json={"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
@@ -6255,7 +6286,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.patch(
-                f"{base_url}/api/data-apps/{slug}",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}",
                 json={"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
@@ -6301,7 +6332,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.patch(
-                f"{base_url}/api/data-apps/{slug}",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}",
                 json={"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
@@ -6322,7 +6353,7 @@ def register_foundation_tools(
         and ``agnes app tables list``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/data-apps/{slug}/tables", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}/tables", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -6358,7 +6389,7 @@ def register_foundation_tools(
             payload["description"] = description
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/data-apps/{slug}/tables/{table}",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/tables/{_path_segment(table)}",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -6393,7 +6424,7 @@ def register_foundation_tools(
             body["idempotency_key"] = idempotency_key
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{slug}/tables/{table}/rows",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/tables/{_path_segment(table)}/rows",
                 json=body,
                 headers=headers_fn(),
                 timeout=60,
@@ -6419,7 +6450,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.request(
                 "DELETE",
-                f"{base_url}/api/data-apps/{slug}/tables/{table}",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/tables/{_path_segment(table)}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -6472,7 +6503,7 @@ def register_foundation_tools(
 
         try:
             async with httpx.AsyncClient() as c:
-                r = await c.get(f"{base_url}/api/data-apps/{slug}", headers=headers_fn(), timeout=30)
+                r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
             if r.status_code != 200:
@@ -6541,7 +6572,7 @@ def register_foundation_tools(
             return {"render": "data_app_preview", "slug": slug, "url": None}
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{slug}/preview-grant",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/preview-grant",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -6613,7 +6644,7 @@ def register_foundation_tools(
         error) if data apps are disabled on this instance.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/data-apps/{slug}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
             _raise_for_status_with_detail(r)
@@ -6657,7 +6688,9 @@ def register_foundation_tools(
             return token
         try:
             async with httpx.AsyncClient() as c:
-                r = await c.get(f"{base_url}/api/artifacts/by-share/{token}", headers=headers_fn(), timeout=30)
+                r = await c.get(
+                    f"{base_url}/api/artifacts/by-share/{_path_segment(token)}", headers=headers_fn(), timeout=30
+                )
             found = r.json().get("id") if r.status_code == 200 else None
         except Exception:  # a bare token falls back to being the id
             if kind == "share":
@@ -6815,7 +6848,7 @@ def register_foundation_tools(
         _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{artifact_id}/versions",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/versions",
                 json=payload,
                 headers=headers_fn(),
                 timeout=60,
@@ -6845,7 +6878,7 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{artifact_id}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -6947,7 +6980,7 @@ def register_foundation_tools(
             payload["tags"] = tags
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/artifacts/{artifact_id}/tags",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/tags",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -6993,13 +7026,15 @@ def register_foundation_tools(
             payload["keywords"] = keywords
         async with httpx.AsyncClient() as c:
             if number is None:
-                head = await c.get(f"{base_url}/api/artifacts/{artifact_id}", headers=headers_fn(), timeout=30)
+                head = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
                 _raise_for_status_with_detail(head)
                 number = head.json().get("head_version")
                 if number is None:
                     raise ValueError("this artifact has no live version yet — pass `number` explicitly")
             r = await c.patch(
-                f"{base_url}/api/artifacts/{artifact_id}/versions/{number}/summary",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/versions/{_path_segment(number)}/summary",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -7034,14 +7069,16 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             if number is None:
-                head = await c.get(f"{base_url}/api/artifacts/{artifact_id}", headers=headers_fn(), timeout=30)
+                head = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
                 _raise_for_status_with_detail(head)
                 number = head.json().get("head_version")
                 if number is None:
                     raise ValueError("this artifact has no live version yet — pass `number` explicitly")
             # One model call server-side, bounded by its own budget (~60 s).
             r = await c.post(
-                f"{base_url}/api/artifacts/{artifact_id}/versions/{number}/summary/suggest",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/versions/{_path_segment(number)}/summary/suggest",
                 json={},
                 headers=headers_fn(),
                 timeout=120,
@@ -7051,7 +7088,7 @@ def register_foundation_tools(
             if not apply:
                 return suggestion
             r = await c.patch(
-                f"{base_url}/api/artifacts/{artifact_id}/versions/{number}/summary",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/versions/{_path_segment(number)}/summary",
                 json={
                     "summary": suggestion.get("summary"),
                     "keywords": suggestion.get("keywords") or [],
@@ -7082,9 +7119,11 @@ def register_foundation_tools(
         and ``agnes artifact versions`` / ``agnes artifact show --version N``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        path = f"/versions/{number}" if number is not None else "/versions"
+        path = f"/versions/{_path_segment(number)}" if number is not None else "/versions"
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{artifact_id}{path}", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}{path}", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -7117,7 +7156,7 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/artifacts/{artifact_id}/diff/{a}..{b}",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/diff/{_path_segment(a)}..{_path_segment(b)}",
                 params={"fmt": format},
                 headers=headers_fn(),
                 timeout=30,
@@ -7169,7 +7208,7 @@ def register_foundation_tools(
             params["version"] = version
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/artifacts/{artifact_id}/comments",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/comments",
                 params=params,
                 headers=headers_fn(),
                 timeout=30,
@@ -7190,7 +7229,9 @@ def register_foundation_tools(
         ``agnes artifact comments --thread <id>``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("get", f"/api/artifacts/{artifact_id}/comments/{thread_id}")
+        return await _artifact_call(
+            "get", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}"
+        )
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")
@@ -7245,7 +7286,7 @@ def register_foundation_tools(
             payload["title"] = title
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{artifact_id}/comments",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/comments",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -7293,7 +7334,9 @@ def register_foundation_tools(
         available = await _fetch_share_groups()
         resolved = _resolve_share_group_ids([group_id], available)[0]
         async with httpx.AsyncClient() as c:
-            sr = await c.get(f"{base_url}/api/sharing/artifact/{artifact_id}", headers=headers_fn(), timeout=30)
+            sr = await c.get(
+                f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(sr)
             state = sr.json()
             group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved]))
@@ -7303,7 +7346,7 @@ def register_foundation_tools(
             else:
                 levels[resolved] = stored
             r = await c.put(
-                f"{base_url}/api/sharing/artifact/{artifact_id}",
+                f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}",
                 json={"group_ids": group_ids, "levels": levels},
                 headers=headers_fn(),
                 timeout=30,
@@ -7335,7 +7378,9 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{artifact_id}/data", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -7358,7 +7403,9 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
-            r = await c.post(f"{base_url}/api/artifacts/{artifact_id}/data/refresh", headers=headers_fn(), timeout=30)
+            r = await c.post(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/refresh", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -7409,14 +7456,16 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             if fields:
                 r = await c.put(
-                    f"{base_url}/api/artifacts/{artifact_id}/data-settings",
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data-settings",
                     json=fields,
                     headers=headers_fn(),
                     timeout=30,
                 )
             else:
                 r = await c.get(
-                    f"{base_url}/api/artifacts/{artifact_id}/data-settings", headers=headers_fn(), timeout=30
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data-settings",
+                    headers=headers_fn(),
+                    timeout=30,
                 )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -7435,7 +7484,9 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/artifacts/{artifact_id}/reads", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/reads", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -7467,7 +7518,7 @@ def register_foundation_tools(
         payload = {"url": url, "events": events or ["read", "version", "comment"]}
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{artifact_id}/webhooks",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/webhooks",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -7499,7 +7550,7 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/webhooks/{_path_segment(webhook_id)}/test",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -7514,9 +7565,7 @@ def register_foundation_tools(
     _WATCH_CHANNELS = "/api/me/artifact-watch-channels"
 
     def _channel_path(channel: str) -> str:
-        from urllib.parse import quote
-
-        return f"{base_url}{_WATCH_CHANNELS}/{quote(channel, safe='')}"
+        return f"{base_url}{_WATCH_CHANNELS}/{_path_segment(channel)}"
 
     @tool(read_only=False, title="Test Artifact Webhook URL")
     async def artifact_webhook_test_url(artifact_id: str, url: str) -> dict:
@@ -7538,7 +7587,7 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{artifact_id}/webhooks/test-url",
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/webhooks/test-url",
                 json={"url": url},
                 headers=headers_fn(),
                 timeout=30,
@@ -7715,7 +7764,10 @@ def register_foundation_tools(
             payload["events"] = events
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/artifacts/{artifact_id}/watches", json=payload, headers=headers_fn(), timeout=30
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/watches",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -7735,7 +7787,9 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             if artifact_id:
                 artifact_id = await _artifact_id(artifact_id)
-                r = await c.get(f"{base_url}/api/artifacts/{artifact_id}/watches", headers=headers_fn(), timeout=30)
+                r = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/watches", headers=headers_fn(), timeout=30
+                )
             else:
                 r = await c.get(f"{base_url}/api/me/artifact-watches", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -7755,7 +7809,9 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.delete(
-                f"{base_url}/api/artifacts/{artifact_id}/watches/{watch_id}", headers=headers_fn(), timeout=30
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/watches/{_path_segment(watch_id)}",
+                headers=headers_fn(),
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return {"ok": True, "removed": watch_id}
@@ -7795,7 +7851,7 @@ def register_foundation_tools(
         404 ``design_system_not_found`` for an unknown ref.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/design-systems/{ref}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/design-systems/{_path_segment(ref)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -7848,7 +7904,7 @@ def register_foundation_tools(
         if group_ids is None and not clear:
             async with httpx.AsyncClient() as c:
                 r = await c.get(
-                    f"{base_url}/api/admin/service-accounts/{service_account_id}/artifact-audience",
+                    f"{base_url}/api/admin/service-accounts/{_path_segment(service_account_id)}/artifact-audience",
                     headers=headers_fn(),
                     timeout=30,
                 )
@@ -7857,7 +7913,7 @@ def register_foundation_tools(
         payload = {"group_ids": None if clear else (group_ids or [])}
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/admin/service-accounts/{service_account_id}/artifact-audience",
+                f"{base_url}/api/admin/service-accounts/{_path_segment(service_account_id)}/artifact-audience",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -7942,12 +7998,12 @@ def register_foundation_tools(
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(
-                "put", f"/api/artifacts/{artifact_id}/visibility", json={"visibility": visibility}
+                "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json={"visibility": visibility}
             )
         if fields:
-            result = await _artifact_call("patch", f"/api/artifacts/{artifact_id}", json=fields)
+            result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
         if result is None:
-            result = await _artifact_call("get", f"/api/artifacts/{artifact_id}")
+            result = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}")
         return result
 
     @tool(read_only=True, title="Get Artifact Sharing")
@@ -7965,7 +8021,7 @@ def register_foundation_tools(
         (no flags).
         """
         artifact_id = await _artifact_id(artifact_id)
-        state = await _artifact_call("get", f"/api/sharing/artifact/{artifact_id}")
+        state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         available = await _fetch_share_groups()
         return {**_share_state_dict(state, available), "levels": dict(state.get("levels") or {})}
 
@@ -7988,11 +8044,13 @@ def register_foundation_tools(
         if group_id != "everyone":
             available = await _fetch_share_groups()
             resolved = _resolve_share_group_ids([group_id], available)[0]
-        state = await _artifact_call("get", f"/api/sharing/artifact/{artifact_id}")
+        state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         group_ids = [g for g in (state.get("group_ids") or []) if g != resolved]
         levels = {g: lv for g, lv in (state.get("levels") or {}).items() if g != resolved}
         return await _artifact_call(
-            "put", f"/api/sharing/artifact/{artifact_id}", json={"group_ids": group_ids, "levels": levels}
+            "put",
+            f"/api/sharing/artifact/{_path_segment(artifact_id)}",
+            json={"group_ids": group_ids, "levels": levels},
         )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Password")
@@ -8017,8 +8075,10 @@ def register_foundation_tools(
             raise ValueError("pass exactly one of `password` or `clear=True`")
         artifact_id = await _artifact_id(artifact_id)
         if clear:
-            return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/password")
-        return await _artifact_call("put", f"/api/artifacts/{artifact_id}/password", json={"password": password})
+            return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}/password")
+        return await _artifact_call(
+            "put", f"/api/artifacts/{_path_segment(artifact_id)}/password", json={"password": password}
+        )
 
     @tool(read_only=False, destructive=True, title="Update Artifact Link (Rotate)")
     async def artifact_rotate_link(artifact_id: str) -> dict:
@@ -8034,7 +8094,7 @@ def register_foundation_tools(
         ``POST /api/artifacts/{id}/rotate-link`` and ``agnes artifact rotate-link``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("post", f"/api/artifacts/{artifact_id}/rotate-link")
+        return await _artifact_call("post", f"/api/artifacts/{_path_segment(artifact_id)}/rotate-link")
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact (Move to Trash)")
     async def artifact_trash(artifact_id: str) -> dict:
@@ -8047,7 +8107,7 @@ def register_foundation_tools(
         ``agnes artifact trash``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}")
+        return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}")
 
     @tool(read_only=False, idempotent=True, title="Remove Artifact from Trash (Restore)")
     async def artifact_restore(artifact_id: str) -> dict:
@@ -8060,7 +8120,7 @@ def register_foundation_tools(
         and ``agnes artifact restore``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("post", f"/api/artifacts/{artifact_id}/restore")
+        return await _artifact_call("post", f"/api/artifacts/{_path_segment(artifact_id)}/restore")
 
     @tool(read_only=False, destructive=True, title="Delete Artifact Permanently (Purge)")
     async def artifact_purge(artifact_id: str, confirm: bool = False) -> dict:
@@ -8080,7 +8140,7 @@ def register_foundation_tools(
         if not confirm:
             raise ValueError("purging is irreversible — pass confirm=True once the user has confirmed")
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/purge")
+        return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}/purge")
 
     @tool(read_only=False, destructive=True, title="Delete Artifact Version")
     async def artifact_version_delete(artifact_id: str, number: int) -> dict:
@@ -8094,7 +8154,9 @@ def register_foundation_tools(
         ``DELETE /api/artifacts/{id}/versions/{number}`` and ``agnes artifact delete-version``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/versions/{number}")
+        return await _artifact_call(
+            "delete", f"/api/artifacts/{_path_segment(artifact_id)}/versions/{_path_segment(number)}"
+        )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Head Version")
     async def artifact_pin_head(artifact_id: str, version: int | None = None) -> dict:
@@ -8110,7 +8172,7 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         body: dict[str, Any] = {"mode": "latest"} if version is None else {"mode": "pinned", "number": version}
-        return await _artifact_call("put", f"/api/artifacts/{artifact_id}/head", json=body)
+        return await _artifact_call("put", f"/api/artifacts/{_path_segment(artifact_id)}/head", json=body)
 
     @tool(read_only=False, title="Add Artifact Comment Reply")
     async def artifact_comment_reply(artifact_id: str, thread_id: str, body: str) -> dict:
@@ -8130,7 +8192,9 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call(
-            "post", f"/api/artifacts/{artifact_id}/comments/{thread_id}/replies", json={"body": body}
+            "post",
+            f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}/replies",
+            json={"body": body},
         )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Comment Status")
@@ -8167,7 +8231,9 @@ def register_foundation_tools(
             payload["addressed_in_version"] = addressed_in_version
         if note is not None:
             payload["note"] = note
-        return await _artifact_call("patch", f"/api/artifacts/{artifact_id}/comments/{thread_id}", json=payload)
+        return await _artifact_call(
+            "patch", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}", json=payload
+        )
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Comment Thread")
     async def artifact_comment_delete(artifact_id: str, thread_id: str) -> dict:
@@ -8182,7 +8248,9 @@ def register_foundation_tools(
         ``agnes artifact comment --thread <id> --delete``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/comments/{thread_id}")
+        return await _artifact_call(
+            "delete", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}"
+        )
 
     @tool(read_only=True, title="List Artifact Webhooks")
     async def artifact_webhook_list(artifact_id: str) -> dict:
@@ -8198,7 +8266,7 @@ def register_foundation_tools(
         from src.artifacts.service import public_webhook
 
         artifact_id = await _artifact_id(artifact_id)
-        body = await _artifact_call("get", f"/api/artifacts/{artifact_id}/webhooks")
+        body = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/webhooks")
         return {**body, "data": [public_webhook(w) for w in body.get("data") or []]}
 
     @tool(read_only=False, destructive=True, idempotent=True)
@@ -8214,7 +8282,9 @@ def register_foundation_tools(
         ``agnes artifact webhook remove``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call("delete", f"/api/artifacts/{artifact_id}/webhooks/{webhook_id}")
+        return await _artifact_call(
+            "delete", f"/api/artifacts/{_path_segment(artifact_id)}/webhooks/{_path_segment(webhook_id)}"
+        )
 
     @tool(read_only=True, title="List My Artifact Tags")
     async def artifact_tag_list() -> dict:
@@ -8255,7 +8325,9 @@ def register_foundation_tools(
         created = await _artifact_call("post", "/api/design-systems", json=meta)
         if bundle is None:
             return created
-        version = await _artifact_call("post", f"/api/design-systems/{created['id']}/versions", json={"bundle": bundle})
+        version = await _artifact_call(
+            "post", f"/api/design-systems/{_path_segment(created['id'])}/versions", json={"bundle": bundle}
+        )
         return {**created, "version": version}
 
     @tool(read_only=False, title="Add Design System Version")
@@ -8270,7 +8342,9 @@ def register_foundation_tools(
         Mirrors ``POST /api/design-systems/{ref}/versions`` and
         ``agnes design-system version``.
         """
-        return await _artifact_call("post", f"/api/design-systems/{ref}/versions", json={"bundle": bundle})
+        return await _artifact_call(
+            "post", f"/api/design-systems/{_path_segment(ref)}/versions", json={"bundle": bundle}
+        )
 
     @tool(read_only=False, title="Create Design System Fork")
     async def design_system_fork(ref: str, slug: str, name: str, description: str | None = None) -> dict:
@@ -8288,7 +8362,7 @@ def register_foundation_tools(
         body: dict[str, Any] = {"slug": slug, "name": name}
         if description is not None:
             body["description"] = description
-        return await _artifact_call("post", f"/api/design-systems/{ref}/fork", json=body)
+        return await _artifact_call("post", f"/api/design-systems/{_path_segment(ref)}/fork", json=body)
 
     @tool(read_only=False, destructive=True, idempotent=True)
     async def design_system_delete(ref: str, version: int | None = None) -> dict:
@@ -8304,7 +8378,9 @@ def register_foundation_tools(
         Returns ``{"ok": true}``. Mirrors ``DELETE /api/design-systems/{ref}``
         (``.../versions/{n}``) and ``agnes design-system delete [--version]``.
         """
-        path = f"/api/design-systems/{ref}" + (f"/versions/{version}" if version is not None else "")
+        path = f"/api/design-systems/{_path_segment(ref)}" + (
+            f"/versions/{_path_segment(version)}" if version is not None else ""
+        )
         return await _artifact_call("delete", path)
 
     @tool(read_only=False, idempotent=True, title="Add Starter Design Systems")
@@ -8344,7 +8420,7 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call(
             "post",
-            f"/api/admin/artifacts/{artifact_id}/transfer-ownership",
+            f"/api/admin/artifacts/{_path_segment(artifact_id)}/transfer-ownership",
             json={"new_owner_user_id": new_owner_user_id},
         )
 
@@ -8375,10 +8451,10 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         if rerun:
             return await _artifact_call(
-                "post", f"/api/artifacts/{artifact_id}/code-review/rerun", json={"version": version}
+                "post", f"/api/artifacts/{_path_segment(artifact_id)}/code-review/rerun", json={"version": version}
             )
         suffix = f"?version={int(version)}" if version is not None else ""
-        return await _artifact_call("get", f"/api/artifacts/{artifact_id}/code-review{suffix}")
+        return await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/code-review{suffix}")
 
     @tool(read_only=False, idempotent=True, title="Update Artifact Viewer Data Approval (Admin)")
     async def admin_artifacts_code_review(
@@ -8409,7 +8485,7 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call(
             "post",
-            f"/api/admin/artifacts/{artifact_id}/code-review",
+            f"/api/admin/artifacts/{_path_segment(artifact_id)}/code-review",
             json={"decision": decision, "reason": reason, "version": version},
         )
 
