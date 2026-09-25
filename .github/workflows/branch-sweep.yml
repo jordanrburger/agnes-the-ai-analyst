@@ -1,0 +1,47 @@
+name: Branch sweep
+
+# Weekly housekeeping: delete branches nobody is working on any more — the
+# branch of a PR merged or closed more than 7 days ago, and a branch with no
+# PR whose last commit is older than 30 days. A branch with an open PR is
+# never touched. Rules and restore instructions: scripts/ci/branch_sweep.py.
+# Scheduled runs delete for real; workflow_dispatch defaults to a dry-run.
+# The run summary lists every deleted branch with its head SHA.
+
+on:
+  schedule:
+    - cron: '0 5 * * 1'  # Mondays 05:00 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry-run only — list branches that would be deleted'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write        # delete branches
+  pull-requests: read    # read each branch's PRs
+
+concurrency:
+  group: branch-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      - name: Sweep
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
+        run: |
+          if [ "$APPLY" = "true" ]; then
+            python -m scripts.ci.branch_sweep --repo "$GITHUB_REPOSITORY" --apply
+          else
+            python -m scripts.ci.branch_sweep --repo "$GITHUB_REPOSITORY"
+          fi
