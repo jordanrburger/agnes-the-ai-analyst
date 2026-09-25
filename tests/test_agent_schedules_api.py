@@ -982,3 +982,26 @@ def test_an_edit_keeps_the_schedule_s_identity(owner_client):
         json={"name": "evening-briefing", "schedule": "daily 18:00", "prompt": "evening"},
     )
     assert resp.json()["id"] == created["id"]
+
+
+def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
+    """The WHOLE enqueued payload, pinned — so extracting the enqueue tail for
+    Run now (scheduled-agents UX plan, Task 8) provably changed nothing the
+    sweep sends."""
+    from src.repositories import jobs_repo
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    admin_client.post("/api/v1/agents/run-due")
+    row = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    job = jobs_repo().get(row["last_job_id"])
+
+    assert job["payload_json"] == {
+        "mode": "fresh",
+        "owner_user_id": "owner1",
+        "owner_email": "owner@test.com",
+        "agent_id": env["agent_id"],
+        "prompt": "invoke the briefing skill",
+        "metadata": {"trigger": "agent_schedule", "schedule_id": created["id"], "schedule_name": "morning-briefing"},
+        "response_format": None,
+    }

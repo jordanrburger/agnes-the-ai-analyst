@@ -315,7 +315,14 @@ async def delete_schedule(
 # ---------------------------------------------------------------------------
 
 
-def _open_run_for_schedule(row: Dict[str, Any], agent: Dict[str, Any], job_id: str, now: datetime) -> None:
+def _open_run_for_schedule(
+    row: Dict[str, Any],
+    agent: Dict[str, Any],
+    job_id: str,
+    now: datetime,
+    *,
+    triggered_by_user_id: Optional[str] = None,
+) -> Optional[str]:
     """Record an ``agent_runs`` row for a schedule tick that just enqueued.
 
     Opened at DISPATCH, not at completion, so a queued run is a visible run
@@ -330,15 +337,23 @@ def _open_run_for_schedule(row: Dict[str, Any], agent: Dict[str, Any], job_id: s
     be able to stop the run — the schedule has already claimed its tick and
     enqueued its job above, and ``last_status``/``last_job_id`` still carry
     the dispatch outcome exactly as they did before this table existed.
+
+    ``triggered_by_user_id`` is set only by Run now: the sweep's runs are
+    unattended and record nobody, which is what keeps them in the owner's
+    attention set while a Run now — watched by the person who clicked it —
+    stays out of it (``_ATTENTION_SQL``). Returns the run id, or None when
+    no row could be recorded.
     """
+    run_id = f"run_{uuid.uuid4().hex[:16]}"
     try:
         agent_runs_repo().open_run(
-            id=f"run_{uuid.uuid4().hex[:16]}",
+            id=run_id,
             agent_id=agent["id"],
             owner_user_id=agent["owner_user_id"],
             trigger_kind="schedule",
             prompt=row["prompt"],
             trigger_ref=row["id"],
+            triggered_by_user_id=triggered_by_user_id,
             job_id=job_id,
             started_at=now,
         )
@@ -346,13 +361,65 @@ def _open_run_for_schedule(row: Dict[str, Any], agent: Dict[str, Any], job_id: s
         logger.warning(
             "agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True
         )
-        return
+        return None
     # The job was enqueued BEFORE this row existed, and an enqueue wakes an
     # idle worker at once — so a short run can already be finished by now,
     # its close having found no row. See `reconcile_run_with_job`.
     from app.chat.agent_run_close import reconcile_run_with_job
 
     reconcile_run_with_job(job_id)
+    return run_id
+
+
+def _enqueue_schedule_job(
+    row: Dict[str, Any],
+    agent: Dict[str, Any],
+    owner: Dict[str, Any],
+    *,
+    idempotency_key: str,
+    manual: bool = False,
+) -> Dict[str, Any]:
+    """Enqueue one ``agent_response`` job for this schedule — the part of a
+    dispatch the sweep and Run now share. Raises on an enqueue failure; each
+    caller records that its own way.
+
+    Prompt-steering, exactly as the direct path does it
+    (`_create_agent_response_impl`, "Prompt-steering (C12)"): the worker
+    validates the final answer against `response_format` but never adds the
+    JSON directive itself -- only whoever enqueues the job does. Without it a
+    schedule's prose answer fails EVERY run with `schema_validation_failed`.
+    `row["prompt"]` stays what `agent_runs.prompt` records
+    (`_open_run_for_schedule`): the directive is transport, not authorship.
+    """
+    response_format = row.get("response_format")
+    prompt = row["prompt"]
+    if response_format is not None:
+        prompt = f"{prompt}\n\n{schema_directive(response_format)}"
+    metadata: Dict[str, Any] = {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]}
+    if manual:
+        # Nothing branches on this today; it says, in the job itself, that a
+        # person asked for this run rather than the cadence.
+        metadata["manual"] = True
+    return jobs_repo().enqueue(
+        _JOB_KIND,
+        {
+            "mode": "fresh",
+            "owner_user_id": agent["owner_user_id"],
+            "owner_email": owner["email"],
+            "agent_id": agent["id"],
+            "prompt": prompt,
+            "metadata": metadata,
+            # The schedule's OWN response_format — was hardcoded to None,
+            # which meant a scheduled run could never request structured
+            # output, so nothing durable ever survived between two runs of
+            # the same schedule. See
+            # app/chat/agent_run_close.py::close_agent_run_for_job for the
+            # read-back half: the validated answer this produces lands in
+            # agent_runs.outcome_json.
+            "response_format": response_format,
+        },
+        idempotency_key=idempotency_key,
+    )
 
 
 def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
@@ -436,40 +503,10 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     # `src.repositories.jobs.JobsRepository.enqueue`).
     idempotency_key = f"agent-schedule:{row['id']}:{int(now.timestamp() // 60)}"
     try:
-        # Prompt-steering, exactly as the direct path does it
-        # (`_create_agent_response_impl`, "Prompt-steering (C12)"): the worker
-        # validates the final answer against `response_format` but never adds
-        # the JSON directive itself -- only whoever enqueues the job does.
-        # Without it a schedule's prose answer fails EVERY run with
-        # `schema_validation_failed`. `row["prompt"]` stays what
-        # `agent_runs.prompt` records (`_open_run_for_schedule`): the directive
-        # is transport, not authorship. Inside the `try` so a malformed stored
-        # schema is recorded as `failed_enqueue` like any other dispatch error
-        # rather than escaping after the tick has already been claimed.
-        response_format = row.get("response_format")
-        prompt = row["prompt"]
-        if response_format is not None:
-            prompt = f"{prompt}\n\n{schema_directive(response_format)}"
-        job = jobs_repo().enqueue(
-            _JOB_KIND,
-            {
-                "mode": "fresh",
-                "owner_user_id": agent["owner_user_id"],
-                "owner_email": owner["email"],
-                "agent_id": agent["id"],
-                "prompt": prompt,
-                "metadata": {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]},
-                # The schedule's OWN response_format — was hardcoded to
-                # None, which meant a scheduled run could never request
-                # structured output, so nothing durable ever survived
-                # between two runs of the same schedule. See
-                # app/chat/agent_run_close.py::close_agent_run_for_job for
-                # the read-back half: the validated answer this produces
-                # lands in agent_runs.outcome_json.
-                "response_format": response_format,
-            },
-            idempotency_key=idempotency_key,
-        )
+        # Inside the `try` so a malformed stored schema is recorded as
+        # `failed_enqueue` like any other dispatch error rather than escaping
+        # after the tick has already been claimed.
+        job = _enqueue_schedule_job(row, agent, owner, idempotency_key=idempotency_key)
     except Exception:
         logger.exception("agent_schedule %s: enqueue failed", row["id"])
         repo.record_dispatch_result(row["id"], "failed_enqueue")
