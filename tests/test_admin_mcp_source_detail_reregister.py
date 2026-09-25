@@ -553,16 +553,19 @@ _AB = [
     {"tool_id": "s7.a", "original_name": "a_tool", "exposed_name": "crm_a"},
     {"tool_id": "s7.b", "original_name": "b_tool", "exposed_name": "crm_b"},
 ]
-_RELEASE_HINT = "one at a time"
+_RELEASE_HINT = "still holds one of those names"
 
 
-def test_a_swap_is_refused_because_the_second_request_can_fail(seeded_app):
+def test_a_swap_is_refused_before_anything_is_sent(seeded_app):
     """The requests go out one by one, so `a_tool` would take `crm_b` while `b_tool` still had it,
-    and a failure of the second request would leave two rows on one name. Nothing is sent."""
+    and a failure of the second request would leave two rows on one name."""
     res = _clash_run(seeded_app, [_row("a_tool", exposed="crm_b"), _row("b_tool", exposed="crm_a")], registered=_AB)
     assert res["calls"] == [], "a swap was sent"
-    kind, msg, _ms = res["toasts"][0]
+    kind, msg, ms = res["toasts"][0]
     assert kind == "error" and "crm_a" in msg and "crm_b" in msg and _RELEASE_HINT in msg, msg
+    # A swap cannot be done by saving one rename at a time; the message has to say how it can.
+    assert "temporary" in msg, msg
+    assert ms >= 14000, f"a two-sentence hint shown for {ms} ms cannot be read"
 
 
 @pytest.mark.parametrize("a_first", [True, False], ids=["taker-first", "leaver-first"])
@@ -573,6 +576,7 @@ def test_a_rename_into_a_name_another_row_is_giving_up_is_refused(seeded_app, a_
     assert res["calls"] == [], "a rename that relied on a later request was sent"
     msg = res["toasts"][0][1]
     assert "crm_b (b_tool and a_tool)" in msg and _RELEASE_HINT in msg, msg
+    assert msg.count("crm_b (") == 1, "one collision is listed once"
 
 
 def test_a_name_no_one_gives_up_gets_no_release_hint(seeded_app):
@@ -581,7 +585,36 @@ def test_a_name_no_one_gives_up_gets_no_release_hint(seeded_app):
     kept = _clash_run(seeded_app, [_row("a_tool", exposed="crm_b"), _row("b_tool", exposed="crm_b")], registered=_AB)
     twins = _clash_run(seeded_app, [_row("get-docs", exposed="crm_x"), _row("get.docs", exposed="crm_x")])
     for res in (held_elsewhere, kept, twins):
-        assert res["calls"] == [] and _RELEASE_HINT not in res["toasts"][0][1], res["toasts"]
+        _kind, msg, ms = res["toasts"][0]
+        assert res["calls"] == [] and _RELEASE_HINT not in msg and ms == 10000, res["toasts"]
+    # One collision is one entry, whichever row comes first and whoever keeps the name.
+    assert kept["toasts"][0][1].count("crm_b (") == 1, kept["toasts"]
+    assert twins["toasts"][0][1].count("crm_x (") == 1, twins["toasts"]
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [(("crm_a", "crm_b"), ("b_tool", "crm_b2")), (("crm_a", "crm_b2"), ("a_tool", "crm_b"))],
+        [
+            (("crm_a", "crm_b"), ("a_tool", "crm_tmp")),
+            (("crm_tmp", "crm_b"), ("b_tool", "crm_a")),
+            (("crm_tmp", "crm_a"), ("a_tool", "crm_b")),
+        ],
+    ],
+    ids=["chain-in-two-saves", "swap-in-three-saves"],
+)
+def test_the_way_out_the_hint_names_works(seeded_app, steps):
+    """The message tells the admin to save the renames one at a time, through a temporary name for
+    a swap. Each save here runs against the rows the previous one left, and each is sent."""
+    for (a, b), (tool, exposed) in steps:
+        registered = [
+            {"tool_id": "s7.a", "original_name": "a_tool", "exposed_name": a},
+            {"tool_id": "s7.b", "original_name": "b_tool", "exposed_name": b},
+        ]
+        res = _clash_run(seeded_app, [_row(tool, exposed=exposed)], registered=registered)
+        assert [c["method"] for c in res["calls"]] == ["PUT"], (tool, exposed, res["toasts"])
+        assert res["calls"][0]["body"]["exposed_name"] == exposed
 
 
 def test_renames_into_free_names_still_go_through(seeded_app):

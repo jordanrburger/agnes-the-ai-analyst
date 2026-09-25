@@ -1389,19 +1389,20 @@ async function saveTools() {
   // first of a passthrough pair is reachable by that name. The suggested name maps every
   // unsafe character to "_" and is cut at 64, so two different tools can suggest the same one.
   // The requests below go out one at a time and each can fail on its own, so a name is free
-  // only when no other registered tool holds it right now. A swap, or a rename into a name
-  // another row of this save is giving up, would leave two rows on one name whenever the
-  // request that releases it fails.
+  // only when no other registered tool of this source holds it right now (names are compared
+  // exactly). A swap, or a rename into a name another row of this save is giving up, would
+  // leave two rows on one name whenever the request that releases it fails.
   const owners = new Map((registered || []).map(t => [t.exposed_name, t.original_name]));
   const clashes = [];
   let givenUp = false;
   selections.forEach(sel => {
     const owner = owners.get(sel.exposed_name);
-    if (owner !== undefined && owner !== sel.original_name) {
+    if (owner === undefined) {
+      owners.set(sel.exposed_name, sel.original_name);
+    } else if (owner !== sel.original_name) {
       clashes.push(`${sel.exposed_name} (${owner} and ${sel.original_name})`);
       if (selections.some(o => o.original_name === owner && o.exposed_name !== sel.exposed_name)) givenUp = true;
     }
-    owners.set(sel.exposed_name, sel.original_name);
   });
   if (validationErrors.length || nameErrors.length || clashes.length) {
     const parts = [];
@@ -1417,10 +1418,13 @@ async function saveTools() {
     if (clashes.length) {
       parts.push(`Two tools would share one exposed name — rename one of them: ${clashes.join("; ")}.`);
       if (givenUp) {
-        parts.push("A name a tool in this save is giving up stays taken until that rename is saved, so save such renames one at a time.");
+        parts.push(
+          "A tool in this save still holds one of those names until its own rename is saved. " +
+          "Save that rename first, on its own; to swap two names, go through a temporary one.",
+        );
       }
     }
-    toast(parts.join(" "), "error", 10000);
+    toast(parts.join(" "), "error", givenUp ? 14000 : 10000);
     return;
   }
   if (!selections.length) {
