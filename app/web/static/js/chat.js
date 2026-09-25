@@ -10853,6 +10853,46 @@ const ChatAttachments = (() => {
     return true;
   }
 
+  /** Register a chip for a file the CALLER already uploaded — the "+" menu's
+   *  Data/Image/Document dialogs build their own FormData (extra fields the
+   *  paste path never sends: table registration, a picker-derived kind) and
+   *  POST it themselves, so this is the strip-side half of ``add()`` without
+   *  the fetch. Before this the dialogs showed only a toast on success: no
+   *  chip, nothing in the outgoing message's attachments — the upload had
+   *  genuinely happened (the agent could find it by listing ``uploads/``
+   *  itself) but nothing in the conversation ever said so (TEAG-211).
+   *
+   *  ``deliveryWarning`` is passed through so the same note renders under the
+   *  chip as for a paste, but ``warningShown`` starts true: the dialog's own
+   *  success handler already toasted it once, and ``settle()``'s "late
+   *  warning" catch-up must not repeat that.
+   *
+   *  Returns false (with the same toast ``add()`` shows) when the strip is
+   *  already full — the file is on the server either way, only the chip is
+   *  refused. */
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null }) {
+    if (_items.length >= MAX_ITEMS) {
+      showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+      return false;
+    }
+    _seq += 1;
+    _items.push({
+      id: `att-${_seq}`,
+      file: null,
+      uploadName,
+      kind,
+      status: "ready",
+      path,
+      error: null,
+      deliveryWarning,
+      warningShown: true,
+      previewUrl: null,
+      promise: null,
+    });
+    _render();
+    return true;
+  }
+
   function remove(id) {
     const item = _items.find((i) => i.id === id);
     if (item && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -11137,6 +11177,32 @@ const ChatAttachments = (() => {
     _coDrive = !!on;
   }
 
+  /** Refuse — with the SAME toast paste/drop show — and return true when this
+   *  conversation cannot take an attachment at all. The "+" menu dialogs call
+   *  this before uploading: without it a co-drive upload still succeeded
+   *  server-side (the file lands in the personal workspace, which the
+   *  co-session's ephemeral sandbox never mounts), and the outgoing message
+   *  then told the agent to read ``uploads/<name>`` from a sandbox that could
+   *  never reach it. */
+  function refuseIfCoDrive() {
+    return _refusedForCoDrive();
+  }
+
+  /** Refuse — with the SAME toast ``add()`` shows — and return true when the
+   *  strip is already at ``MAX_ITEMS``. The "+" menu dialogs call this BEFORE
+   *  uploading: ``addUploaded()`` already declines a chip past the cap, but
+   *  by the time a dialog calls it the file has already been POSTed and
+   *  saved server-side, and the dialog has already closed on the "success"
+   *  toast — so the sender is told it worked while the next message quietly
+   *  omits that file. Checking capacity first turns that into "can't add
+   *  more" up front, before any request is made, matching what happens when
+   *  the strip is already full for a paste or a drop. */
+  function refuseIfFull() {
+    if (_items.length < MAX_ITEMS) return false;
+    showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+    return true;
+  }
+
   /** The filename a §6 DIALOG upload should bind, sanitized the same way a
    *  pasted one is.
    *
@@ -11157,11 +11223,14 @@ const ChatAttachments = (() => {
 
   return {
     add,
+    addUploaded,
     count,
     take,
     restore,
     settle,
     setCoDrive,
+    refuseIfCoDrive,
+    refuseIfFull,
     composeText,
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
@@ -11512,14 +11581,23 @@ if (_recoveredDraftAttachments.length) {
   if (dataSubmitBtn) {
     dataSubmitBtn.addEventListener("click", async () => {
       if (!_dataFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(dataErrorEl);
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
       try {
+        const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _dataFile, ChatAttachments.uploadName(_dataFile));
+        fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
@@ -11542,6 +11620,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind: "data",
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
@@ -11817,15 +11904,24 @@ if (_recoveredDraftAttachments.length) {
   if (mediaSubmitBtn) {
     mediaSubmitBtn.addEventListener("click", async () => {
       if (!_mediaFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(mediaErrorEl);
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 
       try {
         const kind = _mediaKind(_mediaFile);
+        const uploadName = ChatAttachments.uploadName(_mediaFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _mediaFile, ChatAttachments.uploadName(_mediaFile));
+        fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
 
         const res = await fetch("/api/chat/uploads", {
@@ -11843,6 +11939,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind,
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
