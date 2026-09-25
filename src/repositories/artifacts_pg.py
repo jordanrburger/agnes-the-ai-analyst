@@ -31,11 +31,13 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.artifacts.grants import GrantDiff
+
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
-    "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, "
+    "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "created_at, updated_at"
 )
 
@@ -136,6 +138,10 @@ def _escape_like(value: str) -> str:
 
 #: Ordering for "the strongest level these groups give me".
 _LEVEL_RANK = {"contribute": 1, "manage": 2}
+
+#: Ordering for a direct user grant's three stored levels — whether
+#: ``replace_user_grants`` reports a level change as a raise or a lowering.
+_USER_LEVEL_RANK = {"read": 1, "contribute": 2, "manage": 3}
 
 
 def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
@@ -1308,6 +1314,99 @@ class ArtifactsPgRepository:
             ).scalars()
             best = max((lv for lv in levels), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None)
         return best
+
+    # -- direct, per-user grants (migration 0167, spec §1 Data) --------
+    def user_grants_for(self, artifact_id: str) -> list[dict[str, Any]]:
+        """Every direct grant on this artifact, joined to ``users`` for
+        ``email``/``name`` — what the Share dialog's people list shows."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at "
+                        "FROM artifact_user_grants g JOIN users u ON u.id = g.user_id "
+                        "WHERE g.artifact_id = :pid ORDER BY g.assigned_at"
+                    ),
+                    {"pid": artifact_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def user_level(self, artifact_id: str, user_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT level FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid"),
+                {"pid": artifact_id, "uid": user_id},
+            ).scalar()
+
+    def share_user_ids(self, artifact_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text("SELECT user_id FROM artifact_user_grants WHERE artifact_id = :pid"),
+                    {"pid": artifact_id},
+                ).scalars()
+            )
+
+    def replace_user_grants(
+        self, conn: Connection, artifact_id: str, grants: dict[str, str], *, actor_id: str
+    ) -> GrantDiff:
+        """Write the desired end state ``{user_id: level}`` and report the diff.
+
+        Runs in the CALLER's transaction (``conn``), never its own — the
+        sharing PUT writes group grants, direct grants and the
+        ``share_generation`` bump together (spec §1 API, Atomicity). Only the
+        rows that actually change are written, so ``assigned_at`` (the "New"
+        badge clock) is untouched for a user whose level did not move.
+        """
+        current = {
+            r["user_id"]: r["level"]
+            for r in conn.execute(
+                sa.text("SELECT user_id, level FROM artifact_user_grants WHERE artifact_id = :pid"),
+                {"pid": artifact_id},
+            )
+            .mappings()
+            .all()
+        }
+        added: list[tuple[str, str]] = []
+        raised: list[tuple[str, str]] = []
+        lowered: list[tuple[str, str]] = []
+        removed: list[tuple[str, str]] = []
+
+        for user_id, level in grants.items():
+            before = current.get(user_id)
+            if before is None:
+                added.append((user_id, level))
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by, assigned_at) "
+                        "VALUES (:pid, :uid, :level, :by, current_timestamp)"
+                    ),
+                    {"pid": artifact_id, "uid": user_id, "level": level, "by": actor_id},
+                )
+            elif before != level:
+                rank_before = _USER_LEVEL_RANK.get(before, 0)
+                rank_after = _USER_LEVEL_RANK.get(level, 0)
+                (raised if rank_after > rank_before else lowered).append((user_id, level))
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_user_grants SET level = :level, assigned_by = :by, "
+                        "assigned_at = current_timestamp WHERE artifact_id = :pid AND user_id = :uid"
+                    ),
+                    {"pid": artifact_id, "uid": user_id, "level": level, "by": actor_id},
+                )
+
+        for user_id, level in current.items():
+            if user_id not in grants:
+                removed.append((user_id, level))
+                conn.execute(
+                    sa.text("DELETE FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid"),
+                    {"pid": artifact_id, "uid": user_id},
+                )
+
+        return GrantDiff(added=added, raised=raised, lowered=lowered, removed=removed)
 
     # -- quota counters ------------------------------------------------
     def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:

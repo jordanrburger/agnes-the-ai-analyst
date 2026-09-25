@@ -129,6 +129,10 @@ class Artifact(Base):
     #: the snapshots servable — the audience rule guards who may read them.
     data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     public_snapshot_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # -- migration 0167 -- status-bar expiry: non-null only while status is
+    # 'final' (enforced by ArtifactService, not here); cleared on every
+    # transition away from 'final'.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -222,6 +226,33 @@ class ArtifactGrant(Base):
     assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+class ArtifactUserGrant(Base):
+    """A direct, per-user sharing grant (migration ``0167``, spec §1 Data).
+
+    Unlike :class:`ArtifactGrant`, which only carries the levels above plain
+    read for a GROUP (plain read is an ordinary ``resource_grants`` row so
+    ``/admin/access`` keeps working), a direct user grant needs no matching
+    ``resource_grants`` row: all three stored levels (``read`` /
+    ``contribute`` / ``manage``) live in this one table. ``assigned_at``
+    drives the "New" badge (spec §1 API/Surfaces).
+    """
+
+    __tablename__ = "artifact_user_grants"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    level: Mapped[str] = mapped_column(String, nullable=False)
+    assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        Index("ix_artifact_user_grants_user", "user_id"),
+        CheckConstraint("level IN ('read', 'contribute', 'manage')", name="ck_artifact_user_grants_level"),
     )
 
 
