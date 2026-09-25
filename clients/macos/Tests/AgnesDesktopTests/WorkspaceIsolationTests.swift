@@ -344,6 +344,71 @@ final class WorkspaceIsolationTests: XCTestCase {
     XCTAssertTrue(chat.canSend, chat.sendBlockedReason ?? "")
   }
 
+  // MARK: - A deleted conversation's teardown targets only that conversation
+
+  /// The refresh that finds the open conversation deleted lands while the
+  /// user is already switching to another one; its delayed teardown must
+  /// not disconnect the conversation the user switched to.
+  func testADeletionDetectedDuringASwitchLeavesTheNewConversationConnected() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    await connect(chat, runner: runner, sessionID: "A")
+    runner.shutdownDelay = 0.1
+
+    async let switched: Void = chat.select(conversationID: "B")
+    await runner.waitUntilShutdownCalled()
+    chat.reconcileSelectedConversation(with: [])
+    let deadline = Date().addingTimeInterval(2)
+    while runner.startCount < 2, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    guard runner.startCount >= 2 else {
+      await switched
+      return XCTFail("the switch to B must still launch B")
+    }
+    await runner.waitUntilStarted()
+    runner.emitLine(Self.hello)
+    runner.emitLine(Self.session("B"))
+    await switched
+    try? await Task.sleep(nanoseconds: 300_000_000)
+
+    XCTAssertEqual(chat.selectedConversationID, "B")
+    XCTAssertTrue(chat.isConnected, "B must stay connected")
+    XCTAssertEqual(runner.shutdownCalls().count, 1, "only A was shut down")
+  }
+
+  /// Same for a delete the user made on the Chats page.
+  func testALocalDeleteDuringASwitchLeavesTheNewConversationConnected() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    await connect(chat, runner: runner, sessionID: "A")
+    runner.shutdownDelay = 0.1
+
+    async let switched: Void = chat.select(conversationID: "B")
+    await runner.waitUntilShutdownCalled()
+    chat.reconcileLocallyDeletedConversation("A")
+    let deadline = Date().addingTimeInterval(2)
+    while runner.startCount < 2, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    guard runner.startCount >= 2 else {
+      await switched
+      return XCTFail("the switch to B must still launch B")
+    }
+    await runner.waitUntilStarted()
+    runner.emitLine(Self.hello)
+    runner.emitLine(Self.session("B"))
+    await switched
+    try? await Task.sleep(nanoseconds: 300_000_000)
+
+    XCTAssertEqual(chat.selectedConversationID, "B")
+    XCTAssertTrue(chat.isConnected, "B must stay connected")
+  }
+
   // MARK: - Copy transcript
 
   /// A transcript still being fetched when the workspace changes must not

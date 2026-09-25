@@ -471,7 +471,7 @@ public final class ChatModel: ObservableObject {
     guard let fresh = rows.first(where: { $0.id == id }) else {
       guard deletedElsewhereNotice == nil else { return }
       deletedElsewhereNotice = Vocabulary.chatDeletedOnTheWeb
-      Task { _ = await disconnect(cancelRunningTurn: false) }
+      disconnectIfStillConnected(to: controller)
       return
     }
     deletedElsewhereNotice = nil
@@ -499,7 +499,22 @@ public final class ChatModel: ObservableObject {
     pendingConversationIDs.remove(id)
     guard selectedConversationID == id else { return }
     deletedElsewhereNotice = nil
-    Task { _ = await disconnect(cancelRunningTurn: false) }
+    disconnectIfStillConnected(to: controller)
+  }
+
+  /// Tears down `target` — the connection of the conversation just found
+  /// deleted — once any transition in flight has settled, and only if it is
+  /// still the live connection. A switch the user started meanwhile already
+  /// detached it; the connection that switch produced belongs to another
+  /// conversation and must not be closed, nor its launch refused by a
+  /// shutdown flag raised on the deleted conversation's behalf.
+  private func disconnectIfStillConnected(to target: ChatSessionController?) {
+    guard let target else { return }
+    Task {
+      while let running = transitionTask { await running.value }
+      guard controller === target else { return }
+      _ = await disconnect(cancelRunningTurn: false)
+    }
   }
 
   /// The server's 409 on send while another client is already answering
