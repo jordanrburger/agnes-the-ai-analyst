@@ -1512,16 +1512,20 @@ in `src/artifacts/viewer_authors.py`.
   a new version authored by the **target owner**, never by the original
   author: the target owner must be an approved author, and the copied version
   needs a fresh security review before any viewer data reaches it. *Check:*
-  `tests/test_artifacts_invariants.py`.
+  `tests/test_artifacts_invariants.py` guards the write path; which actor a
+  new caller passes to `_write_version` is a review item, since no structural
+  check can tell a target owner from a source author.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data
   of their versions at once. *Check:* `tests/test_artifacts_data_routes.py`,
   `tests/db_pg/test_artifacts_data_reader_pg.py`.
-- **ART-4 — Author content never talks to the network.** Every reader
-  response carrying author content sends `CONTENT_CSP` (`connect-src 'none'`,
-  sandboxed, own origin); data reaches the page only through the trusted
-  chrome. *Check:* `tests/test_artifacts_headers.py`.
+- **ART-4 — Author content reaches no network but its own reader host.**
+  Every reader response carrying author content is sandboxed (opaque origin,
+  no `allow-same-origin`) and its `connect-src` names only the artifact's own
+  reader host, for its `/data` routes; the read-only embed gets
+  `connect-src 'none'`. No other origin is reachable from author code.
+  *Check:* `tests/test_artifacts_headers.py`.
 
 ## Security model
 

@@ -31,9 +31,23 @@ GUARDED: dict[str, tuple[str, str]] = {
 }
 
 
+def _is_repository_call(call: ast.Call) -> bool:
+    """Whether a guarded call reaches the repository, whatever the receiver is
+    named (``self.repo``, ``artifacts_repo()``, an alias like ``pubs``).
+
+    ``reserve_version`` / ``finalize_version`` exist only on the repository.
+    ``set_data_settings`` exists on both; the service method is keyword-only
+    and always takes ``actor=``, the repository method never does.
+    """
+    assert isinstance(call.func, ast.Attribute)
+    if call.func.attr != "set_data_settings":
+        return True
+    return not any(keyword.arg == "actor" for keyword in call.keywords)
+
+
 def _repo_calls(source: str) -> list[tuple[str, str]]:
-    """``(method, enclosing function qualname)`` for every guarded call made on
-    a repository receiver (``self.repo.x(...)``, ``artifacts_repo().x(...)``)."""
+    """``(method, enclosing function qualname)`` for every guarded call that
+    reaches the repository."""
     found: list[tuple[str, str]] = []
 
     def visit(node: ast.AST, scope: list[str]) -> None:
@@ -45,7 +59,7 @@ def _repo_calls(source: str) -> list[tuple[str, str]]:
                 isinstance(child, ast.Call)
                 and isinstance(child.func, ast.Attribute)
                 and child.func.attr in GUARDED
-                and "repo" in ast.unparse(child.func.value)
+                and _is_repository_call(child)
             ):
                 found.append((child.func.attr, ".".join(scope)))
             visit(child, scope)
@@ -97,7 +111,14 @@ def test_every_allowed_site_still_exists() -> None:
         "class ArtifactsService:\n    def clone(self):\n        self.repo.set_data_settings('a', data_mode='viewer')\n",
         # an import path creating versions attributed by hand
         "def import_bundle():\n    artifacts_repo().reserve_version(None, 'a', 1, author_user_id='someone')\n",
+        # the same writes through an aliased repository
+        "def bulk():\n    pubs = artifacts_repo()\n    pubs.set_data_settings('a', data_mode='viewer')\n",
     ],
 )
 def test_planted_bypass_is_caught(snippet: str) -> None:
     assert _violations(SERVICE, snippet) or _violations("app/api/x.py", snippet)
+
+
+def test_service_calls_are_not_flagged() -> None:
+    snippet = "def route(svc, actor):\n    svc.set_data_settings(actor=actor, artifact_id='a', data_mode='viewer')\n"
+    assert _violations("app/api/x.py", snippet) == []

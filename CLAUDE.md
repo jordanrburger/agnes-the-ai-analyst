@@ -583,7 +583,7 @@ any of it, read [`docs/artifacts.md`](docs/artifacts.md) → *Invariants*: data
 settings change only through `ArtifactsService.set_data_settings` (viewer mode
 needs an approved author), a version's author is always the account that
 publishes it (a clone or import is authored by the target owner and re-reviewed),
-and author content never reaches the network. `tests/test_artifacts_invariants.py`
+and author content reaches no network but its own reader host. `tests/test_artifacts_invariants.py`
 fails a repository call that bypasses the service.
 
 ## Key Implementation Details
