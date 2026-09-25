@@ -84,13 +84,18 @@ def test_the_rest_of_the_artifacts_block_is_not_writable_here(env):
     assert r.status_code == 200
     overlay = yaml.safe_load((tmp / "state" / "instance.yaml").read_text())
     assert "host" not in overlay["artifacts"]
-    # And the section editor still refuses the section as a whole.
+    # And the section editor refuses it too: `artifacts` is editable there
+    # for `code_review.model` alone, so any other leaf (summaries included,
+    # which has its own endpoint above) is refused and nothing is written.
+    before = (tmp / "state" / "instance.yaml").read_text()
     r = app["client"].post(
         "/api/admin/server-config",
-        json={"sections": {"artifacts": {"summaries": {"llm_enabled": True}}}},
+        json={"sections": {"artifacts": {"summaries": {"llm_enabled": False}}}},
         headers=_auth(app["admin_token"]),
     )
-    assert r.status_code == 400
+    assert r.status_code == 422
+    assert "artifacts.code_review.model" in r.text
+    assert (tmp / "state" / "instance.yaml").read_text() == before
 
 
 def test_an_env_pinned_switch_is_read_only(env, monkeypatch):

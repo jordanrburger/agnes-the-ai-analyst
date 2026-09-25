@@ -565,7 +565,7 @@ Group membership uses the existing group tools. Audit:
 | Key | Default | |
 |---|---|---|
 | `enabled` | `true` | env `AGNES_ARTIFACTS_CODE_REVIEW_ENABLED`; off = every version needs an Admin's approval (the scan still flags hard hits) |
-| `model` | the `ai:` block's | model override for this job only (when an `ai:` block is configured) |
+| `model` | the `ai:` block's | model override for this job only (when an `ai:` block is configured); the one `artifacts` key an Admin can change at runtime, in `/admin/server-config` → *Artifacts security check*, read on every check with no restart |
 | `timeout_seconds` | `120` | the whole review's budget, all chunks |
 | `max_input_chars` | `200000` | more code than this is not reviewed automatically (`needs_admin`) |
 | `chunk_chars` | `60000` | a document up to this size goes to the model whole; larger ones as code chunks |

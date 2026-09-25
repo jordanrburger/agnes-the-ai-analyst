@@ -809,6 +809,10 @@ const SECTION_META = {
     title: "Support mirror",
     help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
   },
+  artifacts: {
+    title: "Artifacts security check",
+    help: "The model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. Only this is editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
+  },
   mcp: {
     title: "MCP access",
     help: "Accept an MCP access token in the ?token= query string as well as the Authorization header. Convenient for clients that can't set headers, but a URL travels through proxy logs and browser history.",
@@ -1422,7 +1426,7 @@ const SECTION_GROUPS = [
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "support"], bespoke: [
+  { label: "Services",     sections: ["chat", "support", "artifacts"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },

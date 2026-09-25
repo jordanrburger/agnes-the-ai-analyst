@@ -929,6 +929,55 @@ _SUPPORT_SECRET_KEYS = frozenset({"intake_secret", "push_secret"})
 _SUPPORT_RETRY_INTERVAL_MIN = support_config.RETRY_INTERVAL_STEP_SECONDS
 
 
+#: The only `artifacts` leaves this editor writes: the model the security check
+#: for per-reader live data uses. The rest of the section is startup-owned —
+#: `enabled` is the `artifacts` switch, deliberately not runtime-editable
+#: (turning the feature on needs a reader host, a bucket and a restart), and
+#: `host` / `object_store` come from the deployment's `.env` on a
+#: Terraform-managed VM.
+_ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS: frozenset[str] = frozenset({"model"})
+
+
+def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Allow ``artifacts.code_review.model`` and nothing else.
+
+    The generic editor deep-merges whatever a section patch holds, so opening
+    ``artifacts`` would otherwise let a save flip ``artifacts.enabled`` (a
+    switch that must not change at runtime) or repoint the object store. The
+    model id is read on every review job (``src/artifacts/code_review.py::
+    review_config``), so a save reaches the next check without a restart; an
+    empty value clears it and the check falls back to the ``ai:`` model.
+    """
+    patch = sections.get("artifacts")
+    if patch is None:
+        return
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="artifacts must be an object")
+    unknown = sorted(k for k in patch if k != "code_review")
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model is "
+                "editable at runtime. The rest of artifacts is set in instance.yaml or by the deployment."
+            ),
+        )
+    code_review = patch.get("code_review")
+    if code_review is None:
+        return
+    if not isinstance(code_review, dict):
+        raise HTTPException(status_code=422, detail="artifacts.code_review must be an object")
+    extra = sorted(k for k in code_review if k not in _ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=f"artifacts.code_review.{extra[0]} cannot be changed here; only artifacts.code_review.model is.",
+        )
+    model = code_review.get("model")
+    if model is not None and not isinstance(model, str):
+        raise HTTPException(status_code=422, detail="artifacts.code_review.model must be a string (a model id)")
+
+
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse what ``support_config`` would ignore or refuse at read time.
 
@@ -1606,7 +1655,25 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    # `artifacts` is editable for ONE leaf, `code_review.model` — see
+    # `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked switch
+    # stays locked.
+    "artifacts",
 )
+
+#: Sections that are editable here although their registry switch is locked
+#: (`Switch.editable=False` with a `lock_reason`). Allowed only when the
+#: locked switch cannot be written through the section: its key is NOT
+#: declared in `_KNOWN_FIELDS[section]` (so the section form never renders it
+#: — it stays in the feature-flags table with its lock) AND the section's
+#: validator refuses it on save. `tests/test_admin_configure_api.py` holds
+#: every entry to both conditions.
+_PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
+    "artifacts": (
+        "only artifacts.code_review.model (the security check's model); the artifacts switch "
+        "stays locked and _validate_artifacts_section refuses it"
+    ),
+}
 
 _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
     sorted(set(_STATIC_EDITABLE_SECTIONS) | {s.config_keys[0] for s in SWITCHES if s.editable and s.config_keys})
@@ -1744,6 +1811,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
+    "artifacts": "live",  # its one editable leaf, code_review.model, is read per review job (review_config() -> artifacts_config() -> get_value()); _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -2090,6 +2158,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "turning the mirror on for the first time, is retried on the new footing only "
                 "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
+        },
+    },
+    # Only `code_review.model`: `_validate_artifacts_section` refuses every
+    # other `artifacts` key on save, and `enabled` (a locked switch) is
+    # deliberately not declared, so the form never renders it.
+    "artifacts": {
+        "code_review": {
+            "kind": "object",
+            "hint": (
+                "The security check a version must pass before per-reader live data "
+                "(\"Each reader sees their own\") reaches its script."
+            ),
+            "fields": {
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Model id the security check uses, e.g. claude-opus-5-5. Empty = the "
+                        "model in the AI settings (`ai:`). Read on every check, so a save "
+                        "applies to the next check without a restart. Must be a model the "
+                        "configured AI provider serves."
+                    ),
+                },
+            },
         },
     },
     "session_analysis": {
@@ -4959,6 +5051,7 @@ async def update_server_config(
     # masked `support.push_secret` must not be refused for a sentinel it
     # never typed.
     _validate_support_section(scrubbed_sections)
+    _validate_artifacts_section(scrubbed_sections)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their
