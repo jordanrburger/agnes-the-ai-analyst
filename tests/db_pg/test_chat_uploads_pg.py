@@ -83,6 +83,31 @@ class TestAttach:
     def test_attach_unknown_upload_id_returns_none(self, repo):
         assert repo.attach(owner_email="a@x.com", upload_id="cup_doesnotexist", chat_id="chat-1") is None
 
+    def test_concurrent_attaches_to_different_chats_both_survive(self, repo):
+        """Two attaches racing on the same upload used to both read the same
+        starting array and each write a full replacement — the second
+        writer's array silently dropped the first's addition, though both
+        calls reported success (Devin Review on this PR). The fix is an
+        atomic JSONB append, not a read-modify-write, so Postgres's own row
+        lock serializes them instead of Python racing on a stale read."""
+        import threading
+
+        row = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        barrier = threading.Barrier(2)
+
+        def _attach(chat_id: str) -> None:
+            barrier.wait(timeout=5)
+            repo.attach(owner_email="a@x.com", upload_id=row["id"], chat_id=chat_id)
+
+        threads = [threading.Thread(target=_attach, args=(cid,)) for cid in ("chat-2", "chat-3")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+
+        final = repo.get(row["id"])
+        assert set(final["visible_chat_ids"]) == {"chat-1", "chat-2", "chat-3"}
+
 
 class TestListForUser:
     def test_lists_only_the_caller_own_uploads(self, repo):

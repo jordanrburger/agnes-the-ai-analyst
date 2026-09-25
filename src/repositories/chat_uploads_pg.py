@@ -140,18 +140,32 @@ class ChatUploadsPgRepository:
         is owned by ``owner_email`` (the RBAC boundary: a user can only widen
         visibility of their OWN uploads). Idempotent — attaching a chat that
         is already visible is a no-op that still returns the row.
+
+        The append is a single atomic ``UPDATE``, not a read-modify-write:
+        two concurrent attaches used to both read the same starting array in
+        one connection, compute their own replacement in Python, and write a
+        complete replacement in a later transaction — the second writer's
+        array silently overwrote the first's, both calls reporting success
+        while only one addition survived (Devin Review on this PR). The
+        JSONB ``||`` concatenation plus the ``NOT @>`` guard let Postgres's
+        own row lock serialize concurrent attaches on the same upload
+        instead.
         """
         row = self.get(upload_id)
         if row is None or row["owner_email"] != owner_email:
             return None
-        visible = set(row["visible_chat_ids"])
-        if chat_id in visible:
-            return row
-        visible.add(chat_id)
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("UPDATE chat_uploads SET visible_chat_ids = :visible WHERE id = :id"),
-                {"visible": json.dumps(sorted(visible)), "id": upload_id},
+                sa.text(
+                    """
+                    UPDATE chat_uploads
+                       SET visible_chat_ids = visible_chat_ids || to_jsonb(CAST(:chat_id AS text))
+                     WHERE id = :id
+                       AND owner_email = :owner_email
+                       AND NOT (visible_chat_ids @> to_jsonb(CAST(:chat_id AS text)))
+                    """
+                ),
+                {"chat_id": chat_id, "id": upload_id, "owner_email": owner_email},
             )
         return self.get(upload_id)
 
