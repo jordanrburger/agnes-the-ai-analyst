@@ -69,8 +69,11 @@ final class ChatCommandWriter: ChatCommandWriting, @unchecked Sendable {
   func send(_ command: ChatCommand) async throws {
     let line = try command.jsonLine()
     let limit = lock.withLock { stdinLineBytes }
-    if let limit, line.count > limit {
-      throw ChatCommandError.lineTooLong(bytes: line.count, limit: limit)
+    // `stdin_line_bytes` measures the payload; the CLI strips the one `\n`
+    // terminator `jsonLine()` appends before comparing.
+    let payloadBytes = line.count - 1
+    if let limit, payloadBytes > limit {
+      throw ChatCommandError.lineTooLong(bytes: payloadBytes, limit: limit)
     }
     try lock.withLock {
       if isClosed { throw ChatCommandError.closed }

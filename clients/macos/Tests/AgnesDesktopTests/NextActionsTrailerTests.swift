@@ -46,6 +46,48 @@ final class NextActionsTrailerTests: XCTestCase {
     XCTAssertTrue(result.actions.isEmpty)
   }
 
+  /// The agent reply format puts a `sources` block after `next_actions`:
+  /// the actions are still lifted, and the sources stay visible.
+  func testActionsFollowedOnlyByASourcesBlockAreLiftedAndTheSourcesStay() {
+    let source = "Revenue rose.\n\n```next_actions\n- Compare Q2\n```\n\n```sources\ntable: revenue\n```\n"
+    let result = NextActionsTrailer.parse(source)
+    XCTAssertEqual(result.actions, ["Compare Q2"])
+    XCTAssertEqual(result.text, "Revenue rose.\n\n```sources\ntable: revenue\n```")
+  }
+
+  func testActionsAfterASourcesBlockAreLiftedAndTheSourcesStay() {
+    let source = "Revenue rose.\n\n```sources\ntable: revenue\n```\n\n```next_actions\n- Compare Q2\n```"
+    let result = NextActionsTrailer.parse(source)
+    XCTAssertEqual(result.actions, ["Compare Q2"])
+    XCTAssertEqual(result.text, "Revenue rose.\n\n```sources\ntable: revenue\n```")
+  }
+
+  func testAnUnclosedSourcesBlockAfterTheActionsKeepsEverythingVisible() {
+    let source = "Revenue rose.\n\n```next_actions\n- Compare Q2\n```\n\n```sources\ntable: rev"
+    let result = NextActionsTrailer.parse(source)
+    XCTAssertEqual(result.text, source)
+    XCTAssertTrue(result.actions.isEmpty)
+  }
+
+  func testProseAfterTheSourcesBlockStillMeansTheActionsAreNotTheTrailer() {
+    let source = "Intro.\n\n```next_actions\n- One\n```\n```sources\ntable: t\n```\nMore prose."
+    let result = NextActionsTrailer.parse(source)
+    XCTAssertEqual(result.text, source)
+    XCTAssertTrue(result.actions.isEmpty)
+  }
+
+  @MainActor
+  func testAResumedAssistantMessageInTheReplyFormatGetsItsChips() {
+    let message = ChatHistoryMessage(
+      id: "m1", role: "assistant",
+      content: "Revenue rose.\n\n```next_actions\n- Compare Q2\n```\n\n```sources\ntable: revenue\n```",
+      toolCalls: nil, createdAt: nil, contentTruncated: false)
+    let item = ChatModel.historyItem(message)
+    XCTAssertEqual(item.actions, ["Compare Q2"])
+    XCTAssertTrue(item.text.hasSuffix("```sources\ntable: revenue\n```"))
+    XCTAssertFalse(item.text.contains("next_actions"))
+  }
+
   func testNonBulletLinesInsideTheBlockAreIgnoredAndBlanksAreSkipped() {
     let source = "Answer.\n\n```next_actions\n- Keep this\nnoise\n\n-   Trim   this   \n```"
     let result = NextActionsTrailer.parse(source)
