@@ -700,16 +700,35 @@ class TestTheClientScript:
         assert "trigger_kind=schedule&trigger_ref=" in js
 
 
-def test_the_page_and_the_api_serve_the_same_assembly():
+def test_the_page_and_the_api_serve_the_same_assembly(web_client, admin_cookie):
     """One implementation, two surfaces. Building it twice is how the /chats
-    agent column and the rail's list came to disagree about a deleted agent."""
-    import inspect
+    agent column and the rail's list came to disagree about a deleted agent.
 
-    import app.api.agent_runtime as api
-    import app.web.router as web
+    Proven by driving both with the same seeded owner and comparing what
+    comes back — which rows, in which order, and which are paused — rather
+    than by checking that two functions mention the same name."""
+    import re
 
-    assert "owner_schedules" in inspect.getsource(api.list_owner_schedules)
-    assert "owner_schedules" in inspect.getsource(web.agents_activity_page)
+    _agent("a1", "Delivery Health", "dh")
+    _agent("a2", "Weekly Digest", "wd", status="draft")
+    _schedule("s_live", "a1", "morning-check")
+    _schedule("s_paused", "a1", "stale-table-check", enabled=False)
+    _schedule("s_draft", "a2", "digest")
+
+    html = _get(web_client, admin_cookie)
+    api = web_client.get("/api/v1/agent-schedules", headers={"Authorization": f"Bearer {admin_cookie['access_token']}"})
+    assert api.status_code == 200, api.text
+    body = api.json()
+
+    page_ids = re.findall(r'class="act-row[^"]*"[^>]*data-item-id="([^"]+)"', html)
+    assert page_ids == [r["id"] for r in body["data"]], "same rows, same order"
+    page_paused = {
+        i
+        for i in page_ids
+        if f'data-item-id="{i}"' in html and re.search(rf'data-item-id="{i}"[^>]*data-state="[^"]*\|paused', html)
+    }
+    assert page_paused == {r["id"] for r in body["data"] if not r["enabled"]}
+    assert str(body["attention_total"]) == re.search(r'data-attention-total="(\d+)"', html).group(1)
 
 
 def test_the_route_is_registered(shared_app):
