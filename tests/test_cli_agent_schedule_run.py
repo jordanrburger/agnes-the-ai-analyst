@@ -38,7 +38,7 @@ def test_it_starts_the_run_and_says_how_to_follow_it():
     ):
         result = runner.invoke(app, ["agent", "schedule", "run", "bot", "Morning briefing"])
     assert result.exit_code == 0, result.output
-    assert post.call_args.args[0] == "/api/v1/agents/bot/schedules/sch_1/run"
+    assert post.call_args.args[0] == "/api/v1/agents/bot/schedules/sch_1/runs"
     assert "agnes agent run bot run_9" in result.output
 
 

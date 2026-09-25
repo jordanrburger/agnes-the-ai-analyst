@@ -2108,7 +2108,7 @@ class TestRunNowOnBothPages:
         assert 'id: "run-now"' in js and 'label: "Run now"' in js
         run = js[js.index("function runNow") :]
         run = run[: run.index("\n  }\n")]
-        assert '"/run"' in run and "followRun(" in run and "paintLastRun(row" in run
+        assert '"/runs"' in run and "followRun(" in run and "paintLastRun(row" in run
         assert "res.status === 409" in run, "a second press must say it is already running"
 
     def test_the_builder_rows_offer_it(self):
@@ -2117,4 +2117,4 @@ class TestRunNowOnBothPages:
         assert "t.hasAttribute('data-ag-sch-run')" in page
         run = page[page.index("function runScheduleNow") :]
         run = run[: run.index("\n  }\n")]
-        assert "/run'" in run and "loadSchedules(a).then(refreshSchedulesRows)" in run
+        assert "/runs'" in run and "loadSchedules(a).then(refreshSchedulesRows)" in run

@@ -1,4 +1,4 @@
-"""`POST /api/v1/agents/{slug}/schedules/{schedule_id}/run` — Run now.
+"""`POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs` — Run now.
 
 Scheduled-agents UX plan, Task 8. The way to test a schedule without waiting
 for its next tick, with three deliberate differences from the sweep: it never
@@ -34,7 +34,7 @@ def _seed(env, *, status="ready", enabled=True):
     return agent_id
 
 
-_URL = "/api/v1/agents/run-now/schedules/sch_run/run"
+_URL = "/api/v1/agents/run-now/schedules/sch_run/runs"
 
 
 def test_duckdb_answers_the_typed_501(seeded_app_both):
@@ -111,7 +111,7 @@ def test_another_owners_schedule_is_a_404(pg_env):
     agents_repo().create(id=other, owner_user_id="admin1", name="Theirs", slug="theirs", status="ready")
     agent_schedules_repo().create(id="sch_theirs", agent_id=other, name="x", schedule="daily 06:00", prompt="p")
 
-    r = pg_env["client"].post("/api/v1/agents/theirs/schedules/sch_theirs/run", headers=_headers(pg_env))
+    r = pg_env["client"].post("/api/v1/agents/theirs/schedules/sch_theirs/runs", headers=_headers(pg_env))
 
     assert r.status_code == 404, r.text
 

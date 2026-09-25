@@ -1374,9 +1374,9 @@ def schedule_run(
     The next scheduled run is not moved, and a failure here does not count
     towards what needs you: you are watching this one. Works on a paused
     schedule and on a draft agent. Maps to
-    `POST /api/v1/agents/{slug}/schedules/{id}/run`."""
+    `POST /api/v1/agents/{slug}/schedules/{id}/runs`."""
     row = _resolve_schedule(slug, name)
-    resp = api_post(f"/api/v1/agents/{slug}/schedules/{row['id']}/run", json={})
+    resp = api_post(f"/api/v1/agents/{slug}/schedules/{row['id']}/runs", json={})
     if resp.status_code == 409:
         detail = (resp.json() or {}).get("detail") or {}
         typer.echo(f"{name} is already running. Wait for it to finish.", err=True)

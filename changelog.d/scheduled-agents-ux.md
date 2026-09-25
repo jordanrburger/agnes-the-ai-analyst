@@ -46,7 +46,7 @@
   builder. The row shows Running, then the result. It never moves the next
   scheduled run, works on a paused schedule and a draft agent, and a failure
   of a run you started yourself doesn't count towards what needs you, since
-  you're watching it. `POST /api/v1/agents/{slug}/schedules/{id}/run`; CLI:
+  you're watching it. `POST /api/v1/agents/{slug}/schedules/{id}/runs`; CLI:
   `agnes agent schedule run <slug> <name>`.
 
 ### Fixed

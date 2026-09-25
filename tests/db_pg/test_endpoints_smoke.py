@@ -4449,7 +4449,7 @@ KNOWN_UNTESTED = {
     # cadence, the 409 while in flight, the draft agent, another owner's 404
     # and the DuckDB typed 501 are covered against both backends by
     # tests/db_pg/test_agent_schedule_run_now.py.
-    "POST /api/v1/agents/{slug}/schedules/{schedule_id}/run",
+    "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs",
     "POST /api/v1/agents/run-due",
     # Inbound agent triggers (0150, PG-only) — owner CRUD + the public signed
     # fire route. Auth matrix, validation, signatures, dedupe, rate limit and

@@ -812,7 +812,7 @@
     var slug = row.dataset.agentSlug;
     var name = (row.querySelector(".act-name") || {}).textContent || "the schedule";
     fetch(
-      "/api/v1/agents/" + encodeURIComponent(slug) + "/schedules/" + encodeURIComponent(row.dataset.scheduleId) + "/run",
+      "/api/v1/agents/" + encodeURIComponent(slug) + "/schedules/" + encodeURIComponent(row.dataset.scheduleId) + "/runs",
       { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" }
     )
       .then(function (r) {

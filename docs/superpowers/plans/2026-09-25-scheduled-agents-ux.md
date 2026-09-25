@@ -380,7 +380,7 @@ move.
       - The existing sweep tests must stay green untouched. Add one test
         asserting the sweep's enqueued payload is byte-identical before and
         after the refactor.
-- [ ] Endpoint: `POST /api/v1/agents/{slug}/schedules/{id}/run` returns
+- [ ] Endpoint: `POST /api/v1/agents/{slug}/schedules/{id}/runs` (a noun: creating a run — the API style guard refuses a verb path) returns
       `202 {run_id, job_id}`.
   - Owner only, like the other schedule writes.
   - `409 run_in_progress` while a run of this schedule is queued or running.

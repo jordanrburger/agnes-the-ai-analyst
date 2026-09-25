@@ -3181,7 +3181,7 @@
       btn.disabled = false;
       btn.textContent = label || 'Run now';
     }
-    fetch(schedUrl(a, id) + '/run', {
+    fetch(schedUrl(a, id) + '/runs', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}'
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; });

@@ -316,7 +316,16 @@ async def delete_schedule(
 _IN_FLIGHT = ("queued", "running")
 
 
-@router.post("/{slug}/schedules/{schedule_id}/run", status_code=202)
+class RunNowOut(BaseModel):
+    """Body of `POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs`."""
+
+    #: The recorded run to follow (`GET /api/v1/agents/{slug}/runs/{run_id}`);
+    #: null only if the run row could not be written, while the job still runs.
+    run_id: Optional[str] = None
+    job_id: str
+
+
+@router.post("/{slug}/schedules/{schedule_id}/runs", status_code=202, response_model=RunNowOut)
 async def run_schedule_now(
     slug: str,
     schedule_id: str,
