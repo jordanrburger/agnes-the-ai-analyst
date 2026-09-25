@@ -445,14 +445,21 @@ extension ChatModel {
 
   /// Copy transcript: the whole thread from the CLI, never the capped
   /// in-memory history (spec 3.2).
+  ///
+  /// Returns `nil` — so nothing reaches the clipboard — when the workspace
+  /// changed or another conversation was opened while the CLI ran; an error
+  /// from such a stale fetch is dropped too.
   public func copyTranscript(executable: URL) async -> String? {
     guard !isTerminating, !isCopyingTranscript, let id = sessionInfo?.sessionID else { return nil }
+    let epoch = workspaceEpoch
+    func isCurrent() -> Bool { epoch == workspaceEpoch && sessionInfo?.sessionID == id }
     isCopyingTranscript = true
-    defer { isCopyingTranscript = false }
+    defer { if epoch == workspaceEpoch { isCopyingTranscript = false } }
     do {
-      return try await cli.chatTranscriptMarkdown(executable: executable, conversationID: id)
+      let markdown = try await cli.chatTranscriptMarkdown(executable: executable, conversationID: id)
+      return isCurrent() ? markdown : nil
     } catch {
-      filesError = error.localizedDescription
+      if isCurrent() { filesError = error.localizedDescription }
       return nil
     }
   }

@@ -835,6 +835,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
   func chatTranscriptMarkdown(executable: URL, conversationID: String) async throws -> String {
     lock.withLock { _transcriptRequests.append(conversationID) }
+    await gate("chatTranscriptMarkdown")
     guard let result = transcriptMarkdownResult else {
       throw AgnesCLIError.invalidJSON("not used")
     }

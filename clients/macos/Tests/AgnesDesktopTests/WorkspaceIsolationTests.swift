@@ -343,4 +343,54 @@ final class WorkspaceIsolationTests: XCTestCase {
     chat.setDraft("hello")
     XCTAssertTrue(chat.canSend, chat.sendBlockedReason ?? "")
   }
+
+  // MARK: - Copy transcript
+
+  /// A transcript still being fetched when the workspace changes must not
+  /// reach the clipboard afterwards — neither its text nor its error — and
+  /// must not block copying in the new workspace.
+  func testATranscriptFetchedAcrossAWorkspaceChangeIsNotReturned() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    await connect(chat, runner: runner, sessionID: "wsA-1")
+    cli.transcriptMarkdownResult = .success("# workspace A transcript")
+    cli.blockNext("chatTranscriptMarkdown")
+    async let copied: String? = chat.copyTranscript(executable: executable)
+    await cli.waitUntilBlocked("chatTranscriptMarkdown")
+
+    chat.invalidateWorkspace()
+    XCTAssertFalse(chat.isCopyingTranscript)
+    cli.resume("chatTranscriptMarkdown")
+    let markdown = await copied
+
+    XCTAssertNil(markdown, "workspace A's transcript must not reach the clipboard")
+    XCTAssertNil(chat.filesError)
+  }
+
+  /// A transcript fetched for a conversation the user has since left is
+  /// dropped the same way.
+  func testATranscriptForAConversationNoLongerOpenIsNotReturned() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    await connect(chat, runner: runner, sessionID: "A")
+    cli.transcriptMarkdownResult = .success("# A")
+    cli.blockNext("chatTranscriptMarkdown")
+    async let copied: String? = chat.copyTranscript(executable: executable)
+    await cli.waitUntilBlocked("chatTranscriptMarkdown")
+
+    async let switched: Void = chat.select(conversationID: "B")
+    await runner.waitUntilStartCount(atLeast: 2)
+    await runner.waitUntilStarted()
+    runner.emitLine(Self.hello)
+    runner.emitLine(Self.session("B"))
+    await switched
+    cli.resume("chatTranscriptMarkdown")
+
+    let markdown = await copied
+    XCTAssertNil(markdown)
+  }
 }

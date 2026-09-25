@@ -415,6 +415,9 @@ public final class ChatModel: ObservableObject {
     connectionGeneration += 1
     workspaceEpoch += 1
     pendingTransition = nil
+    // A copy still fetching the previous workspace's transcript no longer
+    // holds the Copy button.
+    isCopyingTranscript = false
     let doomed = controller
     controller = nil
     isConnected = false
