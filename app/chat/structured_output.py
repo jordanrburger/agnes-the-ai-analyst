@@ -115,6 +115,10 @@ _MAX_TRAILING_JSON_STARTS = 64
 
 _WHITESPACE_RE = re.compile(r"\s*")
 
+#: How far back :func:`_continues_structure` looks for the last character before a value.
+#: A paragraph break longer than this is a break.
+_CONTINUATION_WINDOW = 4096
+
 #: A closing fence at the end of its line — what may follow a value that was written
 #: on the fence's own line (```json {...} ```), and nothing else may.
 _CLOSING_FENCE_RE = re.compile(r"```[ \t]*(?:\r?\n|$)")
@@ -170,6 +174,15 @@ def _extent(text: str, position: int) -> int:
         return len(text)
 
 
+def _continues_structure(text: str, position: int) -> bool:
+    """Whether the value at ``position`` continues the line before it. A line that ends in
+    a comma or an opening bracket is inside a structure, and so is what follows it: an
+    outcome opens a paragraph, it does not continue an enclosing value — one that was cut
+    off after a complete child, and opened somewhere this scan does not look (mid-line:
+    ``Result: {``)."""
+    return text[max(0, position - _CONTINUATION_WINDOW) : position].rstrip().endswith((",", "[", "{"))
+
+
 def _in_other_language(blocks: list[_Block], body_starts: list[int], position: int) -> bool:
     """Whether ``position`` lies inside a fenced block that is not a candidate outcome."""
     index = bisect.bisect_right(body_starts, position) - 1
@@ -192,14 +205,16 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
     Prose AFTER the value is not tolerated here (a fenced value is, see
     :func:`_fenced_json`); nor is a value that starts mid-line ("The result is {...}").
 
-    Two things a candidate must not be. It must not be inside a fenced block in another
-    language: JSON in a shell snippet the prose quoted is not the outcome. And it must not
-    be inside a value that an earlier line began and could not finish: when the answer
-    was cut off inside an outer value, its last COMPLETE child is not the outcome. So once
-    a candidate's parse fails at some position, every candidate before that position is
-    inside what it was reading and is skipped (for a value refused only for its content,
-    such as ``NaN``, up to where its syntax ends, so an example the prose quoted does not
-    hide the outcome after it).
+    Three things a candidate must not be. It must not be inside a fenced block in another
+    language: JSON in a shell snippet the prose quoted is not the outcome. It must not be
+    inside a value that an earlier line began and could not finish: when the answer was cut
+    off inside an outer value, its last COMPLETE child is not the outcome. So once a
+    candidate's parse fails at some position, every candidate before that position is inside
+    what it was reading and is skipped (for a value refused only for its content, such as
+    ``NaN``, up to where its syntax ends, so an example the prose quoted does not hide the
+    outcome after it). And it must not continue the line before it (:func:`_continues_structure`),
+    which is how a cut-off value that opened MID-LINE, where this scan does not look for openers,
+    is told from an outcome.
 
     Raises ``ValueError`` when there is none.
     """
@@ -209,6 +224,8 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
     unfinished_until = 0
     for start in starts:
         if start < unfinished_until or _in_other_language(blocks, body_starts, start):
+            continue
+        if _continues_structure(text, start):
             continue
         try:
             value, end = _decode_at(text, start)

@@ -55,7 +55,7 @@ def test_validate_tolerates_fenced_block_without_json_tag():
 def test_validate_unfenced_json_with_embedded_fence_in_string_value():
     """A correct, unfenced top-level JSON answer whose string value happens
     to contain an embedded ```-fenced snippet must parse as-is — not get
-    mangled by `_strip_fence` scanning for ANY triple-backtick pair in the
+    mangled by a fence fallback scanning for ANY triple-backtick pair in the
     whole answer and returning only the substring between them."""
     schema = {"type": "object"}
     answer = '{"snippet": "here is code: ```python\\nprint(1)\\n``` end"}'
@@ -322,6 +322,30 @@ def test_validate_does_not_fall_back_past_a_malformed_bare_final_block():
 def test_validate_skips_a_snippet_in_another_language_after_the_outcome():
     answer = 'Outcome:\n```json\n{"name": "Ada", "age": 30}\n```\nTo reproduce:\n```bash\nls -la\n```'
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # The outer value opened MID-LINE and was cut off after a complete child: the scan
+        # does not look for openers there, but the child continues the line before it.
+        'Result: {\n"pending": [\n{"name": "Ada", "age": 30}',
+        'Result: {"pending": [\n{"name": "Ada", "age": 30}',
+        'Result: {"pending": [{"name": "Bob", "age": 4},\n{"name": "Ada", "age": 30}',
+        "Result: [\n1,\n2",
+    ],
+)
+def test_validate_does_not_record_a_child_of_a_cut_off_value_that_opened_mid_line(answer):
+    ok, parsed, err = validate(answer, {"type": "json_schema", "schema": {}})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+@pytest.mark.parametrize("lead_in", ["Here it is.", "Outcome:", "Done", "(see above)", ""])
+def test_validate_takes_a_value_that_follows_a_line_that_does_not_continue_a_structure(lead_in):
+    ok, parsed, err = validate(f'Working.\n{lead_in}\n{{"name": "Ada", "age": 30}}', _RESPONSE_FORMAT)
     assert ok is True, err
     assert parsed == _PERSON
 
