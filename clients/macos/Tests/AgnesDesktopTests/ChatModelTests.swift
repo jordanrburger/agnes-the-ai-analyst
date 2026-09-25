@@ -882,6 +882,27 @@ final class ChatModelTests: XCTestCase {
     _ = turnOpID
   }
 
+  /// Devin review on #2488 (round 2): a path change while a launch is
+  /// still waiting for SESSION must not let that child, started from the
+  /// old executable, come up connected afterwards.
+  func testHandleExecutablePathChangedDuringAStartingLaunchTearsThatChildDown() async throws {
+    async let opened: Void = model.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+
+    let changed = Task { await model.handleExecutablePathChanged() }
+    for _ in 0..<50 { await Task.yield() }
+    runner.emitLine(sessionLine())
+    await opened
+    await changed.value
+
+    XCTAssertFalse(model.isConnected, "the child launched from the old path must not stay connected")
+    XCTAssertNil(model.controller)
+    XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)], "that child is reaped")
+    let notice = try XCTUnwrap(model.currentState.lastDisconnection)
+    XCTAssertTrue(notice.localizedCaseInsensitiveContains("reconnect"))
+  }
+
   func testHandleExecutablePathChangedIsANoOpWhenNotConnected() async {
     await model.handleExecutablePathChanged()
 
