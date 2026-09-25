@@ -3829,6 +3829,10 @@ KNOWN_UNTESTED = {
     "POST /api/admin/data-packages/{pkg_id}/restore",
     "POST /api/admin/data-packages/{pkg_id}/tables",
     "POST /api/admin/data-packages/{pkg_id}/tools",
+    # Typed read model for one package (Task 5, 2026-09-25 archetypes plan) —
+    # behaviourally covered in tests/test_api_package_overview.py (404, RBAC,
+    # shape, arrival-context lenses, and Jinja/JSON parity), not in this file.
+    "GET /api/admin/data-packages/{pkg_id}/overview",
     # Admin adoption / analytics — DuckDB analytics panels
     "GET /api/admin/adoption/kpis",
     "GET /api/admin/adoption/series",

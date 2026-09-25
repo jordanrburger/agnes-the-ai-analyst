@@ -14694,6 +14694,336 @@
         "title": "OntologyImportRequest",
         "type": "object"
       },
+      "OverviewDelivery": {
+        "properties": {
+          "auto_people": {
+            "title": "Auto People",
+            "type": "integer"
+          },
+          "cutoff_days": {
+            "title": "Cutoff Days",
+            "type": "integer"
+          },
+          "nothing_to_deliver": {
+            "title": "Nothing To Deliver",
+            "type": "boolean"
+          },
+          "optional_only": {
+            "title": "Optional Only",
+            "type": "integer"
+          },
+          "pulled": {
+            "title": "Pulled",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          },
+          "withheld": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hidden",
+                  "undeliverable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld"
+          },
+          "withheld_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld Status"
+          }
+        },
+        "required": [
+          "auto_people",
+          "pulled",
+          "stale",
+          "optional_only",
+          "cutoff_days",
+          "nothing_to_deliver"
+        ],
+        "title": "OverviewDelivery",
+        "type": "object"
+      },
+      "OverviewGroup": {
+        "description": "``?from=access&group=<id>`` \u2014 mirrors :func:`resolve_access_group_ctx`'s\nreturn dict.",
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "name",
+          "back_href"
+        ],
+        "title": "OverviewGroup",
+        "type": "object"
+      },
+      "OverviewPackage": {
+        "description": "The package's own standing facts \u2014 the subset ``admin_package_detail.\nhtml`` reads off ``pkg.*`` (verified by grepping the template).",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "OverviewPackage",
+        "type": "object"
+      },
+      "OverviewPreview": {
+        "description": "``?from=simulate&user=<id>`` \u2014 mirrors :func:`resolve_simulate_preview_ctx`'s\nreturn dict.",
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "groups",
+          "back_href"
+        ],
+        "title": "OverviewPreview",
+        "type": "object"
+      },
+      "OverviewShare": {
+        "properties": {
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "group_id",
+          "group_name",
+          "requirement",
+          "member_count",
+          "is_everyone"
+        ],
+        "title": "OverviewShare",
+        "type": "object"
+      },
+      "OverviewTable": {
+        "properties": {
+          "age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Minutes"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/OverviewTableMode"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "missing"
+        ],
+        "title": "OverviewTable",
+        "type": "object"
+      },
+      "OverviewTableMode": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "word": {
+            "title": "Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "word"
+        ],
+        "title": "OverviewTableMode",
+        "type": "object"
+      },
       "OwnerOption": {
         "properties": {
           "display_name": {
@@ -14755,6 +15085,88 @@
           }
         },
         "title": "PackageDraft",
+        "type": "object"
+      },
+      "PackageOverview": {
+        "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/OverviewDelivery"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "newest_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Sync"
+          },
+          "newest_sync_age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Sync Age Minutes"
+          },
+          "package": {
+            "$ref": "#/components/schemas/OverviewPackage"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          },
+          "source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Types",
+            "type": "array"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "package",
+          "tables",
+          "source_types",
+          "sharing",
+          "delivery"
+        ],
+        "title": "PackageOverview",
         "type": "object"
       },
       "PackageTurnRequest": {
@@ -25036,7 +25448,7 @@
     },
     "/admin/data-packages/{package_id}": {
       "get": {
-        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".",
+        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".\n\nThe computation itself lives in\n`app.services.package_overview.build_package_overview` \u2014 the same\nfunction `GET /api/admin/data-packages/{pkg_id}/overview` calls \u2014 so the\ntwo surfaces can never drift. This handler only resolves the query\nstring, 404s on a missing package, and maps the typed result back onto\nthe template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,\n\u2026) so the Jinja template itself needed no change.",
         "operationId": "admin_package_detail_admin_data_packages__package_id__get",
         "parameters": [
           {
@@ -31009,6 +31421,119 @@
           }
         },
         "summary": "Update Data Package",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
+    "/api/admin/data-packages/{pkg_id}/overview": {
+      "get": {
+        "description": "Typed read model for ONE package \u2014 the exact computation\n/admin/data-packages/{pkg_id} renders, as JSON.\n\nDeclared ahead of ``GET /{pkg_id}`` so the more specific path always\nwins; FastAPI's own routing already only matches a single unslashed\nsegment against ``{pkg_id}``, but a suffix route stays above its\nsingle-segment sibling as the readable, order-independent choice.",
+        "operationId": "get_data_package_overview_api_admin_data_packages__pkg_id__overview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pkg_id",
+            "required": true,
+            "schema": {
+              "title": "Pkg Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Package Overview",
         "tags": [
           "data-packages"
         ]
