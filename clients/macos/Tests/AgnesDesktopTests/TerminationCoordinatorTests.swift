@@ -125,11 +125,11 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(runner.shutdownCalls().count, 1)
   }
 
-  /// `applicationShouldTerminate` can land while a
-  /// transition's `launch()` has not yet assigned `self.controller` (the
-  /// window between `openNew`/`select` being called and the child's `HELLO`/
-  /// `SESSION` arriving). Termination must wait for that in-flight launch to
-  /// finish and then shut down the child it produced, rather than reading
+  /// `applicationShouldTerminate` can land while a transition's `launch()`
+  /// has not yet assigned `self.controller` (the window between
+  /// `openNew`/`select` being called and the child's `HELLO`/ `SESSION`
+  /// arriving). Termination must wait for that in-flight launch to finish
+  /// and then shut down the child it produced, rather than reading
   /// `controller == nil` and replying `true` with the just-spawned child
   /// still running.
   func testTerminationDuringAnInFlightLaunchWaitsForItThenShutsDownTheJustLaunchedChild() async {
@@ -165,20 +165,19 @@ final class TerminationCoordinatorTests: XCTestCase {
       "the child launched while termination was already pending must still be shut down")
   }
 
-  /// A switch REQUESTED after termination has
-  /// already begun — not merely one already under way when termination
-  /// starts — must never spawn a child. Before the fix, `beginTermination`
-  /// only enqueued a `Task { await chat.disconnect(...) }`; it did not touch
-  /// any state synchronously. `disconnect()` in turn only waited for a
-  /// switch that had already assigned `self.transitionTask`
-  /// (`ChatModel.transition(_:)`, which is only reached once `select`'s own
-  /// task has been scheduled onto the MainActor). So a switch requested
-  /// right after `beginTermination` — before its `Task` had run, or before
-  /// `select`'s child task had made its first actor hop — could reach
-  /// `transition()` and `launch()` in a window where `disconnect()` had
-  /// already completed and reset `isShuttingDown`, and spawn an orphaned
-  /// child for the destination conversation after the coordinator had
-  /// already replied `true` to `applicationShouldTerminate`.
+  /// A switch REQUESTED after termination has already begun — not merely one
+  /// already under way when termination starts — must never spawn a child.
+  /// Before the fix, `beginTermination` only enqueued a `Task { await
+  /// chat.disconnect(...) }`; it did not touch any state synchronously.
+  /// `disconnect()` in turn only waited for a switch that had already
+  /// assigned `self.transitionTask` (`ChatModel.transition(_:)`, which is
+  /// only reached once `select`'s own task has been scheduled onto the
+  /// MainActor). So a switch requested right after `beginTermination` —
+  /// before its `Task` had run, or before `select`'s child task had made its
+  /// first actor hop — could reach `transition()` and `launch()` in a window
+  /// where `disconnect()` had already completed and reset `isShuttingDown`,
+  /// and spawn an orphaned child for the destination conversation after the
+  /// coordinator had already replied `true` to `applicationShouldTerminate`.
   ///
   /// `chat.select(conversationID:)` is called here strictly AFTER
   /// `coordinator.beginTermination` returns, so this exercises exactly that
@@ -240,14 +239,14 @@ final class TerminationCoordinatorTests: XCTestCase {
     await switched
   }
 
-  /// Termination requested while a conversation switch
-  /// is already under way must not let that switch's own `launch()` spawn a
-  /// brand new child after shutdown has begun. Before the fix, `disconnect()`
-  /// read `self.controller` directly without waiting for the in-flight
-  /// `transitionTask`; if it ran while the OLD controller was still
-  /// assigned, it shut that one down and replied immediately, leaving the
-  /// switch's `launch()` free to go on and start a fresh child for the
-  /// destination conversation with nothing left to ever shut it down.
+  /// Termination requested while a conversation switch is already under way
+  /// must not let that switch's own `launch()` spawn a brand new child after
+  /// shutdown has begun. Before the fix, `disconnect()` read
+  /// `self.controller` directly without waiting for the in-flight
+  /// `transitionTask`; if it ran while the OLD controller was still assigned,
+  /// it shut that one down and replied immediately, leaving the switch's
+  /// `launch()` free to go on and start a fresh child for the destination
+  /// conversation with nothing left to ever shut it down.
   func testTerminationDuringAConversationSwitchNeverLetsTheSwitchSpawnAnOrphanedChild() async {
     let runner = FakeChatSessionRunner()
     let chat = ChatModel(
@@ -333,13 +332,13 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(coordinator.lastOutcome, .remoteExecutionUnknown)
   }
 
-  /// The coordinator's own deadline must bound the
-  /// whole quit even when the shutdown gate itself never returns in time —
-  /// replying exactly once, with `.forced` recorded, rather than hanging
-  /// past its bound (an 8s literal equal to the spec's per-step sum would
-  /// have replied before the gate's own SIGKILL step could ever complete).
-  /// A short, explicit `deadline` here stands in for the real
-  /// `~14.5s`-plus-margin bound so the test does not have to wait for it.
+  /// The coordinator's own deadline must bound the whole quit even when the
+  /// shutdown gate itself never returns in time — replying exactly once,
+  /// with `.forced` recorded, rather than hanging past its bound (an 8s
+  /// literal equal to the spec's per-step sum would have replied before the
+  /// gate's own SIGKILL step could ever complete). A short, explicit
+  /// `deadline` here stands in for the real `~14.5s`-plus-margin bound so
+  /// the test does not have to wait for it.
   func testCoordinatorDeadlineFiresBeforeAWedgedShutdownAndRecordsForced() async {
     let runner = FakeChatSessionRunner()
     runner.shutdownDelay = 5
@@ -377,14 +376,13 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(replies, [true])
   }
 
-  /// Termination requested while a launch is
-  /// mid-startup (the child never sends `HELLO`/`SESSION`, and never exits
-  /// on its own) must still reply — bounded by `ChatSessionController.
-  /// defaultStartupTimeout` (10s) plus the launch's own bounded reap of the
-  /// now-abandoned child, both well inside the coordinator's much larger
-  /// derived deadline — and the child must actually be reaped, not merely
-  /// have `reply(true)` fire while a "the deadline won" `.forced` fallback
-  /// papers over a still-live process.
+  /// Termination requested while a launch is mid-startup (the child never
+  /// sends `HELLO`/`SESSION`, and never exits on its own) must still reply —
+  /// bounded by `ChatSessionController. defaultStartupTimeout` (10s) plus
+  /// the launch's own bounded reap of the now-abandoned child, both well
+  /// inside the coordinator's much larger derived deadline — and the child
+  /// must actually be reaped, not merely have `reply(true)` fire while a
+  /// "the deadline won" `.forced` fallback papers over a still-live process.
   func testTerminationDuringAStartupThatNeverCompletesRepliesWithinTheBoundAndReapsTheChild() async {
     let runner = FakeChatSessionRunner()
     let chat = ChatModel(

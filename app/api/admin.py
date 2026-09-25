@@ -1848,7 +1848,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "features": "live",  # matches its switch
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
-    "facts": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
+    "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
@@ -1959,6 +1959,52 @@ def _flag_default_path(config_keys: tuple[str, ...], fallback: bool) -> bool:
         if s.config_keys == config_keys:
             return bool(s.default)
     return fallback
+
+
+def _renamed_knob_default(config_keys: tuple[str, ...], fallback: Any) -> Any:
+    """The value a RENAMED knob currently resolves to, for the editor's
+    "unset" display.
+
+    The panel renders the writable overlay where a value exists and this
+    declared default where it does not, and SAVING a section materializes
+    what it rendered. For a knob whose config key was renamed, those two
+    facts combine badly: an instance upgraded with `facts.enabled: true` in
+    `instance.yaml` and no `graph.enabled` runs with the graph ON (the
+    runtime falls back through `get_value_with_legacy`), while the editor
+    shows the registry default — off. Saving the section for any unrelated
+    reason then writes `graph.enabled: false` into the overlay, which now
+    OUTRANKS the legacy key, and the graph silently goes dark. The same
+    shape on `visibility_mode` would silently widen visibility from
+    `all_evidence` to `any_evidence`, which is worse: a vocabulary rename
+    must not be able to change who sees what.
+
+    So for these knobs the displayed default is the value the runtime would
+    resolve right now — env var and YAML, each under both the current and the
+    retired spelling — so saving re-materializes what was already in effect
+    instead of overwriting it. Falls back to the registry default when
+    nothing is set anywhere.
+
+    Retire this with `LEGACY_CONFIG_KEYS` itself.
+    """
+    from app.instance_config import LEGACY_CONFIG_KEYS
+    from app.switches import SWITCHES, switch_value
+
+    if tuple(config_keys) in LEGACY_CONFIG_KEYS:
+        # Resolve through `switch_value`, NOT `get_value_with_legacy`. The
+        # latter reads YAML only, while the runtime checks the env var first
+        # — under both spellings — so an instance enabled solely by
+        # `AGNES_FACTS_ENABLED=1` rendered "off" here and a routine section
+        # save wrote `graph.enabled: false` into the overlay. The env var
+        # masks that until someone removes it, at which point the graph goes
+        # dark with no operator having chosen to turn it off (review
+        # finding). `switch_value` is the one place the whole precedence
+        # lives — env (current, then retired), YAML (current, then retired),
+        # then the registry default — so deferring to it cannot drift from
+        # what the runtime does.
+        switch = next((sw for sw in SWITCHES if tuple(sw.config_keys) == tuple(config_keys)), None)
+        if switch is not None:
+            return switch_value(switch.name)
+    return _switch_default_path(config_keys, fallback)
 
 
 def _session_analysis_default(key: str) -> int:
@@ -2338,18 +2384,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
-    "facts": {
+    "graph": {
         "enabled": {
             "kind": "bool",
-            "default": _flag_default("facts", "enabled", False),
+            "default": bool(_renamed_knob_default(("graph", "enabled"), False)),
             "hint": (
-                "Fact graph over Collections — typed subjects (facts/edges) extracted "
+                "Node graph over Collections — typed subjects (facts/edges) extracted "
                 "from Collections documents, each claim carrying its evidencing "
-                "document, verbatim quote and date. Gates the whole /api/facts* router "
+                "document, verbatim quote and date. Gates the whole /api/graph* router "
                 "(404 when off). Postgres-only (A3 ratchet) — a DuckDB-backed instance "
                 "answers a typed 501 regardless of this flag. Covers both the read "
                 "surface (search/neighbors/claims — any authenticated caller, over "
-                "REST, `agnes facts` and the MCP foundation tools) and the write "
+                "REST, `agnes graph` and the MCP foundation tools) and the write "
                 "surface (ingest + corrections, scheduler-token-or-admin, REST only "
                 "by design). New feature — off by default."
             ),
@@ -2357,9 +2403,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "visibility_mode": {
             "kind": "select",
             "options": ["any_evidence", "all_evidence"],
-            "default": _switch_default_path(("facts", "visibility_mode"), "any_evidence"),
+            "default": _renamed_knob_default(("graph", "visibility_mode"), "any_evidence"),
             "hint": (
-                "Fact-graph subject existence rule. any_evidence (default): a subject "
+                "Node-graph subject existence rule. any_evidence (default): a subject "
                 "is visible if at least one of its claims is in a readable collection. "
                 "all_evidence: visible only if ALL of its claims are readable — hides "
                 "strictly more within one grant snapshot. Facts and edges use the same "
@@ -2548,7 +2594,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "that spends model tokens per document — a live 187-document pass "
                         "measured $0.0542/document on the default Haiku-class model, roughly "
                         "3x on Sonnet; re-measure rather than trust either figure blindly. Needs "
-                        "facts.enabled too: with the fact-graph surface off the pass is skipped "
+                        "graph.enabled too: with the fact-graph surface off the pass is skipped "
                         "rather than writing claims no endpoint would serve. Spreadsheets and "
                         "CSVs are never sent to the model, and a re-run re-extracts only "
                         "documents whose content, model, or effective prompt changed."
@@ -4600,6 +4646,20 @@ def _known_fields_resolved() -> dict:
     # chat-section save would silently lower the cap. Same failure mode as the
     # preset-coupled leaves above, so the same fix — render what is in force.
     fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
+    # The two knobs the 2026-09-22 vocabulary alignment renamed resolve
+    # LIVE through the legacy fallback (`graph.*`, then the retired
+    # `facts.*`), but `_KNOWN_FIELDS` is built once at import — so the
+    # registry froze whatever the legacy key held at boot. An operator who
+    # changed `facts.enabled` or `facts.visibility_mode` afterwards reached
+    # the runtime but not this panel, and `collectSection` posts every
+    # rendered leaf, so a routine graph-section save persisted the stale
+    # boot-time value under the preferred key and outranked the live one.
+    # Exactly the failure mode the preset-coupled leaves above describe, so
+    # the same fix: resolve at request time. Retire with LEGACY_CONFIG_KEYS.
+    fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), False))
+    fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(
+        ("graph", "visibility_mode"), "any_evidence"
+    )
     # Same rule for the navigation chrome, which now has a layer BELOW the
     # overlay: an operator brand's `shell`. Under a `topnav` brand and no
     # explicit choice the runtime serves topbar while the registry's static
@@ -4666,11 +4726,36 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
     """
     from app.instance_config import (
         FEATURE_FLAGS,
+        LEGACY_CONFIG_KEYS,
+        LEGACY_ENV_VARS,
         PRESET_COUPLED_FLAGS,
-        feature_enabled,
+        feature_enabled_with_legacy,
         get_value,
         preset_flag_default,
     )
+
+    def _flag_source(flag: Any) -> str:
+        """Where a flag's effective value actually came from.
+
+        Legacy-aware on BOTH halves, because the runtime is: a knob renamed by
+        the 2026-09-22 vocabulary alignment is still honoured under its retired
+        spelling for one release, and a probe that checks only the current one
+        reports "default" for an instance that has the flag explicitly set.
+        That makes this panel say the opposite of what the instance is doing —
+        the one thing an operator consults it to rule out. The retired spelling
+        is still `env`/`config`; it is the same operator decision, written
+        differently.
+        """
+        if os.environ.get(flag.env_var) is not None:
+            return "env"
+        if flag.env_var in LEGACY_ENV_VARS and os.environ.get(LEGACY_ENV_VARS[flag.env_var]) is not None:
+            return "env"
+        if get_value(*flag.config_keys, default=_UNSET) is not _UNSET:
+            return "config"
+        legacy_keys = LEGACY_CONFIG_KEYS.get(tuple(flag.config_keys))
+        if legacy_keys and get_value(*legacy_keys, default=_UNSET) is not _UNSET:
+            return "config"
+        return ""
 
     out: list[dict[str, Any]] = []
     for flag in FEATURE_FLAGS:
@@ -4697,11 +4782,7 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                 from app.switches import switch_value
 
                 value = str(switch_value(flag.name))
-                if os.environ.get(flag.env_var) is not None:
-                    source = "env"
-                else:
-                    probe = get_value(*flag.config_keys, default=_UNSET)
-                    source = "default" if probe is _UNSET else "config"
+                source = _flag_source(flag) or "default"
             out.append(
                 {
                     "name": flag.name,
@@ -4725,14 +4806,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             # reports "off/default" while the running instance has the flag
             # on via ``experience: redesign``.
             default_val = preset_flag_default(flag.name) if flag.name in PRESET_COUPLED_FLAGS else flag.default
-            effective = feature_enabled(*flag.config_keys, env_var=flag.env_var, default=default_val)
-            if os.environ.get(flag.env_var) is not None:
-                source = "env"
-            else:
-                probe = get_value(*flag.config_keys, default=_UNSET)
-                if probe is not _UNSET:
-                    source = "config"
-                elif flag.name in PRESET_COUPLED_FLAGS and default_val != flag.default:
+            effective = feature_enabled_with_legacy(*flag.config_keys, env_var=flag.env_var, default=default_val)
+            source = _flag_source(flag)
+            if not source:
+                if flag.name in PRESET_COUPLED_FLAGS and default_val != flag.default:
                     source = "preset"
                 else:
                     source = "default"
@@ -7290,8 +7367,82 @@ def _materialize_bigquery_extract() -> dict[str, Any]:
                 pass
 
 
-def _materialize_bigquery_extract_bg() -> None:
-    """BackgroundTask wrapper around `_materialize_bigquery_extract`.
+class _SingleFlightRebuild:
+    """At most one in-process BigQuery rebuild at a time, plus at most one queued.
+
+    The rebuild is registry-wide, so N requests that each want "the extract to
+    reflect the registry as of now" are all satisfied by ONE rebuild that
+    starts after the last of them wrote. Without this, every register/update
+    of a BigQuery row added its own BackgroundTask and a burst of ten edits
+    ran ten back-to-back full rebuilds (``rebuild_from_registry`` +
+    ``SyncOrchestrator.rebuild``, minutes each on a large registry), holding
+    memory the whole time. The role-split job path already coalesces through
+    the ``analytics-rebuild`` idempotency key; this is the same guarantee for
+    the in-process path.
+
+    A caller that finds a rebuild running does not run one; it marks the
+    runner ``pending`` and returns. The runner, when its pass finishes, runs
+    exactly one more pass if anything was marked while it ran — that pass
+    reads the registry after every write that asked for it — and releases the
+    slot otherwise. Scope is one process: with ``UVICORN_WORKERS > 1`` each
+    worker keeps its own slot, and nothing here serializes their extract-file
+    swaps — ``_INIT_EXTRACT_LOCK`` in the extractor is a process-local RLock
+    too. That cross-process gap predates this class; it only narrows it, by
+    running fewer rebuilds per process.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running = False
+        self._pending = False
+
+    def try_acquire(self) -> bool:
+        """Take the runner slot, or record that one more pass is wanted."""
+        with self._lock:
+            if self._running:
+                self._pending = True
+                return False
+            self._running = True
+            return True
+
+    def next_pass(self) -> bool:
+        """Called by the slot holder after a pass: ``True`` = run again, ``False`` = slot released."""
+        with self._lock:
+            if self._pending:
+                self._pending = False
+                return True
+            self._running = False
+            return False
+
+    def drain(self, run_pass: Callable[[], Any]) -> None:
+        """Run the queued passes (if any) and release the slot. Caller holds the slot."""
+        while self.next_pass():
+            try:
+                run_pass()
+            except Exception:  # pragma: no cover — run_pass logs its own failures
+                logger.exception("BQ coalesced rebuild pass crashed")
+
+    def abandon(self) -> None:
+        """Release the slot without running — for a holder that could not start its pass.
+
+        Also clears ``pending``: the caller hands the work to a fresh
+        BackgroundTask, whose pass reads the registry after every write that
+        marked it, so those requests are covered there.
+        """
+        with self._lock:
+            self._running = False
+            self._pending = False
+
+    def is_idle(self) -> bool:
+        with self._lock:
+            return not self._running and not self._pending
+
+
+_BQ_REBUILD = _SingleFlightRebuild()
+
+
+def _bq_rebuild_pass() -> None:
+    """One rebuild pass whose result is only logged (no caller waits on it).
 
     BackgroundTasks discard return values, but `rebuild_from_registry` can
     surface auth / config / identifier errors via the ``errors`` list. Log
@@ -7305,6 +7456,10 @@ def _materialize_bigquery_extract_bg() -> None:
     except Exception:
         logger.exception("BQ post-register background materialize crashed")
         return
+    _log_background_rebuild_errors(result)
+
+
+def _log_background_rebuild_errors(result: dict[str, Any] | None) -> None:
     errors = (result or {}).get("errors") or []
     if errors:
         logger.error(
@@ -7312,6 +7467,52 @@ def _materialize_bigquery_extract_bg() -> None:
             len(errors),
             errors,
         )
+
+
+def _materialize_bigquery_extract_bg() -> None:
+    """BackgroundTask entry for a BQ rebuild, coalesced through `_BQ_REBUILD`.
+
+    If a rebuild is already running in this process, this returns at once and
+    the running one does a single follow-up pass instead (see
+    `_SingleFlightRebuild`).
+    """
+    if not _BQ_REBUILD.try_acquire():
+        logger.info("BQ rebuild already running — coalesced into its follow-up pass")
+        return
+    try:
+        _bq_rebuild_pass()
+    finally:
+        _BQ_REBUILD.drain(_bq_rebuild_pass)
+
+
+# Registry columns whose value the BigQuery rebuild turns into something
+# observable. `connectors/bigquery/extractor.py` (`_rebuild_from_registry_locked`
+# + `init_extract`) selects rows by `source_type`, skips `query_mode=
+# 'materialized'` ones, and builds each view from `name` + `bucket` /
+# `source_table` or `bq_fqn`; `SyncOrchestrator.rebuild` keys master views and
+# `sync_state` on `name` and `query_mode`. `id` is read too (the entity-type
+# cache key) but a PUT cannot change it. `description` is copied into the
+# extract's `_meta`, but nothing reads that column back for this source — the
+# orchestrator reads `table_name, rows, size_bytes, query_mode` and the catalog
+# serves descriptions from the registry — so it is deliberately absent.
+# `tests/test_bq_rebuild_coalescing.py` fails if the extractor starts reading a
+# key this list does not account for.
+_BQ_EXTRACT_FIELDS: tuple[str, ...] = ("source_type", "query_mode", "name", "bucket", "source_table", "bq_fqn")
+
+
+def _bq_extract_affected(before: dict[str, Any] | None, after: dict[str, Any] | None) -> bool:
+    """Whether an edit from ``before`` to ``after`` changes the BigQuery extract.
+
+    True only when the row is BigQuery on at least one side of the edit (a row
+    moved OFF BigQuery must drop out of the extract too) and a field in
+    `_BQ_EXTRACT_FIELDS` actually changed. ``None`` and ``""`` compare equal:
+    the extractor treats an empty ``bq_fqn`` exactly like an absent one.
+    """
+    before = before or {}
+    after = after or {}
+    if "bigquery" not in (before.get("source_type"), after.get("source_type")):
+        return False
+    return any((before.get(f) or None) != (after.get(f) or None) for f in _BQ_EXTRACT_FIELDS)
 
 
 def _schedule_bq_materialize(background: BackgroundTasks) -> bool:
@@ -7360,7 +7561,10 @@ def _run_bigquery_materialize_with_timeout(
       - "errors"   → 500 (rebuild ran but reported errors — propagate so
                      the operator knows the registry row exists but the
                      view wasn't created)
-      - "timeout"  → 202 (rebuild still running on a BackgroundTask)
+      - "timeout"  → 202 (rebuild still running on its daemon thread, or
+                     another in-process rebuild was already running and
+                     will run one follow-up pass that covers this write —
+                     see `_SingleFlightRebuild`)
       - "enqueued" → 202 (process lacks the worker role — the rebuild rides
                      the ``analytics-rebuild`` job on the worker plane; the
                      api plane is analytics-write-free per three-plane §3.1)
@@ -7372,8 +7576,6 @@ def _run_bigquery_materialize_with_timeout(
     event loop — we still off-load to a daemon so the wait is bounded
     even if `rebuild_from_registry` ignores its own timeouts.
     """
-    import threading
-
     from app.roles import Role, role_enabled
 
     if not role_enabled(Role.WORKER):
@@ -7382,21 +7584,64 @@ def _run_bigquery_materialize_with_timeout(
         _schedule_bq_materialize(background)
         return {"status": "enqueued"}
 
+    if not _BQ_REBUILD.try_acquire():
+        # A rebuild is already running in this process. Its registry read may
+        # predate the write this request just made, so its result cannot
+        # answer for it — but it will run one more pass when it finishes, and
+        # that pass sees this write. Same 202 contract as a timeout.
+        logger.info("BQ rebuild already running — this request rides its follow-up pass")
+        return {"status": "timeout"}
+
     done = threading.Event()
+    state_lock = threading.Lock()
     err_holder: dict[str, Any] = {}
     result_holder: dict[str, Any] = {}
+    abandoned = {"value": False}
 
     def _worker():
         try:
-            result_holder["result"] = _materialize_bigquery_extract()
-        except Exception as e:  # pragma: no cover — logged below
-            err_holder["error"] = e
+            try:
+                result_holder["result"] = _materialize_bigquery_extract()
+            except Exception as e:  # pragma: no cover — logged below
+                err_holder["error"] = e
+            # Release the slot (or claim the queued pass) BEFORE waking the
+            # request, so a follow-up request from the same client never finds
+            # a slot held only by this thread's epilogue and gets a 202.
+            more = _BQ_REBUILD.next_pass()
+            with state_lock:
+                done.set()
+                gave_up = abandoned["value"]
+            if gave_up:
+                # The request already answered 202 — nobody else will report
+                # what this run found, so log it the background way.
+                if "error" in err_holder:
+                    logger.error("BQ post-register background materialize crashed: %r", err_holder["error"])
+                else:
+                    _log_background_rebuild_errors(result_holder.get("result"))
+            if more:
+                _bq_rebuild_pass()
+                _BQ_REBUILD.drain(_bq_rebuild_pass)
         finally:
             done.set()
 
     t = threading.Thread(target=_worker, daemon=True, name="bq-register-rebuild")
-    t.start()
-    finished = done.wait(_BQ_SYNC_REGISTER_TIMEOUT_S)
+    try:
+        t.start()
+    except RuntimeError:
+        # `Thread.start` raises when the process cannot start a thread (thread
+        # exhaustion). The slot was claimed above for a runner that will never
+        # exist; holding it would make every later rebuild in this process
+        # coalesce into nothing until a restart. Release it and fall back to
+        # the BackgroundTask path, which re-acquires the slot itself.
+        logger.exception("BQ post-register rebuild thread failed to start — falling back to a BackgroundTask")
+        _BQ_REBUILD.abandon()
+        background.add_task(_materialize_bigquery_extract_bg)
+        return {"status": "timeout"}
+    done.wait(_BQ_SYNC_REGISTER_TIMEOUT_S)
+    with state_lock:
+        finished = done.is_set()
+        if not finished:
+            abandoned["value"] = True
 
     if finished:
         if "error" in err_holder:
@@ -7434,17 +7679,15 @@ def _run_bigquery_materialize_with_timeout(
             return {"status": "errors", "errors": errors}
         return {"status": "ok"}
 
-    # Timed out — let the worker keep running on its thread (already daemon)
-    # and also schedule a BackgroundTask so the orchestrator gets called via
-    # the supported FastAPI path. `_INIT_EXTRACT_LOCK` in the BQ extractor
-    # serializes the two file-swap calls so the slow daemon thread and the
-    # background task can't tear `extract.duckdb`; the orchestrator's own
-    # `_rebuild_lock` protects the master-view rebuild step downstream.
+    # Timed out — the worker keeps running on its daemon thread and logs its
+    # own errors (it sees `abandoned`). No second rebuild is scheduled: the
+    # daemon's pass started after this request's registry write, so it already
+    # covers it, and a BackgroundTask here used to run a whole second
+    # registry-wide rebuild right behind it.
     logger.info(
-        "BQ post-register rebuild exceeded %ss budget — handing off to BackgroundTask",
+        "BQ post-register rebuild exceeded %ss budget — continuing in background",
         _BQ_SYNC_REGISTER_TIMEOUT_S,
     )
-    background.add_task(_materialize_bigquery_extract_bg)
     return {"status": "timeout"}
 
 
@@ -7857,9 +8100,10 @@ def register_table(
         # the underlying config (typically a missing
         # `data_source.bigquery.project` in the overlay or auth that lacks
         # bigquery.metadata.get on the dataset). The row stays in the
-        # registry; a re-run after fixing the config picks up the existing
-        # row and creates the view on the next register/update or
-        # scheduler tick.
+        # registry; after fixing the config, `POST /api/admin/registry/rebuild`
+        # (or the next register, an update that changes an extract field —
+        # `_BQ_EXTRACT_FIELDS` — or a scheduler tick) picks up the existing
+        # row and creates the view. A metadata-only re-save does not.
         return JSONResponse(
             status_code=500,
             content={
@@ -8973,6 +9217,9 @@ async def update_table(
     up changes (e.g. a renamed dataset) without waiting for the next
     scheduled sync.
     """
+    # Only when the edit touches a field the rebuild reads
+    # (`_BQ_EXTRACT_FIELDS`) — a description-only edit schedules none. Kept
+    # out of the docstring above, which is the endpoint's OpenAPI description.
     # R17-2 (review follow-up on PR #2023) — the WHOLE read -> validate ->
     # write sequence below runs under the per-table registry write lock, not
     # just the policy setters the lock was introduced for. This handler
@@ -9659,13 +9906,13 @@ async def update_table(
             ),
         )
 
-    # If we updated a BQ row (or one that's now BQ), refresh the extract in
-    # the background so the view picks up renames / column-list changes.
-    # Use the BG wrapper so any rebuild errors are logged at ERROR level
-    # instead of being silently dropped by BackgroundTasks (which discards
-    # return values).
+    # If we updated a BQ row (or one that's now / no longer BQ) in a way the
+    # extract can see, refresh it in the background so the view picks up
+    # renames / re-pointed sources. A description-only (or schedule-, docs-,
+    # policy-only) edit changes nothing the rebuild reads, and on a large
+    # registry that rebuild costs minutes — see `_bq_extract_affected`.
     after = repo.get(table_id) or {}
-    if after.get("source_type") == "bigquery":
+    if _bq_extract_affected(existing, after):
         _schedule_bq_materialize(background)
     if after.get("source_type") == "snowflake" and after.get("query_mode") == "remote":
         # The POST-update name, not `existing`'s. `sync_state.table_id ==

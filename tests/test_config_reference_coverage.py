@@ -29,6 +29,11 @@ _CONFIG_DOC = _REPO_ROOT / "docs" / "CONFIGURATION.md"
 NON_KNOB_RESOLVERS = {
     # Primitive nested-key accessor used to build every other resolver.
     "get_value",
+    # `get_value` with a one-release fallback to a retired spelling of the
+    # SAME knob (app.instance_config.LEGACY_CONFIG_KEYS). It documents no knob
+    # of its own — each knob it resolves is already in the table under its
+    # current name — and it disappears when the fallback is removed.
+    "get_value_with_legacy",
     # App-state backend selection (state machine in src/db_state_machine.py),
     # not an instance.yaml knob — documented in docs/postgres-cutover-runbook.md.
     "get_database_config",

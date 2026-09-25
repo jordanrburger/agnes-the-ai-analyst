@@ -58,19 +58,17 @@ struct ChatWorkspaceView: View {
 
   private var workspaceHeader: some View {
     HStack(spacing: 14) {
+      // The in-view header — what the user actually reads — must carry the
+      // spec's exact header and subtitle, including the "not a conversation"
+      // disclaimer; the window title bar alone (AgnesDesktopApp's Window
+      // title + .navigationSubtitle) is not enough, since the title bar can
+      // be hidden, in full-screen, or simply not where a user's eyes land
+      // first.
       VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 8) {
-          Text("Agent Runs")
-            .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(AgnesTheme.text)
-          Text("MVP v2")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(AgnesTheme.action)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(AgnesTheme.actionTint, in: Capsule())
-        }
-        Text("Inspectable, isolated runs through your local Agnes CLI.")
+        Text(Vocabulary.desktopOneShotRun)
+          .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
+          .foregroundStyle(AgnesTheme.text)
+        Text(Vocabulary.desktopOneShotRunLede)
           .font(.caption)
           .foregroundStyle(AgnesTheme.textMuted)
       }
@@ -133,7 +131,7 @@ struct ChatWorkspaceView: View {
         .frame(width: 18)
       VStack(alignment: .leading, spacing: 3) {
         Text("Each prompt is an isolated run")
-          .font(.system(size: 13, weight: .semibold))
+          .font(AgnesTheme.font(size: 13, weight: .semibold, relativeTo: .body))
           .foregroundStyle(AgnesTheme.text)
         Text(
           "The desktop has no durable or reconnectable CLI session. Cleanup after this one turn is best-effort, runs do not share context, and a real session lifecycle is tracked in #1345."
@@ -152,7 +150,7 @@ struct ChatWorkspaceView: View {
     VStack(spacing: 18) {
       VStack(spacing: 7) {
         Image(systemName: "terminal.fill")
-          .font(.system(size: 28))
+          .font(AgnesTheme.font(size: 28, weight: .regular, relativeTo: .largeTitle))
           .foregroundStyle(AgnesTheme.action)
         Text("Run an Agnes agent")
           .font(.title2.bold())
@@ -202,7 +200,7 @@ struct ChatWorkspaceView: View {
 
         TextField("agent slug", text: $model.agentSlug)
           .textFieldStyle(.plain)
-          .font(.system(size: 12, design: .monospaced))
+          .font(AgnesTheme.monoFont(size: 12, relativeTo: .footnote))
           .padding(.horizontal, 9)
           .frame(height: 30)
           .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 7))
@@ -218,7 +216,7 @@ struct ChatWorkspaceView: View {
       }
 
       TextEditor(text: $model.prompt)
-        .font(.system(size: 14))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
         .scrollContentBackground(.hidden)
         .frame(minHeight: 64, maxHeight: 112)
         .padding(9)
@@ -520,7 +518,7 @@ private struct AgentRunCard: View {
           .tracking(1)
           .foregroundStyle(AgnesTheme.textMuted)
         Text(run.prompt)
-          .font(.system(size: 14))
+          .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
           .foregroundStyle(AgnesTheme.text)
           .textSelection(.enabled)
       }
@@ -551,7 +549,7 @@ private struct AgentRunCard: View {
             AgentMarkdownView(markdown: result.answer)
           }
         }
-        .font(.system(size: 14))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
 
         if !result.toolNames.isEmpty {
           HStack(spacing: 7) {

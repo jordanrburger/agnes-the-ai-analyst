@@ -71,20 +71,27 @@ def test_run_bq_scan_applies_labels_and_returns_job_info(monkeypatch):
         total_bytes_processed = 999
         total_bytes_billed = 1000
 
-        def to_arrow(self, **kwargs):
-            return pa.table({"c": [1, 2]})
+        def result(self):
+            return _Rows()
+
+    class _Rows:
+        def to_arrow_iterable(self, bqstorage_client=None):
+            return iter(pa.table({"c": [1, 2]}).to_batches())
 
     class _Client:
         def query(self, sql, job_config=None):
             captured["job_config"] = job_config
             return _Job()
 
+        def _ensure_bqstorage_client(self):
+            return object()
+
     bq = MagicMock()
     bq.client.return_value = _Client()
 
     table, job_info = v2_scan._run_bq_scan(bq, "SELECT 1", user={"email": "pcernik@example.com"})
 
-    assert table.num_rows == 2
+    assert table.read_all().num_rows == 2
     assert job_info == {
         "bq_job_id": "job-abc-123",
         "bytes_scanned": 999,

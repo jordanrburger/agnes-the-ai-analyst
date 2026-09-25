@@ -1,157 +1,177 @@
+import AppKit
 import SwiftUI
 
+/// The app's top-level layout: the web's rail (spec 3.1) plus a detail pane
+/// switched over the four destinations, or the one signed-out state (spec
+/// 3.8) whenever the CLI credential is missing or expired.
 struct ContentView: View {
   @ObservedObject var model: AppModel
   @ObservedObject var chat: ChatModel
+  @ObservedObject var account: AccountModel
+  @StateObject private var library: LibraryBrowseModel
+  @StateObject private var agents: AgentsBrowseModel
+  @StateObject private var chats: ChatsBrowseModel
+  @StateObject private var chatDashboard: ChatDashboardModel
+  @StateObject private var coordinator: RefreshCoordinator
+  /// The actual `NSWindow` hosting this view, captured via
+  /// `WindowAccessor` below — never assumed from the window's `id`/title
+  /// — so the miniaturize/deminiaturize handlers can tell THIS window's
+  /// notifications apart from the separate Settings window's. Without
+  /// this, minimizing Settings stopped (and restoring it started) the main
+  /// timer.
+  @State private var mainWindow: NSWindow?
+
+  init(model: AppModel, chat: ChatModel, account: AccountModel) {
+    self.model = model
+    self.chat = chat
+    self.account = account
+    let library = LibraryBrowseModel()
+    let agents = AgentsBrowseModel()
+    let chats = ChatsBrowseModel()
+    let chatDashboard = ChatDashboardModel()
+    _library = StateObject(wrappedValue: library)
+    _agents = StateObject(wrappedValue: agents)
+    _chats = StateObject(wrappedValue: chats)
+    _chatDashboard = StateObject(wrappedValue: chatDashboard)
+    // Spec 3.9: one coordinator owns every refresh trigger (foreground, the
+    // visible timer, a mutation, a browser jump returning focus, a
+    // workspace change) so no screen has to invent its own — see
+    // `RefreshCoordinator`.
+    _coordinator = StateObject(
+      wrappedValue: RefreshCoordinator(
+        account: account, library: library, agents: agents, chats: chats,
+        dashboard: chatDashboard, chat: chat, app: model))
+  }
 
   var body: some View {
-    NavigationSplitView {
-      AgnesSidebar(model: model)
-        .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 260)
-    } detail: {
+    HStack(spacing: 0) {
+      RailView(app: model, chat: chat, account: account, coordinator: coordinator)
+      Divider().overlay(AgnesTheme.border)
+
       Group {
-        switch model.selectedDestination {
-        case .chat:
-          ChatView(model: chat)
-        case .marketplace:
-          MarketplaceView(model: model)
-        case .runs:
-          ChatWorkspaceView(model: model)
-        case .settings:
-          SettingsView(model: model, chat: chat)
+        if account.state == .signedOut {
+          SignedOutView(account: account, executable: model.executableURL)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+          detail
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(AgnesTheme.canvas)
     }
+    .background(WindowAccessor(window: $mainWindow))
     .tint(AgnesTheme.action)
     .task {
+      library.onAuthenticationFailure = { error in account.handle(error) }
+      agents.onAuthenticationFailure = { error in account.handle(error) }
+      chats.onAuthenticationFailure = { error in account.handle(error) }
+      // The fourth browse model gets the same wiring.
+      chatDashboard.onAuthenticationFailure = { error in account.handle(error) }
+      coordinator.attach()
       await model.bootstrap()
+      await account.bootstrap(executable: model.executableURL)
+      // Spec 3.9: "the desktop refreshes … when the app becomes active
+      // again (foreground)" — this first pass covers the app's own launch,
+      // which is not itself a `didBecomeActiveNotification`.
+      await coordinator.refreshAll(reason: .foreground, executable: model.executableURL)
+      coordinator.startTimer(executableProvider: { model.executableURL })
+    }
+    .onDisappear { coordinator.stopTimer() }
+    // Spec 3.9: "after a browser jump returns focus" is the same signal as
+    // the app becoming active again — macOS does not distinguish the two.
+    // The timer restarts here too (it must not keep sweeping while the app
+    // is inactive, minimized or occluded).
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) {
+      _ in
+      coordinator.setVisible(true)
+      Task {
+        await coordinator.refreshAll(reason: .foreground, executable: model.executableURL)
+        coordinator.startTimer(executableProvider: { model.executableURL })
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) {
+      _ in
+      coordinator.setVisible(false)
+    }
+    // Scoped to `mainWindow` — these notifications fire for ANY
+    // window, so without the check minimizing the separate Settings window
+    // stopped (and restoring it started) the main timer.
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) {
+      notification in
+      guard isMainWindow(notification) else { return }
+      coordinator.setVisible(false)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) {
+      notification in
+      guard isMainWindow(notification) else { return }
+      coordinator.setVisible(true)
+      coordinator.startTimer(executableProvider: { model.executableURL })
+    }
+  }
+
+  private func isMainWindow(_ notification: Notification) -> Bool {
+    guard let window = notification.object as? NSWindow else { return false }
+    return window === mainWindow
+  }
+
+  @ViewBuilder
+  private var detail: some View {
+    switch model.selectedDestination {
+    case .chat:
+      ChatView(model: chat, app: model, account: account, dashboard: chatDashboard)
+    case .library:
+      LibraryView(model: library, app: model, account: account)
+    case .agents:
+      AgentsView(model: agents, app: model, chat: chat, account: account)
+    case .chats:
+      ChatsView(model: chats, app: model, chat: chat, account: account)
     }
   }
 }
 
-private struct AgnesSidebar: View {
-  @ObservedObject var model: AppModel
+/// Captures the real `NSWindow` hosting a SwiftUI view without
+/// assuming anything about how SwiftUI names or identifies it, so
+/// `ContentView` can tell its own window's miniaturize/deminiaturize
+/// notifications apart from the separate Settings window's.
+///
+/// Reports the window via `viewDidMoveToWindow()` on a small `NSView`
+/// subclass rather than relying only on a `DispatchQueue.main.async` hop
+/// in `makeNSView`/`updateNSView` — that hop can still observe
+/// `view.window == nil` on the very first pass (the view has not been
+/// inserted into a window yet when it runs), and if no later
+/// `updateNSView` call ever happens, `window` would stay nil forever,
+/// silently disabling the miniaturize/deminiaturize scoping (the opposite
+/// regression from the one this accessor was built to fix).
+/// `viewDidMoveToWindow()` fires exactly when AppKit actually attaches the
+/// view to a window — on the first pass and any later re-hosting alike —
+/// so there is no async gap to lose. Both write paths also guard with
+/// `!==` before touching `@State`: an unconditional write on every
+/// `updateNSView` call would invalidate the view, which calls
+/// `updateNSView` again — a self-sustaining update loop.
+private struct WindowAccessor: NSViewRepresentable {
+  @Binding var window: NSWindow?
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 10) {
-        AgnesTheme.mark
-          .resizable()
-          .scaledToFit()
-          .frame(width: 32, height: 32)
-        Text("Agnes")
-          .font(.system(size: 18, weight: .bold))
-          .foregroundStyle(AgnesTheme.text)
-      }
-      .padding(.horizontal, 16)
-      .padding(.top, 14)
-      .padding(.bottom, 18)
-
-      VStack(spacing: 4) {
-        destinationButton(.chat)
-        destinationButton(.marketplace)
-        destinationButton(.runs)
-      }
-      .padding(.horizontal, 10)
-
-      Spacer()
-
-      Divider()
-        .overlay(AgnesTheme.border)
-        .padding(.horizontal, 12)
-
-      Button {
-        model.selectedDestination = .settings
-      } label: {
-        HStack(spacing: 11) {
-          Image(systemName: "gearshape")
-            .frame(width: 18)
-          VStack(alignment: .leading, spacing: 2) {
-            Text("Settings")
-              .font(.system(size: 14, weight: .medium))
-            CLICompactStatus(status: model.cliStatus)
-          }
-          Spacer(minLength: 0)
-        }
-        .foregroundStyle(AgnesTheme.text)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-          model.selectedDestination == .settings ? AgnesTheme.actionTint : .clear,
-          in: RoundedRectangle(cornerRadius: 9)
-        )
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Settings and Agnes CLI status")
-      .padding(10)
-    }
-    .background(AgnesTheme.surface)
-  }
-
-  private func destinationButton(_ destination: AppModel.Destination) -> some View {
-    Button {
-      model.selectedDestination = destination
-    } label: {
-      HStack(spacing: 11) {
-        Image(systemName: destination.systemImage)
-          .frame(width: 18)
-        Text(destination.title)
-          .font(.system(size: 14, weight: .medium))
-        Spacer()
-        if destination == .marketplace, model.marketplaceTotal > 0 {
-          Text("\(model.marketplaceTotal)")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(AgnesTheme.textMuted)
-        } else if destination == .runs, !model.runs.isEmpty {
-          Text("\(model.runs.count)")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(AgnesTheme.textMuted)
-        }
-      }
-      .foregroundStyle(AgnesTheme.text)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 10)
-      .background(
-        model.selectedDestination == destination ? AgnesTheme.actionTint : .clear,
-        in: RoundedRectangle(cornerRadius: 9)
-      )
-    }
-    .buttonStyle(.plain)
-  }
-}
-
-private struct CLICompactStatus: View {
-  let status: AppModel.CLIStatus
-
-  var body: some View {
-    HStack(spacing: 5) {
-      Circle()
-        .fill(indicatorColor)
-        .frame(width: 7, height: 7)
-      Text(label)
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textMuted)
-        .lineLimit(1)
+  final class ReportingView: NSView {
+    var onWindowChange: ((NSWindow?) -> Void)?
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      onWindowChange?(window)
     }
   }
 
-  private var indicatorColor: Color {
-    switch status {
-    case .ready: .green
-    case .checking: AgnesTheme.action
-    case .unavailable: .orange
-    case .idle: AgnesTheme.textMuted
+  func makeNSView(context: Context) -> ReportingView {
+    let view = ReportingView()
+    view.onWindowChange = { [self] newWindow in
+      if window !== newWindow {
+        window = newWindow
+      }
     }
+    return view
   }
 
-  private var label: String {
-    switch status {
-    case .ready(let version): version
-    case .checking: "Checking CLI…"
-    case .unavailable: "CLI needs attention"
-    case .idle: "CLI not checked"
+  func updateNSView(_ nsView: ReportingView, context: Context) {
+    if window !== nsView.window {
+      window = nsView.window
     }
   }
 }

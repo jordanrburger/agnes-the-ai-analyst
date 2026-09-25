@@ -80,7 +80,7 @@ def _seed_chunk(pg_engine, *, corpus_id: str, file_id: str) -> None:
 def _seed_claim(pg_engine, *, claim_id: str, corpus_id: str, corpus_file_id: str) -> None:
     with pg_engine.begin() as conn:
         conn.execute(
-            sa.text("INSERT INTO facts (id, type) VALUES (:id, 'company') ON CONFLICT DO NOTHING"),
+            sa.text("INSERT INTO nodes (id, type) VALUES (:id, 'company') ON CONFLICT DO NOTHING"),
             {"id": "fact_shared"},
         )
         conn.execute(

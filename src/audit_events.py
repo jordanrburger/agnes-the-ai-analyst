@@ -266,6 +266,21 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
+    # --- node graph (2026-09-22 vocabulary alignment) --------------------
+    # The retired `facts.*` keys further down stay in this CATALOG,
+    # unrenamed and unremoved, so historical audit_log rows written under
+    # them remain a KNOWN action; LEGACY_ALIASES resolves them to these
+    # names for read-side classification. Writers emit only `graph.*`.
+    "graph.correction.delete": AuditEvent("graph.correction.delete", "mutation", "A node-graph correction was deleted."),
+    "graph.correction.upsert": AuditEvent("graph.correction.upsert", "mutation", "A node-graph correction was created/updated."),
+    "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
+    "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
+    "graph.stats.rebuild": AuditEvent("graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."),
+    "graph.search": AuditEvent("graph.search", "read", "The node graph was searched by type/attribute filters."),
+    "graph.neighbors": AuditEvent("graph.neighbors", "read", "The node graph was traversed from one subject."),
+    "graph.claims": AuditEvent("graph.claims", "read", "A node/edge subject's readable evidence was read."),
+    "graph.edges": AuditEvent("graph.edges", "read", "The node graph's edges of one relationship type were listed with both endpoints."),
+    "graph.ingest": AuditEvent("graph.ingest", "mutation", "A node-graph producer batch was ingested."),
     "facts.correction.delete": AuditEvent(
         "facts.correction.delete", "mutation", "A fact-graph correction was deleted."
     ),
@@ -2088,6 +2103,16 @@ CATALOG: dict[str, AuditEvent] = {
 # ---------------------------------------------------------------------------
 LEGACY_ALIASES: dict[str, str] = {
     "co_session_fork": "chat.copresence.invite",
+    "facts.correction.delete": "graph.correction.delete",
+    "facts.correction.upsert": "graph.correction.upsert",
+    "facts.merge": "graph.merge",
+    "facts.split": "graph.split",
+    "facts.stats.rebuild": "graph.stats.rebuild",
+    "facts.search": "graph.search",
+    "facts.neighbors": "graph.neighbors",
+    "facts.claims": "graph.claims",
+    "facts.edges": "graph.edges",
+    "facts.ingest": "graph.ingest",
 }
 
 

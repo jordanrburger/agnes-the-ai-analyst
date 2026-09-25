@@ -9,12 +9,12 @@ import XCTest
 ///     AGNES_DESKTOP_INTEGRATION=1 swift test --package-path clients/macos \
 ///       --disable-sandbox --filter ChatIntegrationTests
 ///
-/// The turn is driven through
-/// `ChatSessionController` — the production single consumer of
-/// `ChatConnection.records` — rather than iterating `ChatSessionRunner`'s
-/// stream directly. Every record the controller forwards is captured by
-/// `RecordSink` via the `onRecord` callback, which is also where the test
-/// reacts to `SESSION` and `TURN_END` to drive the turn forward.
+/// The turn is driven through `ChatSessionController` — the production
+/// single consumer of `ChatConnection.records` — rather than iterating
+/// `ChatSessionRunner`'s stream directly. Every record the controller
+/// forwards is captured by `RecordSink` via the `onRecord` callback,
+/// which is also where the test reacts to `SESSION` and `TURN_END` to
+/// drive the turn forward.
 @MainActor
 final class ChatIntegrationTests: XCTestCase {
   private var server: Process?
@@ -38,20 +38,20 @@ final class ChatIntegrationTests: XCTestCase {
   private static let stdinPollSeconds = 0.05
 
   override func tearDown() async throws {
-    // Every path out of the test method — pass,
-    // fail, thrown error, or skip after the child was created — reaches
-    // `tearDown`, so shutting the CLI down here (rather than only at the end
-    // of the happy path) is what actually guarantees no orphan survives.
+    // Every path out of the test method — pass, fail, thrown error, or skip
+    // after the child was created — reaches `tearDown`, so shutting the CLI
+    // down here (rather than only at the end of the happy path) is what
+    // actually guarantees no orphan survives.
     if let controller {
       _ = await controller.shutdown(.forced)
     }
     controller = nil
 
-    // Close stdin first and give the fake server its
-    // documented grace window to run `_serve_standalone`'s own `finally:
-    // fake.stop()` on a clean EOF, before falling back to SIGTERM — a signal
-    // arrives before Python unwinds into that `finally` and would otherwise
-    // mean the stdin-close stop path is never actually exercised.
+    // Close stdin first and give the fake server its documented grace window
+    // to run `_serve_standalone`'s own `finally: fake.stop()` on a clean
+    // EOF, before falling back to SIGTERM — a signal arrives before Python
+    // unwinds into that `finally` and would otherwise mean the stdin-close
+    // stop path is never actually exercised.
     try? serverStdin?.close()
     serverStdin = nil
     if let server {
@@ -128,10 +128,9 @@ final class ChatIntegrationTests: XCTestCase {
       controller.session, "SESSION was never recorded despite a successful startup")
     XCTAssertEqual(session.state, "active")
 
-    // No unbounded `for await` over the raw
-    // record stream. Each step below is raced against a named, enforced
-    // deadline; a CLI that never emits TURN_END fails the test with a clear
-    // message instead of hanging.
+    // No unbounded `for await` over the raw record stream. Each step below
+    // is raced against a named, enforced deadline; a CLI that never emits
+    // TURN_END fails the test with a clear message instead of hanging.
     try await controller.send(.send(opID: "t1", input: "ping"))
 
     let turnEndOutcome = await raceAsyncWithTimeout(
@@ -143,8 +142,8 @@ final class ChatIntegrationTests: XCTestCase {
       return XCTFail("no TURN_END for op t1 within \(Self.turnEndTimeout)s")
     }
 
-    // Correlate TURN_END with
-    // the op id that was actually sent, not merely "some TURN_END arrived".
+    // Correlate TURN_END with the op id that was actually sent, not merely
+    // "some TURN_END arrived".
     XCTAssertEqual(turnEnd.opID, "t1")
     XCTAssertEqual(turnEnd.outcome, .finished)
     XCTAssertEqual(turnEnd.remoteState, .stopped)
@@ -178,10 +177,9 @@ final class ChatIntegrationTests: XCTestCase {
     }
     XCTAssertEqual(turnEnds.count, 1)
 
-    // Assert the deltas the CLI actually streamed
-    // ("po", "ng"), not only the `TEXT_MESSAGE_END` payload the fake put on
-    // the wire — a CLI that dropped every delta would still pass on that
-    // alone.
+    // Assert the deltas the CLI actually streamed ("po", "ng"), not only the
+    // `TEXT_MESSAGE_END` payload the fake put on the wire — a CLI that
+    // dropped every delta would still pass on that alone.
     let deltas = records.compactMap { record -> String? in
       guard case .event(_, _, .textDelta(let delta), _) = record else { return nil }
       return delta
@@ -277,12 +275,12 @@ final class ChatIntegrationTests: XCTestCase {
     return true
   }
 
-  /// A real, enforced deadline via
-  /// `raceAsyncWithTimeout` (not a decorative `Date()` check between blocking
-  /// reads), and a harness failure — the process exiting before printing a
-  /// line, or the deadline expiring — is reported as `XCTFail`/a thrown
-  /// error, never as a skip. `XCTSkip` remains reserved for the genuine
-  /// environmental precondition checked before this is called.
+  /// A real, enforced deadline via `raceAsyncWithTimeout` (not a decorative
+  /// `Date()` check between blocking reads), and a harness failure — the
+  /// process exiting before printing a line, or the deadline expiring — is
+  /// reported as `XCTFail`/a thrown error, never as a skip. `XCTSkip` remains
+  /// reserved for the genuine environmental precondition checked before this
+  /// is called.
   private func startFakeServer(
     python: URL, root: URL, extraArguments: [String] = []
   ) async throws -> String {
@@ -341,6 +339,133 @@ final class ChatIntegrationTests: XCTestCase {
     while process.isRunning {
       try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
     }
+  }
+
+  // MARK: - One-shot `--json` command fixtures
+  //
+  // No test in this suite spawns a real `agnes` binary. These tests drive
+  // the REAL production adapter — `AgnesCLIClient` over the REAL
+  // `SystemAgnesCLIProcessRunner`, a genuine `Process` spawn, real argument
+  // arrays, real stdout capture and real JSON decode — against the
+  // `ChatFakeChild` product built by this same package, standing in for
+  // `agnes` itself. Unlike the `--jsonl` session coverage above, these
+  // commands are one-shot: the fake child recognizes the argument array and
+  // prints one JSON body, matching what `AgnesCLIProviding`'s command
+  // builders actually send. No env gate — these run in every `swift test`
+  // invocation, in CI and locally, because nothing here depends on a Python
+  // virtualenv or a real `agnes` install. (The `--jsonl` session test above
+  // stays env-gated: it is unrelated to this fix — it needs a real `agnes`
+  // binary plus a Python virtualenv to exercise the actual streaming
+  // protocol end to end, which no fake child can stand in for.)
+
+  /// The `ChatFakeChild` executable SwiftPM built next to the test bundle —
+  /// same pattern as `AgnesCLIClientTests.fakeChild` /
+  /// `ChatSessionRunnerTests.fakeChild`.
+  private var oneShotFakeChild: URL {
+    Bundle(for: Self.self).bundleURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("ChatFakeChild")
+  }
+
+  private func oneShotClient() -> AgnesCLIClient {
+    AgnesCLIClient(runner: SystemAgnesCLIProcessRunner())
+  }
+
+  func testWhoami() async throws {
+    let identity = try await oneShotClient().whoami(executable: oneShotFakeChild)
+    XCTAssertEqual(identity.accountId, "u_1")
+    XCTAssertEqual(identity.instance.webUrl, "https://agnes.example.com")
+  }
+
+  func testAuthStatus() async throws {
+    let status = try await oneShotClient().authStatus(executable: oneShotFakeChild)
+    XCTAssertTrue(status.signedIn)
+    XCTAssertEqual(status.accountId, "u_1")
+  }
+
+  func testLibraryList() async throws {
+    let model = try await oneShotClient().libraryList(executable: oneShotFakeChild, query: LibraryQuery())
+    XCTAssertFalse(model.tabs.isEmpty)
+    XCTAssertEqual(model.tabs.first?.sections.first?.rows.first?.key, "data_package:crm")
+  }
+
+  func testLibraryShow() async throws {
+    let detail = try await oneShotClient().libraryShow(executable: oneShotFakeChild, kind: "data_package", id: "crm")
+    XCTAssertEqual(detail.kind, "data_package")
+    XCTAssertEqual(detail.detailId, "crm")
+  }
+
+  func testLibraryAdd() async throws {
+    let row = try await oneShotClient().libraryAdd(executable: oneShotFakeChild, kind: "data_package", id: "web")
+    XCTAssertTrue(row.access.member)
+  }
+
+  func testLibraryRemove() async throws {
+    let row = try await oneShotClient().libraryRemove(executable: oneShotFakeChild, kind: "data_package", id: "web")
+    XCTAssertFalse(row.access.member)
+  }
+
+  func testAgentList() async throws {
+    let agents = try await oneShotClient().listAgents(executable: oneShotFakeChild)
+    XCTAssertEqual(agents.map(\.slug), ["revenue", "insights"])
+  }
+
+  func testSearch() async throws {
+    let response = try await oneShotClient().search(executable: oneShotFakeChild, term: "crm", limit: 5)
+    XCTAssertFalse(response.groups.isEmpty)
+  }
+
+  func testChatSuggestions() async throws {
+    let suggestions = try await oneShotClient().chatSuggestions(executable: oneShotFakeChild)
+    XCTAssertFalse(suggestions.isEmpty)
+  }
+
+  func testChatSessionsList() async throws {
+    let rows = try await oneShotClient().listChatSessions(executable: oneShotFakeChild)
+    XCTAssertEqual(rows.map(\.id), ["s1", "s2"])
+  }
+
+  func testChatSessionsPin() async throws {
+    let row = try await oneShotClient().pinConversation(executable: oneShotFakeChild, conversationID: "s1", pinned: true)
+    XCTAssertEqual(row.id, "s1")
+    XCTAssertEqual(row.pinned, true)
+  }
+
+  func testChatSessionsUnpin() async throws {
+    let row = try await oneShotClient().pinConversation(executable: oneShotFakeChild, conversationID: "s1", pinned: false)
+    XCTAssertEqual(row.pinned, false)
+  }
+
+  func testChatSessionsRename() async throws {
+    let row = try await oneShotClient().renameConversation(
+      executable: oneShotFakeChild, conversationID: "s1", title: "Renamed")
+    XCTAssertEqual(row.title, "Renamed")
+  }
+
+  func testChatSessionsArchive() async throws {
+    let row = try await oneShotClient().setConversationArchived(
+      executable: oneShotFakeChild, conversationID: "s1", archived: true)
+    XCTAssertEqual(row.archived, true)
+  }
+
+  func testChatSessionsUnarchive() async throws {
+    let row = try await oneShotClient().setConversationArchived(
+      executable: oneShotFakeChild, conversationID: "s1", archived: false)
+    XCTAssertEqual(row.archived, false)
+  }
+
+  func testChatSessionsDelete() async throws {
+    try await oneShotClient().deleteConversation(executable: oneShotFakeChild, conversationID: "s1", permanent: false)
+  }
+
+  func testChatSessionsFiles() async throws {
+    let files = try await oneShotClient().conversationFiles(executable: oneShotFakeChild, conversationID: "s1")
+    XCTAssertEqual(files.map(\.id), ["workspace/orders.csv", "workspace/revenue.png"])
+  }
+
+  func testChatTranscript() async throws {
+    let messages = try await oneShotClient().chatTranscriptMessages(executable: oneShotFakeChild, conversationID: "s1")
+    XCTAssertFalse(messages.isEmpty)
   }
 }
 
@@ -411,11 +536,11 @@ private final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
 /// detached consumer task whose exact timing this test must not assume),
 /// plus a bounded-by-caller wait for one op's `TURN_END`.
 ///
-/// This is what lets the test drive the real CLI
-/// through the controller — the production single consumer of
-/// `ChatConnection.records` — instead of iterating the runner's stream
-/// itself, while still reacting to individual records (`SESSION` to send,
-/// `TURN_END` to exit) the way the brief's original runner-based version did.
+/// This is what lets the test drive the real CLI through the controller — the
+/// production single consumer of `ChatConnection.records` — instead of
+/// iterating the runner's stream itself, while still reacting to individual
+/// records (`SESSION` to send, `TURN_END` to exit) the way the brief's
+/// original runner-based version did.
 private final class RecordSink: @unchecked Sendable {
   private let lock = NSLock()
   private var records: [ChatRecord] = []

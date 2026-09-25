@@ -3,7 +3,7 @@ extraction-observability-ui design §7.1).
 
 There is no DuckDB half to parametrize against (PG-first ratchet, A3) — see
 ``docs/migrations.md`` -> "Adding a PG-only feature". Pattern follows
-``tests/db_pg/test_facts_ingest_runs_pg.py``.
+``tests/db_pg/test_graph_ingest_runs_pg.py``.
 
 The table is created from ``Base.metadata`` for the single model under test
 rather than by running the whole Alembic ladder: this file is about the

@@ -42,6 +42,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 import uuid
 import re
@@ -49,6 +50,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
 
+import httpcore
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -303,6 +305,107 @@ _ANTHROPIC_TIMEOUT = httpx.Timeout(connect=15.0, read=600.0, write=60.0, pool=15
 #   users' calls behind long answers and fail them with PoolTimeout.
 _UPSTREAM_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=32, keepalive_expiry=240.0)
 
+# HTTP/2 on the upstream client. The keep-alive pool alone did not survive a
+# real chat burst behind a NAT gateway that admits only ~32 concurrent new
+# connections per VM to one destination: a few concurrent sessions sent
+# hundreds of calls a minute, far more than 32 in flight at once, and every
+# call past the idle pool dialled a connection the NAT then dropped (15 s
+# ConnectTimeout). Over HTTP/2 every concurrent call to one upstream is a
+# stream on ONE connection -- measured on such an instance, 150 concurrent
+# calls all succeeded over a single connection where HTTP/1.1 lost 117 of
+# them. ALPN picks the protocol per origin, so an upstream that does not offer
+# h2 (a dispatcher over plain http://, a TLS endpoint without h2) keeps
+# HTTP/1.1 through the same client with no configuration.
+#
+# One HTTP/2 hazard is handled here rather than accepted: while the first
+# connection to an origin is still being dialled, httpcore queues every other
+# call on it, and when that connect fails each queued call dials again in
+# turn, under the connection's lock -- a burst of N calls during a blackholed
+# connect took N x 15 s to fail instead of 15 s. ``_FailTogetherConnection``
+# hands the failure to every call queued on the attempt, so a failed connect
+# costs every one of them the same single connect timeout it did on HTTP/1.1.
+
+
+class _FailTogetherConnection(httpcore.AsyncHTTPConnection):
+    """A connection whose failed connect fails every call queued on it.
+
+    httpcore serialises calls on a not-yet-connected connection behind its
+    request lock and lets each one re-dial after the first failed. Remembering
+    the failure makes the waiters raise it too; a connection is never reused
+    after a failed connect (httpcore expires it), so the memory never outlives
+    the one attempt. A cancelled connect is not a failure of the upstream and is
+    not remembered -- the next waiter dials itself."""
+
+    _connect_error: Exception | None = None
+
+    async def _connect(self, request: httpcore.Request) -> httpcore.AsyncNetworkStream:
+        failed = self._connect_error
+        if failed is not None:
+            # A fresh instance of the same class: httpx maps httpcore's
+            # exception types onto its own, so the caller sees the same
+            # ``httpx.ConnectTimeout`` / ``ConnectError`` the first call did.
+            raise type(failed)(*failed.args)
+        try:
+            return await super()._connect(request)
+        except Exception as exc:
+            self._connect_error = exc
+            raise
+
+
+class _UpstreamPool(httpcore.AsyncConnectionPool):
+    def create_connection(self, origin: httpcore.Origin) -> httpcore.AsyncConnectionInterface:
+        return _FailTogetherConnection(
+            origin=origin,
+            ssl_context=self._ssl_context,
+            keepalive_expiry=self._keepalive_expiry,
+            http1=self._http1,
+            http2=self._http2,
+            retries=self._retries,
+            local_address=self._local_address,
+            uds=self._uds,
+            network_backend=self._network_backend,
+            socket_options=self._socket_options,
+        )
+
+
+class _UpstreamTransport(httpx.AsyncHTTPTransport):
+    """httpx's own transport over :class:`_UpstreamPool`, HTTP/2 enabled.
+
+    Direct connections only: a proxy configured through the environment is
+    mounted by the client as its own, more specific transport (built with the
+    client's ``http2``/``limits``) and does not reach this one. That path does
+    not need the fix: httpcore gives every call through an HTTP(S) proxy its
+    own tunnel and never queues a call on a tunnel still being dialled, so a
+    burst whose proxy connect fails already fails together
+    (``test_calls_through_an_unresponsive_proxy_fail_together``). A SOCKS proxy
+    needs ``socksio``, which is not installed, so the client cannot be built
+    with one at all -- exactly as before HTTP/2. ``http1`` and
+    ``network_backend`` exist for the tests (h2c prior knowledge, a scripted
+    network)."""
+
+    def __init__(
+        self,
+        *,
+        limits: httpx.Limits,
+        http1: bool = True,
+        network_backend: Any = None,
+    ) -> None:
+        super().__init__(http2=True, http1=http1, limits=limits)
+        self._pool = _UpstreamPool(
+            ssl_context=httpx.create_ssl_context(),
+            max_connections=limits.max_connections,
+            max_keepalive_connections=limits.max_keepalive_connections,
+            keepalive_expiry=limits.keepalive_expiry,
+            http1=http1,
+            http2=True,
+            network_backend=network_backend,
+        )
+
+
+def _upstream_transport() -> httpx.AsyncBaseTransport:
+    return _UpstreamTransport(limits=_UPSTREAM_LIMITS)
+
+
 # One client per event loop: an httpx pool's connections and locks belong to
 # the loop that opened them. Production runs one loop per process, so this is
 # one client per process; a caller that runs each call under ``asyncio.run``
@@ -331,7 +434,16 @@ def _upstream_client() -> httpx.AsyncClient:
         del _upstream_clients[stale]
     client = _upstream_clients.get(loop)
     if client is None or getattr(client, "is_closed", False):
-        client = httpx.AsyncClient(timeout=_ANTHROPIC_TIMEOUT, limits=_UPSTREAM_LIMITS)
+        client = httpx.AsyncClient(
+            timeout=_ANTHROPIC_TIMEOUT,
+            # ``limits`` and ``http2`` configure the proxy transport the client
+            # mounts from the environment (``https://`` beats ``all://``, so a
+            # configured proxy still wins); direct traffic goes through the
+            # ``all://`` mount, which carries both itself.
+            limits=_UPSTREAM_LIMITS,
+            http2=True,
+            mounts={"all://": _upstream_transport()},
+        )
         _upstream_clients[loop] = client
     return client
 
@@ -349,6 +461,13 @@ async def close_upstream_clients() -> None:
 # typed 503 within about two connect timeouts, not after a long hidden stall.
 # Nothing that fails later -- a write, a read, a protocol error -- is replayed:
 # the upstream may already be processing, and billing, the request.
+#
+# Over HTTP/2 the re-dial is cheap: the calls whose connect failed together
+# (``_FailTogetherConnection``) re-dial onto ONE new connection, so a burst
+# costs the upstream one extra connection attempt rather than one per call.
+# That is why it stays: on HTTP/1.1 behind an exhausted NAT the re-dial
+# doubled the SYNs of a burst the NAT was already dropping, which is no longer
+# the shape of a failure here.
 _CONNECT_RETRY_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)
 _MAX_CONNECT_RETRIES = 1
 _CONNECT_RETRY_BASE_DELAY_SEC = 0.25
@@ -1108,6 +1227,59 @@ def _completion_context(
     )
 
 
+#: Upper bound on the provider's own error name. A classification is a short
+#: token (`invalid_request_error`, `overloaded_error`); anything longer is not
+#: one, and the ledger column is not a place to discover that at read time.
+_MAX_ERROR_TYPE_LEN = 64
+
+#: The shape of a classification: one lowercase snake_case token, the way the
+#: Messages API names its error types. Anything else — a sentence, a quoted
+#: prompt fragment, a model name with dots and dashes — is NOT a class, and
+#: is refused rather than trimmed to length: this row lands whether or not
+#: content export is on, so nothing that could be the request's own text may
+#: reach it, not even the first 64 characters of it.
+_ERROR_TYPE_TOKEN = re.compile(r"^[a-z][a-z0-9_]{0,%d}$" % (_MAX_ERROR_TYPE_LEN - 1))
+
+
+def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
+    """The provider's own name for why it refused, or ``None``.
+
+    A 4xx/5xx from the Messages API answers
+    ``{"error": {"type": "invalid_request_error", "message": ...}}``. Only
+    ``type`` is read, and only when it has the SHAPE of a classification
+    (``_ERROR_TYPE_TOKEN``). ``message`` quotes the request back — a prompt
+    length, a model name, sometimes the content itself — and this row is
+    written for every instance regardless of whether content export is on,
+    so it has no business here; nor does a ``type`` that carries prose, which
+    an upstream we do not control could just as well send.
+
+    Returns ``None`` for anything that is not that envelope (an HTML page from
+    a proxy, an empty body, a truncated stream mirror) or not that shape. The
+    caller falls back to the status code, which is what every error row
+    carried before.
+    """
+    if not body:
+        return None
+    try:
+        parsed = json.loads(body)
+    except (ValueError, TypeError, RecursionError):
+        # RecursionError: the decoder recurses per nesting level, and a body
+        # of thousands of nested arrays is as unreadable as HTML — the
+        # provider's status must still be forwarded and recorded, not turned
+        # into a broker 500 with no row.
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    error = parsed.get("error")
+    if not isinstance(error, dict):
+        return None
+    name = error.get("type")
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    return name if _ERROR_TYPE_TOKEN.fullmatch(name) else None
+
+
 def _record_completion(
     *,
     context: LlmCallContext,
@@ -1120,6 +1292,7 @@ def _record_completion(
     summary: "_otel.CompletionSummary",
     error: Optional[BaseException] = None,
     response_truncated: bool = False,
+    upstream_error_type: Optional[str] = None,
 ) -> Optional[LlmCallRecord]:
     """Build, price and buffer the ``llm_calls`` row for one completion.
 
@@ -1170,7 +1343,16 @@ def _record_completion(
             error_type=(
                 type(error).__name__
                 if error is not None
-                else (str(status_code) if failed else ("stream_incomplete" if incomplete else None))
+                # The provider already said why, in the body it just sent
+                # (`upstream_error_type`, read once at the call site and
+                # shared with the span). Repeating the status code here
+                # made every refusal look alike: 154 rows on one instance
+                # all reading `400`, with the reason discarded.
+                else (
+                    (upstream_error_type or str(status_code))
+                    if failed
+                    else ("stream_incomplete" if incomplete else None)
+                )
             ),
             http_status=status_code,
             prompt_chars=summary.prompt_chars,
@@ -2093,6 +2275,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         )
                 summary = None
                 record = None
+                # No refusal to classify here: this branch is entered only
+                # for a 2xx `text/event-stream` (see the guard above), so a
+                # failing status always takes the buffered path below, and
+                # that is where the provider's `error.type` is read.
                 if completion_context is not None:
                     summary = _otel.describe_completion(
                         request_body=raw_body,
@@ -2202,6 +2388,11 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             )
     summary = None
     record = None
+    # One classification for the ledger row AND the span, so a joined
+    # observability view never sees `overloaded_error` on one side and `529`
+    # on the other. Every failing status lands here (the streaming branch
+    # above is 2xx-only), so this is the one place a refusal is read.
+    refusal = _upstream_error_type(resp.content) if resp.status_code >= 400 else None
     if completion_context is not None:
         summary = _otel.describe_completion(
             request_body=raw_body,
@@ -2217,6 +2408,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             status_code=resp.status_code,
             latency_ms=int((time.monotonic() - forward_started) * 1000),
             summary=summary,
+            upstream_error_type=refusal,
         )
     if otel_span is not None:
         _otel.end_completion_span(
@@ -2229,6 +2421,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             summary=summary,
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
+            upstream_error_type=refusal,
         )
 
     return _to_response(resp, budget_headers)
