@@ -16,7 +16,8 @@ enum AgentRunShutdownEnvelope {
 
 /// Foundation `Process` implementation with request-scoped cancellation.
 ///
-/// Marketplace reads and an agent run may execute concurrently. A Stop action
+/// A CLI verification (`--version`) read and an agent run may execute
+/// concurrently. A Stop action
 /// addresses only the UUID assigned to that run, so a delayed SIGINT cannot
 /// hit a later or unrelated CLI process.
 final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Sendable {
@@ -32,24 +33,32 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
   /// across all three call sites. A real end-to-end test cannot reliably
   /// force a freshly-`exec`'d child to survive a signal sent immediately
   /// after `Process.run()` returns — on a lightly-loaded machine the initial
-  /// `interrupt()` routinely kills the child before it (or even the
-  /// dynamic linker) has run a single instruction, regardless of whether
-  /// escalation is wired in, which would make a purely signal-outcome-based
-  /// test pass identically before and after the fix. Counting the actual
-  /// call is what lets a test tell "the pre-launch branch wires into
-  /// escalation" apart from "the child happened to die from the first
-  /// signal anyway".
+  /// `interrupt()` routinely kills the child before it (or even the dynamic
+  /// linker) has run a single instruction, regardless of whether escalation
+  /// is wired in, which would make a purely signal-outcome-based test pass
+  /// identically before and after the fix. Counting the actual call is what
+  /// lets a test tell "the pre-launch branch wires into escalation" apart
+  /// from "the child happened to die from the first signal anyway".
   private var escalationCount = 0
 
   func escalationCountForTesting() -> Int { lock.withLock { escalationCount } }
 
+  /// The app-wide registry quitting cancels through.
+  private let registry: CLIProcessRegistry
+
+  /// Children started and not yet reaped.
+  var activeProcessCount: Int { lock.withLock { activeProcesses.count } }
+
   init(
+    registry: CLIProcessRegistry = .shared,
     standardOutputLimit: Int = defaultStandardOutputLimit,
     standardErrorLimit: Int = defaultStandardErrorLimit
   ) {
     precondition(standardOutputLimit > 0 && standardErrorLimit > 0)
+    self.registry = registry
     self.standardOutputLimit = standardOutputLimit
     self.standardErrorLimit = standardErrorLimit
+    registry.register(self)
   }
 
   func run(
@@ -58,7 +67,10 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
     arguments: [String],
     environment: [String: String]
   ) async throws -> AgnesCLIProcessOutput {
-    try await withCheckedThrowingContinuation { continuation in
+    // Once the app is quitting, no new child is started at all. A quit
+    // landing after this check is caught in `setActiveProcess`.
+    if registry.isTerminating { throw CancellationError() }
+    return try await withCheckedThrowingContinuation { continuation in
       let process = Process()
       let slot = ProcessSlot(process: process)
       let stdout = Pipe()
@@ -109,12 +121,12 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
       do {
         try process.run()
         if lock.withLock({ activeProcesses[requestID]?.cancelRequested == true }) {
-          // A cancel recorded in `pendingCancellationIDs`
-          // before `Process.run()` (the caller cancelled before the child
-          // even launched) must escalate exactly like the other two call
-          // sites (`cancel(requestID:)`, `cancelAll()`) — a bare
-          // `interrupt()` here left a child that ignores SIGINT orphaned,
-          // since nothing else was ever going to send it SIGTERM/SIGKILL.
+          // A cancel recorded in `pendingCancellationIDs` before
+          // `Process.run()` (the caller cancelled before the child even
+          // launched) must escalate exactly like the other two call sites
+          // (`cancel(requestID:)`, `cancelAll()`) — a bare `interrupt()`
+          // here left a child that ignores SIGINT orphaned, since nothing
+          // else was ever going to send it SIGTERM/SIGKILL.
           process.interrupt()
           escalateIfStillRunning(process)
         }
@@ -178,7 +190,11 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
   private func setActiveProcess(_ slot: ProcessSlot, requestID: UUID) {
     lock.withLock {
       precondition(activeProcesses[requestID] == nil, "Duplicate Agnes CLI request id")
-      slot.cancelRequested = pendingCancellationIDs.remove(requestID) != nil
+      // A quit that began after `run`'s own check but before this slot was
+      // visible to `cancelAll()` still cancels it: `run` interrupts right
+      // after `Process.run()` when `cancelRequested` is set.
+      slot.cancelRequested =
+        pendingCancellationIDs.remove(requestID) != nil || registry.isTerminating
       activeProcesses[requestID] = slot
     }
   }

@@ -6,7 +6,7 @@ is reachable and healthy, ``AGNES_ADMIN_TOKEN`` actually authenticates as an
 admin (and an absent/garbage token is actually refused — auth that always
 says yes is worse than no auth), and reports the live state of the two
 feature flags the rest of the pack cares about: ``facts`` (gates the whole
-``/api/facts*`` surface, see ``app/auth/access.py::require_facts_enabled``)
+``/api/graph*`` surface, see ``app/auth/access.py::require_graph_enabled``)
 and ``extraction`` (gates the SharePoint ``corpus-extraction`` job, see
 ``app/api/admin_sharepoint.py``).
 
@@ -145,7 +145,7 @@ def main() -> int:
     _check_health(report, cfg)
     server_config, _admin_ok = _check_auth(report, cfg)
     _check_persona_tokens(report, cfg)
-    _check_feature_flag(report, server_config, "facts", "facts")
+    _check_feature_flag(report, server_config, "graph", "graph")
     _check_feature_flag(report, server_config, "extraction", "extraction")
 
     report.print_table()

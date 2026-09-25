@@ -120,6 +120,13 @@ directory) and download with `Content-Disposition: attachment`. Restart the
 stub with `KAI_STUB_FILES_ROUTES=0` and the same overlay must degrade to the
 honest unsupported notice.
 
+## The real engine
+
+The stub cannot exercise the real round trip — tickets, the workspace fetch,
+the brokered LLM and MCP calls, a sandbox running tools. For that, run the
+engine itself from source against your local Agnes:
+[`kai-agent-real-engine-local.md`](kai-agent-real-engine-local.md).
+
 ## Automated coverage
 
 `tests/test_kai_engine_stub.py` drives the stub through the real

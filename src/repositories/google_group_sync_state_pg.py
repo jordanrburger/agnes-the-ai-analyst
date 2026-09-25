@@ -1,6 +1,6 @@
 """Postgres repository for ``google_group_sync_state`` — when each user's
 Google Workspace groups were last synced (migration
-``0165_google_group_sync_state``).
+``0166_google_group_sync_state``).
 
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline").
 No DuckDB sibling; resolving ``google_group_sync_state_repo()`` on a DuckDB

@@ -338,7 +338,13 @@ def _step_token(token: str | None, report: list[dict]) -> None:
     line = format_status_line(token)
     left = days_remaining(token)
     renew_days = get_renew_days()
-    if left is not None and renew_days > 0 and left <= renew_days:
+    if left is not None and left <= 0:
+        # Already dead: every authenticated step after this one will 401.
+        # Its own status (not "renew-soon") so readers such as the statusline
+        # can tell "renew this week" from "nothing is syncing any more" —
+        # and regardless of the nudge window, which only governs the warning.
+        report.append({"stage": "token", "status": "expired", "detail": line})
+    elif left is not None and renew_days > 0 and left <= renew_days:
         report.append({"stage": "token", "status": "renew-soon", "detail": line})
     else:
         report.append({"stage": "token", "status": "ok", "detail": line})

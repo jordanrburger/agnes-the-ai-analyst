@@ -12,7 +12,7 @@ from typing import Mapping
 import pytest
 
 
-class ElementNotFound(AssertionError):
+class SubjectNotFound(AssertionError):
     """Raised when assert_element can't find a matching element."""
 
 
@@ -97,7 +97,7 @@ def assert_element(
     Attribute order is irrelevant. `text` is a regex (case-sensitive)
     matched against the element's text content with whitespace collapsed.
 
-    Raises ElementNotFound with a diagnostic message if no element matches.
+    Raises SubjectNotFound with a diagnostic message if no element matches.
     """
     required_classes = set((class_ or "").split())
     required_attrs = dict(attrs or {})
@@ -118,7 +118,7 @@ def assert_element(
             continue
         return el_attrs
 
-    raise ElementNotFound(
+    raise SubjectNotFound(
         f"no <{tag}> matched "
         f"class={sorted(required_classes)} attrs={required_attrs} "
         f"text={text!r}"
@@ -151,7 +151,7 @@ def test_assert_element_text_is_regex_with_whitespace_collapse():
 
 def test_assert_element_raises_with_diagnostic_when_class_missing():
     html = '<a class="btn-secondary" href="/x">Submit</a>'
-    with pytest.raises(ElementNotFound, match=r"class.*btn-primary"):
+    with pytest.raises(SubjectNotFound, match=r"class.*btn-primary"):
         assert_element(html, "a", class_="btn btn-primary", href="/x")
 
 

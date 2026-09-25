@@ -925,7 +925,7 @@ class TestSharePointFactsExtractionHandler:
     — mirrors ``TestCorpusExtractionHandler`` exactly: this handler owns
     only the ``sharepoint.enabled`` gate, same posture as
     ``corpus-extraction``. The stage's own two cost/surface gates
-    (``extraction.facts.enabled`` / ``facts.enabled``) are
+    (``extraction.facts.enabled`` / ``graph.enabled``) are
     ``run_standalone_facts_extraction``'s own job and are covered by
     ``tests/test_facts_extraction.py``, not duplicated here.
     """
@@ -1007,10 +1007,10 @@ class TestSharePointFactsExtractionHandler:
         from connectors.sharepoint.facts_extraction import FactsExtractionDisabled
 
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(self._ENABLED_CONFIG))
-        self._stub_run(monkeypatch, boom=FactsExtractionDisabled("facts.enabled is off"))
+        self._stub_run(monkeypatch, boom=FactsExtractionDisabled("graph.enabled is off"))
         handler = self._register()
 
-        with pytest.raises(FactsExtractionDisabled, match="facts.enabled"):
+        with pytest.raises(FactsExtractionDisabled, match="graph.enabled"):
             handler({"connection_id": "conn1"})
 
     def test_lease_and_retry_posture_mirror_corpus_extraction(self):

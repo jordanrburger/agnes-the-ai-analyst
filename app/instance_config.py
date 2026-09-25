@@ -590,6 +590,70 @@ def feature_enabled(*keys: str, env_var: str | None = None, default: bool = Fals
     return coerce_flag_value(get_value(*keys, default=default), default)
 
 
+#: Config keys and env vars the 2026-09-22 graph vocabulary alignment retired,
+#: mapped to what replaced them. Read-side only, honoured for ONE release so an
+#: `instance.yaml` or `.env` written against the old spelling keeps working
+#: through the upgrade instead of silently falling back to the default — which,
+#: for `graph.enabled`, means the whole graph going dark on an instance that
+#: had deliberately switched it on. Remove with the 0139 view drop.
+LEGACY_CONFIG_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
+    ("graph", "enabled"): ("facts", "enabled"),
+    ("graph", "visibility_mode"): ("facts", "visibility_mode"),
+    ("graph", "single_valued_edges"): ("facts", "single_valued_edges"),
+}
+LEGACY_ENV_VARS: dict[str, str] = {
+    "AGNES_GRAPH_ENABLED": "AGNES_FACTS_ENABLED",
+    "AGNES_GRAPH_VISIBILITY_MODE": "AGNES_FACTS_VISIBILITY_MODE",
+}
+
+_LEGACY_WARNED: set[str] = set()
+
+
+def _warn_legacy_once(what: str, replacement: str) -> None:
+    """Name a retired spelling once per process, never once per read."""
+    if what in _LEGACY_WARNED:
+        return
+    _LEGACY_WARNED.add(what)
+    logger.warning(
+        "Config %s is retired and stops being read after the next release; rename it to %s.",
+        what,
+        replacement,
+    )
+
+
+def get_value_with_legacy(*keys: str, default: Any = None) -> Any:
+    """:func:`get_value`, falling back to the pre-rename key when unset.
+
+    The current spelling always wins, so an operator who has migrated pays
+    nothing for the fallback and one who has not is warned by name.
+    """
+    value = get_value(*keys, default=None)
+    if value is not None:
+        return value
+    legacy = LEGACY_CONFIG_KEYS.get(tuple(keys))
+    if legacy:
+        value = get_value(*legacy, default=None)
+        if value is not None:
+            _warn_legacy_once(".".join(legacy), ".".join(keys))
+            return value
+    return default
+
+
+def feature_enabled_with_legacy(*keys: str, env_var: str | None = None, default: bool = False) -> bool:
+    """:func:`feature_enabled` over :func:`get_value_with_legacy`."""
+    if env_var:
+        raw_env = os.environ.get(env_var)
+        if raw_env is not None:
+            return coerce_flag_value(raw_env, default)
+        legacy_env = LEGACY_ENV_VARS.get(env_var)
+        if legacy_env:
+            raw_env = os.environ.get(legacy_env)
+            if raw_env is not None:
+                _warn_legacy_once(legacy_env, env_var)
+                return coerce_flag_value(raw_env, default)
+    return coerce_flag_value(get_value_with_legacy(*keys, default=default), default)
+
+
 # The switch registry moved to `app/switches.py` so that a switch's type,
 # effect class, editability and the reason for it live in one declaration.
 # Re-exported under the old name because `app/web/router.py` and

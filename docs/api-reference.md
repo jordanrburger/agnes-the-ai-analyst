@@ -1895,12 +1895,12 @@ to ONE shared target instead of minting one per path — mutually exclusive
 "Facts → graph" pipeline-strip cell, fetched by the card ONCE it has painted
 rather than computed for every SharePoint connection during
 `/admin/data-sources`'s own render. Production incident, same day: the
-first cut of this endpoint called `facts_repo().count_visible_facts_for_
+first cut of this endpoint called `graph_repo().count_visible_facts_for_
 collections`/`count_visible_edges_for_collections` — correct, per-caller
 visibility CTEs that are deliberately one query PER confirmed scope — which
 on a live ~390-collection instance cost 250-316s for a single connection's
 worth of scopes and starved the shared Postgres connection pool for
-minutes. The endpoint now calls `facts_repo().approximate_counts_for_
+minutes. The endpoint now calls `graph_repo().approximate_counts_for_
 collections` instead — one flat, indexed `GROUP BY corpus_id` statement
 over `claims` for the whole connection at once, capped at a 5s
 `statement_timeout`. Returns `{"facts": int, "edges": int, "graph_counts_
@@ -1956,7 +1956,7 @@ defaults to `true` — a pure preview (`{"dry_run", "target", "sources":
 is `null` there) that touches nothing. Set `dry_run: false` to perform the
 real merge: every row carrying a `corpus_id` for a source collection
 (`corpus_files`, `corpus_chunks`, `corpus_file_sources`,
-`corpus_file_events`, `claims`, `fact_alias_sources`) is re-pointed to the
+`corpus_file_events`, `claims`, `node_alias_sources`) is re-pointed to the
 target in ONE transaction, every scope (across the whole fold) that routed
 to a source now routes to the target, the sources' `resource_grants` are
 unioned onto the target (ties go to the target's own pre-existing grant),
@@ -2182,13 +2182,13 @@ run's OWN wall-clock budget (`extraction.facts.run_timeout_s`, default 3600s,
 `202 {"job_id", "status"}`; `409 feature_disabled` when the `sharepoint`
 switch is off (router-level gate); `409 facts_extraction_disabled` when
 either of the stage's own two switches (`extraction.facts.enabled`,
-`facts.enabled`) is off, checked BEFORE enqueue so a misconfigured instance
+`graph.enabled`) is off, checked BEFORE enqueue so a misconfigured instance
 never gets a job that fails 30+ minutes later in a worker; `409
 facts_extraction_already_running` when one is already queued/running for
 this connection (its own idempotency key, distinct from every other kind's
 — a facts-extraction trigger never dedups against a crawl, an ACL sync or a
 subtree sweep). The `facts_extraction_disabled` body also names the config
-key that is off in `switch` (`extraction.facts.enabled` or `facts.enabled`).
+key that is off in `switch` (`extraction.facts.enabled` or `graph.enabled`).
 CLI: `agnes admin sharepoint facts-extract <connection_id>`; UI: the source
 card's **Extract facts now** button (next to **Run extraction now**), which
 renders disabled with that same reason while either switch is off.
@@ -2330,7 +2330,7 @@ an error. PG-only (`corpus_file_events` has no DuckDB counterpart, A3
 ratchet) — a DuckDB-backed instance answers a typed `501`.
 
 Admin-only wizard bookkeeping with no analyst CLI/MCP analogue; the eventual
-document surface is `agnes facts …`.
+document surface is `agnes graph …`.
 
 **Graph change-notification receiver.** `POST …/webhook` (re)generates this
 connection's Microsoft Graph change-notification shared secret and returns
@@ -2396,7 +2396,7 @@ Public, unauthenticated (Microsoft Graph is the caller) `POST` route that
 lets a SharePoint drive push near-real-time change notifications instead of
 Agnes waiting for `extraction.schedule`'s clock. Feature-gated by the
 single `sharepoint` switch (default off) — the whole route 404s when off,
-same posture as `/api/facts*`.
+same posture as `/api/graph*`.
 
 Two request shapes on the same route, matching Graph's own contract:
 
@@ -2590,7 +2590,7 @@ carry, pure computation, no extra query per row.
 
 Each row's `estimated_cost_usd`/`cost_status`/`cost_models`/`token_totals`
 (cost-truth fix) sum TWO cost sources: the crawl run's own inline `usage`
-block, and this connection's own attributable slice of `facts_ingest_runs`
+block, and this connection's own attributable slice of `graph_ingest_runs`
 — the SEPARATE ledger a standalone `sharepoint-facts-extraction` job writes
 to instead of the crawl's row, resolved for the WHOLE page in one batched
 query keyed by each connection's scope collections. `cost_status` is
@@ -2603,14 +2603,14 @@ split creates, can legitimately route more than one connection's scope at
 the SAME collection — a row's own figure stays a FULL, un-split
 attribution in that case (never a fabricated fractional split), marked by
 `cost_shared`/`cost_shared_with` (the other connection name(s) sharing at
-least one contributing `facts_ingest_runs` run) so that is never left
+least one contributing `graph_ingest_runs` run) so that is never left
 implicit. `totals.estimated_cost_usd` is NOT the sum of the rows' own
 `estimated_cost_usd` — that would double-count a shared run — it sums each
 rendered row's own crawl-run cost (never shared between connections) plus
 the ledger cost de-duplicated by run id exactly once across every rendered
 row, with `totals.cost_note` stating this in the response itself. The
 top-level `llm_usage_totals` is the SAME instance-wide cumulative rollup
-`GET /api/facts/ingest-runs` already returns — every `facts_ingest_runs`
+`GET /api/graph/ingest-runs` already returns — every `graph_ingest_runs`
 row this instance has EVER persisted, not scoped to the page's own rows or
 `active`/`all` filter, rendered as its own distinctly-labelled summary tile.
 
@@ -4489,7 +4489,7 @@ restricted principal cannot own an artifact).
 - /api/collections/{collection_id}/files/{file_id}/raw
 - /api/collections/{collection_id}/files/{file_id}/reingest
 
-### `/api/facts` — Fact graph over Collections
+### `/api/graph` — Node graph over Collections
 
 Typed subjects (facts/edges) extracted from Collections documents, each
 claim carrying its evidencing document, a verbatim quote and a date. Behind
@@ -4504,7 +4504,7 @@ readable collection grants (§4/§5). `search` and `neighbors` project
 attributes and traverse edges from readable claims only; `claims` returns
 the caller's readable evidence for one subject, `404` (never `403`) when it
 does not exist or has no readable claim. `search` also accepts an OPTIONAL
-`q` — a free-text name lookup matched against `fact_aliases.natural_key`
+`q` — a free-text name lookup matched against `node_aliases.natural_key`
 ONLY (never a claim's quote or attrs, so it cannot reopen the §5 attribute
 oracle): the query is normalized (casefolded, spaces -> hyphens) and matched
 as a substring — except that a normalized `q` under four characters must
@@ -4526,14 +4526,14 @@ timeout answers `504 {"reason": "facts_search_timeout", "hint": ...}` with
 the next step (narrow `q`, add `type`, lower `limit`), never the raw
 database error. All three request models are `extra="forbid"`
 — an unrecognized field `422`s rather than being silently ignored. Triple-
-surface: `agnes facts search|neighbors|claims` (CLI; `search` takes an
-optional second positional `[query]` for `q`) and `fact_search`/
-`fact_neighbors`/`fact_claims` (MCP foundation tools) call the same
+surface: `agnes graph search|neighbors|claims` (CLI; `search` takes an
+optional second positional `[query]` for `q`) and `graph_search`/
+`graph_neighbors`/`graph_claims` (MCP foundation tools) call the same
 repository directly — facts have no local scope, so every result is labeled
 `[server]` on the CLI's stderr, a deliberate deviation from the `--scope
 auto|local|server` convention (spec §12).
 
-**Relationship-shaped read** (TCRD-295) — `POST /api/facts/edges`
+**Relationship-shaped read** (TCRD-295) — `POST /api/graph/edges`
 `{edge_type, src_type?, dst_type?, src_id?, dst_id?, limit≤100,
 extend_edge_type?, extend_from: "src"|"dst", include_claims≤3}` lists every
 visible edge of ONE type with both endpoints as full subjects, optionally
@@ -4549,14 +4549,14 @@ extension, claims}}`. `include_claims=k` (also on `search` and `neighbors`)
 attaches the k newest readable claims inline per subject/edge — computed
 after audience-variant dedup with `claims`'s revealed/opaque-document rules,
 quotes capped at 400 characters (`quote_truncated`), under a per-response
-budget (`truncated.claims` / `claims_truncated`). `GET /api/facts/{id}/claims`
+budget (`truncated.claims` / `claims_truncated`). `GET /api/graph/{id}/claims`
 now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `limit_applied` flag computed from the caller's own readable set. CLI:
-`agnes facts edges <edge_type> [--src-type] [--dst-type] [--src] [--dst]
+`agnes graph edges <edge_type> [--src-type] [--dst-type] [--src] [--dst]
 [--extend <type>] [--extend-from src|dst] [--claims K] [--limit N]`,
-`agnes facts neighbors --claims K`, `agnes facts claims --limit N`. MCP:
-`fact_edges`, plus `include_claims` on `fact_search`/`fact_neighbors` and
-`limit` on `fact_claims`.
+`agnes graph neighbors --claims K`, `agnes graph claims --limit N`. MCP:
+`graph_edges`, plus `include_claims` on `graph_search`/`graph_neighbors` and
+`limit` on `graph_claims`.
 
 **Write surface** (build order step 4) — scheduler token or admin PAT, no
 CLI/MCP by design (a pipeline contract, not an analyst command). `ingest`
@@ -4582,7 +4582,7 @@ each) — `possible_duplicate_of` entity-resolution candidates, and (§7.3)
 `for_client`) whose src carries >1 distinct dst with a live claim — pre-
 existing edges included, nothing persisted, so it clears the moment a
 dst's claims are gone. Same detection re-runs at read time in
-`collection_facts_summary` (surfaced on the collection detail page),
+`collection_graph_summary` (surfaced on the collection detail page),
 caller-scoped: a dst the caller cannot independently read (its own claim
 AND the edge's own claim both readable, the same discipline
 `possible_duplicate_of` review items get) never appears. Response is the
@@ -4609,12 +4609,12 @@ the batch is resolved — the identical guard the collections upload endpoint
 enforces on `source_stable_ids` (see the Collections section below); only
 `ingest_bundle` may mint an anchor on that shape.
 Corrections management
-(`PUT`/`DELETE /api/facts/corrections/{subject_kind}/{subject_id}`,
+(`PUT`/`DELETE /api/graph/corrections/{subject_kind}/{subject_id}`,
 `wrong`/`restricted`/`revealed`, each reasoned and audit-logged) and the
-producer export (`GET /api/facts/corrections` — every `wrong` subject's
+producer export (`GET /api/graph/corrections` — every `wrong` subject's
 natural keys, spec §7.4) round out the write surface.
 
-`GET /api/facts/facets` answers "what can I filter documents by" —
+`GET /api/graph/facets` answers "what can I filter documents by" —
 `{"facets": {type: [{"subject_id", "label", "document_count"}]}}`, defaulting
 to `client`, `industry`, `service_offering` and `doc_type`. The vocabulary
 comes from the extraction pass rather than hand-entered tags, so it is
@@ -4623,14 +4623,14 @@ only documents in collections the caller can READ, and deliberately does not
 tally a `revealed` subject's unreadable evidence — a revealed correction
 reveals the subject, not the geography of its evidence (§4), and counting
 those files would report how many sit in a collection the caller cannot
-open. Triple-surface with `agnes facts facets` and the `fact_facets` MCP
+open. Triple-surface with `agnes graph facets` and the `graph_facets` MCP
 tool.
 
-`GET /api/facts/type-map` answers "what is in the graph at all" —
+`GET /api/graph/type-map` answers "what is in the graph at all" —
 `{"types": [{"type", "count"}], "total", "edge_types": [{"type",
 "count"}]}`, both lists ordered by type. Counts run through the SAME
 visibility gate as `search()`/`neighbors()` with no `type` filter (shared
-via `_visible_facts_for_corpus_cte(all_collections=True)` and
+via `_visible_nodes_for_corpus_cte(all_collections=True)` and
 `_visible_edges_for_corpus_cte(all_collections=True)`, never a second copy
 of the rule), so a node type's number is exactly what that caller could
 reach through `search(type=...)`, and an edge type's number is exactly what
@@ -4643,51 +4643,51 @@ is the primer a caller should read BEFORE traversing a well-connected node
 with `neighbors(edge_types=[...])` — a live-run finding showed that without
 a cheap way to learn a valid edge type name (e.g. `in_industry`), an agent
 fell back to an unfiltered traversal that returned every relationship type
-the node had. Triple-surface with `agnes facts type-map` and the
-`fact_type_map` MCP tool.
+the node had. Triple-surface with `agnes graph type-map` and the
+`graph_type_map` MCP tool.
 
 Every successful ingest batch also persists a copy of its run report to
-`facts_ingest_runs` — written AFTER the ingest transaction commits, so a
+`graph_ingest_runs` — written AFTER the ingest transaction commits, so a
 report-write failure never rolls back or fails the ingest itself (see
-`app/api/facts.py::facts_ingest`). `GET /api/facts/ingest-runs?limit=`
+`app/api/graph.py::facts_ingest`). `GET /api/graph/ingest-runs?limit=`
 (admin, default `20`, max `200`) lists them newest-first: this is what the
 `/admin/data-sources` source card (spec §13.2) reads for its pipeline-strip
 counts and per-category error badges — an admin-only, UI-internal surface,
 not an analyst query (no CLI/MCP analogue).
 
-- /api/facts/search
-- /api/facts/type-map
-- /api/facts/facets
-- /api/facts/neighbors
-- /api/facts/{subject_id}/claims
-- /api/facts/ingest
-- /api/facts/ingest-runs
-- /api/facts/corrections
-- /api/facts/corrections/{subject_kind}/{subject_id}
+- /api/graph/search
+- /api/graph/type-map
+- /api/graph/facets
+- /api/graph/neighbors
+- /api/graph/{subject_id}/claims
+- /api/graph/ingest
+- /api/graph/ingest-runs
+- /api/graph/corrections
+- /api/graph/corrections/{subject_kind}/{subject_id}
 
 **Collection-stats summary rebuild (TCRD-296 synthesis E.21).** `search`/
 `type-map`/`facets`, the Library index's per-collection counts, and the
 admin graph-counts card all read candidacy from a maintained summary
-(`fact_collection_stats`/`fact_collection_membership`/
+(`graph_collection_stats`/`node_collection_membership`/
 `edge_collection_membership`) instead of scanning `claims` per request —
 kept current incrementally on ingest, and by a scoped recompute on the
 delete/reassign/merge/split/consolidation paths (see
-`src/repositories/facts_pg.py`'s "Collection stats summary" section). The
+`src/repositories/graph_pg.py`'s "Collection stats summary" section). The
 Library collection detail page's per-type fact-count breakdown reads a
-companion table the same way: `fact_collection_type_counts` (TCRD-296 gap
+companion table the same way: `node_collection_type_counts` (TCRD-296 gap
 #81), one row per `(corpus_id, type)`, maintained by the SAME writers —
 used for an unrestricted (admin) caller only, since a per-caller-narrowed
 caller's breakdown cannot be expressed by a per-collection total.
-`POST /api/admin/facts/stats/rebuild` (admin) recomputes it from `claims` —
+`POST /api/admin/graph/stats/rebuild` (admin) recomputes it from `claims` —
 `{"corpus_ids": [...]}` scopes the rebuild to those collections, an absent/
 `null` body rebuilds every collection that currently carries a claim (the
 one-time backfill an operator runs once after this feature's migration,
 which creates the tables but does not backfill them). Response:
-`{"collections_rebuilt": n}`. CLI: `agnes admin facts stats rebuild
+`{"collections_rebuilt": n}`. CLI: `agnes admin graph stats rebuild
 [--corpus-id ...]`; deliberately not MCP-exposed — an unscoped call
 recomputes the whole graph, an operator decision no analyst query needs.
 
-- /api/admin/facts/stats/rebuild
+- /api/admin/graph/stats/rebuild
 
 ### `/api/connectors` — Connector manifest
 
@@ -5777,7 +5777,7 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 
 ### `/api/v1/agents/{slug}/responses` and `/api/v1/jobs/{job_id}` — Agent-as-API runtime (one-shot)
 
-`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.
+`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict, response_format?: {"type": "json_schema", "schema": {...}}}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. With `response_format: {"type": "json_schema", "schema": {...}}` the schema is appended to the prompt as an instruction, and the collected answer is parsed as JSON (a ```json fence around it is tolerated) and validated against the schema: a valid answer is a `200` that also carries `parsed`, and anything else — not JSON, not matching, or a schema that cannot be evaluated — is `422 {code: "schema_validation_failed", message, session_id, usage, raw_answer}`. The turn has already spent its tokens, so the answer and usage come back with the failure, the `422` is replayed under an `Idempotency-Key` like any other terminal response, and a background job fails with the same error (`GET /api/v1/jobs/{job_id}` → `error`). If the evaluator ITSELF fails (it cannot start, it crashes, or too many evaluations are already waiting) that is no verdict on your schema: the answer is `503 {code: "evaluator_unavailable", message, session_id, usage, raw_answer}` with a `Retry-After`, the run is recorded `failed` with its usage, the `503` is replayed under an `Idempotency-Key` for three seconds only (not for the day a real response is, and shorter than the `Retry-After`, so a client that waits as told reaches a working evaluator), and a background job fails under the same `code`, its `error` carrying the same body. Inside the request the model turn is never re-run for it: what is retried, up to three times, is the check. A retry by the client is a new request and runs the turn again, which is why the paid `raw_answer` comes back with the `503`. The schema is the caller's, so it is never evaluated in the API process: it runs in a separate process that is killed after about 5 seconds and caps its own memory, and a schema that has not finished by then, or that outgrows the memory allowance — a catastrophic `pattern` against a near-match answer, a `$ref` chain that fans out — is the same `422` with a `message` that names what ran out, instead of a stalled server. A `$ref` that points outside the schema (a URL or a `file:` path) is never fetched or read and is reported the same way (`response_format schema could not be evaluated`); references inside the schema (`#/$defs/…`, `$anchor`, `$id`) resolve as usual. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.
 
 `GET /api/v1/jobs/{job_id}` — owner-scoped read of a background/degraded job (`404` unless the caller owns it). Maps internal job status to `queued|in_progress|completed|failed` — a job whose turn ended on an engine error with no answer is `failed`, its `error` a structured `{code, message, session_id, usage}` (`code` is the engine error's kind) and its webhook `job.failed`; a `completed` job's `result` carries the same `{answer, session_id, usage}` shape the synchronous 200 response does — this is the endpoint that returns the ANSWER after a degrade. Mirrors the `agent_job_get` MCP tool — a single, non-blocking status/result read (the non-admin counterpart to `admin_job_get`, which reads the separate admin-only worker queue instead). CLI (`agnes agent ask`) polls it directly. The `202`'s `run_id` is a handle on the run ROW, not a second answer path: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) reports the run's status, usage, cost and attention state and keeps the answer only as a capped `summary` — `outcome` stays null for an `agent_response` run that carried no `response_format`, since `close_agent_run_for_job` writes the summary and the usage rather than the full result; a run that did carry one (the request's, or its schedule's) and completes with an answer (`succeeded`, or `needs_attention` when an unattended turn auto-denied a tool call) keeps the schema-validated answer there.
 
@@ -5910,11 +5910,11 @@ Design doc: `docs/superpowers/specs/2026-08-17-agent-schedules-design.md`. A sch
 
 `GET /api/v1/agents/{slug}/schedules` — `200 {data: [{id, agent_id, name, schedule, prompt, enabled, response_format, last_run_at, last_status, last_job_id, created_at, updated_at}], has_more, next_cursor}`.
 
-`POST /api/v1/agents/{slug}/schedules` — `{name: str, schedule: str, prompt: str, enabled?: bool = true, response_format?: object}` → `201` (the created row). `400 {"code": "invalid_name"}` (must be a single path-ish segment: letters/digits/`-`/`_`, max 64 chars), `400 {"code": "invalid_schedule"}` (names the accepted grammar, including the literal `cron ` prefix footgun), `400 {"code": "invalid_prompt"}` (empty/whitespace-only), `400 {"code": "schedule_limit"}` (agent already has 20 schedules), `400 {"code": "invalid_response_format"}` (`response_format.type` is not `json_schema`, its `schema` is not a valid JSON Schema object, it uses a reference keyword (`$ref`, `$dynamicRef`, `$recursiveRef`), it uses `pattern` / `patternProperties`, or it is larger than 20,000 characters serialised), `409 {"code": "schedule_name_taken"}` (name already in use for this agent — names are scoped per agent, not global), or `501 {"error": "requires_postgres_backend", "feature": "agent_schedules.response_format"}` (a non-null `response_format` on a DuckDB-backed instance; nothing is created).
+`POST /api/v1/agents/{slug}/schedules` — `{name: str, schedule: str, prompt: str, enabled?: bool = true, response_format?: object}` → `201` (the created row). `400 {"code": "invalid_name"}` (must be a single path-ish segment: letters/digits/`-`/`_`, max 64 chars), `400 {"code": "invalid_schedule"}` (names the accepted grammar, including the literal `cron ` prefix footgun), `400 {"code": "invalid_prompt"}` (empty/whitespace-only), `400 {"code": "schedule_limit"}` (agent already has 20 schedules), `400 {"code": "invalid_response_format"}` (`response_format.type` is not `json_schema`, its `schema` is not a valid JSON Schema object, it uses a reference keyword (`$ref`, `$dynamicRef`, `$recursiveRef`), it uses `pattern` / `patternProperties`, it declares JSON Schema draft 3 anywhere in it, or it is larger than 20,000 characters serialised), `409 {"code": "schedule_name_taken"}` (name already in use for this agent — names are scoped per agent, not global), or `501 {"error": "requires_postgres_backend", "feature": "agent_schedules.response_format"}` (a non-null `response_format` on a DuckDB-backed instance; nothing is created).
 
 `PATCH /api/v1/agents/{slug}/schedules/{schedule_id}` — any subset of `{name, schedule, prompt, enabled, response_format}` → `200` (the updated row; `response_format: null` clears it). Same validation as `POST`; renaming to a taken name (or your own current name) follows the same `schedule_name_taken`/no-op-success rule as any other unique-per-scope rename. `404 {"code": "schedule_not_found"}` for an unknown id or one belonging to a different agent/owner. A non-null `response_format` on a DuckDB-backed instance is the same typed `501` as on `POST`, and a refused `PATCH` changes nothing.
 
-**`response_format`** (optional on `POST`/`PATCH`) is a structured-output request, the same `{"type": "json_schema", "schema": {...}}` object `POST /api/v1/agents/{slug}/responses` accepts. It is checked when it is saved — a `type` other than `json_schema`, a `schema` that is not itself a valid JSON Schema object, any reference keyword (`$ref`, `$dynamicRef`, `$recursiveRef` — inline the definition instead), `pattern` / `patternProperties` (a regex applied to the model's answer on every tick cannot be proven linear-time, and a pathological one pins the worker), or a schema over 20,000 characters serialised is `400 invalid_response_format` — because a schedule fires unattended and a format that can never validate would spend a turn on every tick. `run-due` appends the same JSON-schema directive to the prompt the agent receives (the run row keeps the authored `prompt`, not the directive) and the worker validates the final answer against the schema: a run that completes with an answer (`succeeded`, or `needs_attention`) stores the validated answer as its `outcome` (`GET /api/v1/agents/{slug}/runs/{run_id}`, MCP `agent_run_get`), where a LATER run can read it back through `agent_runs` / `agent_run_get`; a run whose answer does not validate fails `schema_validation_failed` and records no outcome. Nothing injects the previous outcome into the next run's prompt — the schedule's `prompt` has to tell the agent to look. Answering the JSON value `null` records no outcome either (`outcome` is `null` whether or not a schema was requested). An outcome is any JSON value, a string included; `NaN` / `Infinity` (and a number that overflows to one, such as `1e999`) are not JSON, and an answer nested more than 100 levels deep cannot be stored or serialised, so each makes the answer invalid. An outcome the database cannot store (a string containing a NUL character, say) never keeps a finished run open: the run closes without it. Postgres app-state only: a DuckDB-backed instance refuses a non-null `response_format` (typed `501`, above), and its reads report `response_format: null`.
+**`response_format`** (optional on `POST`/`PATCH`) is a structured-output request, the same `{"type": "json_schema", "schema": {...}}` object `POST /api/v1/agents/{slug}/responses` accepts. It is checked when it is saved — a `type` other than `json_schema`, a `schema` that is not itself a valid JSON Schema object, any reference keyword (`$ref`, `$dynamicRef`, `$recursiveRef` — inline the definition instead), `pattern` / `patternProperties` (a regex applied to the model's answer on every tick cannot be proven linear-time, and a pathological one would spend the tick's turn on a timed-out verdict), a schema that declares JSON Schema draft 3 anywhere in it (its `extends`, `disallow` and `type` hold subschemas the check does not read), or a schema over 20,000 characters serialised is `400 invalid_response_format` — because a schedule fires unattended and a format that can never validate would spend a turn on every tick. `run-due` appends the same JSON-schema directive to the prompt the agent receives (the run row keeps the authored `prompt`, not the directive) and the worker validates the final answer against the schema: a run that completes with an answer (`succeeded`, or `needs_attention`) stores the validated answer as its `outcome` (`GET /api/v1/agents/{slug}/runs/{run_id}`, MCP `agent_run_get`), where a LATER run can read it back through `agent_runs` / `agent_run_get`; a run whose answer does not validate fails `schema_validation_failed` and records no outcome, and one whose answer could not be checked because the evaluator itself failed fails `evaluator_unavailable` (no outcome either; the turn is not re-run). Nothing injects the previous outcome into the next run's prompt — the schedule's `prompt` has to tell the agent to look. Answering the JSON value `null` records no outcome either (`outcome` is `null` whether or not a schema was requested). An outcome is any JSON value, a string included; `NaN` / `Infinity` (and a number that overflows to one, such as `1e999`) are not JSON, and an answer nested more than 100 levels deep cannot be stored or serialised, so each makes the answer invalid. An outcome the database cannot store (a string containing a NUL character, say) never keeps a finished run open: the run closes without it. Postgres app-state only: a DuckDB-backed instance refuses a non-null `response_format` (typed `501`, above), and its reads report `response_format: null`.
 
 `DELETE /api/v1/agents/{slug}/schedules/{schedule_id}` — `204`.
 

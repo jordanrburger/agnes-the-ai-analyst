@@ -116,13 +116,13 @@ class TestHybridDefault:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
         dom_id = _create_domain("dm-hybrid-1")
-        req_id = _create_item(dom_id, "Required Fact", is_required=True)
-        opt_id = _create_item(dom_id, "Optional Fact")
+        req_id = _create_item(dom_id, "Required Node", is_required=True)
+        opt_id = _create_item(dom_id, "Optional Node")
         _grant_domain_access(dom_id)
 
         md = _markdown(c, token, "dm-hybrid-1")
-        assert "Required Fact" in md
-        assert "Optional Fact" not in md
+        assert "Required Node" in md
+        assert "Optional Node" not in md
 
         entry = _manifest_domain_entry(c, token, "dm-hybrid-1")
         # md5 must correspond to a "required only" render — reproduce the
@@ -130,7 +130,7 @@ class TestHybridDefault:
         import hashlib
 
         h = hashlib.md5()
-        h.update(f"{req_id}|Required Fact|approved|True|Content for Required Fact|".encode())
+        h.update(f"{req_id}|Required Node|approved|True|Content for Required Node|".encode())
         assert entry["md5"] == h.hexdigest()
 
         r = c.get("/api/memory/bundle", headers=_auth(token))
@@ -141,19 +141,19 @@ class TestHybridDefault:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
         dom_id = _create_domain("dm-hybrid-2")
-        req_id = _create_item(dom_id, "Required Fact 2", is_required=True)
-        opt_id = _create_item(dom_id, "Optional Fact 2")
+        req_id = _create_item(dom_id, "Required Node 2", is_required=True)
+        opt_id = _create_item(dom_id, "Optional Node 2")
         _grant_domain_access(dom_id)
 
         md5_before = _manifest_domain_entry(c, token, "dm-hybrid-2")["md5"]
         md_before = _markdown(c, token, "dm-hybrid-2")
-        assert "Optional Fact 2" not in md_before
+        assert "Optional Node 2" not in md_before
 
         _upvote(opt_id, "analyst1")
 
         md_after = _markdown(c, token, "dm-hybrid-2")
-        assert "Optional Fact 2" in md_after
-        assert "Required Fact 2" in md_after
+        assert "Optional Node 2" in md_after
+        assert "Required Node 2" in md_after
 
         entry_after = _manifest_domain_entry(c, token, "dm-hybrid-2")
         assert entry_after["md5"] != md5_before
@@ -163,8 +163,8 @@ class TestHybridDefault:
         h = hashlib.md5()
         for iid, title, is_req, content in sorted(
             [
-                (req_id, "Required Fact 2", True, "Content for Required Fact 2"),
-                (opt_id, "Optional Fact 2", False, "Content for Optional Fact 2"),
+                (req_id, "Required Node 2", True, "Content for Required Node 2"),
+                (opt_id, "Optional Node 2", False, "Content for Optional Node 2"),
             ]
         ):
             h.update(f"{iid}|{title}|approved|{is_req}|{content}|".encode())
@@ -180,8 +180,8 @@ class TestHybridDefault:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
         dom_id = _create_domain("dm-hybrid-3")
-        _create_item(dom_id, "Required Fact 3", is_required=True)
-        _create_item(dom_id, "Optional Fact 3")
+        _create_item(dom_id, "Required Node 3", is_required=True)
+        _create_item(dom_id, "Optional Node 3")
         _grant_domain_access(dom_id)
 
         md5_1 = _manifest_domain_entry(c, token, "dm-hybrid-3")["md5"]
