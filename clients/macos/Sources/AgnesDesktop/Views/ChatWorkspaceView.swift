@@ -58,12 +58,12 @@ struct ChatWorkspaceView: View {
 
   private var workspaceHeader: some View {
     HStack(spacing: 14) {
-      // Fix round 1, Critical 2: the in-view header — what the user actually
-      // reads — must carry the spec's exact header and subtitle, including
-      // the "not a conversation" disclaimer; the window title bar alone
-      // (AgnesDesktopApp's Window title + .navigationSubtitle) is not
-      // enough, since the title bar can be hidden, in full-screen, or
-      // simply not where a user's eyes land first.
+      // The in-view header — what the user actually reads — must carry the
+      // spec's exact header and subtitle, including the "not a conversation"
+      // disclaimer; the window title bar alone (AgnesDesktopApp's Window
+      // title + .navigationSubtitle) is not enough, since the title bar can
+      // be hidden, in full-screen, or simply not where a user's eyes land
+      // first.
       VStack(alignment: .leading, spacing: 3) {
         Text(Vocabulary.desktopOneShotRun)
           .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))

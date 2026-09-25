@@ -80,13 +80,12 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertTrue(cli.renameCalls.isEmpty)
   }
 
-  /// Residual round, N4: the real mutation routes return only the fields
-  /// they changed (`{"id","pinned"}` — `app/api/chat.py:415`, verified
-  /// read-only) — replacing the row outright used to blank this table's
-  /// own Title/Agent/Last message/Messages columns for the row just
-  /// pinned. `mutate` now merges (`ConversationRow.merging(_:)`, the same
-  /// helper `RefreshCoordinator`'s rail splicing uses) instead of
-  /// replacing.
+  /// The real mutation routes return only the fields they changed
+  /// (`{"id","pinned"}` — `app/api/chat.py:415`, verified read-only) —
+  /// replacing the row outright used to blank this table's own
+  /// Title/Agent/Last message/Messages columns for the row just pinned.
+  /// `mutate` now merges (`ConversationRow.merging(_:)`, the same helper
+  /// `RefreshCoordinator`'s rail splicing uses) instead of replacing.
   func testPinMergesTheMinimalAnswerAndTheOtherColumnsSurvive() async throws {
     let (model, cli) = await loaded()
     // The real wire shape: only id and pinned, nothing else.
@@ -277,18 +276,17 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertEqual(model.rows.map(\.id), ["s2"])
   }
 
-  // MARK: - Fix round 1
+  // MARK: - Archived rows, mutations and the delete gate
 
-  /// Fix round 1, Important 4: the web withholds Pin/Unpin on an archived
-  /// row in both directions.
+  /// The web withholds Pin/Unpin on an archived row in both directions.
   func testPinIsWithheldOnAnArchivedRow() {
     XCTAssertFalse(ChatsBrowseModel.canPin(ConversationRow(id: "a", archived: true)))
     XCTAssertTrue(ChatsBrowseModel.canPin(ConversationRow(id: "b", archived: false)))
     XCTAssertTrue(ChatsBrowseModel.canPin(ConversationRow(id: "c", archived: nil)))
   }
 
-  /// Fix round 1, Important 4: `setPinned` refuses on an archived row —
-  /// the model's own backstop, mirroring `delete`'s `permanent` gate.
+  /// `setPinned` refuses on an archived row — the model's own backstop,
+  /// mirroring `delete`'s `permanent` gate.
   func testSetPinnedIsRefusedOnAnArchivedRow() async throws {
     let (model, cli) = await loaded()
     model.showsArchived = true
@@ -300,9 +298,9 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertTrue(cli.pinCalls.isEmpty)
   }
 
-  /// Fix round 1, Important 4: archiving a row the server did NOT already
-  /// unpin (its returned row still says `pinned: true`) triggers an
-  /// explicit follow-up unpin call, mirroring `chats_page.js:131`.
+  /// Archiving a row the server did NOT already unpin (its returned row
+  /// still says `pinned: true`) triggers an explicit follow-up unpin
+  /// call, mirroring `chats_page.js:131`.
   func testArchivingAPinnedRowUnpinsItWhenTheServerDidNotAlready() async throws {
     let (model, cli) = await loaded()
     // s1 starts pinned; the archive verb's answer still says pinned: true —
@@ -319,8 +317,8 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertEqual(cli.pinCalls.map { ($0.id, $0.pinned) }.map(Pair.init), [Pair("s1", false)])
   }
 
-  /// Fix round 1, Important 4 (no extra call needed): a server that already
-  /// clears `pinned` on archive gets no follow-up unpin call.
+  /// No extra call needed: a server that already clears
+  /// `pinned` on archive gets no follow-up unpin call.
   func testArchivingAPinnedRowMakesNoExtraCallWhenTheServerAlreadyUnpinned() async throws {
     let (model, cli) = await loaded()
     cli.conversationRowResult = .success(ConversationRow(id: "s1", pinned: false, archived: true))
@@ -331,8 +329,8 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertTrue(cli.pinCalls.isEmpty)
   }
 
-  /// Fix round 1, Minor 4: an unchanged title is a no-op, mirroring
-  /// `chats_page.js:205`'s `title === current` short-circuit.
+  /// An unchanged title is a no-op, mirroring `chats_page.js:205`'s
+  /// `title === current` short-circuit.
   func testRenameToTheUnchangedTitleIsANoOp() async throws {
     let (model, cli) = await loaded()
     let row = try XCTUnwrap(model.rows.first { $0.id == "s2" })
@@ -340,10 +338,10 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertTrue(cli.renameCalls.isEmpty)
   }
 
-  /// Fix round 1, Important 1: a mutation failure over an already-loaded
-  /// list must leave `rows` untouched — the failure surfaces only as
-  /// `errorMessage`, which the view then banners over the still-visible
-  /// rows instead of replacing them.
+  /// A mutation failure over an already-loaded list must leave `rows`
+  /// untouched — the failure surfaces only as `errorMessage`, which the
+  /// view then banners over the still-visible rows instead of replacing
+  /// them.
   func testMutationFailureOverALoadedListLeavesRowsIntact() async throws {
     let (model, cli) = await loaded()
     let countBefore = model.rows.count
@@ -357,9 +355,9 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertNotNil(model.errorMessage)
   }
 
-  /// Fix round 1, Minor 7: `setArchived`'s local removal must not fire when
-  /// the underlying CLI call failed — a failed archive leaves the row
-  /// exactly where it was, not vanished from a list it never actually left.
+  /// `setArchived`'s local removal must not fire when the underlying CLI
+  /// call failed — a failed archive leaves the row exactly where it was,
+  /// not vanished from a list it never actually left.
   func testSetArchivedDoesNotRemoveTheRowWhenTheCLICallFails() async throws {
     let (model, cli) = await loaded()
     cli.conversationRowResult = .failure(
@@ -372,7 +370,7 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertNotNil(model.errorMessage)
   }
 
-  /// Fix round 1, Minor 7: a successful delete resets `needsCLIUpdate`.
+  /// A successful delete resets `needsCLIUpdate`.
   func testDeleteResetsNeedsCLIUpdateOnSuccess() async throws {
     let (model, cli) = await loaded()
     // Put the model into the needsCLIUpdate state first.
@@ -389,7 +387,7 @@ final class ChatsBrowseModelTests: XCTestCase {
 
   /// `agentLabel` resolves against the roster by id, falls back to the
   /// web's own default label when there is no agent, and to the raw id
-  /// when the roster does not recognise it (fix round 1, Important 3).
+  /// when the roster does not recognise it.
   func testAgentLabelResolvesAgainstTheRoster() {
     let agents = [AgentRow(id: "ag_1", slug: "sales", name: "Sales Agent")]
     XCTAssertEqual(
@@ -403,10 +401,10 @@ final class ChatsBrowseModelTests: XCTestCase {
       "ag_unknown")
   }
 
-  /// Deferred wave, B3: `hasMoreRows` reflects the server's real
-  /// `next_cursor` (via `listChatSessionsPage`), not a `rows.count ==
-  /// pageSize` guess — it is what the view uses to show the "Showing the
-  /// first N conversations" disclosure and the "Load more" control.
+  /// `hasMoreRows` reflects the server's real `next_cursor` (via
+  /// `listChatSessionsPage`), not a `rows.count == pageSize` guess — it
+  /// is what the view uses to show the "Showing the first N
+  /// conversations" disclosure and the "Load more" control.
   func testHasMoreRowsReflectsTheServersNextCursor() async {
     let cli = ChatTestCLI()
     cli.sessions = [ConversationRow(id: "s1", archived: false)]
@@ -442,8 +440,8 @@ final class ChatsBrowseModelTests: XCTestCase {
   }
 
   /// Exercises `ChatTestCLI.conversationRowResultsQueue` (previously added
-  /// but unused — fix round 1, Minor 7): two sequential mutations get two
-  /// distinguishable answers.
+  /// but unused): two sequential mutations get two distinguishable
+  /// answers.
   func testSequentialMutationsCanGetDistinctQueuedAnswers() async throws {
     let (model, cli) = await loaded()
     cli.conversationRowResultsQueue = [

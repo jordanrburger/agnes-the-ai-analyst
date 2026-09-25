@@ -23,7 +23,7 @@ extension Vocabulary {
   public static let libraryDetailVersion = desktopLibraryDetailVersion
   public static let libraryDetailTagline = desktopLibraryDetailTagline
   // libraryDetailUseCases/Skills/Agents/Commands/McpServers/Tables need no
-  // alias: review fix round 1 Important 8 moved them from `desktop_only` to
+  // alias: they moved from `desktop_only` to
   // `keys` (verified web literals), so the generator already emits those
   // exact names without a "desktop" prefix.
   public static let libraryDetailState = desktopLibraryDetailState
@@ -56,14 +56,14 @@ extension Vocabulary {
   public static let chatRefreshHistory = desktopChatRefreshHistory
   public static let chatContinueAnyway = desktopChatContinueAnyway
   public static let chatReconnect = desktopChatReconnect
-  // chatUploadTableNamePlaceholder/chatUploadConfirm need no alias: fix
-  // round 1, Important 5 promoted them from desktop_only to verified `keys`
+  // chatUploadTableNamePlaceholder/chatUploadConfirm need no alias: they
+  // moved from desktop_only to verified `keys`
   // entries (chat.html DOES render both), so the generator already emits
   // those exact names without a "desktop" prefix.
   public static let chatMessageTruncated = desktopChatMessageTruncated
   public static let chatHistoryTruncatedNotice = desktopChatHistoryTruncatedNotice
   public static let chatReadOnlyNotice = desktopChatReadOnlyNotice
-  // Fix round 1, Important 4: chat.send moved to desktop_only — the web's
-  // send button is aria-label only, not verified rendered text.
+  // chat.send moved to desktop_only — the web's send button is aria-label
+  // only, not verified rendered text.
   public static let chatSend = desktopChatSend
 }

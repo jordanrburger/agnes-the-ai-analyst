@@ -5,8 +5,8 @@ struct ChatComposerView: View {
   @ObservedObject var model: ChatModel
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
-  /// Round 1, Important 4: the upload is no longer immediate — the panel
-  /// only stages a URL, and the kind/table-name row below confirms it.
+  /// The upload is no longer immediate — the panel only stages a URL,
+  /// and the kind/table-name row below confirms it.
   @State private var pendingUploadURL: URL?
   @State private var uploadKind: ChatUploadKind = .data
   @State private var tableName = ""
@@ -24,8 +24,8 @@ struct ChatComposerView: View {
         HStack(spacing: 8) {
           ForEach(model.currentState.attachments) { attachment in
             HStack(spacing: 5) {
-              // Fix round 1, Minor 4: decorative — the attachment's own
-              // summary text carries the meaning.
+              // Decorative — the attachment's own summary text carries
+              // the meaning.
               Image(systemName: "paperclip")
                 .accessibilityHidden(true)
               Text(attachment.summary).font(.caption2).lineLimit(1)
@@ -55,10 +55,10 @@ struct ChatComposerView: View {
           Image(systemName: "plus.circle")
         }
         .buttonStyle(.plain)
-        // Round 1, Important 5: gated on `canIssueCommand` too — without it,
-        // the `+` button stayed enabled while disconnected, opened the modal
-        // panel, and the upload then silently no-op'd inside the model. A
-        // disabled control is a better failure than that.
+        // Gated on `canIssueCommand` too — without it, the `+` button stayed
+        // enabled while disconnected, opened the modal panel, and the upload
+        // then silently no-op'd inside the model. A disabled control is a
+        // better failure than that.
         .disabled(
           model.pending.upload != nil || model.currentState.isReadOnly || !model.canIssueCommand
         )
@@ -101,9 +101,9 @@ struct ChatComposerView: View {
         }
       }
 
-      // Round 1, Important 5: a disabled Send used to give no reason at all
-      // — read-only and fatal already had banners, so "not connected" and "a
-      // turn is still running" were exactly the unexplained common cases.
+      // A disabled Send used to give no reason at all — read-only and fatal
+      // already had banners, so "not connected" and "a turn is still
+      // running" were exactly the unexplained common cases.
       if let reason = model.sendBlockedReason {
         Text(reason)
           .font(.caption2)
@@ -124,8 +124,8 @@ struct ChatComposerView: View {
       Text(url.lastPathComponent)
         .font(.caption2)
         .lineLimit(1)
-      // Round 1, Important 4: the spec calls for a user-changeable kind — the
-      // panel only infers a starting value (`ChatUploadKind.inferred`).
+      // The spec calls for a user-changeable kind — the panel only infers a
+      // starting value (`ChatUploadKind.inferred`).
       Picker(selection: $uploadKind) {
         ForEach(ChatUploadKind.allCases, id: \.self) { kind in
           Text(kind.title).tag(kind)
@@ -169,17 +169,16 @@ struct ChatComposerView: View {
 
   // MARK: - Agent selector (spec 3.2/3.7): below the composer, not above it.
 
-  /// Fix round 1, Important 7: the current-agent label now lives on
-  /// `ChatModel` (`currentAgentSelectorLabel`) so it is directly testable
-  /// and shares the exact same fallback the thread header already used —
-  /// never the brand name for a named agent just because `agentCards`
-  /// has not (yet) loaded or matched.
+  /// The current-agent label now lives on `ChatModel`
+  /// (`currentAgentSelectorLabel`) so it is directly testable and shares
+  /// the exact same fallback the thread header already used — never the
+  /// brand name for a named agent just because `agentCards` has not (yet)
+  /// loaded or matched.
   private var currentAgentLabel: String { model.currentAgentSelectorLabel }
 
   /// A card's own label for the picker list: "Agnes" only for the genuine
-  /// default; otherwise its name, slug, or (fix round 1, Minor 9) its id as
-  /// a neutral last resort — never the brand name for a merely nameless,
-  /// non-default row.
+  /// default; otherwise its name, slug, or its id as a neutral last resort
+  /// — never the brand name for a merely nameless, non-default row.
   private func label(for card: AgentCard) -> String {
     card.ownership.kind == "default"
       ? Vocabulary.brandDefaultName : (card.name ?? card.slug ?? card.id)
@@ -188,9 +187,9 @@ struct ChatComposerView: View {
   private var filteredAgentCards: [AgentCard] {
     let term = agentFilterTerm.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     guard !term.isEmpty else { return model.agentCards }
-    // Fix round 1, Minor 9: match the card's real name/slug too, not only
-    // its displayed label — otherwise the default agent's actual `name`
-    // never finds it (only its slug did).
+    // Match the card's real name/slug too, not only its displayed label —
+    // otherwise the default agent's actual `name` never finds it (only
+    // its slug did).
     return model.agentCards.filter { card in
       label(for: card).lowercased().contains(term)
         || (card.name ?? "").lowercased().contains(term)

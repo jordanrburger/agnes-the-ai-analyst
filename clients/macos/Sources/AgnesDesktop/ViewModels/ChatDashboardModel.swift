@@ -13,14 +13,14 @@ public final class ChatDashboardModel: ObservableObject {
   @Published public private(set) var suggestions: [ChatSuggestion] = []
   @Published public private(set) var loadState: LoadState = .idle
   @Published public private(set) var needsCLIUpdate = false
-  /// Task 7 review, Minor 10: `ChatEmptyStateView` used to read `Date()`
-  /// directly at body-evaluation time, so a window left open across noon or
-  /// 18:00 kept showing the earlier greeting until some unrelated state
-  /// change happened to re-render it. Held here instead, refreshed every
-  /// time `refresh(executable:)` runs — which `RefreshCoordinator` already
-  /// calls on the spec 3.9 visibility timer, foreground, and app launch —
-  /// so the greeting re-evaluates on the same cadence everything else does,
-  /// and a test can inject the clock instead of waiting on the wall one.
+  /// `ChatEmptyStateView` used to read `Date()` directly at body-evaluation
+  /// time, so a window left open across noon or 18:00 kept showing the
+  /// earlier greeting until some unrelated state change happened to
+  /// re-render it. Held here instead, refreshed every time
+  /// `refresh(executable:)` runs — which `RefreshCoordinator` already calls
+  /// on the spec 3.9 visibility timer, foreground, and app launch — so the
+  /// greeting re-evaluates on the same cadence everything else does, and a
+  /// test can inject the clock instead of waiting on the wall one.
   @Published public private(set) var now: Date
 
   /// Local noon and 18:00 split the three greetings, matching the web.
@@ -38,9 +38,8 @@ public final class ChatDashboardModel: ObservableObject {
 
   /// Only a `prompt` suggestion this build can send is offered — spec 3.2's
   /// "no suggested actions yet" is about what can actually be shown, not the
-  /// raw wire count (Task 7 fix round 1, Minor 13: a fetch that succeeds
-  /// with only non-promptable items must not render a bare "Suggested for
-  /// you" heading over nothing).
+  /// raw wire count (a fetch that succeeds with only non-promptable items
+  /// must not render a bare "Suggested for you" heading over nothing).
   public var promptableSuggestions: [ChatSuggestion] {
     suggestions.filter { $0.promptText != nil }
   }
@@ -57,7 +56,7 @@ public final class ChatDashboardModel: ObservableObject {
   /// The empty result's second line (spec 3.2: "Ask {brand} anything below,
   /// or add more relevant sources and capabilities to your Stack") — `nil`
   /// outside the loaded-and-empty state, so a failed fetch keeps its single
-  /// line (Task 7 fix round 1, Important 3).
+  /// line.
   public func statusLede(brand: String) -> String? {
     guard loadState == .loaded, promptableSuggestions.isEmpty else { return nil }
     return Vocabulary.chatSuggestionsEmptyLede(brand: brand)
@@ -72,8 +71,8 @@ public final class ChatDashboardModel: ObservableObject {
     return Vocabulary.chatGreetingEvening(firstName: firstName)
   }
 
-  /// Final review, I3: spec 3.8's "a typed error from ANY command maps to
-  /// the signed-out state" — `LibraryBrowseModel`/`AgentsBrowseModel`/
+  /// Spec 3.8's "a typed error from ANY command maps to the signed-out
+  /// state" — `LibraryBrowseModel`/`AgentsBrowseModel`/
   /// `ChatsBrowseModel` all forward `isAuthenticationFailure` here;
   /// `ChatDashboardModel` had no such callback at all and swallowed every
   /// error into `loadState = .failed`, so an expired credential showed

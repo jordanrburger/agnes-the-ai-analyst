@@ -14,8 +14,8 @@ public final class ChatsBrowseModel: ObservableObject {
   @Published public private(set) var needsCLIUpdate = false
   @Published public private(set) var isLoading = false
   @Published public private(set) var isMutating = false
-  /// Deferred wave, B3: true while a `loadMore()` fetch is in flight —
-  /// distinct from `isLoading`, the whole-list (re)load spinner.
+  /// True while a `loadMore()` fetch is in flight — distinct from
+  /// `isLoading`, the whole-list (re)load spinner.
   @Published public private(set) var isLoadingMore = false
   @Published public private(set) var nextCursor: String?
 
@@ -25,7 +25,7 @@ public final class ChatsBrowseModel: ObservableObject {
   /// Fired after a rename so Task 8 can update the currently open
   /// conversation's displayed title without waiting for its own refresh.
   public var onConversationRenamed: (@MainActor (ConversationRow) -> Void)?
-  /// Final review, I4: the counterpart to `onConversationRenamed` for
+  /// The counterpart to `onConversationRenamed` for
   /// `setPinned`/`setArchived` — those two mutations fired nothing at all,
   /// so pinning or archiving from the Chats page updated this page's own
   /// table but left the rail's Pinned/Recent sections (which read
@@ -50,13 +50,13 @@ public final class ChatsBrowseModel: ObservableObject {
   /// `invalidate()` bumps it too so an in-flight call from before a
   /// workspace switch can never land under the new one.
   private var latestRefreshSequence = 0
-  /// External review C4: which `loadMore()` owns `isLoadingMore`. A
-  /// refresh supersedes an in-flight page fetch; it hands the flag back at
-  /// once (bumping this), and the superseded fetch, no longer the owner,
-  /// leaves it alone — before, it never cleared the flag at all, and Load
-  /// more stayed disabled until the app restarted.
+  /// Which `loadMore()` owns `isLoadingMore`. A refresh supersedes an
+  /// in-flight page fetch; it hands the flag back at once (bumping this),
+  /// and the superseded fetch, no longer the owner, leaves it alone —
+  /// before, it never cleared the flag at all, and Load more stayed
+  /// disabled until the app restarted.
   private var loadMoreOwner = 0
-  /// The Library S3 fix, applied to Chats: bumped by `invalidate()`. A pin,
+  /// Library's workspace-change guard, applied to Chats: bumped by `invalidate()`. A pin,
   /// rename, archive or delete stamps it before its CLI call and, once it
   /// moved, applies nothing — no row splice, no rail callback, no follow-up
   /// call, no error — and no longer holds `isMutating`.
@@ -71,11 +71,10 @@ public final class ChatsBrowseModel: ObservableObject {
     row.archived == true
   }
 
-  /// Fix round 1, Important 4: the web withholds Pin *and* Unpin on an
-  /// archived row in either direction (`chat_row_menu.js:218-221`: "No pin
-  /// item on an archived row, in either direction") — an archived row is a
-  /// state the web treats as "cannot be pinned", not merely "not currently
-  /// pinned".
+  /// The web withholds Pin *and* Unpin on an archived row in either
+  /// direction (`chat_row_menu.js:218-221`: "No pin item on an archived
+  /// row, in either direction") — an archived row is a state the web
+  /// treats as "cannot be pinned", not merely "not currently pinned".
   public static func canPin(_ row: ConversationRow) -> Bool {
     row.archived != true
   }
@@ -84,21 +83,21 @@ public final class ChatsBrowseModel: ObservableObject {
   /// desktop already fetches (`AgnesCLIProviding.listAgents` /
   /// `ChatModel.agents`) — the closest local equivalent to the web's
   /// server-computed `agent_label` (`app/web/router.py:12709`), which
-  /// `agnes chat sessions --json` does not carry yet (Task 6 review,
-  /// Important 3 — the wire gap is raised cross-plan for server Task 5 to
-  /// add `agent_label` to that row). `nil` `agentID` matches the web's own
-  /// default ("Default agent" for a session with no agent); an id the
-  /// roster does not recognise renders as the raw id rather than guessing.
+  /// `agnes chat sessions --json` does not carry yet (the wire gap is
+  /// raised cross-plan for server Task 5 to add `agent_label` to that
+  /// row). `nil` `agentID` matches the web's own default ("Default agent"
+  /// for a session with no agent); an id the roster does not recognise
+  /// renders as the raw id rather than guessing.
   public static func agentLabel(for row: ConversationRow, agents: [AgentRow]) -> String {
     guard let agentID = row.agentID else { return Vocabulary.chatsDefaultAgent }
     return agents.first { $0.id == agentID }?.name ?? agentID
   }
 
-  /// Deferred wave, B3: real paging, wired end to end —
+  /// Real paging, wired end to end —
   /// `AgnesCLIOutputParser.parseChatSessionsPage` now surfaces the
-  /// server's own `next_cursor`, so this reflects what the server
-  /// actually said rather than a `rows.count == pageSize` guess. `nil`
-  /// once the last page has been fetched, or before the first `refresh()`.
+  /// server's own `next_cursor`, so this reflects what the server actually
+  /// said rather than a `rows.count == pageSize` guess. `nil` once the
+  /// last page has been fetched, or before the first `refresh()`.
   public var hasMoreRows: Bool { nextCursor != nil }
 
   public func refresh(executable: URL) async {
@@ -155,10 +154,10 @@ public final class ChatsBrowseModel: ObservableObject {
     }
   }
 
-  /// Fix round 1, Important 4: silently refuses on an archived row, same
-  /// belt-and-suspenders shape as `delete`'s `permanent` gate — the view
-  /// is expected to hide the control the same way, so reaching this guard
-  /// at all means the two have disagreed.
+  /// Silently refuses on an archived row, same belt-and-suspenders shape
+  /// as `delete`'s `permanent` gate — the view is expected to hide the
+  /// control the same way, so reaching this guard at all means the two
+  /// have disagreed.
   public func setPinned(_ row: ConversationRow, on pinned: Bool, executable: URL) async {
     guard Self.canPin(row) else { return }
     // Callbacks fire only after `mutate` confirmed the answer still belongs
@@ -174,9 +173,9 @@ public final class ChatsBrowseModel: ObservableObject {
 
   public func rename(_ row: ConversationRow, to title: String, executable: URL) async {
     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    // Fix round 1, Minor 4: mirrors `chats_page.js:205`'s `title ===
-    // current` short-circuit — an unchanged title is a no-op, not a CLI
-    // round-trip and an `onConversationRenamed` fire for nothing.
+    // Mirrors `chats_page.js:205`'s `title === current` short-circuit —
+    // an unchanged title is a no-op, not a CLI round-trip and an
+    // `onConversationRenamed` fire for nothing.
     guard !trimmed.isEmpty, trimmed != (row.title ?? "") else { return }
     guard
       let updated = await mutate({
@@ -188,12 +187,12 @@ public final class ChatsBrowseModel: ObservableObject {
   }
 
   public func setArchived(_ row: ConversationRow, on archived: Bool, executable: URL) async {
-    // Fix round 1, Minor 7: `mutate`'s return tells us whether the archive
-    // call actually succeeded — a failed call must never fall through to
-    // the unpin follow-up or the local-removal line below (both of which
-    // used to run unconditionally, "correct by accident of the predicate"
-    // per the review, since a failed mutation leaves `rows` unchanged and
-    // the removal predicate then just happened not to match).
+    // `mutate`'s return tells us whether the archive call actually
+    // succeeded — a failed call must never fall through to the unpin
+    // follow-up or the local-removal line below (both of which used to run
+    // unconditionally, "correct by accident of the predicate" per the
+    // review, since a failed mutation leaves `rows` unchanged and the
+    // removal predicate then just happened not to match).
     guard
       let updated = await mutate({
         try await self.cli.setConversationArchived(
@@ -201,12 +200,12 @@ public final class ChatsBrowseModel: ObservableObject {
       })
     else { return }
     onConversationPinnedOrArchived?(updated)
-    // Fix round 1, Important 4: mirrors `chats_page.js:131` — archiving a
-    // pinned row unpins it. The server's own answer to the archive call is
-    // trusted first (a server that already clears `pinned` on archive
-    // needs no follow-up); only a still-`pinned` row after an `archived:
-    // true` mutation gets an explicit unpin call, so a server that behaves
-    // correctly costs nothing extra.
+    // Mirrors `chats_page.js:131` — archiving a pinned row unpins it. The
+    // server's own answer to the archive call is trusted first (a server
+    // that already clears `pinned` on archive needs no follow-up); only a
+    // still-`pinned` row after an `archived: true` mutation gets an
+    // explicit unpin call, so a server that behaves correctly costs
+    // nothing extra.
     let epoch = workspaceEpoch
     if archived, updated.pinned == true,
       let unpinned = await mutate({
@@ -281,14 +280,14 @@ public final class ChatsBrowseModel: ObservableObject {
       // A previous workspace's answer: dropped, and `nil` tells the caller
       // to skip its callbacks and follow-ups too.
       guard epoch == workspaceEpoch else { return nil }
-      // Residual round, N4: the real mutation routes return only the
-      // fields they changed (`{"id","pinned"}` / `{"id","archived"}` /
-      // `{"id","title"}` — `app/api/chat.py:415/473/654`, verified
-      // read-only) — the same minimal-answer trap `RefreshCoordinator`'s
-      // rail splicing already guards against with `ConversationRow.
-      // merging(_:)`. Replacing the row outright here blanked this
-      // table's own Title/Agent/Last message/Messages columns for the row
-      // just mutated, until the next full refresh.
+      // The real mutation routes return only the fields they changed
+      // (`{"id","pinned"}` / `{"id","archived"}` / `{"id","title"}` —
+      // `app/api/chat.py:415/473/654`, verified read-only) — the same
+      // minimal-answer trap `RefreshCoordinator`'s rail splicing already
+      // guards against with `ConversationRow. merging(_:)`. Replacing the
+      // row outright here blanked this table's own Title/Agent/Last
+      // message/Messages columns for the row just mutated, until the next
+      // full refresh.
       if let index = rows.firstIndex(where: { $0.id == updated.id }) {
         rows[index] = rows[index].merging(updated)
       }

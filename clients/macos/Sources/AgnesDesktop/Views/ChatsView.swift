@@ -28,12 +28,12 @@ struct ChatsView: View {
     }
     .background(AgnesTheme.canvas)
     // `onAuthenticationFailure` is assigned once, centrally, by
-    // `ContentView` (Fix round 1, Minor 2) — not here too.
+    // `ContentView` — not here too.
     .task(id: executable) {
       guard let executable else { return }
-      // The Agent column resolves `agentID` against the roster (fix round
-      // 1, Important 3); this screen may be the first one opened this
-      // session, so it cannot assume `ChatView` has already populated it.
+      // The Agent column resolves `agentID` against the roster; this
+      // screen may be the first one opened this session, so it cannot
+      // assume `ChatView` has already populated it.
       await chat.refreshAgents()
       await model.refresh(executable: executable)
     }
@@ -74,11 +74,11 @@ struct ChatsView: View {
     }
   }
 
-  /// Fix round 1, Important 1 (re-opens Task 5 Important 4): mirrors
-  /// `AgentsView` — an error/needsCLIUpdate full-pane state only applies
-  /// while nothing has loaded yet (`model.rows.isEmpty`); once a list is
-  /// loaded, any later error (including one from a row mutation) renders as
-  /// a banner over the still-visible rows instead of replacing them.
+  /// Mirrors `AgentsView` — an
+  /// error/needsCLIUpdate full-pane state only applies while nothing has
+  /// loaded yet (`model.rows.isEmpty`); once a list is loaded, any later
+  /// error (including one from a row mutation) renders as a banner over the
+  /// still-visible rows instead of replacing them.
   @ViewBuilder
   private var content: some View {
     if model.needsCLIUpdate, model.rows.isEmpty {
@@ -99,10 +99,10 @@ struct ChatsView: View {
           staleDataBanner(error)
         }
         table
-        // Deferred wave, B3: real paging — `hasMoreRows` reflects the
-        // server's own `next_cursor`, not a `rows.count == pageSize`
-        // guess. The disclosure stays up (it is true) until the last page
-        // is actually loaded; "Load more" fetches the next one.
+        // Real paging — `hasMoreRows` reflects the server's own
+        // `next_cursor`, not a `rows.count == pageSize` guess. The
+        // disclosure stays up (it is true) until the last page is
+        // actually loaded; "Load more" fetches the next one.
         if model.hasMoreRows {
           HStack(spacing: AgnesTheme.compactSpacing) {
             Text(Vocabulary.chatsShowingFirstN(n: model.rows.count))
@@ -151,10 +151,9 @@ struct ChatsView: View {
     .frame(maxWidth: .infinity, minHeight: 220)
   }
 
-  /// Fix round 1, Important 1: a refresh (or mutation) failure while rows
-  /// are already loaded renders as this banner over the stale content,
-  /// never as the full-pane `errorState` above — mirrors
-  /// `AgentsView.staleDataBanner`.
+  /// A refresh (or mutation) failure while rows are already loaded
+  /// renders as this banner over the stale content, never as the
+  /// full-pane `errorState` above — mirrors `AgentsView.staleDataBanner`.
   private func staleDataBanner(_ message: String) -> some View {
     HStack(alignment: .top, spacing: 10) {
       Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -209,12 +208,11 @@ struct ChatsView: View {
     }
   }
 
-  /// Fix round 1, Important 2: relative age (`chats_page.js:667-671`: "on a
-  /// conversation list recency is the question"), with the absolute local
-  /// time as the hover tooltip, matching the web. A stamp that fails to
-  /// parse (or is simply absent) falls back to the raw wire string, or the
-  /// same "—" placeholder every other column already uses, rather than a
-  /// blank cell.
+  /// Relative age (`chats_page.js:667-671`: "on a conversation list recency
+  /// is the question"), with the absolute local time as the hover tooltip,
+  /// matching the web. A stamp that fails to parse (or is simply absent)
+  /// falls back to the raw wire string, or the same "—" placeholder every
+  /// other column already uses, rather than a blank cell.
   private func lastMessageCell(_ row: ConversationRow) -> some View {
     let iso = row.lastMessageAt
     let relative = iso.flatMap { ConversationTimeFormatting.relative(from: $0) } ?? iso ?? "—"
@@ -255,7 +253,7 @@ struct ChatsView: View {
   @ViewBuilder
   private func rowMenu(_ row: ConversationRow) -> some View {
     Menu {
-      // Fix round 1, Important 4: no Pin/Unpin at all on an archived row —
+      // No Pin/Unpin at all on an archived row —
       // `chat_row_menu.js:218-221` withholds it in both directions, not
       // just one.
       if ChatsBrowseModel.canPin(row) {
@@ -270,7 +268,7 @@ struct ChatsView: View {
       Button(row.archived == true ? Vocabulary.chatsUnarchive : Vocabulary.chatsArchive) {
         runAndSyncRail { await model.setArchived(row, on: row.archived != true, executable: $0) }
       }
-      // Minor 1 (fix round 1, deliberately left as-is): the web confirms
+      // Deliberately left as-is: the web confirms
       // every delete because on the web Delete is always the hard delete;
       // here it is soft (spec 3.5), and the row can be found again via the
       // Archived filter's "Delete permanently"'s sibling "Restore" — an

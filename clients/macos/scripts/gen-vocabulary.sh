@@ -91,7 +91,7 @@ lines = [
     "",
     "import Foundation",
     "",
-    "/// One desktop-only string, with the rationale the review reads.",
+    "/// One desktop-only string, with its rationale.",
     "public struct VocabularyException: Equatable, Sendable {",
     "  public let key: String",
     "  public let text: String",

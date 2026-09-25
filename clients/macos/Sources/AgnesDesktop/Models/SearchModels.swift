@@ -1,8 +1,8 @@
 import Foundation
 
 /// One search result's `open` field — spec 5.9: "so the desktop opens
-/// natively when it can and in the browser otherwise". Final review, I6:
-/// server Task 10 landed this field on `pd-desktop-web-ia-parity`
+/// natively when it can and in the browser otherwise". Server Task 10
+/// landed this field on `pd-desktop-web-ia-parity`
 /// (`app/api/knowledge_search.py::_open_route`, verified read-only) —
 /// exactly one of `native`/`path` is ever present. `native.key` is the same
 /// `"<kind>:<id>"` shape a Library row's own `key` carries
@@ -60,16 +60,16 @@ public struct SearchOpen: Decodable, Equatable, Sendable {
 /// `app/api/knowledge_search.py`, read-only, on `pd-desktop-web-ia-parity`;
 /// see `AgnesCLIProviding.parseSearch`).
 ///
-/// The wire is FLAT (`{query, results, retrieval}`) with no `groups`
-/// wrapper — each row's shape depends on its `type` (`table` | `metric` |
-/// `glossary` | `plugin` | `knowledge` | `chunk`). This type decodes every
-/// field any type carries; `displayTitle`/`displaySubtitle`/`id` project
-/// the right ones per `type`, mirroring `app/web/static/js/global_search.js`'s
+/// The wire is FLAT (`{query, results, retrieval}`) with no `groups` wrapper —
+/// each row's shape depends on its `type` (`table` | `metric` | `glossary` |
+/// `plugin` | `knowledge` | `chunk`). This type decodes every field any type
+/// carries; `displayTitle`/`displaySubtitle`/`id` project the right ones per
+/// `type`, mirroring `app/web/static/js/global_search.js`'s
 /// `titleFor`/`definitionFor` exactly (same field names, same fallbacks) —
-/// where to OPEN a row, though, is `open` (final review, I6): the server
-/// computes it (`_open_route`), so this type decodes it rather than
-/// re-deriving `hrefFor`'s route table in Swift, which drifted from the
-/// server the instant either side changed a route.
+/// where to OPEN a row, though, is `open`: the server computes it
+/// (`_open_route`), so this type decodes it rather than re-deriving
+/// `hrefFor`'s route table in Swift, which drifted from the server the instant
+/// either side changed a route.
 public struct SearchResultRow: Decodable, Equatable, Sendable, Identifiable {
   public let type: String
   public let score: Double?
@@ -93,10 +93,9 @@ public struct SearchResultRow: Decodable, Equatable, Sendable, Identifiable {
   public let matchedOn: String?
   public let marketplaceId: String?
   public let slug: String?
-  /// Final review, I6: always present on a real response (server Task 10);
-  /// `nil` only for a fixture/build predating it, in which case this row
-  /// simply has nowhere to open (`resolvedAction == .none`), never a
-  /// client-guessed path.
+  /// Always present on a real response (server Task 10); `nil` only for a
+  /// fixture/build predating it, in which case this row simply has nowhere
+  /// to open (`resolvedAction == .none`), never a client-guessed path.
   public let open: SearchOpen?
 
   public init(from decoder: Decoder) throws {
@@ -174,10 +173,10 @@ public struct SearchResultRow: Decodable, Equatable, Sendable, Identifiable {
     }
   }
 
-  /// Final review, I6: the server computes this (`_open_route`) and sends
-  /// it on the wire as `open` — no client-side route table to keep in sync
-  /// with `global_search.js`'s `hrefFor` (or drift from it the instant
-  /// either side changes a route).
+  /// The server computes this (`_open_route`) and sends it on the wire as
+  /// `open` — no client-side route table to keep in sync with
+  /// `global_search.js`'s `hrefFor` (or drift from it the instant either
+  /// side changes a route).
   public var resolvedAction: SearchOpen.ResolvedAction { open?.resolvedAction ?? .none }
 }
 

@@ -24,18 +24,18 @@ public final class AccountModel: ObservableObject {
 
   /// Fired the instant `state` becomes `.signedOut`, however that happened
   /// (a typed authentication failure via `handle(_:)`, or an explicit
-  /// `signOut(executable:)`). Fix round 2, N2: `RefreshCoordinator` stops
-  /// its visible-while-active timer here, tied to the signed-in state
-  /// itself — never only to a view's own appear/disappear lifecycle, which
-  /// on this app's single window never fires for the sign-out state (it is
-  /// swapped in inside `ContentView`'s own body, not a separate scene).
+  /// `signOut(executable:)`). `RefreshCoordinator` stops its
+  /// visible-while-active timer here, tied to the signed-in state itself —
+  /// never only to a view's own appear/disappear lifecycle, which on this
+  /// app's single window never fires for the sign-out state (it is swapped
+  /// in inside `ContentView`'s own body, not a separate scene).
   public var onSignedOut: (@MainActor () -> Void)?
 
   /// Fired the instant `state` transitions INTO `.signedIn` FROM some other
-  /// state (never on a refresh that was already signed in — that would
-  /// fire on every successful sweep). Fix round 3, R2-D2: the counterpart
-  /// to `onSignedOut` — nothing previously restarted `RefreshCoordinator`'s
-  /// timer after an in-app sign-in that never cost the window focus (no
+  /// state (never on a refresh that was already signed in — that would fire
+  /// on every successful sweep). The counterpart to `onSignedOut` — nothing
+  /// previously restarted `RefreshCoordinator`'s timer after an in-app
+  /// sign-in that never cost the window focus (no
   /// `didBecomeActiveNotification` ever fires), so the 60 s cadence could
   /// stay off for the rest of the session after a token expired and the
   /// user signed back in from `SignedOutView`.
@@ -83,16 +83,16 @@ public final class AccountModel: ObservableObject {
   }
 
   /// The actual `whoami`/`status` work `refresh(executable:)` and
-  /// `signIn(executable:)` share. Final review, M8: `signIn` used to clear
-  /// `isBusy` before its own trailing `refresh(executable:)` call — a
-  /// window in which a second `signIn`/`refresh`/`signOut` call could
-  /// interleave, exactly what `guard !isBusy` exists to close on every
-  /// other method. Factored out so `signIn` can keep `isBusy` set for its
-  /// own whole duration, including this part, without `refresh`'s own
-  /// guard turning that follow-through into a silent no-op.
+  /// `signIn(executable:)` share. `signIn` used to clear `isBusy` before
+  /// its own trailing `refresh(executable:)` call — a window in which a
+  /// second `signIn`/`refresh`/`signOut` call could interleave, exactly
+  /// what `guard !isBusy` exists to close on every other method. Factored
+  /// out so `signIn` can keep `isBusy` set for its own whole duration,
+  /// including this part, without `refresh`'s own guard turning that
+  /// follow-through into a silent no-op.
   private func performRefresh(executable: URL) async {
     // Unconditional: a repointed or now-broken executable must not leave a
-    // stale version from a previous binary published (Minor 3).
+    // stale version from a previous binary published.
     cliVersion = (try? await cli.version(executable: executable)).flatMap(AgnesCLIVersion.init)
 
     // Spec 8 / `CLIRequirements`: a too-old CLI renders the "Update the
@@ -105,12 +105,12 @@ public final class AccountModel: ObservableObject {
 
     do {
       let me = try await cli.whoami(executable: executable)
-      // Residual round, N1: `me.workspaceKey` is the one guard now — it
-      // already covers `isCachedTokenFallback` (that shape carries no real
+      // `me.workspaceKey` is the one guard now — it already covers
+      // `isCachedTokenFallback` (that shape carries no real
       // `accountId`/`instance` at all) AND the more general case: ANY 200
-      // body that decodes (I2's tolerant `init(from:)`) but is missing
+      // body that decodes (the tolerant `init(from:)`) but is missing
       // `account_id`/`instance` for some other reason (truncated, a future
-      // partial shape) — never announce it as a workspace change (I1's
+      // partial shape) — never announce it as a workspace change (the
       // phantom-key failure mode) and never render it as a normal
       // signed-in identity (blank name, blank brand). The last known key
       // and `state` alone carry the story.
@@ -137,10 +137,10 @@ public final class AccountModel: ObservableObject {
         return
       }
       // `status --json` still keys the cache when `whoami` failed for a
-      // non-auth reason (spec 5.5). Final review, I1: `status`'s own ids
-      // are `""` (→ `workspaceKey == nil`) precisely when the server is
-      // unreachable — the one case this fallback exists for. Announcing
-      // `nil` here would read as "no workspace" and wipe every cache
+      // non-auth reason (spec 5.5). `status`'s own ids are `""` (→
+      // `workspaceKey == nil`) precisely when the server is unreachable —
+      // the one case this fallback exists for. Announcing `nil` here would
+      // read as "no workspace" and wipe every cache
       // (`RefreshCoordinator.invalidateCaches()`) for a workspace that has
       // not actually changed; the caller only lost its answer. Only a
       // KNOWN key is worth announcing — `lastWorkspaceKey` (and every
@@ -204,8 +204,7 @@ public final class AccountModel: ObservableObject {
   }
 
   /// The one place `state` is ever set to `.signedOut` — so `onSignedOut`
-  /// fires for every route into that state (Fix round 2, N2), never just
-  /// some of them.
+  /// fires for every route into that state, never just some of them.
   private func transitionToSignedOut() {
     state = .signedOut
     onSignedOut?()

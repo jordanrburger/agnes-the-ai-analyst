@@ -1,7 +1,7 @@
 import Foundation
 
-/// Every one-shot CLI process runner in the app, so quitting reaches them all
-/// (external review C6).
+/// Every one-shot CLI process runner in the app, so quitting reaches them
+/// all.
 ///
 /// The app builds several `AgnesCLIClient`s — one each for Library, Agents,
 /// Chats, the chat dashboard, the account and the one-shot runs — and

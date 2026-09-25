@@ -3,10 +3,10 @@ import XCTest
 
 @testable import AgnesDesktop
 
-/// Fix round 1, Important 2: `WebLinkOpener.url` is the entire desktop-side
-/// enforcement of spec 5.6 ("never hardcodes a host and never appends
-/// credentials"). Every guard gets its own pinned case so a later relaxation
-/// of any one of them fails a test instead of only a review.
+/// `WebLinkOpener.url` is the entire desktop-side enforcement of spec 5.6
+/// ("never hardcodes a host and never appends credentials"). Every guard
+/// gets its own pinned case so a later relaxation of any one of them fails a
+/// test instead of only a review.
 final class WebLinkOpenerTests: XCTestCase {
   func testNilWebURLYieldsNoLink() {
     XCTAssertNil(WebLinkOpener.url(webUrl: nil, path: "/library"))

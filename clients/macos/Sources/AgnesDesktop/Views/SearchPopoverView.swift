@@ -35,9 +35,9 @@ struct SearchPopoverView: View {
         ProgressView()
           .padding(AgnesTheme.spacing)
       } else {
-        // Review round 1, Minor 4: no error, no results and not currently
-        // searching is the genuine idle/cleared state (e.g. the term was
-        // reduced to whitespace) — a spinner here never resolves.
+        // No error, no results and not currently searching is the genuine
+        // idle/cleared state (e.g. the term was reduced to whitespace) —
+        // a spinner here never resolves.
         Text(Vocabulary.railSearchPlaceholder)
           .font(.callout)
           .foregroundStyle(AgnesTheme.textMuted)
@@ -59,12 +59,12 @@ struct SearchPopoverView: View {
     }
   }
 
-  /// Final review, I6: native when the server said so
-  /// (`SearchResultRow.resolvedAction`, from the real `open` field), browser
-  /// otherwise — the glyph and the disabled state share that same action so
-  /// a row that truly has neither (an unrecognized `type` with no `path`
-  /// fallback) is shown disabled with the browser-jump glyph's explanation,
-  /// rather than a dead, unexplained click target.
+  /// Native when the server said so (`SearchResultRow.resolvedAction`, from
+  /// the real `open` field), browser otherwise — the glyph and the disabled
+  /// state share that same action so a row that truly has neither (an
+  /// unrecognized `type` with no `path` fallback) is shown disabled with the
+  /// browser-jump glyph's explanation, rather than a dead, unexplained click
+  /// target.
   private func resultRow(_ result: SearchResultRow) -> some View {
     let action = result.resolvedAction
     return Button {
@@ -87,10 +87,10 @@ struct SearchPopoverView: View {
         if case .nativeLibrary = action {
           // A native jump — no browser-jump glyph.
         } else {
-          // Fix round 1, Minor 4: purely decorative — its meaning is already
-          // carried by the `.help` tooltip and the row's own label, so a
-          // screen reader should skip it rather than announce an unnamed
-          // image alongside the real content.
+          // Purely decorative — its meaning is already carried by the
+          // `.help` tooltip and the row's own label, so a screen reader
+          // should skip it rather than announce an unnamed image alongside
+          // the real content.
           Image(systemName: "arrow.up.forward.app")
             .foregroundStyle(AgnesTheme.textMuted)
             .help(Vocabulary.opensInYourBrowser)

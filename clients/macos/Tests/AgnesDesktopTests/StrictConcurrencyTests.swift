@@ -13,9 +13,9 @@ final class StrictConcurrencyTests: XCTestCase {
 
   /// Upper bound on the from-scratch build. A hung `swift build` subprocess
   /// must not wedge the suite; on expiry the process (and its process group,
-  /// so a stuck `swift-frontend` grandchild dies too — Minor 2, fix round 1)
-  /// is killed and the test fails with a message naming the timeout rather
-  /// than a bare non-zero exit status.
+  /// so a stuck `swift-frontend` grandchild dies too) is killed and the test
+  /// fails with a message naming the timeout rather than a bare non-zero
+  /// exit status.
   private static let buildTimeoutSeconds: TimeInterval = 180
 
   /// Grace period between SIGTERM and SIGKILL when the timeout fires.
@@ -26,8 +26,7 @@ final class StrictConcurrencyTests: XCTestCase {
   ///
   /// `Sources/ChatFakeChild/main.swift` was also added by this plan but is
   /// deliberately absent here: it lives in a different target that the
-  /// `--target AgnesDesktop` build below never compiles (Minor 5, fix
-  /// round 1).
+  /// `--target AgnesDesktop` build below never compiles.
   private static let strictFiles = [
     "Models/JSONValue.swift",
     "Models/ChatRecords.swift",
@@ -81,16 +80,16 @@ final class StrictConcurrencyTests: XCTestCase {
   /// files this plan only modified (never added). They predate the plan's
   /// concurrency discipline and may still legitimately warn.
   ///
-  /// Important 1 (fix round 1): `strictFiles` alone is an allowlist that can
-  /// go quietly vacuous two ways — a listed file gets renamed (its filter
-  /// then matches nothing and the loop below passes trivially), or a LATER
-  /// task adds a new file under `Sources/AgnesDesktop` and nobody remembers
-  /// to add it here. Two changes close both holes: `testStrictFilesStillExist`
-  /// fails loudly on the first case, and inverting the warning scan below —
-  /// every warning under `Sources/AgnesDesktop` is an offender UNLESS its
-  /// file is in this exclusion list — closes the second, because a brand
-  /// new file (in neither list) is covered by default rather than only once
-  /// someone remembers to edit `strictFiles`.
+  /// `strictFiles` alone is an allowlist that can go quietly vacuous two ways
+  /// — a listed file gets renamed (its filter then matches nothing and the
+  /// loop below passes trivially), or a LATER task adds a new file under
+  /// `Sources/AgnesDesktop` and nobody remembers to add it here. Two changes
+  /// close both holes: `testStrictFilesStillExist` fails loudly on the first
+  /// case, and inverting the warning scan below — every warning under
+  /// `Sources/AgnesDesktop` is an offender UNLESS its file is in this
+  /// exclusion list — closes the second, because a brand new file (in neither
+  /// list) is covered by default rather than only once someone remembers to
+  /// edit `strictFiles`.
   private static let allowedWarningFiles: Set<String> = [
     "AgnesDesktopApp.swift",
     "Models/AgentMarkdown.swift",
@@ -110,10 +109,10 @@ final class StrictConcurrencyTests: XCTestCase {
       .appendingPathComponent("clients/macos/Sources/AgnesDesktop")
   }
 
-  /// Important 1 (fix round 1): guards against a `strictFiles` entry
-  /// surviving a rename — without this, the warning filter for the old path
-  /// would simply match zero lines and the ratchet would pass vacuously on
-  /// exactly the file it was supposed to be protecting.
+  /// Guards against a `strictFiles` entry surviving a rename — without
+  /// this, the warning filter for the old path would simply match zero
+  /// lines and the ratchet would pass vacuously on exactly the file it was
+  /// supposed to be protecting.
   func testStrictFilesStillExist() {
     for file in Self.strictFiles {
       let path = Self.sourcesDirectory.appendingPathComponent(file).path
@@ -152,11 +151,10 @@ final class StrictConcurrencyTests: XCTestCase {
     process.standardOutput = pipe
     process.standardError = pipe
     try process.run()
-    // Minor 2 (fix round 1): move the child into its own process group so a
-    // timeout can signal the whole group (the swift driver AND any
-    // swift-frontend it has spawned), not just the driver pid — a lone
-    // SIGTERM to the driver can leave a stuck frontend process (and this
-    // scratch directory) behind.
+    // Move the child into its own process group so a timeout can signal the
+    // whole group (the swift driver AND any swift-frontend it has spawned),
+    // not just the driver pid — a lone SIGTERM to the driver can leave a
+    // stuck frontend process (and this scratch directory) behind.
     let pid = process.processIdentifier
     // Task 9 deferred Minor: `setpgid(pid, pid)` here always failed EACCES,
     // silently discarded — by the time `process.run()` returns, the child
@@ -186,9 +184,9 @@ final class StrictConcurrencyTests: XCTestCase {
     process.waitUntilExit()
     timeoutWorkItem.cancel()
 
-    // Minor 3 (fix round 1): a timeout and a genuine compile failure both
-    // used to land on the same assertion message; distinguishing them saves
-    // a reader from combing the build log to tell which happened.
+    // A timeout and a genuine compile failure both used to land on the same
+    // assertion message; distinguishing them saves a reader from combing
+    // the build log to tell which happened.
     if timedOut {
       XCTFail("the from-scratch build did not finish within \(Self.buildTimeoutSeconds)s")
       return
@@ -197,22 +195,21 @@ final class StrictConcurrencyTests: XCTestCase {
       process.terminationStatus, 0,
       "the package must build:\n\(output)")
 
-    // Minor 4 (fix round 1): a passing ratchet is indistinguishable from one
-    // whose diagnostic silently stopped being active (an experimental
-    // feature name can be renamed or promoted by a future toolchain). Assert
-    // the flag the ratchet depends on was actually passed to the compiler.
+    // A passing ratchet is indistinguishable from one whose diagnostic
+    // silently stopped being active (an experimental feature name can be
+    // renamed or promoted by a future toolchain). Assert the flag the
+    // ratchet depends on was actually passed to the compiler.
     XCTAssertTrue(
       output.contains(Self.expectedCompilerFlag),
       "expected the compiler invocation to include '\(Self.expectedCompilerFlag)' — "
         + "the StrictConcurrency setting in Package.swift may have stopped taking effect"
     )
 
-    // Important 1 (fix round 1): scan every warning under Sources/AgnesDesktop
-    // and treat all but the explicitly grandfathered pre-existing files
-    // (`allowedWarningFiles`) as offenders, rather than only checking the
-    // hand-maintained `strictFiles` allowlist. A file this plan added but
-    // forgot to list in `strictFiles` is caught by this default instead of
-    // silently passing.
+    // Scan every warning under Sources/AgnesDesktop and treat all but the
+    // explicitly grandfathered pre-existing files (`allowedWarningFiles`) as
+    // offenders, rather than only checking the hand-maintained `strictFiles`
+    // allowlist. A file this plan added but forgot to list in `strictFiles` is
+    // caught by this default instead of silently passing.
     let warnings = output
       .split(separator: "\n")
       .map(String.init)

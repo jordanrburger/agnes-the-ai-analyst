@@ -6,14 +6,14 @@ import Foundation
 /// `search`) that neither `ChatTestCLI` (`FakeChatSessionRunner.swift`) nor
 /// `ModelTestCLI` (`AppModelTests.swift`) exercises.
 ///
-/// Fix round 1, Minor 8: before this, both doubles carried the same 21
-/// near-identical bodies by hand — every future protocol method had to be
-/// added twice, with the build breaking as the only reminder. A protocol
-/// extension default is used by any conforming type that does not provide
-/// its own implementation, so a double now needs to override only what its
-/// own tests actually drive (neither does, today). `AgnesCLIClient` itself
-/// is unaffected: it implements every one of these directly, and a type's
-/// own method always wins over a protocol extension default.
+/// Before this, both doubles carried the same 21 near-identical bodies by
+/// hand — every future protocol method had to be added twice, with the
+/// build breaking as the only reminder. A protocol extension default is
+/// used by any conforming type that does not provide its own
+/// implementation, so a double now needs to override only what its own
+/// tests actually drive (neither does, today). `AgnesCLIClient` itself is
+/// unaffected: it implements every one of these directly, and a type's own
+/// method always wins over a protocol extension default.
 extension AgnesCLIProviding {
   func whoami(executable: URL) async throws -> AccountIdentity {
     throw AgnesCLIError.invalidJSON("not used")

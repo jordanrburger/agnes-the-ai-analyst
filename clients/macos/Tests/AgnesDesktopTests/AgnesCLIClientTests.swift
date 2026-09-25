@@ -267,10 +267,10 @@ final class AgnesCLIClientTests: XCTestCase {
     XCTAssertNotEqual(cancelled.exitCode, 0)
   }
 
-  /// Re-review round 3: the pre-launch cancel path (`run(...)`'s own
-  /// `process.interrupt()` right after `Process.run()`, for a request
-  /// already recorded in `pendingCancellationIDs`) must escalate exactly
-  /// like `cancel(requestID:)`/`cancelAll()` do. Before the fix, a bare
+  /// The pre-launch cancel path (`run(...)`'s own `process.interrupt()`
+  /// right after `Process.run()`, for a request already recorded in
+  /// `pendingCancellationIDs`) must escalate exactly like
+  /// `cancel(requestID:)`/`cancelAll()` do. Before the fix, a bare
   /// `interrupt()` there left a child that ignores SIGINT running forever —
   /// nothing else was ever going to send it SIGTERM/SIGKILL.
   ///

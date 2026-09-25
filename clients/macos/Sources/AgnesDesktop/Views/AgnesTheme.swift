@@ -18,11 +18,11 @@ enum AgnesTheme {
   // is the default theme since Wave 0). The hex strings are kept next to
   // the colours so a test can assert the token value, not a float triple.
   //
-  // Deferred wave, B9 (Task 11 review, Minor 2): `primary`/`primaryLight`
-  // used to be separate `Color` constants with no consumer of their own —
-  // only `action`/`actionTint` aliased them, so the pair existed purely to
-  // give the same colour two names. `action`/`actionTint` now build
-  // directly from the hex constants below (still asserted by name in
+  // `primary`/`primaryLight` used to be separate `Color` constants with no
+  // consumer of their own — only `action`/`actionTint` aliased them, so
+  // the pair existed purely to give the same colour two names.
+  // `action`/`actionTint` now build directly from the hex constants below
+  // (still asserted by name in
   // `AgnesThemeTests.testGeometryAndPaletteMatchTheWebTokens`), and the
   // semantic names (what a caller reaches for: "the action colour") are
   // the only ones left — the raw web-token names were never referenced
@@ -31,9 +31,9 @@ enum AgnesTheme {
   static let primaryLightHex = "e0f2fe"
 
   static let action = Color(hex: primaryHex)
-  // Fix round 1, Minor 1: named next to its verified source, like its two
-  // siblings, so a future review does not have to re-derive that this is
-  // paper's `--ds-primary-dark` (`#0369a1`) rather than an unverified guess.
+  // Named next to its verified source, like its two siblings, so a future
+  // review does not have to re-derive that this is paper's
+  // `--ds-primary-dark` (`#0369a1`) rather than an unverified guess.
   static let actionHoverHex = "0369a1"
   static let actionHover = Color(hex: actionHoverHex)
   static let actionTint = Color(hex: primaryLightHex)
@@ -42,18 +42,18 @@ enum AgnesTheme {
   static let compactSpacing: CGFloat = 8
   static let spacing: CGFloat = 16
   static let sectionSpacing: CGFloat = 24
-  /// The chat screen's inspector column width (round 1, Minor 5) — named
-  /// once instead of repeated as a bare `300` in `ChatInspectorView.swift`.
-  /// `sidebarWidth` is unused since Task 3 retired `ChatSidebarView.swift`
-  /// (the rail is the one conversation list now); left for a future screen
-  /// that needs the same 270 pt column rather than deleted outright.
+  /// The chat screen's inspector column width — named once instead of
+  /// repeated as a bare `300` in `ChatInspectorView.swift`. `sidebarWidth`
+  /// is unused since Task 3 retired `ChatSidebarView.swift` (the rail is
+  /// the one conversation list now); left for a future screen that needs
+  /// the same 270 pt column rather than deleted outright.
   static let sidebarWidth: CGFloat = 270
   static let inspectorWidth: CGFloat = 300
   static let controlRadius: CGFloat = 9
 
   /// The rail's two widths and its row height — spec 6's web token
-  /// alignment: "rail 240 / 56, row 34". (Review round 1, Minor 6: this was
-  /// 32, matching neither the spec nor any grepped web token.)
+  /// alignment: "rail 240 / 56, row 34". (this was 32, matching neither the
+  /// spec nor any grepped web token.)
   static let railWidth: CGFloat = 240
   static let railCollapsedWidth: CGFloat = 56
   static let railRowHeight: CGFloat = 34
@@ -66,23 +66,23 @@ enum AgnesTheme {
   /// fallback hex is `--ds-text-muted`, also used verbatim elsewhere in
   /// this theme.
   ///
-  /// Fix round 1 (I2): this is the ONE key set for `LibraryRow.kind` —
-  /// `kindColor(for:)` and `systemImage(forKind:)` below both switch on
-  /// exactly these eight strings, so the two can no longer recognise
-  /// disjoint kinds the way `AgnesTheme`'s colour switch (`"files"`) and
-  /// `LibraryView`'s old icon switch (`"file"`/`"artifact"`/`"collection"`)
-  /// did. Sourced from the strings actually asserted elsewhere in this
-  /// client (`LibraryBrowseModel.capabilitiesKinds`, `AgnesThemeTests`) —
-  /// the CLI's own wire vocabulary is a different track's deliverable and
-  /// cannot be settled here (review round 1, I2).
+  /// This is the ONE key set for `LibraryRow.kind` — `kindColor(for:)` and
+  /// `systemImage(forKind:)` below both switch on exactly these eight
+  /// strings, so the two can no longer recognise disjoint kinds the way
+  /// `AgnesTheme`'s colour switch (`"files"`) and `LibraryView`'s old icon
+  /// switch (`"file"`/`"artifact"`/`"collection"`) did. Sourced from the
+  /// strings actually asserted elsewhere in this client
+  /// (`LibraryBrowseModel.capabilitiesKinds`, `AgnesThemeTests`) — the
+  /// CLI's own wire vocabulary is a different track's deliverable and
+  /// cannot be settled here.
   static let kindKeys = [
     "data_package", "files", "data_app", "recipe", "memory_domain", "skill", "plugin",
     "agent_template",
   ]
   static let kindFallbackHex = "64748b"
 
-  /// Non-optional (fix round 1, I3): the old `String?` never returned `nil`
-  /// (its `default:` produced the fallback), which made
+  /// Non-optional: the old `String?` never returned `nil` (its `default:`
+  /// produced the fallback), which made
   /// `XCTAssertNotNil(kindColorHex(for:))` vacuous — it passed against a
   /// switch body reduced to `default:` alone. The fallback is now the
   /// function's own honest return value for an unrecognised kind, not an
@@ -105,7 +105,7 @@ enum AgnesTheme {
     Color(hex: kindColorHex(for: kind))
   }
 
-  /// SF Symbol per Library kind (fix round 1, I2) — the sibling switch to
+  /// SF Symbol per Library kind — the sibling switch to
   /// `kindColorHex(for:)`, sharing `kindKeys` so the two cannot drift onto
   /// different kind vocabularies again. Moved here from `LibraryView` so
   /// there is exactly one place that knows what a `LibraryRow.kind` is.
@@ -129,17 +129,17 @@ enum AgnesTheme {
   static let preferredFontName = "Inter"
   static let usesRelativeFonts = true
 
-  /// Web-role → macOS text-style anchor table (fix round 1, I1). Every
-  /// literal point size this theme's call sites use maps to a
-  /// `Font.TextStyle` whose OS-reported base size is monotonically
-  /// non-decreasing as the literal size grows — verified against real
+  /// Web-role → macOS text-style anchor table. Every literal point size
+  /// this theme's call sites use maps to a `Font.TextStyle` whose
+  /// OS-reported base size is monotonically non-decreasing as the literal
+  /// size grows — verified against real
   /// `NSFont.preferredFont(forTextStyle:)` metrics in
   /// `AgnesThemeTests.testSizeStyleTableScalesMonotonically`, not assumed.
-  /// (Review round 1, I1: 14 pt had been anchored to `.subheadline`, whose
-  /// macOS base — 11 pt — sits BELOW the 13 pt `.body` anchor used for the
-  /// 13 pt copy it is supposed to outrank; 14 pt now shares `.body` with
-  /// 13 pt, which keeps both on the same growth curve and preserves their
-  /// order at every Dynamic Type step.)
+  /// (14 pt had been anchored to `.subheadline`, whose macOS base — 11 pt
+  /// — sits BELOW the 13 pt `.body` anchor used for the 13 pt copy it is
+  /// supposed to outrank; 14 pt now shares `.body` with 13 pt, which keeps
+  /// both on the same growth curve and preserves their order at every
+  /// Dynamic Type step.)
   static let sizeStyleTable: [(size: CGFloat, style: Font.TextStyle)] = [
     (11, .caption),
     (12, .footnote),
@@ -157,9 +157,9 @@ enum AgnesTheme {
   ]
 
   /// The OS-measured base point size for a `Font.TextStyle`, bridging to
-  /// AppKit's `NSFont.TextStyle` (fix round 1, I1) — lets a test check
-  /// `sizeStyleTable`'s ordering against what the system actually reports
-  /// rather than an assumption about Apple's HIG sizes.
+  /// AppKit's `NSFont.TextStyle` — lets a test check `sizeStyleTable`'s
+  /// ordering against what the system actually reports rather than an
+  /// assumption about Apple's HIG sizes.
   static func referenceSize(for style: Font.TextStyle) -> CGFloat {
     let nsStyle: NSFont.TextStyle
     switch style {
@@ -179,16 +179,16 @@ enum AgnesTheme {
     return NSFont.preferredFont(forTextStyle: nsStyle, options: [:]).pointSize
   }
 
-  /// Fix round 1 (C1): the fallback branch used to be
-  /// `.system(size: size, weight: weight)` — exactly as fixed-size as the
-  /// `.font(.system(size:))` calls this theme replaced, and it is the
-  /// branch that actually runs on a stock Mac (Inter is not bundled — a
-  /// recorded product decision, not an oversight — and is not present on a
-  /// default macOS install). Per the coordinator's ruling, the fallback is
-  /// now `Font.system(style).weight(weight)`: relative on BOTH branches, so
-  /// Dynamic Type and the accessibility text sizes enlarge the whole
-  /// chrome regardless of whether Inter is installed. `size` still selects
-  /// which anchor a call site intends (via `sizeStyleTable`) but no longer
+  /// The fallback branch used to be `.system(size: size, weight: weight)` —
+  /// exactly as fixed-size as the `.font(.system(size:))` calls this theme
+  /// replaced, and it is the branch that actually runs on a stock Mac
+  /// (Inter is not bundled — a recorded product decision, not an oversight
+  /// — and is not present on a default macOS install). The fallback is
+  /// now
+  /// `Font.system(style).weight(weight)`: relative on BOTH branches, so
+  /// Dynamic Type and the accessibility text sizes enlarge the whole chrome
+  /// regardless of whether Inter is installed. `size` still selects which
+  /// anchor a call site intends (via `sizeStyleTable`) but no longer
   /// participates in the fallback's own rendering.
   static func font(size: CGFloat, weight: Font.Weight = .regular, relativeTo style: Font.TextStyle)
     -> Font
@@ -199,14 +199,14 @@ enum AgnesTheme {
     return .system(style).weight(weight)
   }
 
-  /// Fix round 1 (I5): the monospaced sibling to `font(size:weight:relativeTo:)`.
-  /// `Font.custom(_:size:relativeTo:)` has no `design:` parameter — a custom
-  /// face IS its design — so a `design:` argument on `font(...)` could only
-  /// apply on the system-font branch, reproducing C1's split-behaviour bug a
-  /// second time. Instead this is a dedicated function with its own named
-  /// mono face and its own two-branch fallback, style-anchored on every
-  /// branch: SF Mono (bundled with Xcode, common on developer Macs) → Menlo
-  /// (always present) → `.system(style, design: .monospaced)`.
+  /// The monospaced sibling to `font(size:weight:relativeTo:)`.
+  /// `Font.custom(_:size:relativeTo:)` has no `design:` parameter — a custom face
+  /// IS its design — so a `design:` argument on `font(...)` could only apply on
+  /// the system-font branch, reproducing the split-behaviour bug a second time.
+  /// Instead this is a dedicated function with its own named mono face and its
+  /// own two-branch fallback, style-anchored on every branch: SF Mono (bundled
+  /// with Xcode, common on developer Macs) → Menlo (always present) →
+  /// `.system(style, design: .monospaced)`.
   static let preferredMonoFontName = "SF Mono"
   static let fallbackMonoFontName = "Menlo"
 
@@ -248,18 +248,17 @@ extension Color {
   /// A 6-digit RGB hex string, no `#` — matches how the web's design tokens
   /// are quoted (`design-tokens.css`), so a token can be copied verbatim.
   ///
-  /// Fix round 1, Minor 3 / deferred wave B9: every caller today is a
-  /// compile-time string literal already verified against
-  /// `design-tokens.css`, so a malformed value would be a typo in this
-  /// file, not untrusted input — but `Scanner` used to fail silently (a
-  /// short or non-hex string left `value` at 0, rendering opaque black with
-  /// no signal). The review asked for "a precondition or return nil"; an
-  /// `assert` (the round 1 fix) is a no-op in a release build, so a
-  /// malformed token would still silently render black in production. This
-  /// is now `precondition`, which traps in every build configuration —
-  /// this initialiser is still not meant for non-literal input, and a
-  /// release build must fail loudly rather than ship a wrong colour
-  /// unnoticed.
+  /// Every caller today is a compile-time
+  /// string literal already verified against `design-tokens.css`, so a
+  /// malformed value would be a typo in this file, not untrusted input —
+  /// but `Scanner` used to fail silently (a short or non-hex string left
+  /// `value` at 0, rendering opaque black with no signal). A plain `assert`
+  /// is a
+  /// no-op in a release build, so a malformed token would still silently
+  /// render black in production. This is now `precondition`, which traps in
+  /// every build configuration — this initialiser is still not meant for
+  /// non-literal input, and a release build must fail loudly rather than
+  /// ship a wrong colour unnoticed.
   init(hex: String) {
     var value: UInt64 = 0
     let scanned = Scanner(string: hex).scanHexInt64(&value)

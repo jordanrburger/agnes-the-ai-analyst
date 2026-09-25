@@ -3,10 +3,10 @@ import XCTest
 
 @testable import AgnesDesktop
 
-/// External review C6: quitting must reach EVERY one-shot CLI child the app
-/// spawned — the Library, Agents, Chats, dashboard and account models each
-/// build their own `AgnesCLIClient`, which `TerminationCoordinator` used to
-/// know nothing about — and must refuse new ones once it began.
+/// Quitting must reach EVERY one-shot CLI child the app spawned — the
+/// Library, Agents, Chats, dashboard and account models each build their
+/// own `AgnesCLIClient`, which `TerminationCoordinator` used to know
+/// nothing about — and must refuse new ones once it began.
 @MainActor
 final class TerminationProcessRegistryTests: XCTestCase {
   private var scratch: URL!

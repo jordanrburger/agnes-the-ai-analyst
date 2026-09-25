@@ -13,12 +13,12 @@ struct ContentView: View {
   @StateObject private var chats: ChatsBrowseModel
   @StateObject private var chatDashboard: ChatDashboardModel
   @StateObject private var coordinator: RefreshCoordinator
-  /// Fix round 2, N3(c): the actual `NSWindow` hosting this view, captured
-  /// via `WindowAccessor` below — never assumed from the window's `id`/
-  /// title — so the miniaturize/deminiaturize handlers can tell THIS
-  /// window's notifications apart from the separate Settings window's.
-  /// Without this, minimizing Settings stopped (and restoring it started)
-  /// the main timer.
+  /// The actual `NSWindow` hosting this view, captured via
+  /// `WindowAccessor` below — never assumed from the window's `id`/title
+  /// — so the miniaturize/deminiaturize handlers can tell THIS window's
+  /// notifications apart from the separate Settings window's. Without
+  /// this, minimizing Settings stopped (and restoring it started) the main
+  /// timer.
   @State private var mainWindow: NSWindow?
 
   init(model: AppModel, chat: ChatModel, account: AccountModel) {
@@ -65,7 +65,7 @@ struct ContentView: View {
       library.onAuthenticationFailure = { error in account.handle(error) }
       agents.onAuthenticationFailure = { error in account.handle(error) }
       chats.onAuthenticationFailure = { error in account.handle(error) }
-      // Final review, I3: the fourth browse model gets the same wiring.
+      // The fourth browse model gets the same wiring.
       chatDashboard.onAuthenticationFailure = { error in account.handle(error) }
       coordinator.attach()
       await model.bootstrap()
@@ -79,8 +79,8 @@ struct ContentView: View {
     .onDisappear { coordinator.stopTimer() }
     // Spec 3.9: "after a browser jump returns focus" is the same signal as
     // the app becoming active again — macOS does not distinguish the two.
-    // The timer restarts here too (Fix round 1, Important 2: it must not
-    // keep sweeping while the app is inactive, minimized or occluded).
+    // The timer restarts here too (it must not keep sweeping while the app
+    // is inactive, minimized or occluded).
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) {
       _ in
       coordinator.setVisible(true)
@@ -93,9 +93,9 @@ struct ContentView: View {
       _ in
       coordinator.setVisible(false)
     }
-    // Fix round 2, N3(c): scoped to `mainWindow` — these notifications fire
-    // for ANY window, so without the check minimizing the separate Settings
-    // window stopped (and restoring it started) the main timer.
+    // Scoped to `mainWindow` — these notifications fire for ANY
+    // window, so without the check minimizing the separate Settings window
+    // stopped (and restoring it started) the main timer.
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) {
       notification in
       guard isMainWindow(notification) else { return }
@@ -129,19 +129,19 @@ struct ContentView: View {
   }
 }
 
-/// Captures the real `NSWindow` hosting a SwiftUI view — Fix round 2,
-/// N3(c) — without assuming anything about how SwiftUI names or identifies
-/// it, so `ContentView` can tell its own window's miniaturize/deminiaturize
+/// Captures the real `NSWindow` hosting a SwiftUI view without
+/// assuming anything about how SwiftUI names or identifies it, so
+/// `ContentView` can tell its own window's miniaturize/deminiaturize
 /// notifications apart from the separate Settings window's.
 ///
-/// Fix round 3, R2-D4: reports the window via `viewDidMoveToWindow()` on a
-/// small `NSView` subclass rather than relying only on a
-/// `DispatchQueue.main.async` hop in `makeNSView`/`updateNSView` — that
-/// hop can still observe `view.window == nil` on the very first pass (the
-/// view has not been inserted into a window yet when it runs), and if no
-/// later `updateNSView` call ever happens, `window` would stay nil
-/// forever, silently disabling the miniaturize/deminiaturize scoping (the
-/// opposite regression from the one this accessor was built to fix).
+/// Reports the window via `viewDidMoveToWindow()` on a small `NSView`
+/// subclass rather than relying only on a `DispatchQueue.main.async` hop
+/// in `makeNSView`/`updateNSView` — that hop can still observe
+/// `view.window == nil` on the very first pass (the view has not been
+/// inserted into a window yet when it runs), and if no later
+/// `updateNSView` call ever happens, `window` would stay nil forever,
+/// silently disabling the miniaturize/deminiaturize scoping (the opposite
+/// regression from the one this accessor was built to fix).
 /// `viewDidMoveToWindow()` fires exactly when AppKit actually attaches the
 /// view to a window — on the first pass and any later re-hosting alike —
 /// so there is no async gap to lose. Both write paths also guard with

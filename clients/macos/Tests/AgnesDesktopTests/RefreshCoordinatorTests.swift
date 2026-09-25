@@ -4,11 +4,10 @@ import XCTest
 @testable import AgnesDesktop
 
 /// A `RefreshScheduling` double that suspends on every `sleep(_:)` call
-/// until the test explicitly `tick()`s it — the same
-/// suspend-until-released shape `ChatTestCLI`'s `blockNextLibraryList` /
-/// `resumeLibraryList` already use, applied to the timer's clock instead of
-/// a CLI call (Fix round 1, Important 2: no test may depend on the real
-/// wall clock).
+/// until the test explicitly `tick()`s it — the same suspend-until-released
+/// shape `ChatTestCLI`'s `blockNextLibraryList` / `resumeLibraryList`
+/// already use, applied to the timer's clock instead of a CLI call (no test
+/// may depend on the real wall clock).
 final class TestRefreshScheduler: RefreshScheduling, @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: CheckedContinuation<Void, Never>?
@@ -94,14 +93,14 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertTrue(invalidatedBeforeRefresh, "the cache must be dropped before the refresh runs")
   }
 
-  /// Fix round 2, N3(b): this test previously described a "sticky
-  /// `pendingInvalidation` flag, consumed by whatever `refreshAll` call
-  /// happens to run next" — that mechanism was removed in Fix round 1
-  /// (Critical 2): the drop now happens synchronously, entirely inside
-  /// `AccountModel.onWorkspaceChanged`'s own handler, with no flag and no
-  /// dependency on any later call at all. Asserted directly here: the cache
-  /// is already gone the instant `onWorkspaceChangedForTesting` returns —
-  /// no `refreshAll` call runs in between.
+  /// This test previously described a "sticky `pendingInvalidation`
+  /// flag, consumed by whatever `refreshAll` call happens to run next" —
+  /// that mechanism was removed: the drop now happens
+  /// synchronously, entirely inside `AccountModel.onWorkspaceChanged`'s own
+  /// handler, with no flag and no dependency on any later call at all.
+  /// Asserted directly here: the cache is already gone the instant
+  /// `onWorkspaceChangedForTesting` returns — no `refreshAll` call runs in
+  /// between.
   func testWorkspaceChangeInvalidatesTheLibraryDirectlyInTheHandlerWithNoRefreshInBetween()
     async throws
   {
@@ -150,10 +149,9 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(chat.conversations.first { $0.id == "s1" }?.title, "New title")
     XCTAssertNil(chat.deletedElsewhereNotice)
 
-    // Fix round 1, Important 6 (ruling): a delete FROM THE CHATS PAGE is
-    // the desktop's own action — reconciled silently, never the "deleted
-    // on the web" wording, which is reserved for a refresh that finds the
-    // row gone server-side.
+    // A delete FROM THE CHATS PAGE is the desktop's own action —
+    // reconciled silently, never the "deleted on the web" wording, which
+    // is reserved for a refresh that finds the row gone server-side.
     chats.onConversationDeleted?("s1")
     XCTAssertNil(chat.deletedElsewhereNotice, "the desktop's own delete must not read as a web event")
     XCTAssertNil(chat.conversations.first { $0.id == "s1" })
@@ -161,10 +159,9 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertFalse(chat.isConnected, "the open conversation still disconnects")
   }
 
-  /// Final review, I4: pin and archive from the Chats page now propagate to
-  /// the rail exactly as rename/delete already do — previously they fired
-  /// nothing at all, so the rail's Pinned/Recent sections went stale for up
-  /// to 60 s.
+  /// Pin and archive from the Chats page now propagate to the rail exactly
+  /// as rename/delete already do — previously they fired nothing at all, so
+  /// the rail's Pinned/Recent sections went stale for up to 60 s.
   func testAChatsPagePinAndArchiveReconcileTheRailThroughTheCoordinator() {
     let cli = ChatTestCLI()
     let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
@@ -178,8 +175,8 @@ final class RefreshCoordinatorTests: XCTestCase {
       chat: chat)
     coordinator.attach()
 
-    // The real route's own minimal shape (final review, I4 / D2): only
-    // {"id","pinned"} — never the whole row.
+    // The real route's own minimal shape: only {"id","pinned"} — never
+    // the whole row.
     chats.onConversationPinnedOrArchived?(ConversationRow(id: "s1", pinned: true))
     let afterPin = chat.conversations.first { $0.id == "s1" }
     XCTAssertEqual(afterPin?.pinned, true)
@@ -195,10 +192,9 @@ final class RefreshCoordinatorTests: XCTestCase {
       "a minimal {id,archived} answer must not blank a field it did not carry")
   }
 
-  /// Fix round 1, Minor 8: a rename arriving for a row `chat.conversations`
-  /// does not know about (e.g. one only ever seen through the Chats page's
-  /// archived filter) must not be inserted, newly, at the head of the
-  /// rail's active list.
+  /// A rename arriving for a row `chat.conversations` does not know about
+  /// (e.g. one only ever seen through the Chats page's archived filter)
+  /// must not be inserted, newly, at the head of the rail's active list.
   func testAChatsPageRenameForAnUnknownRowIsNotInsertedIntoTheRail() {
     let cli = ChatTestCLI()
     let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
@@ -215,7 +211,7 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(chat.conversations.map(\.id), ["s2"])
   }
 
-  /// Spec 3.9 / Task 4 review, Minor 10: a Library membership mutation must
+  /// Spec 3.9: a Library membership mutation must
   /// refresh the list through the SAME coordinator so counts (and every
   /// other screen the coordinator owns) never lag behind — not just fire a
   /// callback nothing answers.
@@ -233,20 +229,19 @@ final class RefreshCoordinatorTests: XCTestCase {
     coordinator.attach()
     await coordinator.refreshAll(reason: .foreground, executable: executable)
     let queriesBeforeMutation = cli.libraryQueries.count
-    // Deferred wave, B7 (Task 7 review, Minor 15): the `onMembershipChanged`
-    // -> suggestions-refresh wiring, asserted by a test instead of only by
-    // reading `RefreshCoordinator.runSweep`'s `.mutation` branch — a
-    // membership change can affect which suggestions the server offers
-    // (spec 5.4), so the dashboard must actually re-fetch, not merely be
-    // eligible to.
+    // The `onMembershipChanged` -> suggestions-refresh wiring, asserted by a
+    // test instead of only by reading `RefreshCoordinator.runSweep`'s
+    // `.mutation` branch — a membership change can affect which suggestions
+    // the server offers (spec 5.4), so the dashboard must actually re-fetch,
+    // not merely be eligible to.
     cli.suggestionsResult = .success(
       try AgnesCLIOutputParser.parseChatSuggestions(
         CLIFixture.text("handauthored_chat_suggestions")))
-    // Fix round 2: the negative half of Important 3's narrowing — a
-    // `.mutation` sweep must touch ONLY Library and the dashboard, never
-    // re-list sessions/agents/chats. `listChatSessionsCallCount` covers
-    // both `chat.refreshConversations()`/`fetchAllConversationsForReconciliation`
-    // and `ChatsBrowseModel.refresh` (both go through the same CLI call).
+    // The negative half of the mutation-only narrowing — a `.mutation` sweep must
+    // touch ONLY Library and the dashboard, never re-list sessions/agents/chats.
+    // `listChatSessionsCallCount` covers both
+    // `chat.refreshConversations()`/`fetchAllConversationsForReconciliation` and
+    // `ChatsBrowseModel.refresh` (both go through the same CLI call).
     let sessionListCallsBeforeMutation = cli.listChatSessionsCallCount
     let agentListCallsBeforeMutation = cli.listAgentsCallCount
 
@@ -295,7 +290,7 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertNil(chat.deletedElsewhereNotice)
     XCTAssertTrue(chat.isConnected, "a rename must not touch the live connection")
 
-    // Fix round 2: connected via `connectChat` above (not merely
+    // Connected via `connectChat` above (not merely
     // `selectConversationForTesting`), so the assertion below actually
     // proves a disconnect happened rather than restating a starting
     // condition that was already true.
@@ -304,7 +299,7 @@ final class RefreshCoordinatorTests: XCTestCase {
     await waitUntil { !chat.isConnected }
   }
 
-  // MARK: - Critical 1: reconciliation against a fresh `--all` fetch
+  // MARK: - Reconciliation against a fresh `--all` fetch
 
   private func coordinator(cli: ChatTestCLI, chat: ChatModel) -> RefreshCoordinator {
     RefreshCoordinator(
@@ -313,10 +308,10 @@ final class RefreshCoordinatorTests: XCTestCase {
       dashboard: ChatDashboardModel(cli: cli), chat: chat)
   }
 
-  /// Connects `chat` to a real (faked) live session — Fix round 2: a
-  /// disconnect-proving assertion (`XCTAssertFalse(chat.isConnected)`)
-  /// means nothing against a model that was never connected in the first
-  /// place, which is exactly what the deleted-case tests below used to do.
+  /// Connects `chat` to a real (faked) live session — a disconnect-proving
+  /// assertion (`XCTAssertFalse(chat.isConnected)`) means nothing against
+  /// a model that was never connected in the first place, which is exactly
+  /// what the deleted-case tests below used to do.
   private func connectChat(
     _ chat: ChatModel, runner: FakeChatSessionRunner, sessionID: String = "s1"
   ) async {
@@ -338,10 +333,10 @@ final class RefreshCoordinatorTests: XCTestCase {
     await opened
   }
 
-  /// Fix round 1, Critical 1: a rename on the web is picked up by a real
-  /// sweep — not by handing `reconcileSelectedConversation` a hand-built
-  /// array — because the coordinator fetches a fresh `--all` listing and
-  /// reconciles against THAT.
+  /// A rename on the web is picked up by a real sweep — not by handing
+  /// `reconcileSelectedConversation` a hand-built array — because the
+  /// coordinator fetches a fresh `--all` listing and reconciles against
+  /// THAT.
   func testASweepPicksUpARenameFromAFreshAllListing() async {
     let cli = ChatTestCLI()
     let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
@@ -356,10 +351,10 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertNil(chat.deletedElsewhereNotice)
   }
 
-  /// Fix round 1, Critical 1: an id absent from `--active` but PRESENT (with
-  /// `archived: true`) in `--all` is an archive, never the "deleted on the
-  /// web" wording — the whole point of fetching `--all` instead of trusting
-  /// `--active`'s own absence.
+  /// An id absent from `--active` but PRESENT (with `archived: true`) in
+  /// `--all` is an archive, never the "deleted on the web" wording — the
+  /// whole point of fetching `--all` instead of trusting `--active`'s own
+  /// absence.
   func testASweepDistinguishesAnArchivedConversationFromADeletedOne() async {
     let cli = ChatTestCLI()
     let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
@@ -374,13 +369,13 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertTrue(chat.state(for: "s1").isReadOnly, "an archived conversation cannot be resumed")
   }
 
-  /// Fix round 1, Critical 1: an id absent from BOTH `--active` and `--all`
-  /// is a genuine delete — the note and a graceful disconnect.
+  /// An id absent from BOTH `--active` and `--all` is a genuine delete —
+  /// the note and a graceful disconnect.
   ///
-  /// Fix round 2: connects `chat` via a real (faked) session first — the
-  /// original test asserted `XCTAssertFalse(chat.isConnected)` on a model
-  /// that was never connected at all, which proved nothing about the
-  /// disconnect this sweep is supposed to perform.
+  /// Connects `chat` via a real (faked) session first — the original test
+  /// asserted `XCTAssertFalse(chat.isConnected)` on a model that was
+  /// never connected at all, which proved nothing about the disconnect
+  /// this sweep is supposed to perform.
   func testASweepShowsTheDeletedNoticeOnlyWhenAllScopesAgreeTheRowIsGone() async {
     let cli = ChatTestCLI()
     let runner = FakeChatSessionRunner()
@@ -399,11 +394,11 @@ final class RefreshCoordinatorTests: XCTestCase {
     await waitUntil { !chat.isConnected }
   }
 
-  // MARK: - Critical 2: a workspace change drops the chat directory
+  // MARK: - A workspace change drops the chat directory
 
-  /// Fix round 1, Critical 2: the drop happens SYNCHRONOUSLY inside the
-  /// `onWorkspaceChanged` handler `attach()` installs — visible before any
-  /// `await`, not merely before the NEXT `refreshAll` gets around to it.
+  /// The drop happens SYNCHRONOUSLY inside the `onWorkspaceChanged`
+  /// handler `attach()` installs — visible before any `await`, not merely
+  /// before the NEXT `refreshAll` gets around to it.
   func testWorkspaceChangeDropsTheChatDirectorySynchronouslyInTheHandler() {
     let cli = ChatTestCLI()
     let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
@@ -421,9 +416,8 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertTrue(chat.agents.isEmpty, "agents must already be gone")
   }
 
-  /// Fix round 1, Critical 2 (the required end-to-end case): a workspace A
-  /// row must never survive into workspace B's list, even after a full
-  /// sweep.
+  /// The required end-to-end case: a workspace A row must
+  /// never survive into workspace B's list, even after a full sweep.
   func testWorkspaceChangeNeverLetsWorkspaceARowsSurviveIntoWorkspaceB() async {
     let cli = ChatTestCLI()
     cli.sessions = [ConversationRow(id: "wsA-1")]
@@ -446,16 +440,16 @@ final class RefreshCoordinatorTests: XCTestCase {
       chat.conversations.map(\.id), ["wsB-1"], "only workspace B's rows may remain")
   }
 
-  /// Fix round 2, Critical 2 (the missing half): `invalidateWorkspace()`
-  /// must bump `directoryEpoch`, not just empty the arrays. Without the
-  /// bump, a workspace-A `refreshConversations()` call already in flight
-  /// when the switch lands would still be merged (`mergedByID`) into the
-  /// just-emptied rail once it completes, repopulating it with A's rows.
-  /// Simulated by blocking the CLI call mid-flight, switching workspaces
-  /// while it is suspended, then releasing it — `refreshConversations()`'s
-  /// own epoch check must see the fence has moved and retry once, landing
-  /// against B's data (current at the time of the RETRIED call), never A's
-  /// (current only at the time the blocked call started).
+  /// `invalidateWorkspace()` must bump `directoryEpoch`, not just empty
+  /// the arrays. Without the bump, a workspace-A `refreshConversations()`
+  /// call already in flight when the switch lands would still be merged
+  /// (`mergedByID`) into the just-emptied rail once it completes,
+  /// repopulating it with A's rows. Simulated by blocking the CLI call
+  /// mid-flight, switching workspaces while it is suspended, then
+  /// releasing it — `refreshConversations()`'s own epoch check must see
+  /// the fence has moved and retry once, landing against B's data (current
+  /// at the time of the RETRIED call), never A's (current only at the time
+  /// the blocked call started).
   func testARefreshOfWorkspaceALandingAfterTheSwitchToWorkspaceBNeverRepopulatesItsRows() async {
     let cli = ChatTestCLI()
     cli.sessions = [ConversationRow(id: "wsA-1")]
@@ -482,18 +476,17 @@ final class RefreshCoordinatorTests: XCTestCase {
       "the in-flight workspace-A listing must never repopulate the rail with A's rows")
   }
 
-  // MARK: - N1: a workspace switch disconnects the live session
+  // MARK: - A workspace switch disconnects the live session
 
-  /// Fix round 2, N1: a workspace switch must disconnect the LIVE session,
-  /// not merely drop the cached lists — otherwise the very same sweep that
-  /// invalidated the caches goes on to reconcile the still-selected
-  /// conversation against workspace B's `--all` listing, finds it absent
-  /// (it belongs to workspace A), and mislabels a perfectly live
-  /// conversation "deleted on the web". `selectedConversationID` must
-  /// already be nil by the time `onWorkspaceChangedForTesting` returns
-  /// (synchronous, before any refresh), and the controller must actually
-  /// shut down (proved via `runner.shutdownCalls()`, not merely
-  /// `isConnected`).
+  /// A workspace switch must disconnect the LIVE session, not merely drop
+  /// the cached lists — otherwise the very same sweep that invalidated the
+  /// caches goes on to reconcile the still-selected conversation against
+  /// workspace B's `--all` listing, finds it absent (it belongs to
+  /// workspace A), and mislabels a perfectly live conversation "deleted on
+  /// the web". `selectedConversationID` must already be nil by the time
+  /// `onWorkspaceChangedForTesting` returns (synchronous, before any
+  /// refresh), and the controller must actually shut down (proved via
+  /// `runner.shutdownCalls()`, not merely `isConnected`).
   func testWorkspaceChangeDisconnectsTheLiveSessionRatherThanMislabelingItDeleted() async {
     let cli = ChatTestCLI()
     let runner = FakeChatSessionRunner()
@@ -526,16 +519,16 @@ final class RefreshCoordinatorTests: XCTestCase {
       "the controller must actually be torn down, not just cosmetically disconnected")
   }
 
-  /// Fix round 3, R2-D1: a workspace switch landing WHILE another
-  /// transition is already in flight must still end up disconnected from
-  /// whatever that transition ultimately connects — `invalidateWorkspace()`
-  /// no longer snapshots `controller != nil` before deciding whether to
-  /// tear anything down (a snapshot that can read `nil` for a sliver of
-  /// time mid-`transition()`, between `detach()` clearing it and `launch()`
-  /// reassigning it); it always fires the teardown, and
-  /// `disconnect(cancelRunningTurn:key:)` awaits `transitionTask` before
-  /// its own controller check, so it resolves against whatever the
-  /// transition settles on regardless of timing.
+  /// A workspace switch landing WHILE another transition is already in
+  /// flight must still end up disconnected from whatever that transition
+  /// ultimately connects — `invalidateWorkspace()` no longer snapshots
+  /// `controller != nil` before deciding whether to tear anything down (a
+  /// snapshot that can read `nil` for a sliver of time mid-`transition()`,
+  /// between `detach()` clearing it and `launch()` reassigning it); it
+  /// always fires the teardown, and `disconnect(cancelRunningTurn:key:)`
+  /// awaits `transitionTask` before its own controller check, so it
+  /// resolves against whatever the transition settles on regardless of
+  /// timing.
   func testWorkspaceChangeDuringAnInFlightTransitionStillDisconnectsTheEventualSession() async {
     let cli = ChatTestCLI()
     let runner = FakeChatSessionRunner()
@@ -588,12 +581,12 @@ final class RefreshCoordinatorTests: XCTestCase {
       "wsA-2 was never deleted -- it belonged to the previous workspace's in-flight transition")
   }
 
-  // MARK: - N2: sign-out stops the refresh timer
+  // MARK: - Sign-out stops the refresh timer
 
-  /// Fix round 2, N2: the timer must stop the instant the user signs out —
-  /// tied to `AccountModel.state`, not to any view's own appear/disappear
-  /// (which never fires for the signed-out state on this app's single
-  /// window). Simulated via `account.handle(_:)`, the same typed
+  /// The timer must stop the instant the user signs out — tied to
+  /// `AccountModel.state`, not to any view's own appear/disappear (which
+  /// never fires for the signed-out state on this app's single window).
+  /// Simulated via `account.handle(_:)`, the same typed
   /// authentication-failure path every browse model's CLI error routes
   /// through in production.
   func testSignOutStopsTheRefreshTimer() async {
@@ -624,23 +617,22 @@ final class RefreshCoordinatorTests: XCTestCase {
     try? await Task.sleep(nanoseconds: 50_000_000)
     XCTAssertEqual(
       sweepReasons, [.timer], "signing out must stop the loop, not merely no-op its sweeps")
-    // Fix round 3, R2-D3: the assertion above alone cannot tell `stopTimer`
-    // apart from `runSweep`'s own signed-out guard swallowing every
-    // sweep — a build that deleted the `onSignedOut -> stopTimer` wiring
-    // but kept the guard would still pass it, since the loop would keep
-    // ticking and every sweep would just record nothing. A live loop would
-    // have called `sleep` a third time (after this tick's guarded, no-op
-    // sweep) to wait for the next one; `stopTimer` ending the loop instead
-    // means the count stops at the two calls already made — the same
-    // discriminating check `testStopTimerEndsTheLoop` uses.
+    // The assertion above alone cannot tell `stopTimer` apart from
+    // `runSweep`'s own signed-out guard swallowing every sweep — a build
+    // that deleted the `onSignedOut -> stopTimer` wiring but kept the guard
+    // would still pass it, since the loop would keep ticking and every
+    // sweep would just record nothing. A live loop would have called
+    // `sleep` a third time (after this tick's guarded, no-op sweep) to wait
+    // for the next one; `stopTimer` ending the loop instead means the count
+    // stops at the two calls already made — the same discriminating check
+    // `testStopTimerEndsTheLoop` uses.
     XCTAssertEqual(
       scheduler.sleepCallCount, 2, "sign-out must end the loop, not merely no-op its sweeps")
   }
 
-  /// Fix round 2, N2: `startTimer` itself must refuse to start a loop while
-  /// already signed out — the guard `ContentView`'s unconditional launch
-  /// `.task` (which calls `startTimer` regardless of sign-in state) relies
-  /// on.
+  /// `startTimer` itself must refuse to start a loop while already signed
+  /// out — the guard `ContentView`'s unconditional launch `.task` (which
+  /// calls `startTimer` regardless of sign-in state) relies on.
   func testStartTimerRefusesToStartWhileSignedOut() async {
     let cli = ChatTestCLI()
     let scheduler = TestRefreshScheduler()
@@ -667,14 +659,14 @@ final class RefreshCoordinatorTests: XCTestCase {
     return try AgnesCLIOutputParser.parseWhoami(text)
   }
 
-  /// Fix round 3, R2-D2: nothing previously restarted the timer after an
-  /// in-app sign-in that never cost the window focus (no
-  /// `didBecomeActiveNotification` follows it) — a token expiring
-  /// mid-session, then the user signing back in from `SignedOutView`
-  /// without ever switching apps, silently left the 60 s cadence off for
-  /// the rest of the session. `account.onSignedIn` (wired in `attach()`)
-  /// now restarts it directly, reusing the `executableProvider` from the
-  /// earlier (guarded, no-op) `startTimer` call.
+  /// Nothing previously restarted the timer after an in-app sign-in that
+  /// never cost the window focus (no `didBecomeActiveNotification`
+  /// follows it) — a token expiring mid-session, then the user signing
+  /// back in from `SignedOutView` without ever switching apps, silently
+  /// left the 60 s cadence off for the rest of the session.
+  /// `account.onSignedIn` (wired in `attach()`) now restarts it
+  /// directly, reusing the `executableProvider` from the earlier
+  /// (guarded, no-op) `startTimer` call.
   func testSignInAfterExpiryResumesTheRefreshTimerWithNoFocusChange() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .failure(
@@ -709,12 +701,12 @@ final class RefreshCoordinatorTests: XCTestCase {
       "signing back in must resume the 60s cadence on its own, with no focus change")
   }
 
-  /// Deferred wave, B2: `onSignedIn` calling `startTimer` used to rely
-  /// entirely on the call site never firing while the app is backgrounded
-  /// — but sign-in can complete from a background state (e.g. a magic-link
-  /// callback finishing while another app is frontmost). `startTimer` now
-  /// guards on `isVisible` explicitly, so `onSignedIn`'s restart is a no-op
-  /// until the app is actually visible again.
+  /// `onSignedIn` calling `startTimer` used to rely entirely on the call
+  /// site never firing while the app is backgrounded — but sign-in can
+  /// complete from a background state (e.g. a magic-link callback finishing
+  /// while another app is frontmost). `startTimer` now guards on
+  /// `isVisible` explicitly, so `onSignedIn`'s restart is a no-op until the
+  /// app is actually visible again.
   func testSignInWhileNotVisibleDoesNotStartTheTimer() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .failure(
@@ -748,10 +740,10 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(scheduler.sleepCallCount, 1)
   }
 
-  /// Deferred wave, B2: `setVisible(false)` stops an already-running timer
-  /// immediately, the same way `onSignedOut` does — this is what lets
-  /// `ContentView` route its resign-active/miniaturize handlers through one
-  /// method instead of each calling `stopTimer()` directly.
+  /// `setVisible(false)` stops an already-running timer immediately, the
+  /// same way `onSignedOut` does — this is what lets `ContentView` route
+  /// its resign-active/miniaturize handlers through one method instead of
+  /// each calling `stopTimer()` directly.
   func testSetVisibleFalseStopsARunningTimer() async {
     let cli = ChatTestCLI()
     let scheduler = TestRefreshScheduler()
@@ -774,10 +766,10 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(sweepReasons, [], "a tick after setVisible(false) must not fire a sweep")
   }
 
-  /// Fix round 3, R2-D2 (negative half): a refresh that was ALREADY signed
-  /// in must never restart the timer — `onSignedIn` only fires on a
-  /// transition INTO `.signedIn`, not on every successful sweep (which
-  /// re-asserts `.signedIn(me)` every time `account.refresh` succeeds).
+  /// The negative half: a refresh that was ALREADY signed in must
+  /// never restart the timer — `onSignedIn` only fires on a transition
+  /// INTO `.signedIn`, not on every successful sweep (which re-asserts
+  /// `.signedIn(me)` every time `account.refresh` succeeds).
   func testARefreshThatWasAlreadySignedInDoesNotRestartTheTimer() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try signedInIdentity())
@@ -807,13 +799,13 @@ final class RefreshCoordinatorTests: XCTestCase {
       scheduler.sleepCallCount, 1, "an already-signed-in refresh must not restart the timer")
   }
 
-  // MARK: - Important 4 / Final review C4: the 409 also refreshes
+  // MARK: - The 409 also refreshes
 
-  /// Final review, C4: `turn_in_flight` (not the invented `conversation_busy`
-  /// this test used to hand-feed) is the CLI's own LOCAL refusal
-  /// (`chat_jsonl.py:591`'s `CLI_ERROR`, verified read-only against
-  /// `pd-desktop-web-ia-parity`) — a rejected send never even reaches the
-  /// server. "…with a refresh" (spec 3.9) must still fire.
+  /// `turn_in_flight` (not the invented `conversation_busy` this test used to
+  /// hand-feed) is the CLI's own LOCAL refusal (`chat_jsonl.py:591`'s
+  /// `CLI_ERROR`, verified read-only against `pd-desktop-web-ia-parity`) — a
+  /// rejected send never even reaches the server. "…with a refresh" (spec
+  /// 3.9) must still fire.
   func testTheCLIsOwnLocalTurnInFlightRefusalAlsoRefreshesTheConversationListing() async throws {
     let cli = ChatTestCLI()
     let runner = FakeChatSessionRunner()
@@ -848,15 +840,15 @@ final class RefreshCoordinatorTests: XCTestCase {
       chat.currentState.items.contains { $0.tags.contains(Vocabulary.chatAnsweringElsewhere) })
   }
 
-  /// Final review, C4: the SERVER's own 409 (a turn started on the web)
-  /// never arrives as a `CLI_ERROR` — `chat_jsonl.py:330-333` classifies it
-  /// as `outcome: "http_error"` on `TURN_END`, with the code buried at
+  /// The SERVER's own 409 (a turn started on the web) never arrives as a
+  /// `CLI_ERROR` — `chat_jsonl.py:330-333` classifies it as `outcome:
+  /// "http_error"` on `TURN_END`, with the code buried at
   /// `error.body.detail.code`. This drives the real protocol event shape
   /// from `Fixtures/rejected_409.jsonl` (the fixture `ChatRecordsTests`
   /// already pins byte-for-byte), substituting only the op id so it
-  /// correlates with the turn this model is tracking — proving the
-  /// wording AND the refresh fire on the path the real server 409 actually
-  /// takes, not the invented `CLI_ERROR` shape the old test asserted over.
+  /// correlates with the turn this model is tracking — proving the wording
+  /// AND the refresh fire on the path the real server 409 actually takes,
+  /// not the invented `CLI_ERROR` shape the old test asserted over.
   func testTheServersRealTurnEndHttpErrorAlsoRefreshesTheConversationListing() async throws {
     let cli = ChatTestCLI()
     let runner = FakeChatSessionRunner()
@@ -897,10 +889,9 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertFalse(
       chat.currentState.items.contains { $0.tags.contains("http_error") },
       "the raw protocol string must never reach the transcript (spec §1/§3.2)")
-    // Residual round, N2: the server's 409 rejects the send just as surely
-    // as the CLI's own local `turn_in_flight` refusal does (`failSend`) —
-    // the composer must get its text back exactly the same way, not lose
-    // it silently.
+    // The server's 409 rejects the send just as surely as the CLI's own
+    // local `turn_in_flight` refusal does (`failSend`) — the composer must
+    // get its text back exactly the same way, not lose it silently.
     XCTAssertEqual(
       chat.currentState.draft, "hello",
       "nothing is lost to a refusal — the server-409 path must restore the draft too")
@@ -919,9 +910,9 @@ final class RefreshCoordinatorTests: XCTestCase {
       ChatModel.rejectionText(code: "validation_error"), Vocabulary.chatSendRejected)
   }
 
-  /// Task 5 review, 14c: the Agents "Chat" action is a testable model method,
-  /// not logic buried in a SwiftUI button closure — it switches the rail to
-  /// Chat and opens a new conversation with the tapped agent.
+  /// The Agents "Chat" action is a testable model method, not logic buried in
+  /// a SwiftUI button closure — it switches the rail to Chat and opens a new
+  /// conversation with the tapped agent.
   func testOpenChatSwitchesToChatAndOpensANewConversationWithTheAgent() async {
     let cli = ChatTestCLI()
     let runner = FakeChatSessionRunner()
@@ -950,7 +941,7 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(chat.lastLaunch?.arguments, ["chat", "--agent", "bot", "--jsonl"])
   }
 
-  // MARK: - Important 2: the injected scheduler
+  // MARK: - The injected scheduler
 
   /// One tick of the injected scheduler fires exactly one
   /// `refreshAll(reason: .timer)`, and the interval it requests is the
@@ -1031,7 +1022,7 @@ final class RefreshCoordinatorTests: XCTestCase {
     coordinator.stopTimer()
   }
 
-  // MARK: - Important 3: coalescing
+  // MARK: - Coalescing
 
   /// Three overlapping `refreshAll` calls collapse to two sweeps: the one
   /// already running, plus one more for whichever reason was still pending
@@ -1068,9 +1059,9 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(sweepReasons.first, .foreground)
   }
 
-  // MARK: - Important 5: suggestion chip while a transition is in flight
+  // MARK: - Suggestion chip while a transition is in flight
 
-  /// Task 7 ruling, carried as REQUIRED into Task 8: a suggestion chip is
+  /// A suggestion chip is
   /// disabled, with a reason, for the whole window a transition is in
   /// flight — not just before a default agent is known.
   func testSuggestionChipIsBlockedWhileATransitionIsInFlight() async {

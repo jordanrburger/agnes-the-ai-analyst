@@ -39,7 +39,7 @@ final class ResumeOnceBoxTests: XCTestCase {
     Task {
       // Cancel this task before the wait starts: `withTaskCancellationHandler`
       // then runs `onCancel` synchronously, *before* `operation` has armed
-      // the continuation — the exact ordering the review flagged.
+      // the continuation — the exact ordering that used to lose the result.
       withUnsafeCurrentTask { $0?.cancel() }
       let value = await ResumeOnceBox<Int>.cancellable(whenCancelled: -1) { _ in
         // The real event never fires.

@@ -33,10 +33,10 @@ public struct ChatSuggestion: Decodable, Equatable, Sendable, Identifiable {
   public let icon: String?
   public let action: ChatSuggestionAction
   public let sources: [ChatSuggestionSource]
-  /// Final review, M2: `app/chat/suggestions.py` emits a `description` per
-  /// item; the web renders it into the chip's `aria-label`
-  /// (`chat_dashboard.js:144-152`, verified read-only) — this used to be
-  /// dropped, so the desktop chips carried no assistive detail line.
+  /// `app/chat/suggestions.py` emits a `description` per item; the web
+  /// renders it into the chip's `aria-label` (`chat_dashboard.js:144-152`,
+  /// verified read-only) — this used to be dropped, so the desktop chips
+  /// carried no assistive detail line.
   public let description: String?
 
   /// Only a `prompt` suggestion with text can be sent by this version.

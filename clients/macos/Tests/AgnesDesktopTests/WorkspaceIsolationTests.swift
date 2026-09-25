@@ -5,7 +5,7 @@ import XCTest
 
 /// A workspace change (sign-out, a different account, a different instance)
 /// must leave nothing of the previous workspace on screen, and no work
-/// started under it may land afterwards. External review findings S1-S3/C3.
+/// started under it may land afterwards.
 @MainActor
 final class WorkspaceIsolationTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
@@ -26,7 +26,7 @@ final class WorkspaceIsolationTests: XCTestCase {
     try AgnesCLIOutputParser.parseSearch(CLIFixture.text("handauthored_search"))
   }
 
-  // MARK: - S1: rail search
+  // MARK: - Rail search
 
   func testACompletedSearchAndItsPendingNavigationAreClearedOnAWorkspaceChange() async throws {
     let cli = ChatTestCLI()
@@ -78,7 +78,7 @@ final class WorkspaceIsolationTests: XCTestCase {
     XCTAssertFalse(app.isSearching)
   }
 
-  // MARK: - S2: late records from the previous workspace's chat child
+  // MARK: - Late records from the previous workspace's chat child
 
   private static let hello = """
     {"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.102.0",\
@@ -158,7 +158,7 @@ final class WorkspaceIsolationTests: XCTestCase {
     XCTAssertTrue(chat.states.isEmpty, "\(Array(chat.states.keys))")
   }
 
-  // MARK: - C3: the composer's agent roster
+  // MARK: - The composer's agent roster
 
   private func cards(_ slug: String) throws -> [AgentCard] {
     try AgnesCLIOutputParser.parseAgentCards(
@@ -203,7 +203,7 @@ final class WorkspaceIsolationTests: XCTestCase {
     XCTAssertTrue(chat.agentCards.isEmpty, "workspace A's roster must not land in B")
   }
 
-  // MARK: - C5: the Files drawer follows its conversation
+  // MARK: - The Files drawer follows its conversation
 
   private func files(_ name: String) throws -> [ConversationFile] {
     try AgnesCLIOutputParser.parseConversationFiles(

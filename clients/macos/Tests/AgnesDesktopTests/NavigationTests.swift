@@ -26,7 +26,7 @@ final class NavigationTests: XCTestCase {
     XCTAssertTrue(AppModel.Destination.chat.isVisible(for: identity))
   }
 
-  /// Review round 1, Important 1: the web's `RAIL_RECENT_LIMIT` is 5
+  /// The web's `RAIL_RECENT_LIMIT` is 5
   /// (`app/web/static/js/rail_history.js:71`, mirrored in `chat.js:2115`),
   /// not 8 — pinned literally so a future edit can't drift back to the
   /// wrong number and still pass the self-referential cap test below.
@@ -58,10 +58,10 @@ final class NavigationTests: XCTestCase {
     XCTAssertEqual(RailModel.recent(from: rows, limit: RailModel.recentLimit).map(\.id), ["a"])
   }
 
-  /// Review round 1, Important 2: the onboarding card is gated on a chat
-  /// grant and an incomplete journey only — `started` plays no part.
-  /// `_app_rail.html:845` gates on `can_chat and not _admin_page`; the
-  /// completed state is hidden by CSS, never by a "started" check.
+  /// The onboarding card is gated on a chat grant and an incomplete
+  /// journey only — `started` plays no part. `_app_rail.html:845` gates
+  /// on `can_chat and not _admin_page`; the completed state is hidden by
+  /// CSS, never by a "started" check.
   func testOnboardingCardShowsWheneverIncompleteRegardlessOfStarted() {
     let zeroSteps = AccountJourney(started: false, completedSteps: 0, totalSteps: 6)
     XCTAssertTrue(RailModel.showsOnboardingCard(canChat: true, journey: zeroSteps))
@@ -94,8 +94,8 @@ final class NavigationTests: XCTestCase {
   /// Task 3: the rail's expanded/collapsed widths and the collapse toggle
   /// preference persist across launches (spec 3.1).
   ///
-  /// Final review, M4: this used to mutate `UserDefaults.standard` — the
-  /// developer's REAL preference domain — rather than an isolated double.
+  /// This used to mutate `UserDefaults.standard` — the developer's REAL
+  /// preference domain — rather than an isolated double.
   /// `DeveloperModeTests` sets the better precedent (`InMemoryAppDefaults`,
   /// a volatile, dictionary-backed `AppDefaultsProviding`); one shared
   /// instance across both `AppModel`s is what actually proves persistence,

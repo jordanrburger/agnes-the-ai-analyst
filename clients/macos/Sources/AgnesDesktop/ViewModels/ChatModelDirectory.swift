@@ -5,14 +5,14 @@ extension ChatModel {
 
   /// Refreshed on screen entry, after every `CLI_EXIT`, and on demand.
   ///
-  /// Round 1, Finding 2 (ruling): stamped with `directoryEpoch`, not
-  /// `connectionGeneration` — `conversations` is retained, process-independent
-  /// state, so a conversation switch must not discard a listing that was
-  /// already in flight. A listing whose epoch moved while it was in flight is
-  /// re-issued exactly once against the post-transition world; the result is
-  /// then merged by id rather than replacing the array wholesale, so a row
-  /// `adopt()` (or the `FATAL`/`CLI_EXIT` paths) inserted locally survives a
-  /// server listing that has not caught up to it yet.
+  /// Stamped with `directoryEpoch`, not `connectionGeneration` —
+  /// `conversations` is retained, process-independent state, so a conversation
+  /// switch must not discard a listing that was already in flight. A listing
+  /// whose epoch moved while it was in flight is re-issued exactly once
+  /// against the post-transition world; the result is then merged by id rather
+  /// than replacing the array wholesale, so a row `adopt()` (or the
+  /// `FATAL`/`CLI_EXIT` paths) inserted locally survives a server listing that
+  /// has not caught up to it yet.
   public func refreshConversations() async {
     await trackDirectoryListing { await self.listConversations() }
   }
@@ -35,10 +35,10 @@ extension ChatModel {
     for listing in listings { await listing.value }
   }
 
-  /// Runs one listing as a tracked task. Final review, finding 3: a listing
-  /// refused mid-shutdown must never spawn a child that can outlive
-  /// `TerminationCoordinator`'s `reply(true)`. The caller's own cancellation
-  /// (a view going away) is forwarded to the tracked task.
+  /// Runs one listing as a tracked task. A listing refused mid-shutdown must
+  /// never spawn a child that can outlive `TerminationCoordinator`'s
+  /// `reply(true)`. The caller's own cancellation (a view going away) is
+  /// forwarded to the tracked task.
   private func trackDirectoryListing(_ body: @escaping @MainActor () async -> Void) async {
     guard !isTerminating else { return }
     let id = UUID()
@@ -93,17 +93,17 @@ extension ChatModel {
     }
   }
 
-  /// Fix round 1, Critical 1: a fresh, UNMERGED `chat sessions --all`
-  /// listing, used ONLY to reconcile the currently open conversation
-  /// (`reconcileSelectedConversation(with:)`). Unlike `refreshConversations()`
-  /// — which merges into the retained `conversations` array so a listing
-  /// lagging the rail never drops a locally known row — this must return
-  /// the server's rows exactly as given: an id absent here is proof the
-  /// server does not have it (deleted), not merely "this particular
-  /// listing hasn't caught up". `--all` (rather than `--active`) is what
-  /// lets an archived row be told apart from a deleted one at all — both
-  /// are absent from `--active`. Returns `nil` on any failure (including
-  /// mid-shutdown), so a caller never reconciles against a failed fetch.
+  /// A fresh, UNMERGED `chat sessions --all` listing, used ONLY to reconcile
+  /// the currently open conversation (`reconcileSelectedConversation(with:)`).
+  /// Unlike `refreshConversations()` — which merges into the retained
+  /// `conversations` array so a listing lagging the rail never drops a locally
+  /// known row — this must return the server's rows exactly as given: an id
+  /// absent here is proof the server does not have it (deleted), not merely
+  /// "this particular listing hasn't caught up". `--all` (rather than
+  /// `--active`) is what lets an archived row be told apart from a deleted one
+  /// at all — both are absent from `--active`. Returns `nil` on any failure
+  /// (including mid-shutdown), so a caller never reconciles against a failed
+  /// fetch.
   public func fetchAllConversationsForReconciliation(executable: URL) async -> [ConversationRow]? {
     guard !isTerminating else { return nil }
     return try? await cli.listChatSessions(
@@ -141,8 +141,8 @@ extension ChatModel {
   /// The composer's agent selector (Task 7, spec 3.2/3.7): `AgentCard`
   /// carries `ownership`, unlike the picker's plain `AgentRow` list.
   ///
-  /// External review C3: stamped with `workspaceEpoch` — a roster fetched
-  /// for the previous workspace is dropped, never shown in the next one.
+  /// Stamped with `workspaceEpoch` — a roster fetched for the previous
+  /// workspace is dropped, never shown in the next one.
   /// `RefreshCoordinator` reloads it on every full sweep, since
   /// `invalidateWorkspace()` empties it and the composer's own `.task` only
   /// runs when the composer first appears.
@@ -188,9 +188,9 @@ extension ChatModel {
       appendActivity("History refresh not sent: no active connection.", raw: nil, key: conversationKey)
       return
     }
-    // Round 1, Finding 4: shares `send()`'s connection-liveness gate — a
-    // history request must not be admitted mid-startup, mid-shutdown, or
-    // after `FATAL`. `executionMayContinue` is deliberately not part of
+    // Shares `send()`'s connection-liveness gate — a history request must
+    // not be admitted mid-startup, mid-shutdown, or after `FATAL`.
+    // `executionMayContinue` is deliberately not part of
     // `canIssueCommand`: "Refresh history" is one of the uncertainty
     // banner's own recovery actions and must keep working while it is set.
     guard canIssueCommand else {
@@ -214,18 +214,18 @@ extension ChatModel {
 
   func applyHistoryResult(_ result: JSONValue, key: String) {
     guard let info = ChatRecordDecoder.decodeHistoryResult(result) else { return }
-    // Round 1, Finding 8: `decodeHistoryResult` happily decodes a `result`
-    // object with no `messages` field at all into `messages: []`, which
-    // would otherwise wipe every persisted row and the truncation marker.
+    // `decodeHistoryResult` happily decodes a `result` object with no
+    // `messages` field at all into `messages: []`, which would otherwise
+    // wipe every persisted row and the truncation marker.
     guard result["messages"]?.arrayValue != nil else {
       appendActivity("History result carried no messages.", raw: result, key: key)
       return
     }
-    // Round 1, Finding 3: `decodeSession` defaults a missing/null `state` to
-    // `"active"`, so applying `info.isArchived` unconditionally would clear a
-    // legitimate read-only flag whenever the CLI sends `"state": null`. Apply
-    // it only when the field is actually present — the presence check, not
-    // the value, is what makes this correct.
+    // `decodeSession` defaults a missing/null `state` to `"active"`, so
+    // applying `info.isArchived` unconditionally would clear a legitimate
+    // read-only flag whenever the CLI sends `"state": null`. Apply it only
+    // when the field is actually present — the presence check, not the value,
+    // is what makes this correct.
     if result["state"]?.stringValue != nil {
       mutate(key) { $0.isReadOnly = info.isArchived }
     }
@@ -237,10 +237,10 @@ extension ChatModel {
   /// stay in the transcript, flagged unconfirmed, never deduplicated by text
   /// — two identical questions are two questions.
   ///
-  /// Round 1, Finding 9: the surviving remainder keeps every item's original
-  /// relative order — an activity row (a tool call, a refusal, an
-  /// "abandoned" notice) interleaved with a still-local user/agent item must
-  /// stay interleaved with it, not hoisted in front of every local item.
+  /// The surviving remainder keeps every item's original relative order — an
+  /// activity row (a tool call, a refusal, an "abandoned" notice)
+  /// interleaved with a still-local user/agent item must stay interleaved
+  /// with it, not hoisted in front of every local item.
   func applyHistory(_ messages: [ChatHistoryMessage], historyTruncated: Bool, key: String) {
     mutate(key) { state in
       state.historyTruncated = historyTruncated
@@ -268,11 +268,11 @@ extension ChatModel {
       appendActivity("Upload not sent: no active connection.", raw: nil, key: conversationKey)
       return
     }
-    // Round 1, Finding 4: without this, an upload could be admitted mid-startup
-    // (`self.controller` is assigned before `SESSION` arrives), during
-    // `disconnect()`'s shutdown window, or after `FATAL` — the last of which
-    // is the dangerous case, since `side_effects: possible` means a file can
-    // land in the workspace while the UI reports the command as abandoned.
+    // Without this, an upload could be admitted mid-startup (`self.controller`
+    // is assigned before `SESSION` arrives), during `disconnect()`'s shutdown
+    // window, or after `FATAL` — the last of which is the dangerous case, since
+    // `side_effects: possible` means a file can land in the workspace while the
+    // UI reports the command as abandoned.
     guard canIssueCommand else {
       appendActivity(
         "Upload not sent: the connection is not ready to accept commands.",
@@ -385,10 +385,10 @@ extension ChatModel {
   /// The Files drawer (spec 3.3/5.3). One-shot commands on the pool lane —
   /// the `--jsonl` protocol is unchanged.
   ///
-  /// External review C5: bound to the conversation AND the connection it
-  /// was started for — a listing that lands after a switch (or a reconnect)
-  /// is dropped rather than shown as the new conversation's files. The
-  /// drawer re-runs this whenever the open conversation changes.
+  /// Bound to the conversation AND the connection it was started for — a
+  /// listing that lands after a switch (or a reconnect) is dropped rather
+  /// than shown as the new conversation's files. The drawer re-runs this
+  /// whenever the open conversation changes.
   public func refreshFiles(executable: URL) async {
     guard !isTerminating, let id = sessionInfo?.sessionID else { return }
     let generation = connectionGeneration
@@ -410,8 +410,8 @@ extension ChatModel {
   }
 
   /// Downloads `file` from the conversation it was listed for, and only
-  /// while that conversation is still the open one (review C5): a row from a
-  /// stale listing must never be fetched as a file of another conversation.
+  /// while that conversation is still the open one: a row from a stale
+  /// listing must never be fetched as a file of another conversation.
   public func download(file: ConversationFile, to destination: URL, executable: URL) async {
     guard !isTerminating, let id = sessionFilesConversationID, id == sessionInfo?.sessionID,
       sessionFiles.contains(where: { $0.id == file.id })

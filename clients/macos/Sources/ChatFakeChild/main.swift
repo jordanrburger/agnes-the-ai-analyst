@@ -14,10 +14,10 @@ private func printLine(_ json: String) {
   write(Data((json + "\n").utf8), to: FileHandle.standardOutput)
 }
 
-/// Deferred wave, section A, D2: `chat sessions pin|unpin|rename|archive|
-/// unarchive --json` return the MINIMAL real shape — `{"id", "pinned"}`
-/// (`app/api/chat.py:415`), `{"id", "title"}` (`:473`), `{"id", "archived"}`
-/// (`:654`), verified read-only — never a full conversation row.
+/// `chat sessions pin|unpin|rename|archive| unarchive --json` return the
+/// MINIMAL real shape — `{"id", "pinned"}` (`app/api/chat.py:415`), `{"id",
+/// "title"}` (`:473`), `{"id", "archived"}` (`:654`), verified read-only —
+/// never a full conversation row.
 /// `AgnesCLIOutputParser.parseConversationRow` reads every field optionally
 /// via `JSONValue`, so this stays a decode-compatible superset shrunk to
 /// what the server actually sends; a caller must not assume `title`/
@@ -37,9 +37,10 @@ private let err = FileHandle.standardError
 private let allArguments = Array(CommandLine.arguments.dropFirst())
 private let mode = allArguments.first ?? ""
 
-// MARK: - One-shot `--json` command fixtures (Task 12 fix round 1, C1)
+// MARK: - One-shot `--json` command fixtures
 //
-// The coordinator's ruling: no test may spawn a real `agnes` binary. These
+// These one-shot cases need no real `agnes` binary (only the env-gated
+// `RealCLIContractTests` and `--jsonl` integration test use one). These
 // cases let `ChatFakeChildOneShotCommandTests` (ChatIntegrationTests.swift)
 // drive the REAL `AgnesCLIClient` over the REAL `SystemAgnesCLIProcessRunner`
 // — a genuine subprocess, real argument arrays, real stdout capture, real
@@ -48,7 +49,7 @@ private let mode = allArguments.first ?? ""
 // builders send (see `Services/AgnesCLIProviding.swift`) and prints one JSON
 // body, then exits 0.
 //
-// Provenance (C2): every shape below that a companion CLI/server file could
+// Provenance: every shape below that a companion CLI/server file could
 // confirm was checked, read-only, against `pd-desktop-web-ia-parity`
 // (`cli/commands/{library,chat,auth,search,agent}.py`) — the branch that
 // implements this desktop build's CLI dependency (spec 8,
@@ -110,11 +111,11 @@ if !allArguments.isEmpty {
     exit(0)
 
   case let args where args.first == "library" && args.count >= 4 && args[1] == "show":
-    // Deferred wave, section A: `cli/commands/library.py:170-201`
-    // (`library_show`) prints the NESTED `{"row": ..., "detail": ...,
-    // "access": ...}` shape (verified read-only against
-    // `pd-desktop-web-ia-parity`'s `app/api/library.py:360-383`, whose
-    // `get_library_item` returns exactly this). `LibraryDetail.init(from:)`
+    // `cli/commands/library.py:170-201` (`library_show`) prints the NESTED
+    // `{"row": ..., "detail": ..., "access": ...}` shape (verified
+    // read-only against `pd-desktop-web-ia-parity`'s
+    // `app/api/library.py:360-383`, whose `get_library_item` returns
+    // exactly this). `LibraryDetail.init(from:)`
     // (`Models/LibraryModels.swift`) now decodes that nested shape — this
     // fixture is the real one, not a decoder-shaped stand-in.
     printLine(#"""
@@ -128,10 +129,9 @@ if !allArguments.isEmpty {
     exit(0)
 
   case let args where args.first == "library" && args.count >= 4 && (args[1] == "add" || args[1] == "remove"):
-    // Deferred wave, section A: `cli/commands/library.py:203-238`
-    // (`_membership`) prints `{"row": {...}}` (verified read-only). This is
-    // the real shape now — `AgnesCLIOutputParser.parseLibraryRow` unwraps
-    // `row`.
+    // `cli/commands/library.py:203-238` (`_membership`) prints `{"row":
+    // {...}}` (verified read-only). This is the real shape now —
+    // `AgnesCLIOutputParser.parseLibraryRow` unwraps `row`.
     let member = args[1] == "add"
     printLine(#"""
       {"row": {"key": "data_package:web", "kind": "data_package", "id": "web", "name": "Web sessions",
@@ -148,9 +148,9 @@ if !allArguments.isEmpty {
     // `rows = resp.json().get("data", [])`, then `json.dumps(rows)` — a BARE
     // array (the CLI already unwraps `data`), matching both
     // `AgnesCLIOutputParser.parseAgents`'s `value.arrayValue` expectation
-    // AND (deferred wave, section A) `parseAgentCards`'s
-    // `AgentCardEnvelope`, which now decodes a bare array too — the
-    // `agentCards()` gap this fixture used to leave open is closed.
+    // AND `parseAgentCards`'s `AgentCardEnvelope`, which now decodes a bare
+    // array too — the `agentCards()` gap this fixture used to leave open is
+    // closed.
     printLine(#"""
       [{"id": "a_1", "slug": "revenue", "name": "Revenue analyst"},
        {"id": "a_3", "slug": "insights", "name": "Insights"}]
@@ -158,25 +158,25 @@ if !allArguments.isEmpty {
     exit(0)
 
   case let args where args.first == "search":
-    // Deferred wave, section A: the real `/api/knowledge/search` —
-    // `cli/commands/search.py:65-72` (`typer.echo(json_lib.dumps(body))`
-    // where `body = api_get_json("/api/knowledge/search", q=query, k=k)`)
-    // and `app/api/knowledge_search.py:315` — returns a FLAT
-    // `{"query": ..., "results": [...], "retrieval": ...}`. `SearchResponse`
+    // The real `/api/knowledge/search` — `cli/commands/search.py:65-72`
+    // (`typer.echo(json_lib.dumps(body))` where `body =
+    // api_get_json("/api/knowledge/search", q=query, k=k)`) and
+    // `app/api/knowledge_search.py:315` — returns a FLAT `{"query": ...,
+    // "results": [...], "retrieval": ...}`. `SearchResponse`
     // (`Models/SearchModels.swift`) now decodes that flat shape directly and
-    // groups locally for the popover; this fixture carries a `table` row,
-    // a `chunk` row and a `plugin` row, real `results[]` shapes
+    // groups locally for the popover; this fixture carries a `table` row, a
+    // `chunk` row and a `plugin` row, real `results[]` shapes
     // `src/search/unified.py`'s `_table_scores`/`_plugin_scores` and
     // `src/ingest/retrieval.py`'s chunk result dict build.
     //
-    // Final review, I6: server Task 10 landed a per-result `open` field
-    // (`app/api/knowledge_search.py::_open_route`, verified read-only) —
-    // exactly one of `native`/`path`. `table`/`chunk` never get a native
-    // destination (`_NATIVE_SEARCH_KINDS` is `plugin`-only today), so their
-    // `open` is `{"path": ...}` (`_result_web_path`'s own branches); the
-    // `plugin` row's `open` is the one native case,
-    // `{"native": {"destination": "library", "key": "plugin:<marketplace_id>/<name>"}}`
-    // — the same `"<kind>:<id>"` shape a Library row's own `key` carries.
+    // Server Task 10 landed a per-result `open` field
+    // (`app/api/knowledge_search.py::_open_route`, verified read-only) — exactly one of
+    // `native`/`path`. `table`/`chunk` never get a native destination
+    // (`_NATIVE_SEARCH_KINDS` is `plugin`-only today), so their `open` is `{"path":
+    // ...}` (`_result_web_path`'s own branches); the `plugin` row's `open` is the one
+    // native case, `{"native": {"destination": "library", "key":
+    // "plugin:<marketplace_id>/<name>"}}` — the same `"<kind>:<id>"` shape a Library
+    // row's own `key` carries.
     printLine(#"""
       {"query": "crm", "retrieval": "hybrid", "results": [
         {"type": "table", "table_id": "crm", "name": "CRM", "description": "Customer accounts.",
@@ -194,11 +194,11 @@ if !allArguments.isEmpty {
     exit(0)
 
   case ["chat", "suggestions", "--json"]:
-    // Verified against `cli/commands/chat.py:162-183` (`chat_suggestions`):
-    // server body verbatim, matching `Fixtures/handauthored_chat_suggestions.json`.
-    // Final review, M2: `description` is a real field
-    // (`app/chat/suggestions.py::build_suggestions`), previously omitted here
-    // as "additive" — included now that the desktop decodes it.
+    // Verified against `cli/commands/chat.py:162-183` (`chat_suggestions`): server
+    // body verbatim, matching `Fixtures/handauthored_chat_suggestions.json`.
+    // `description` is a real field (`app/chat/suggestions.py::build_suggestions`),
+    // previously omitted here as "additive" — included now that the desktop decodes
+    // it.
     printLine(#"""
       {"items": [
         {"id": "who-has-access:data_package:crm", "label": "Who has access to which data?", "icon": "users",
@@ -246,11 +246,11 @@ if !allArguments.isEmpty {
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
     && args.count >= 3 && args[2] == "files":
-    // Deferred wave, section A, D1: `app/api/chat_session_files.py:345-357`'s
+    // `app/api/chat_session_files.py:345-357`'s
     // `SessionFileEntry`/`SessionFilesResponse` (verified read-only) is
     // `{"files": [{path, name, size_bytes, modified_at}], "truncated",
-    // "source", "supported"}` — never `{"items": [...]}`, and no file
-    // carries a `group`. `ConversationFile.init(from:)`
+    // "source", "supported"}` — never `{"items": [...]}`, and no file carries
+    // a `group`. `ConversationFile.init(from:)`
     // (`Models/ConversationCommandModels.swift`) now decodes exactly this.
     printLine(#"""
       {"files": [
@@ -345,15 +345,14 @@ case "ignore-sigterm":
 
 case "descendant-holds-pipe":
   // This process exits normally, but a descendant it spawns inherits fd 1/2
-  // and keeps them open — the runner's read end must never see EOF from
-  // this alone. Exercises the spec's "a descendant holding the pipe" case
-  // (final review, finding 2): `.processExited` must still arrive, bounded
-  // by the runner's own post-exit drain timer, not by this descendant ever
-  // closing anything. `fork()` is unavailable when Foundation is linked (the
-  // runtime is not fork-safe past that point) — spawning `/bin/sleep`
-  // through `Process`, with `standardOutput`/`standardError` left unset so
-  // it inherits this process's own (the runner's pipes), is the supported
-  // equivalent.
+  // and keeps them open — the runner's read end must never see EOF from this
+  // alone. Exercises the spec's "a descendant holding the pipe" case:
+  // `.processExited` must still arrive, bounded by the runner's own
+  // post-exit drain timer, not by this descendant ever closing anything.
+  // `fork()` is unavailable when Foundation is linked (the runtime is not
+  // fork-safe past that point) — spawning `/bin/sleep` through `Process`,
+  // with `standardOutput`/`standardError` left unset so it inherits this
+  // process's own (the runner's pipes), is the supported equivalent.
   write(Data("{\"type\":\"HELLO\",\"op_id\":null,\"protocol\":1,\"cli_version\":\"x\",\"capabilities\":[\"send\",\"cancel\",\"exit\"],\"limits\":{}}\n".utf8), to: out)
   write(Data("{\"type\":\"CLI_EXIT\",\"op_id\":null,\"reason\":\"exit\",\"exit_code\":0,\"session_id\":\"s1\"}\n".utf8), to: out)
   let holder = Process()

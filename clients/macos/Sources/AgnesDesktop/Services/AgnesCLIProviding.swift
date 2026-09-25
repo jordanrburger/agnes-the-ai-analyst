@@ -21,10 +21,10 @@ public protocol AgnesCLIProviding: Sendable {
   func listChatSessions(
     executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
   ) async throws -> [ConversationRow]
-  /// Deferred wave, B3: same call, but surfaces the server's `next_cursor`
-  /// for a caller that pages ("Load more" — `ChatsBrowseModel`).
-  /// `listChatSessions` above stays the simple form for callers that only
-  /// ever want one page merged locally (the rail, the dashboard).
+  /// Same call, but surfaces the server's `next_cursor` for a caller that
+  /// pages ("Load more" — `ChatsBrowseModel`). `listChatSessions` above
+  /// stays the simple form for callers that only ever want one page merged
+  /// locally (the rail, the dashboard).
   func listChatSessionsPage(
     executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
   ) async throws -> ConversationPage
@@ -47,8 +47,8 @@ public protocol AgnesCLIProviding: Sendable {
   // Chat surfaces (spec 5.3, 5.4)
   func chatSuggestions(executable: URL) async throws -> [ChatSuggestion]
   func conversationFiles(executable: URL, conversationID: String) async throws -> [ConversationFile]
-  /// Final review, M5: same call, also surfacing whether the listing was
-  /// truncated server-side (`SessionFilesResponse.truncated`) —
+  /// Same call, also surfacing whether the listing was truncated
+  /// server-side (`SessionFilesResponse.truncated`) —
   /// `conversationFiles` above stays the simple form for callers that
   /// never needed the flag.
   func conversationFilesPage(executable: URL, conversationID: String) async throws
@@ -73,10 +73,10 @@ public protocol AgnesCLIProviding: Sendable {
 }
 
 extension AgnesCLIProviding {
-  /// Fix round 1, Minor 5: the one place `version(executable:)`'s raw text
-  /// crosses into `AgnesCLIVersion`/`CLIRequirements`, so a change to the
-  /// CLI's `--version` banner is exercised by a test that runs the real
-  /// string through both parses, not just literals fed to
+  /// The one place `version(executable:)`'s raw text crosses into
+  /// `AgnesCLIVersion`/`CLIRequirements`, so a change to the CLI's
+  /// `--version` banner is exercised by a test that runs the real string
+  /// through both parses, not just literals fed to
   /// `AgnesCLIVersion.init?(_:)` directly. `nil` (an unparsable banner) is
   /// the same "not satisfied" signal `CLIRequirements.isSatisfied` already
   /// treats as too old.
@@ -246,8 +246,8 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     return try AgnesCLIOutputParser.parseChatSessions(output.standardOutput)
   }
 
-  /// Deferred wave, B3: identical call, decoded with `next_cursor`
-  /// preserved — see the protocol doc comment.
+  /// Identical call, decoded with `next_cursor` preserved — see
+  /// the protocol doc comment.
   public func listChatSessionsPage(
     executable: URL, scope: ChatSessionScope = .active, limit: Int? = nil, cursor: String? = nil
   ) async throws -> ConversationPage {
@@ -300,14 +300,14 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     if let term = query.query?.trimmingCharacters(in: .whitespacesAndNewlines), !term.isEmpty {
       arguments += ["--query", term]
     }
-    // Final review, C3: `cli/commands/library.py`'s `--filter` is a
-    // repeatable `list[str]` option, forwarded verbatim as repeated query
-    // params — never comma-separated. A joined value like
-    // `"kind=plugin,not_added"` is read whole as the kind
-    // (`"plugin,not_added"`), which `_validate_filter_token` does not
-    // recognize, so ticking a kind AND "Not added yet" together turned a
-    // working list into a hard error. One `--filter <token>` pair per
-    // filter, sorted for a deterministic argument array.
+    // `cli/commands/library.py`'s `--filter` is a repeatable `list[str]`
+    // option, forwarded verbatim as repeated query params — never
+    // comma-separated. A joined value like `"kind=plugin,not_added"` is
+    // read whole as the kind (`"plugin,not_added"`), which
+    // `_validate_filter_token` does not recognize, so ticking a kind AND
+    // "Not added yet" together turned a working list into a hard error.
+    // One `--filter <token>` pair per filter, sorted for a deterministic
+    // argument array.
     for filter in query.filters.sorted(by: { $0.cliValue < $1.cliValue }) {
       arguments += ["--filter", filter.cliValue]
     }
@@ -368,16 +368,16 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     return try AgnesCLIOutputParser.parseConversationFilesPage(output.standardOutput)
   }
 
-  /// Final review, I5: `cli/commands/chat.py::chat_sessions_files_download`
-  /// refuses with the typed error `file_exists` when `destination` already
-  /// exists and `--force` was not passed. Always sent here — the
-  /// `NSSavePanel` the desktop drives `destination` from has already asked
-  /// the user to confirm replacing an existing file (verified: a save
-  /// panel does not return `.OK` for an existing path without that
-  /// confirmation), so this call site's own consent step already happened;
-  /// forwarding `--force` unconditionally is what makes it actually take
-  /// effect instead of failing with CLI advice ("Use --force…") a GUI user
-  /// has no way to act on.
+  /// `cli/commands/chat.py::chat_sessions_files_download` refuses with the
+  /// typed error `file_exists` when `destination` already exists and
+  /// `--force` was not passed. Always sent here — the `NSSavePanel` the
+  /// desktop drives `destination` from has already asked the user to
+  /// confirm replacing an existing file (verified: a save panel does not
+  /// return `.OK` for an existing path without that confirmation), so this
+  /// call site's own consent step already happened; forwarding `--force`
+  /// unconditionally is what makes it actually take effect instead of
+  /// failing with CLI advice ("Use --force…") a GUI user has no way to act
+  /// on.
   public func downloadConversationFile(
     executable: URL, conversationID: String, fileID: String, to destination: URL
   ) async throws {
@@ -394,9 +394,8 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   /// takes that rendering verbatim and the layout keeps one owner. The
   /// `--json` messages are available separately for structured use.
   ///
-  /// Fix round 1, Minor 3: spec 5.3 also says the transcript is "never
-  /// capped", but this call still goes through the shared
-  /// `run(executable:arguments:)` and its
+  /// Spec 5.3 also says the transcript is "never capped", but this call still
+  /// goes through the shared `run(executable:arguments:)` and its
   /// `SystemAgnesCLIProcessRunner.defaultStandardOutputLimit` (8 MiB) stdout
   /// guard like every other command. That is an intentional desktop-side
   /// ceiling, not an oversight: a transcript exceeding it fails cleanly with
@@ -641,7 +640,7 @@ enum AgnesCLIOutputParser {
     try decode(ConversationFileEnvelope.self, from: text).files
   }
 
-  /// Final review, M5: same decode, also surfacing `truncated`.
+  /// Same decode, also surfacing `truncated`.
   static func parseConversationFilesPage(_ text: String) throws -> ConversationFilesPage {
     let envelope = try decode(ConversationFileEnvelope.self, from: text)
     return ConversationFilesPage(files: envelope.files, truncated: envelope.truncated)
@@ -815,19 +814,18 @@ enum AgnesCLIOutputParser {
 
   /// `agnes chat sessions --json` prints either the legacy bare array of
   /// server rows, or (spec 5.3) the paged `{"sessions": [...], "next_cursor":
-  /// ...}` shape once `--limit`/`--cursor` is in play. Fix round 1,
-  /// Important 2: `next_cursor` is not yet surfaced to the caller — this
-  /// method's return type stays `[ConversationRow]` until a later task wires
-  /// paging through to a caller that needs it — but either wire shape parses
-  /// without throwing.
+  /// ...}` shape once `--limit`/`--cursor` is in play. `next_cursor` is not
+  /// yet surfaced to the caller — this method's return type stays
+  /// `[ConversationRow]` until a later task wires paging through to a caller
+  /// that needs it — but either wire shape parses without throwing.
   static func parseChatSessions(_ text: String) throws -> [ConversationRow] {
     try parseChatSessionsPage(text).rows
   }
 
-  /// Deferred wave, B3: same wire tolerance as `parseChatSessions` (a bare
-  /// array, or the paged `{"sessions": [...], "next_cursor": ...}` shape),
-  /// but also surfaces `next_cursor` — `nil` for the bare-array shape,
-  /// since that CLI has nothing more to page through.
+  /// Same wire tolerance as `parseChatSessions` (a bare array, or the
+  /// paged `{"sessions": [...], "next_cursor": ...}` shape), but also
+  /// surfaces `next_cursor` — `nil` for the bare-array shape, since that
+  /// CLI has nothing more to page through.
   static func parseChatSessionsPage(_ text: String) throws -> ConversationPage {
     let value: JSONValue
     do {
@@ -864,11 +862,11 @@ enum AgnesCLIOutputParser {
   }
 
   /// `agnes agent list --json` prints the `data` array of `GET /api/v1/agents`.
-  /// Final review, M3: `parseAgentCards` (below via `AgentCardEnvelope`)
-  /// tolerates both the real bare array and a `{"data": [...]}` envelope;
-  /// this used to hard-require the bare array for the exact same command
-  /// (`agent list --json`) — one CLI response, two different tolerances
-  /// depending which caller reads it. Now shares the same tolerance.
+  /// `parseAgentCards` (below via `AgentCardEnvelope`) tolerates both the real
+  /// bare array and a `{"data": [...]}` envelope; this used to hard-require the
+  /// bare array for the exact same command (`agent list --json`) — one CLI
+  /// response, two different tolerances depending which caller reads it. Now
+  /// shares the same tolerance.
   static func parseAgents(_ text: String) throws -> [AgentRow] {
     let value: JSONValue
     do {

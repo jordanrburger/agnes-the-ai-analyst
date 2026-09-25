@@ -35,10 +35,9 @@ struct DesktopSettingsView: View {
       .frame(maxWidth: .infinity, alignment: .topLeading)
     }
     .background(AgnesTheme.canvas)
-    // Round 1, Important 2 (ruling): a path change while Chat is connected
-    // must not leave the live child silently running the old executable —
-    // disconnect it and let the Chat screen's own reconnect banner explain
-    // why.
+    // A path change while Chat is connected must not leave the live child
+    // silently running the old executable — disconnect it and let the Chat
+    // screen's own reconnect banner explain why.
     .onChange(of: app.preferredExecutablePath) { _, _ in
       Task { await chat.handleExecutablePathChanged() }
     }
@@ -121,10 +120,10 @@ struct DesktopSettingsView: View {
   }
 
   /// Spec 3.6/3.8: name, email, instance web URL and Sign out — reachable
-  /// from Desktop settings as well as the user menu. Fix round 1, Minor 2:
-  /// this screen is explicitly reachable "before the CLI is configured or
-  /// signed in" (spec 3.6), so the signed-out case gets its own affordance
-  /// rather than silently rendering nothing.
+  /// from Desktop settings as well as the user menu. This screen is
+  /// explicitly reachable "before the CLI is configured or signed in"
+  /// (spec 3.6), so the signed-out case gets its own affordance rather
+  /// than silently rendering nothing.
   @ViewBuilder
   private var accountCard: some View {
     VStack(alignment: .leading, spacing: 13) {

@@ -70,7 +70,7 @@ final class ChatModelTests: XCTestCase {
   }
 
   /// Like `waitForRecords`, but deliberately does NOT await a pending
-  /// throttled flush — used by the round 1 teardown tests, which exist
+  /// throttled flush — used by the teardown tests, which exist
   /// specifically to prove that tearing down the connection (not the 30 Hz
   /// timer) is what settles a delta still sitting in the buffer.
   private func waitUntilAppliedRecordCountOnly(
@@ -239,13 +239,13 @@ final class ChatModelTests: XCTestCase {
     XCTAssertNotNil(activity.last?.raw)
   }
 
-  /// Final review, finding 4: `appendActivity` must retain the payload
-  /// exactly as decoded, never a pretty-printed `String` computed on arrival.
-  /// Comparing against the `JSONValue` built straight from the wire text (not
-  /// against any formatted string) is what would catch a regression back to
-  /// `raw: raw?.prettyPrinted` — that eager call is on the main actor,
-  /// synchronous, and for `HELLO.limits.event_payload_bytes`-sized payloads
-  /// (up to 4 MiB) is exactly the cost this fix removes.
+  /// `appendActivity` must retain the payload exactly as decoded, never a
+  /// pretty-printed `String` computed on arrival. Comparing against the
+  /// `JSONValue` built straight from the wire text (not against any formatted
+  /// string) is what would catch a regression back to `raw:
+  /// raw?.prettyPrinted` — that eager call is on the main actor, synchronous,
+  /// and for `HELLO.limits.event_payload_bytes`-sized payloads (up to 4 MiB)
+  /// is exactly the cost this fix removes.
   func testToolCallResultIsStoredAsTheRawDecodedValueNeverPrePrettyPrinted() async throws {
     await connect()
     try await startTurn()
@@ -498,10 +498,10 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(model.turn, .idle)
     XCTAssertEqual(model.currentState.draft, "ping", "a rejected send returns its text to the composer")
     let userItem = try XCTUnwrap(model.currentState.items.last(where: { $0.kind == .user }))
-    // Fix round 1, Minor 4: `session_uncertain` means the previous request
-    // MAY STILL BE RUNNING — the opposite of "could not accept that
-    // message" — so it gets no inline tag at all; `executionMayContinue`'s
-    // own uncertainty banner is the truthful indicator for this case.
+    // `session_uncertain` means the previous request MAY STILL BE RUNNING
+    // — the opposite of "could not accept that message" — so it gets no
+    // inline tag at all; `executionMayContinue`'s own uncertainty banner
+    // is the truthful indicator for this case.
     XCTAssertFalse(
       userItem.tags.contains(Vocabulary.chatSendRejected),
       "session_uncertain must not read as a flat rejection: \(userItem.tags)")
@@ -538,9 +538,9 @@ final class ChatModelTests: XCTestCase {
     XCTAssertTrue(
       model.currentState.items.contains { $0.tags.contains(Vocabulary.chatSendRejected) })
     XCTAssertEqual(model.currentState.draft.count, 64)
-    // Fix round 1, Minor 7: pins that the raw wire code still survives
-    // SOMEWHERE (the activity feed) now that the inline tag no longer
-    // carries it — the diagnostic path, not merely the user-facing one.
+    // Pins that the raw wire code still survives SOMEWHERE (the
+    // activity feed) now that the inline tag no longer carries it — the
+    // diagnostic path, not merely the user-facing one.
     XCTAssertTrue(
       model.currentState.items.contains { $0.text.contains("bad_request") },
       "the raw code must still reach the activity feed")
@@ -721,8 +721,8 @@ final class ChatModelTests: XCTestCase {
     // race, since `transition()` cannot cancel network I/O already in
     // flight. Exactly how many real connection attempts a given burst costs
     // before settling on the final coalesced target is an implementation
-    // detail this test does not pin down (Minor 8) — answer every attempt,
-    // in order, always as "C", until the coordinator stops asking for more.
+    // detail this test does not pin down — answer every attempt, in order,
+    // always as "C", until the coordinator stops asking for more.
     for attempt in 1...3 {
       await runner.waitUntilStartCount(atLeast: attempt)
       guard runner.startCount >= attempt else { break }
@@ -741,17 +741,17 @@ final class ChatModelTests: XCTestCase {
     XCTAssertTrue(model.isConnected, "a stale CLI_EXIT must not tear down the live connection")
   }
 
-  /// Task 8 carried fix (Task 7 review, N2): `transition(_:)` now sets
-  /// `isTransitioning` itself, synchronously, before it ever creates the
-  /// coordinator `Task` — rather than from inside that `Task`'s own body,
-  /// an independently scheduled unit of work. This is a characterization
-  /// test of the observable contract (the flag rises once a transition is
-  /// requested and falls once it settles); the exact "before the scheduler
-  /// gives the coordinator Task its first turn" guarantee the fix provides
-  /// is a property of where the assignment sits in `transition(_:)`'s own
-  /// source, verified by reading that method, not by a scheduler-order
-  /// assertion here (no fixed number of yields reliably distinguishes the
-  /// two orderings under this runtime).
+  /// `transition(_:)` now sets `isTransitioning` itself, synchronously,
+  /// before it ever creates the coordinator `Task` — rather than from
+  /// inside that `Task`'s own body, an independently scheduled unit of
+  /// work. This is a characterization test of the observable contract (the
+  /// flag rises once a transition is requested and falls once it settles);
+  /// the exact "before the scheduler gives the coordinator Task its first
+  /// turn" guarantee the fix provides is a property of where the
+  /// assignment sits in `transition(_:)`'s own source, verified by reading
+  /// that method, not by a scheduler-order assertion here (no fixed number
+  /// of yields reliably distinguishes the two orderings under this
+  /// runtime).
   func testIsTransitioningRisesForTheWholeTransitionAndFallsOnceItSettles() async {
     model.conversations = [ConversationRow(id: "A", agentID: "a1")]
     XCTAssertFalse(model.isTransitioning)
@@ -789,9 +789,9 @@ final class ChatModelTests: XCTestCase {
       "detaching keeps the session and does not cancel the run")
   }
 
-  /// Task 3 review, Important 3: "New chat" must land on the empty chat
-  /// state — no conversation selected, no new CLI child spawned — after
-  /// gracefully disconnecting whatever was live, exactly like a normal
+  /// "New chat" must land on the empty chat state — no conversation
+  /// selected, no new CLI child spawned — after gracefully
+  /// disconnecting whatever was live, exactly like a normal
   /// `select`/`openNew` transition would.
   func testBeginNewConversationClearsSelectionAndDisconnectsGracefully() async {
     await connect()
@@ -916,12 +916,12 @@ final class ChatModelTests: XCTestCase {
     XCTAssertFalse(model.isConnected)
   }
 
-  /// Round 1, Important 2 (ruling): changing the CLI path in Settings while
-  /// a conversation is connected must disconnect it gracefully (never kill a
-  /// running turn) and leave a reconnect notice behind — the same
-  /// `lastDisconnection` banner an unexpected drop already shows, complete
-  /// with its "Reconnect" button — rather than silently leaving the live
-  /// child running against the path Settings no longer shows as selected.
+  /// Changing the CLI path in Settings while a conversation is connected
+  /// must disconnect it gracefully (never kill a running turn) and leave a
+  /// reconnect notice behind — the same `lastDisconnection` banner an
+  /// unexpected drop already shows, complete with its "Reconnect" button —
+  /// rather than silently leaving the live child running against the path
+  /// Settings no longer shows as selected.
   func testHandleExecutablePathChangedDisconnectsGracefullyAndLeavesAReconnectNotice() async throws {
     await connect()
 
@@ -1010,7 +1010,7 @@ final class ChatModelTests: XCTestCase {
       1)
   }
 
-  // MARK: delta coalescing and teardown (round 1)
+  // MARK: delta coalescing and teardown
 
   func testSeveralDeltasWithinOneThrottleWindowPublishAsOneRevisionBump() async throws {
     await connect()

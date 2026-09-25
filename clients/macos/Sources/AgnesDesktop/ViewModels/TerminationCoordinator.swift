@@ -10,7 +10,7 @@ import Foundation
 final class TerminationCoordinator {
   private let chat: ChatModel
   private let runs: AppModel
-  /// Review C6: every one-shot CLI runner in the app. Production passes
+  /// Every one-shot CLI runner in the app. Production passes
   /// `CLIProcessRegistry.shared`; the default is a fresh, empty registry so
   /// a test's simulated quit never latches the shared one.
   private let processes: CLIProcessRegistry
@@ -26,12 +26,12 @@ final class TerminationCoordinator {
   /// accounts for its own worst case in full.
   static let deadlineMargin: TimeInterval = 2
 
-  /// Re-review round 2, Important 2: a single deadline for the WHOLE quit,
-  /// not just `ChatShutdownGate`'s own escalation. `chat.disconnect(_:)`
-  /// first awaits any in-flight `transitionTask` before running its own
-  /// shutdown, and that task can itself be a `detach()` (one full graceful
-  /// shutdown, `ChatShutdownEnvelope.worstCase`) followed by a `launch(_:)`
-  /// whose `controller.start()` can hang for the full
+  /// A single deadline for the WHOLE quit, not just `ChatShutdownGate`'s
+  /// own escalation. `chat.disconnect(_:)` first awaits any in-flight
+  /// `transitionTask` before running its own shutdown, and that task can
+  /// itself be a `detach()` (one full graceful shutdown,
+  /// `ChatShutdownEnvelope.worstCase`) followed by a `launch(_:)` whose
+  /// `controller.start()` can hang for the full
   /// `ChatSessionController.defaultStartupTimeout` before its own
   /// `.failed`-path reap runs. Two mutually exclusive worst paths follow
   /// that first wait:
@@ -64,28 +64,28 @@ final class TerminationCoordinator {
     guard !started else { return }
     started = true
 
-    // Fix round 1, Critical 1: latch `chat`'s terminal flag synchronously,
-    // before anything below suspends — including before the `Task {}` is
-    // even created. A conversation switch requested any time after this
-    // line, however that request is scheduled relative to the `Task` below,
-    // is guaranteed to observe the latch and refuse to spawn a child.
+    // Latch `chat`'s terminal flag synchronously, before anything below
+    // suspends — including before the `Task {}` is even created. A
+    // conversation switch requested any time after this line, however that
+    // request is scheduled relative to the `Task` below, is guaranteed to
+    // observe the latch and refuse to spawn a child.
     chat.beginTerminating()
     // Same latch pattern, on the one-shot runs side (Task 9 deferred
     // Important): a run requested after termination has begun must never
     // spawn, whichever of `beginTerminating()`/the `Task` below runs first.
     runs.beginTerminating()
-    // Review C6: every other CLI child — Library, Agents, Chats, the
-    // dashboard, the account's sign-in — is refused from here on and the
-    // running ones are cancelled; the refresh timer stops synchronously
-    // through the registry's termination handler.
+    // Every other CLI child — Library, Agents, Chats, the dashboard, the
+    // account's sign-in — is refused from here on and the running ones
+    // are cancelled; the refresh timer stops synchronously through the
+    // registry's termination handler.
     processes.beginTerminating()
 
     Task {
-      // Re-review round 2, Important 1 + 2: the transition join, `disconnect`,
-      // AND the one-shot run's own cancellation now share ONE clock — moving
-      // `await runCancellation` inside `raceWithDeadline`'s operation closure
-      // (rather than awaiting it separately afterward, unbounded) is what
-      // makes the whole quit bounded rather than only the chat side of it.
+      // The transition join, `disconnect`, AND the one-shot run's own
+      // cancellation now share ONE clock — moving `await runCancellation`
+      // inside `raceWithDeadline`'s operation closure (rather than awaiting it
+      // separately afterward, unbounded) is what makes the whole quit bounded
+      // rather than only the chat side of it.
       let outcome = await Self.raceWithDeadline(seconds: self.deadline) {
         async let runCancellation: Void = self.runs.cancelForTermination()
         // Chat's discovery listings run on their own CLI client, so the
@@ -116,9 +116,9 @@ final class TerminationCoordinator {
     seconds: TimeInterval,
     operation: @escaping @Sendable () async -> ShutdownOutcome
   ) async -> ShutdownOutcome {
-    // Re-review round 2, Minor 3: reuses `ChatSessionRunner`'s
-    // `ResumeOnceBox` (widened to module visibility for exactly this) rather
-    // than keeping a second, independently-maintained verbatim copy.
+    // Reuses `ChatSessionRunner`'s `ResumeOnceBox` (widened to module
+    // visibility for exactly this) rather than keeping a second,
+    // independently-maintained verbatim copy.
     let box = ResumeOnceBox<ShutdownOutcome>()
     return await withCheckedContinuation { (continuation: CheckedContinuation<ShutdownOutcome, Never>) in
       box.arm(continuation)

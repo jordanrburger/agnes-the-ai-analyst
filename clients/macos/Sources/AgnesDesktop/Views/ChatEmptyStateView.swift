@@ -34,11 +34,11 @@ struct ChatEmptyStateView: View {
 
   private var header: some View {
     VStack(alignment: .leading, spacing: 6) {
-      // Task 7 review, Minor 10: `dashboard.now` (refreshed on every
-      // `refresh(executable:)`, including the spec 3.9 visibility timer),
-      // not a `Date()` read at body-evaluation time — a window left open
-      // across noon or 18:00 now re-evaluates the greeting on the same
-      // cadence everything else does.
+      // `dashboard.now` (refreshed on every `refresh(executable:)`,
+      // including the spec 3.9 visibility timer), not a `Date()` read at
+      // body-evaluation time — a window left open across noon or 18:00
+      // now re-evaluates the greeting on the same cadence everything else
+      // does.
       Text(ChatDashboardModel.greeting(for: dashboard.now, firstName: firstName))
         .font(.callout)
         .foregroundStyle(AgnesTheme.textSecondary)
@@ -86,8 +86,8 @@ struct ChatEmptyStateView: View {
             .buttonStyle(AgnesSecondaryButtonStyle())
           }
         }
-        // Fix round 1, Important 3: the empty (never the failed) result
-        // also carries a second line naming what to do instead.
+        // The empty (never the failed) result also carries a second
+        // line naming what to do instead.
         if let lede = dashboard.statusLede(brand: brand) {
           Text(lede)
             .font(.caption)
@@ -98,9 +98,9 @@ struct ChatEmptyStateView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  /// Fix round 1, Critical 1's ruling: a chip clicked here has no
-  /// conversation and no CLI child to send into — it opens a new one with
-  /// the account's default agent and sends the prompt once connected
+  /// A chip clicked here has no conversation and no
+  /// CLI child to send into — it opens a new one with the account's
+  /// default agent and sends the prompt once connected
   /// (`ChatModel.sendSuggestionFromEmptyState`), and is disabled with the
   /// gate reason while that is not yet possible (a transition already in
   /// flight, or no default agent known yet).
@@ -126,9 +126,9 @@ struct ChatEmptyStateView: View {
     .buttonStyle(.plain)
     .disabled(blockedReason != nil)
     .help(blockedReason ?? "")
-    // Final review, M2: the server's `description` field, surfaced as
-    // assistive detail — verbatim `chat_dashboard.js`'s own chip
-    // aria-label (`ChatSuggestion.accessibilityValue`).
+    // The server's `description` field, surfaced as assistive detail
+    // — verbatim `chat_dashboard.js`'s own chip aria-label
+    // (`ChatSuggestion.accessibilityValue`).
     .accessibilityValue(suggestion.accessibilityValue)
   }
 

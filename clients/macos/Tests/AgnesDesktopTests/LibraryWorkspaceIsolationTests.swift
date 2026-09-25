@@ -3,8 +3,8 @@ import XCTest
 
 @testable import AgnesDesktop
 
-/// External review S3: Library mutation, upload and detail completions
-/// across a workspace change or a newer selection.
+/// Library mutation, upload and detail completions across a workspace
+/// change or a newer selection.
 @MainActor
 final class LibraryWorkspaceIsolationTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
@@ -50,7 +50,7 @@ final class LibraryWorkspaceIsolationTests: XCTestCase {
       #"{"row": {"kind": "data_package", "id": "\#(id)", "name": "\#(id)"}, "detail": {}}"#)
   }
 
-  // MARK: - S3
+  // MARK: - Workspace changes
 
   /// An add started in workspace A lands after the switch to workspace B,
   /// whose list happens to hold a row with the same key.
@@ -168,7 +168,7 @@ final class LibraryWorkspaceIsolationTests: XCTestCase {
     XCTAssertEqual(library.detail?.detailId, "web", "the older answer must not replace the newer")
   }
 
-  // MARK: - C4: a superseded "Load more"
+  // MARK: - A superseded "Load more"
 
 
   func testARefreshOverlappingLoadMoreDoesNotDisablePaging() async throws {

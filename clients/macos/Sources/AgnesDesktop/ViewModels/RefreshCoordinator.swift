@@ -1,8 +1,7 @@
 import Foundation
 
 /// The clock `RefreshCoordinator`'s timer sleeps against — a protocol so a
-/// test can drive ticks on demand instead of waiting on the wall clock (Fix
-/// round 1, Important 2).
+/// test can drive ticks on demand instead of waiting on the wall clock.
 public protocol RefreshScheduling: Sendable {
   func sleep(_ seconds: TimeInterval) async
 }
@@ -42,7 +41,7 @@ public final class RefreshCoordinator: ObservableObject {
   /// The rail search's owner. Optional only so a test that does not care
   /// about search can leave it out; production always passes it.
   private let app: AppModel?
-  /// Review C6: once quitting began, no sweep may start and the timer stops.
+  /// Once quitting began, no sweep may start and the timer stops.
   private let processes: CLIProcessRegistry
   private let scheduler: any RefreshScheduling
   private var timerTask: Task<Void, Never>?
@@ -53,29 +52,28 @@ public final class RefreshCoordinator: ObservableObject {
   /// The `executableProvider` from the most recent `startTimer` call,
   /// stored even when that call's own signed-out guard turned it into a
   /// no-op — `ContentView`'s launch `.task` calls `startTimer`
-  /// unconditionally, so this is populated from app launch onward. Fix
-  /// round 3, R2-D2: what `onSignedIn` (below) restarts the timer with, so
-  /// an in-app sign-in resumes the same cadence a later app-activation
-  /// would have used, without needing its own copy of that closure.
+  /// unconditionally, so this is populated from app launch onward. What
+  /// `onSignedIn` (below) restarts the timer with, so an in-app sign-in
+  /// resumes the same cadence a later app-activation would have used,
+  /// without needing its own copy of that closure.
   private var lastExecutableProvider: (@MainActor () -> URL?)?
 
-  /// Fix round 1, Important 3: `refreshAll` no longer runs unboundedly
-  /// concurrently with itself. One sweep in flight, at most one more
-  /// reason recorded as pending (the latest coalesces over any earlier
-  /// one) — the same shape `ChatModel.transition(_:)` already uses with
+  /// `refreshAll` no longer runs unboundedly concurrently with itself.
+  /// One sweep in flight, at most one more reason recorded as pending
+  /// (the latest coalesces over any earlier one) — the same shape
+  /// `ChatModel.transition(_:)` already uses with
   /// `pendingTransition`/`transitionTask`.
   private var sweepTask: Task<Void, Never>?
   private var pendingSweep: (reason: Reason, executable: URL?)?
 
-  /// Deferred wave, B2: whether the app is currently active/visible —
-  /// `ContentView`'s become-active/resign-active/miniaturize/deminiaturize
-  /// handlers report it here via `setVisible(_:)` instead of each one
-  /// separately deciding whether to start or stop the timer. `startTimer`
-  /// checks this explicitly, so a caller that starts the timer for an
-  /// unrelated reason (`onSignedIn`, below) cannot accidentally start a
-  /// loop that keeps ticking while the window is backgrounded or
-  /// minimized — the guard lives with the timer, not with every call site
-  /// that might invoke it.
+  /// Whether the app is currently active/visible — `ContentView`'s
+  /// become-active/resign-active/miniaturize/deminiaturize handlers report
+  /// it here via `setVisible(_:)` instead of each one separately deciding
+  /// whether to start or stop the timer. `startTimer` checks this
+  /// explicitly, so a caller that starts the timer for an unrelated reason
+  /// (`onSignedIn`, below) cannot accidentally start a loop that keeps
+  /// ticking while the window is backgrounded or minimized — the guard
+  /// lives with the timer, not with every call site that might invoke it.
   private var isVisible = true
 
   /// Updates the visible/active flag `startTimer` guards on, and stops an
@@ -119,47 +117,46 @@ public final class RefreshCoordinator: ObservableObject {
 
   /// Subscribes to every callback spec 3.9 depends on.
   ///
-  /// Fix round 1, Critical 2: a workspace change invalidates every cache
-  /// IMMEDIATELY, synchronously, in this handler — never merely a flag
-  /// consumed by some later `refreshAll` call, which left old-workspace
-  /// data visible for a full sweep (and, if that sweep raced the switch,
-  /// let a fresh new-workspace fetch land only to be overwritten by the
-  /// NEXT sweep's drop).
+  /// A workspace change invalidates every cache IMMEDIATELY,
+  /// synchronously, in this handler — never merely a flag consumed by
+  /// some later `refreshAll` call, which left old-workspace data visible
+  /// for a full sweep (and, if that sweep raced the switch, let a fresh
+  /// new-workspace fetch land only to be overwritten by the NEXT sweep's
+  /// drop).
   ///
   /// A Library membership mutation refreshes only the Library and the
-  /// dashboard's suggestions (Fix round 1, Important 3 — spec 3.9 asks for
-  /// exactly this, not the six-command sweep every other reason runs).
+  /// dashboard's suggestions (spec 3.9 asks for exactly this, not the
+  /// six-command sweep every other reason runs).
   ///
   /// A delete on the Chats page is the desktop's OWN action — reconciled
-  /// silently via `reconcileLocallyDeletedConversation` (Fix round 1,
-  /// Important 6), never through the "deleted on the web" path. A rename
-  /// only ever updates a row `chat.conversations` already has (Fix round
-  /// 1, Minor 8) — an archived row renamed from the Chats page's archived
-  /// filter must not appear, newly inserted, at the top of the rail's
-  /// active list.
+  /// silently via `reconcileLocallyDeletedConversation`, never through
+  /// the "deleted on the web" path. A rename only ever updates a row
+  /// `chat.conversations` already has — an archived row renamed from the
+  /// Chats page's archived filter must not appear, newly inserted, at the
+  /// top of the rail's active list.
   public func attach() {
-    // Review C6: the quit stops the timer synchronously, before its next
-    // tick could start a sweep of six CLI commands.
+    // The quit stops the timer synchronously, before its next tick could
+    // start a sweep of six CLI commands.
     processes.onTerminating { [weak self] in self?.stopTimer() }
     account.onWorkspaceChanged = { [weak self] _ in
       self?.invalidateCaches()
     }
-    // Fix round 2, N2: sign-out is tied to the ACCOUNT's own state, not to
-    // any view's appear/disappear — `ContentView` never disappears for the
-    // signed-out state (it is swapped in inside the same body), so nothing
-    // else would ever stop this timer.
+    // Sign-out is tied to the ACCOUNT's own state, not to any view's
+    // appear/disappear — `ContentView` never disappears for the signed-out
+    // state (it is swapped in inside the same body), so nothing else would
+    // ever stop this timer.
     account.onSignedOut = { [weak self] in
       self?.stopTimer()
     }
-    // Fix round 3, R2-D2: the counterpart — nothing else restarts the timer
-    // after an in-app sign-in that never cost the window focus (no
+    // The counterpart — nothing else restarts the timer after an in-app
+    // sign-in that never cost the window focus (no
     // `didBecomeActiveNotification` follows a sign-in completed without
     // ever leaving the app), so the 60 s cadence could stay off for the
     // rest of the session. Reuses whichever `executableProvider` the most
-    // recent `startTimer` call was given (populated from app launch
-    // onward — `ContentView`'s launch `.task` calls `startTimer`
-    // unconditionally), falling back to `lastExecutable` for the
-    // vanishingly unlikely case `startTimer` was never called at all.
+    // recent `startTimer` call was given (populated from app launch onward
+    // — `ContentView`'s launch `.task` calls `startTimer` unconditionally),
+    // falling back to `lastExecutable` for the vanishingly unlikely case
+    // `startTimer` was never called at all.
     account.onSignedIn = { [weak self] in
       guard let self else { return }
       self.startTimer(
@@ -175,17 +172,17 @@ public final class RefreshCoordinator: ObservableObject {
     chats.onConversationRenamed = { [weak self] row in
       self?.spliceConversationUpdate(row)
     }
-    // Final review, I4: pin/unpin and archive/unarchive from the Chats page
-    // used to fire nothing at all, so the rail's Pinned/Recent sections
-    // (which read this exact array) went stale until the next timer tick —
-    // the same wiring `onConversationRenamed` already gets.
+    // Pin/unpin and archive/unarchive from the Chats page used to fire
+    // nothing at all, so the rail's Pinned/Recent sections (which read this
+    // exact array) went stale until the next timer tick — the same wiring
+    // `onConversationRenamed` already gets.
     chats.onConversationPinnedOrArchived = { [weak self] row in
       self?.spliceConversationUpdate(row)
     }
   }
 
-  /// Merges a mutation's real, minimal server row (final review, I4 —
-  /// see `ConversationRow.merging(_:)`) into `chat.conversations` in place,
+  /// Merges a mutation's real, minimal server row (see
+  /// `ConversationRow.merging(_:)`) into `chat.conversations` in place,
   /// then reconciles the currently open conversation against it. Shared by
   /// every `ChatsBrowseModel` mutation callback so a future one (there are
   /// only four verbs total) gets this splicing for free instead of a fifth
@@ -200,22 +197,21 @@ public final class RefreshCoordinator: ObservableObject {
 
   /// Starts the visible-while-active timer. Always stops any previous loop
   /// first, so calling this twice leaves exactly one loop running, never
-  /// two. `executableProvider` is read AGAIN on every tick (Fix round 1,
-  /// Minor 3) rather than captured once — a Settings CLI-path change while
-  /// the timer is running must not leave it refreshing against a binary
-  /// that is no longer the one selected.
+  /// two. `executableProvider` is read AGAIN on every tick rather than
+  /// captured once — a Settings CLI-path change while the timer is running
+  /// must not leave it refreshing against a binary that is no longer the
+  /// one selected.
   public func startTimer(executableProvider: @escaping @MainActor () -> URL?) {
     lastExecutableProvider = executableProvider
     stopTimer()
-    // Fix round 2, N2: a signed-out app must never even START the loop —
-    // every sweep it would run fails authentication. `attach()`'s
-    // `onSignedOut` handler stops an ALREADY-running loop the moment sign-out
-    // happens; this guard is what also keeps `ContentView`'s own launch
-    // `.task` (which calls this unconditionally) from starting one in the
-    // first place when the credential is already missing at launch.
-    // Deferred wave, B2: an explicit guard here, not just at every call
-    // site — `onSignedIn` (below) calls this too, and must not start a
-    // loop the app is not currently visible for.
+    // A signed-out app must never even START the loop — every sweep it would
+    // run fails authentication. `attach()`'s `onSignedOut` handler stops an
+    // ALREADY-running loop the moment sign-out happens; this guard is what
+    // also keeps `ContentView`'s own launch `.task` (which calls this
+    // unconditionally) from starting one in the first place when the
+    // credential is already missing at launch. An explicit guard here, not
+    // just at every call site — `onSignedIn` (below) calls this too, and must
+    // not start a loop the app is not currently visible for.
     guard account.state != .signedOut, isVisible, !processes.isTerminating else { return }
     timerTask = Task { [weak self] in
       while !Task.isCancelled {
@@ -228,18 +224,17 @@ public final class RefreshCoordinator: ObservableObject {
   }
 
   /// Stops the timer; called whenever the window is no longer visible
-  /// (the app resigning active, or the main window minimizing — Fix round
-  /// 1, Important 2) or the user is signed out (Fix round 2, N2). No
-  /// `NSWindow.occlusionState` observer exists, so an occluded-but-not-
-  /// minimized window (fully covered by another app) does not stop this
-  /// timer today.
+  /// (the app resigning active, or the main window minimizing) or the
+  /// user is signed out. No `NSWindow.occlusionState` observer exists, so
+  /// an occluded-but-not-minimized window (fully covered by another app)
+  /// does not stop this timer today.
   public func stopTimer() {
     timerTask?.cancel()
     timerTask = nil
   }
 
-  /// Drops every cached list — the chat directory (Fix round 1, Critical
-  /// 2) included, not just Library/Agents/Chats/the dashboard.
+  /// Drops every cached list — the chat directory included, not just
+  /// Library/Agents/Chats/the dashboard.
   public func invalidateCaches() {
     app?.invalidateWorkspace()
     library.invalidate()
@@ -256,15 +251,15 @@ public final class RefreshCoordinator: ObservableObject {
   /// `await coordinator.refreshAll(...)` never returns before ITS OWN
   /// request has been honoured.
   ///
-  /// Final review, M6 (deferred, documented rather than fixed): a later
-  /// `.mutation` overwriting a pending `.timer`/`.foreground` means
-  /// `runSweep`'s `.mutation` branch — library + dashboard only — can run
-  /// in place of what would have been a full sweep. Not incorrect (the
-  /// full sweep's own reason self-corrects on the next 60 s tick), but a
-  /// caller relying on THAT PARTICULAR pending sweep actually being full
-  /// would be surprised. A reason-merge rule (rank reasons, keep the
-  /// broadest pending one) would close this; not implemented because
-  /// nothing on this branch depends on the distinction today.
+  /// Deferred, documented rather than fixed: a later `.mutation`
+  /// overwriting a pending `.timer`/`.foreground` means `runSweep`'s
+  /// `.mutation` branch — library + dashboard only — can run in place of
+  /// what would have been a full sweep. Not incorrect (the full sweep's
+  /// own reason self-corrects on the next 60 s tick), but a caller
+  /// relying on THAT PARTICULAR pending sweep actually being full would
+  /// be surprised. A reason-merge rule (rank reasons, keep the broadest
+  /// pending one) would close this; not implemented because nothing on
+  /// this branch depends on the distinction today.
   public func refreshAll(reason: Reason, executable: URL?) async {
     guard !processes.isTerminating else { return }
     pendingSweep = (reason, executable)
@@ -296,8 +291,8 @@ public final class RefreshCoordinator: ObservableObject {
       // `announceWorkspaceIfChanged(nil)`.
       invalidateCaches()
     }
-    // Fix round 2, N2: a signed-out sweep would just run six commands that
-    // all fail authentication — never actually reached in practice since
+    // A signed-out sweep would just run six commands that all fail
+    // authentication — never actually reached in practice since
     // `attach()`'s `onSignedOut` handler stops the timer and `startTimer`
     // itself refuses to start one, but this is the backstop for any other
     // caller of `refreshAll` (a `didBecomeActiveNotification`, say, that
@@ -308,9 +303,9 @@ public final class RefreshCoordinator: ObservableObject {
     lastExecutable = executable
 
     if reason == .mutation {
-      // Fix round 1, Important 3: "a mutation triggers only the affected
-      // refreshes" — Library's own counts and the suggestions a Library
-      // change can affect, never the rail/agents/chats sweep.
+      // "a mutation triggers only the affected refreshes" — Library's
+      // own counts and the suggestions a Library change can affect,
+      // never the rail/agents/chats sweep.
       await library.refresh(executable: executable)
       await dashboard.refresh(executable: executable)
       return
@@ -318,15 +313,14 @@ public final class RefreshCoordinator: ObservableObject {
 
     await account.refresh(executable: executable)
     await chat.refreshConversations()
-    // External review C3: the composer's agent selector and the empty
-    // state's default agent read this roster; a workspace change empties it.
+    // The composer's agent selector and the empty state's default agent read
+    // this roster; a workspace change empties it.
     await chat.refreshAgentCards()
-    // Fix round 1, Critical 1: reconcile against a FRESH, unmerged `--all`
-    // fetch, never against `chat.conversations` (which `refreshConversations`
-    // just merged, deliberately retaining anything the listing didn't
-    // mention) — only an `--all` fetch can tell "archived" apart from
-    // "deleted", and only an unmerged one can prove "absent" rather than
-    // "not yet caught up".
+    // Reconcile against a FRESH, unmerged `--all` fetch, never against
+    // `chat.conversations` (which `refreshConversations` just merged,
+    // deliberately retaining anything the listing didn't mention) — only an
+    // `--all` fetch can tell "archived" apart from "deleted", and only an
+    // unmerged one can prove "absent" rather than "not yet caught up".
     if let rows = await chat.fetchAllConversationsForReconciliation(executable: executable) {
       chat.reconcileSelectedConversation(with: rows)
     }

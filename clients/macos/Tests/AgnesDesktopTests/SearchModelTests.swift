@@ -12,7 +12,7 @@ final class SearchModelTests: XCTestCase {
   /// and `app/api/knowledge_search.py:315` on `pd-desktop-web-ia-parity`
   /// (read-only). A `table` row, a `chunk` row and a `plugin` row — the
   /// three real `type` shapes exercised here, each carrying the server's
-  /// own `open` field (final review, I6, `app/api/knowledge_search.py::
+  /// own `open` field (`app/api/knowledge_search.py::
   /// _open_route`) rather than a client-derived path.
   func testSearchPopulatesGroupsAndClearsOnEmptyTerm() async throws {
     let cli = ChatTestCLI()
@@ -43,13 +43,12 @@ final class SearchModelTests: XCTestCase {
     XCTAssertNotNil(app.searchError)
   }
 
-  /// Final review, I6: the server computes `open` (`_open_route`) — a
-  /// `table`/`chunk` hit gets `{"path": ...}` (no native destination exists
-  /// for either kind, `_NATIVE_SEARCH_KINDS` is `plugin`-only today), and
-  /// the `plugin` hit gets the one real native case,
-  /// `{"native": {"destination": "library", "key": "plugin:<id>"}}` — which
-  /// must select the Library destination and stage
-  /// `pendingLibraryRowKey`, never open a browser link.
+  /// The server computes `open` (`_open_route`) — a `table`/`chunk` hit
+  /// gets `{"path": ...}` (no native destination exists for either kind,
+  /// `_NATIVE_SEARCH_KINDS` is `plugin`-only today), and the `plugin` hit
+  /// gets the one real native case, `{"native": {"destination": "library",
+  /// "key": "plugin:<id>"}}` — which must select the Library destination
+  /// and stage `pendingLibraryRowKey`, never open a browser link.
   func testResultsOpenAccordingToTheServersOpenField() async throws {
     let cli = ChatTestCLI()
     cli.searchResult = .success(
@@ -78,14 +77,14 @@ final class SearchModelTests: XCTestCase {
     XCTAssertEqual(app.pendingLibraryRowKey, "plugin:mkt_1/crm-helper")
   }
 
-  /// Residual round, N5: a native hit stages a browser fallback alongside
-  /// its Library key — `LibraryView` opens it only if the row turns out to
-  /// be absent from the loaded page. The plugin hit's own
-  /// `marketplace_id`/`slug` land on the exact curated marketplace page the
-  /// server's `_result_web_path` would compute for the same hit
-  /// (`app/api/knowledge_search.py`, verified read-only), never a guessed
-  /// route — and `openPendingLibraryFallback`/`discardPendingLibraryFallback`
-  /// are the only two ways it is consumed.
+  /// A native hit stages a browser fallback alongside its Library key —
+  /// `LibraryView` opens it only if the row turns out to be absent from the
+  /// loaded page. The plugin hit's own `marketplace_id`/`slug` land on the
+  /// exact curated marketplace page the server's `_result_web_path` would
+  /// compute for the same hit (`app/api/knowledge_search.py`, verified
+  /// read-only), never a guessed route — and
+  /// `openPendingLibraryFallback`/`discardPendingLibraryFallback` are the
+  /// only two ways it is consumed.
   func testNativeHitStagesAMarketplaceFallbackAndOpensItOnlyWhenAskedTo() async throws {
     let cli = ChatTestCLI()
     cli.searchResult = .success(
@@ -169,9 +168,9 @@ final class SearchModelTests: XCTestCase {
     XCTAssertEqual(row.resolvedAction, .none)
   }
 
-  /// Review round 1, Minor 5: a native `destination` this build does not
-  /// recognize falls back to the `path` when the server also sent one, and
-  /// resolves to no action at all only when it sent neither.
+  /// A native `destination` this build does not recognize falls back to
+  /// the `path` when the server also sent one, and resolves to no action
+  /// at all only when it sent neither.
   func testUnknownNativeDestinationFallsBackToThePathElseResolvesToNoAction() {
     let unknownWithPath = SearchOpen(
       native: SearchNativeTarget(destination: "agents", key: "a1"), path: "/agents/a1")

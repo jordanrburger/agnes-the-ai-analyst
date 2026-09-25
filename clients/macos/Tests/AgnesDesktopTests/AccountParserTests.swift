@@ -20,9 +20,9 @@ final class AccountParserTests: XCTestCase {
     XCTAssertFalse(me.isCachedTokenFallback)
   }
 
-  /// Final review, I2: `cli/commands/auth.py::whoami`'s offline fallback —
-  /// the stored JWT decoded locally when the server is totally
-  /// unreachable — prints `{"email","server","token","external_identity",
+  /// `cli/commands/auth.py::whoami`'s offline fallback — the stored JWT
+  /// decoded locally when the server is totally unreachable — prints
+  /// `{"email","server","token","external_identity",
   /// "source":"cached_token"}`, none of the online shape's required keys.
   /// `AccountIdentity` must decode this without throwing, and flag it via
   /// `isCachedTokenFallback` rather than presenting empty placeholders as a
@@ -38,10 +38,10 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(me.features, AccountFeatures.empty)
   }
 
-  /// Final review, M3: `parseAgentCards` tolerates both the real bare array
-  /// and a `{"data": [...]}` envelope for `agent list --json` —
-  /// `parseAgents` used to hard-require the bare array for the exact same
-  /// command. Both now share the tolerance.
+  /// `parseAgentCards` tolerates both the real bare array and a `{"data":
+  /// [...]}` envelope for `agent list --json` — `parseAgents` used to
+  /// hard-require the bare array for the exact same command. Both now share
+  /// the tolerance.
   func testParseAgentsToleratesBothTheBareArrayAndTheDataEnvelope() throws {
     let bare = try AgnesCLIOutputParser.parseAgents(
       #"[{"id": "a_1", "slug": "revenue", "name": "Revenue"}]"#)
@@ -78,10 +78,10 @@ final class AccountParserTests: XCTestCase {
     XCTAssertNil(draft.slug)
     XCTAssertNil(draft.name)
 
-    // Minor 12: restores coverage of `shared`/`owner_name` through the
-    // parser itself (not only through inline JSON in a model test), and of
-    // a `management` object with no browser path at all — a shared card the
-    // caller cannot manage.
+    // Restores coverage of `shared`/`owner_name` through the parser itself
+    // (not only through inline JSON in a model test), and of a `management`
+    // object with no browser path at all — a shared card the caller cannot
+    // manage.
     let shared = try XCTUnwrap(cards.last)
     XCTAssertEqual(shared.ownership.kind, "shared")
     XCTAssertEqual(shared.ownership.ownerName, "Priya")
@@ -95,8 +95,8 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(first.label, "Who has access to which data?")
     XCTAssertEqual(first.action.kind, "prompt")
     XCTAssertEqual(first.action.text, "Show me who can reach the CRM package.")
-    // Final review, M2: `description`, decoded and folded into the chip's
-    // accessible name verbatim `chat_dashboard.js`'s own aria-label.
+    // `description`, decoded and folded into the chip's accessible name
+    // verbatim `chat_dashboard.js`'s own aria-label.
     XCTAssertEqual(first.description, "3 people have access to the CRM package.")
     XCTAssertEqual(
       first.accessibilityValue,
@@ -106,8 +106,7 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(search.groups.map(\.label), ["Tables", "Plugins", "Documents"])
     let table = try XCTUnwrap(search.groups.first?.results.first)
     XCTAssertEqual(table.tableId, "crm")
-    // Final review, I6: the server's own `open` field, not a client-derived
-    // path.
+    // The server's own `open` field, not a client-derived path.
     XCTAssertEqual(table.resolvedAction, .browser(path: "/catalog/t/crm"))
     XCTAssertEqual(
       search.groups.first { $0.key == "chunk" }?.results.first?.resolvedAction,
@@ -122,8 +121,8 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(files.first?.sizeBytes, 20480)
   }
 
-  /// Fix round 1, Important 1: a status this build does not recognise must
-  /// be kept as its label, never silently coerced into `.draft`.
+  /// A status this build does not recognise must be kept as its label,
+  /// never silently coerced into `.draft`.
   func testUnknownAgentStatusIsKeptAsLabelNotCoercedToDraft() throws {
     let json = """
       {"data": [
@@ -139,7 +138,7 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(card.statusLabel, "paused")
   }
 
-  /// Fix round 1, Important 1: same rule for the conversation-file group.
+  /// Same rule for the conversation-file group.
   func testUnknownConversationFileGroupIsKeptAsLabelNotCoercedToUploaded() throws {
     let json = #"{"files": [{"path": "workspace/x.bin", "name": "x.bin", "group": "quarantined"}]}"#
     let files = try AgnesCLIOutputParser.parseConversationFiles(json)

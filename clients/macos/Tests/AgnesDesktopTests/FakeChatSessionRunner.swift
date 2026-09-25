@@ -198,7 +198,7 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
 /// and `ChatsBrowseModel` (both Task 6) need. Every other call is
 /// unreachable from these tests.
 ///
-/// `@unchecked Sendable`: round 1 (Finding 16) replaced the previous
+/// `@unchecked Sendable`: this replaced the previous
 /// "configured before the model ever calls in" argument — which stopped
 /// being true once a test needed to mutate `sessions` *while* a call is
 /// in flight (see `blockNextListChatSessions()`) — with the same
@@ -206,18 +206,17 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
 final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private let lock = NSLock()
   private var _sessions: [ConversationRow] = []
-  /// Task 8 fix round 1: a per-scope override, consulted before falling
-  /// back to `_sessions` — lets a test give `.active` and `.all` two
-  /// distinguishable answers (an archived/deleted row absent from one,
-  /// present in the other), which the un-scope-aware `_sessions` alone
-  /// cannot express.
+  /// A per-scope override, consulted before falling back to `_sessions`
+  /// — lets a test give `.active` and `.all` two distinguishable
+  /// answers (an archived/deleted row absent from one, present in the
+  /// other), which the un-scope-aware `_sessions` alone cannot express.
   private var _sessionsByScope: [ChatSessionScope: [ConversationRow]] = [:]
   private var _agents: [AgentRow] = []
   private var _sessionsError: Error?
   private var _agentsError: Error?
   private var _listChatSessionsCallCount = 0
-  /// Fix round 2: how `RefreshCoordinatorTests` proves a `.mutation` sweep
-  /// never re-lists agents (the negative half of Important 3's narrowing).
+  /// How `RefreshCoordinatorTests` proves a `.mutation` sweep never
+  /// re-lists agents (the negative half of the mutation-only narrowing).
   private var _listAgentsCallCount = 0
   private var _blockNextListChatSessions = false
   private var _sessionsContinuation: CheckedContinuation<Void, Never>?
@@ -225,11 +224,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// in order — how `ChatsBrowseModelTests` proves the archived filter and
   /// the page size actually reach the CLI.
   private var _listChatSessionsCalls: [(scope: ChatSessionScope, limit: Int?, cursor: String?)] = []
-  /// Deferred wave, B3: what `listChatSessionsPage` reports as `next_cursor`
-  /// on its NEXT answer — `nil` (the default) means "last page". Consumed
-  /// once per call via the queue (FIFO), same convention as
-  /// `_libraryListResultsQueue`, so a test can script "page 1 has more,
-  /// page 2 does not".
+  /// What `listChatSessionsPage` reports as `next_cursor` on its NEXT answer
+  /// — `nil` (the default) means "last page". Consumed once per call via the
+  /// queue (FIFO), same convention as `_libraryListResultsQueue`, so a test
+  /// can script "page 1 has more, page 2 does not".
   private var _nextCursorQueue: [String?] = []
   /// `ChatsBrowseModel`'s row-mutation verbs (pin/rename/archive) all return
   /// the server's updated row through the same `--json` shape; one settable
@@ -245,8 +243,8 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _deleteCalls: [(id: String, permanent: Bool)] = []
   private var _whoamiResult: Result<AccountIdentity, Error> = .failure(
     AgnesCLIError.invalidJSON("not used"))
-  /// Final review, I1: what `status(executable:)` answers. `nil` falls
-  /// back to the shared "not used" default.
+  /// What `status(executable:)` answers. `nil` falls back to the
+  /// shared "not used" default.
   private var _statusResult: Result<CLIStatusReport, Error>?
   // Satisfies `CLIRequirements` by default so a test that does not care
   // about the version gate does not have to restate it; the too-old and
@@ -270,10 +268,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// Task 5 (Agents): what `agentCards(executable:)` answers. `nil` falls
   /// back to the shared "not used" default (empty array).
   private var _agentCardsResult: Result<[AgentCard], Error>?
-  /// Fix round 1, Important 6: lets a test suspend an in-flight
-  /// `agentCards` call — after it has already claimed its result — until
-  /// `resumeAgentCards()` releases it, so a workspace-switch `invalidate()`
-  /// can be interleaved before the old call's answer lands.
+  /// Lets a test suspend an in-flight `agentCards` call — after it has
+  /// already claimed its result — until `resumeAgentCards()` releases it,
+  /// so a workspace-switch `invalidate()` can be interleaved before the old
+  /// call's answer lands.
   private var _blockNextAgentCards = false
   private var _agentCardsContinuation: CheckedContinuation<Void, Never>?
   /// Task 7: what `chatSuggestions(executable:)` answers. `nil` falls back
@@ -282,9 +280,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// Task 7: what `conversationFiles(executable:conversationID:)` answers.
   /// `nil` falls back to the shared "empty" default.
   private var _filesResult: Result<[ConversationFile], Error>?
-  /// Final review, M5: what `conversationFilesPage`'s `truncated` answers.
+  /// What `conversationFilesPage`'s `truncated` answers.
   private var _filesTruncated = false
-  /// Deferred wave, B7: what `downloadConversationFile` throws, if anything.
+  /// What `downloadConversationFile` throws, if anything.
   private var _downloadConversationFileError: Error?
   /// Every `download(file:to:executable:)` call, in order.
   private var _downloadCalls: [(conversationID: String, fileID: String, destination: URL)] = []
@@ -450,8 +448,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
 
   /// Arms the *next* `libraryList` call to suspend, after it has already
   /// recorded its query and consumed its queued/default result marker, until
-  /// `resumeLibraryList()` releases it (review fix round 1, Important 4's
-  /// overlapping-refresh coverage).
+  /// `resumeLibraryList()` releases it (the overlapping-refresh coverage).
   func blockNextLibraryList() {
     lock.withLock { _blockNextLibraryList = true }
   }
@@ -678,8 +675,8 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return try statusResult.get()
   }
   // `authStatus` is unused by any test today and comes from the shared
-  // default in `AgnesCLIProvidingTestDefaults.swift` (fix round 1, Minor 8:
-  // dropped rather than kept as scaffolding nothing exercises).
+  // default in `AgnesCLIProvidingTestDefaults.swift` (dropped rather than
+  // kept as scaffolding nothing exercises).
   func authLogin(executable: URL) async throws {
     lock.withLock { _authLoginCallCount += 1 }
   }
@@ -774,10 +771,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     guard let result = filesResult else { return ConversationFilesPage(files: [], truncated: false) }
     return ConversationFilesPage(files: try result.get(), truncated: filesTruncated)
   }
-  /// Deferred wave, B7: what `download(file:to:executable:)` answers, and
-  /// every `(conversationID, fileID, destination)` call recorded, in order —
-  /// `nil` (the default) succeeds silently, same as the shared "not used"
-  /// default this used to fall back to before this override existed.
+  /// What `download(file:to:executable:)` answers, and every
+  /// `(conversationID, fileID, destination)` call recorded, in order — `nil`
+  /// (the default) succeeds silently, same as the shared "not used" default
+  /// this used to fall back to before this override existed.
   func downloadConversationFile(
     executable: URL, conversationID: String, fileID: String, to destination: URL
   ) async throws {
@@ -810,5 +807,5 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
 
   // Every other `AgnesCLIProviding` surface (whoami through search) is
   // unused by chat tests and comes from the shared default in
-  // `AgnesCLIProvidingTestDefaults.swift` (fix round 1, Minor 8).
+  // `AgnesCLIProvidingTestDefaults.swift`.
 }

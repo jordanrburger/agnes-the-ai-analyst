@@ -91,7 +91,7 @@ public struct AccountJourney: Decodable, Equatable, Sendable {
   }
 }
 
-/// Final review, I2: `cli/commands/auth.py::whoami` (verified read-only on
+/// `cli/commands/auth.py::whoami` (verified read-only on
 /// `pd-desktop-web-ia-parity`) has a second real shape — the primary path's
 /// `/api/me` body plus `"source": "server"`, but when the server cannot be
 /// reached at all it falls back to decoding the stored JWT locally and
@@ -128,16 +128,16 @@ public struct AccountIdentity: Decodable, Equatable, Sendable {
 
   public var isCachedTokenFallback: Bool { source == Self.cachedTokenSource }
 
-  /// Residual round, N1: the same empty-id guard `CLIStatusReport.workspaceKey`
-  /// has — I2's tolerant decode means `accountId`/`instance.id` default to
-  /// `""` for ANY degenerate or truncated `whoami` body, not only the
-  /// `cached_token` shape `isCachedTokenFallback` already gates on. Before
-  /// this guard, a 200 body missing just `account_id` (no `source` field at
-  /// all, say) would announce `WorkspaceKey("", "")` — the same phantom-key
-  /// cache wipe I1 fixed for `status` — instead of raising `invalidJSON` as
-  /// it did before I2's tolerance existed. `nil` here reads the same as
-  /// `isCachedTokenFallback`: a caller must not trust `accountId`/`instance`
-  /// and must not announce a workspace change.
+  /// The same empty-id guard `CLIStatusReport.workspaceKey` has — the tolerant
+  /// decode means `accountId`/`instance.id` default to `""` for ANY degenerate
+  /// or truncated `whoami` body, not only the `cached_token` shape
+  /// `isCachedTokenFallback` already gates on. Before this guard, a 200 body
+  /// missing just `account_id` (no `source` field at all, say) would announce
+  /// `WorkspaceKey("", "")` — the same phantom-key cache wipe already fixed
+  /// for `status` — instead of raising `invalidJSON` as it did before that
+  /// tolerance existed. `nil` here reads the same as `isCachedTokenFallback`: a
+  /// caller must not trust `accountId`/`instance` and must not announce a
+  /// workspace change.
   public var workspaceKey: WorkspaceKey? {
     guard !accountId.isEmpty, !instance.id.isEmpty else { return nil }
     return WorkspaceKey(accountId: accountId, instanceId: instance.id)
@@ -212,13 +212,13 @@ public struct CLIStatusReport: Decodable, Equatable, Sendable {
   public let accountId: String?
   public let instanceId: String?
 
-  /// Final review, I1: `cli/commands/status.py::_identity_for_status`
-  /// deliberately returns `account_id: ""` / `instance_id: ""` when
-  /// `/api/me` cannot be reached (verified read-only on
-  /// `pd-desktop-web-ia-parity`) — its own docstring warns a wrong value
-  /// here "would mix one workspace's cache with another's". An empty
-  /// string is treated the same as absent, so two different accounts each
-  /// offline never both key to `WorkspaceKey("", "")`.
+  /// `cli/commands/status.py::_identity_for_status` deliberately returns
+  /// `account_id: ""` / `instance_id: ""` when `/api/me` cannot be
+  /// reached (verified read-only on `pd-desktop-web-ia-parity`) — its own
+  /// docstring warns a wrong value here "would mix one workspace's cache
+  /// with another's". An empty string is treated the same as absent, so
+  /// two different accounts each offline never both key to
+  /// `WorkspaceKey("", "")`.
   public var workspaceKey: WorkspaceKey? {
     guard let accountId, !accountId.isEmpty, let instanceId, !instanceId.isEmpty else {
       return nil

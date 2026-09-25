@@ -9,9 +9,9 @@ struct ChatInspectorView: View {
     case session
     case raw
 
-    /// Deferred wave, B8: the three tab labels now come from the catalog
-    /// (`desktop_only` — this developer-only protocol inspector has no web
-    /// equivalent) instead of being the enum's own raw string values.
+    /// The three tab labels now come from the catalog (`desktop_only` —
+    /// this developer-only protocol inspector has no web equivalent)
+    /// instead of being the enum's own raw string values.
     var label: String {
       switch self {
       case .turn: Vocabulary.desktopInspectorTabTurn
@@ -26,9 +26,9 @@ struct ChatInspectorView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       // No string literal here (spec section 4's literal scan no longer
-      // exempts this file, deferred wave B8) — the label is hidden anyway,
-      // so the label-less initializer says that directly instead of
-      // passing an empty string for `.labelsHidden()` to hide.
+      // exempts this file) — the label is hidden anyway, so the label-less
+      // initializer says that directly instead of passing an empty string
+      // for `.labelsHidden()` to hide.
       Picker(selection: $tab) {
         ForEach(Tab.allCases) { Text($0.label).tag($0) }
       } label: {

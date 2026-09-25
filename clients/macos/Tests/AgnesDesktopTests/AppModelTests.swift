@@ -20,9 +20,9 @@ final class AppModelTests: XCTestCase {
     super.tearDown()
   }
 
-  /// Round 1, Minor 11: the navigation wiring itself had no test — a future
-  /// edit could silently drop `.chat` as the first case or change the
-  /// default destination without any suite catching it.
+  /// The navigation wiring itself had no test — a future edit could
+  /// silently drop `.chat` as the first case or change the default
+  /// destination without any suite catching it.
   ///
   /// Task 3: the destination list is now the web's four (spec 3.1); the
   /// fuller navigation coverage (gating, rail ordering) lives in
@@ -185,7 +185,7 @@ final class AppModelTests: XCTestCase {
     XCTAssertNil(cli.capturedRunInvocation(), "a run requested after termination began must never spawn")
   }
 
-  /// Task 8 Minor 12 (paired with the latch above): cancelling a one-shot
+  /// Paired with the latch above: cancelling a one-shot
   /// run for termination must await the run task's own completion rather
   /// than firing the cancel and returning immediately.
   func testCancelForTerminationAwaitsTheRunTaskRatherThanFiringAndForgetting() async throws {
@@ -209,12 +209,12 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.runs.first?.state, .stopped)
   }
 
-  /// Re-review round 2, Important 1: `submitRun()`'s own `runTask` tail
-  /// unconditionally calls `refreshAgentUsage(for:executable:)` once a run
-  /// finishes — including a run that finishes *normally* (not cancelled)
-  /// after termination has already begun. That call must be refused by the
-  /// same latch `submitRun()` itself checks, or a fresh `agnes agent usage`
-  /// child is spawned inside the shutdown window.
+  /// `submitRun()`'s own `runTask` tail unconditionally calls
+  /// `refreshAgentUsage(for:executable:)` once a run finishes — including a
+  /// run that finishes *normally* (not cancelled) after termination has
+  /// already begun. That call must be refused by the same latch
+  /// `submitRun()` itself checks, or a fresh `agnes agent usage` child is
+  /// spawned inside the shutdown window.
   func testARunFinishingAfterTerminationBeginsSpawnsNoFollowUpCLICall() async throws {
     let executable = try makeExecutable()
     defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
@@ -407,7 +407,7 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
 
   // Every other `AgnesCLIProviding` surface (whoami through search) is
   // unused by this one-shot-screen double and comes from the shared default
-  // in `AgnesCLIProvidingTestDefaults.swift` (fix round 1, Minor 8).
+  // in `AgnesCLIProvidingTestDefaults.swift`.
 
   func waitUntilRunStarted() async {
     await withCheckedContinuation { continuation in

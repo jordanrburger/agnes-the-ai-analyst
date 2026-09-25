@@ -90,9 +90,9 @@ final class VocabularyTests: XCTestCase {
   /// Spec 1/2: brand-templated strings interpolate the brand name.
   func testBrandAndCountInterpolation() {
     XCTAssertEqual(Vocabulary.chatAskAnything(brand: "Agnes"), "Ask Agnes anything")
-    // library.definitions_counts moved into desktop_only in fix round 1
-    // (Critical 2: the web pluralizes each clause independently and omits
-    // the semantic-model clause at zero, so this fixed template is not
+    // library.definitions_counts moved into desktop_only
+    // (the web pluralizes each clause independently and omits the
+    // semantic-model clause at zero, so this fixed template is not
     // claimed as the web's verbatim string) — the generated function name
     // and interpolation are unaffected by which catalog section owns it.
     XCTAssertEqual(
@@ -103,16 +103,16 @@ final class VocabularyTests: XCTestCase {
       "3 knowledge · 7 tools · 2 surfaces")
   }
 
-  /// Fix round 1, Critical 2: a catalog-level sanity net independent of the
-  /// rendered web check — no key text is empty, and no two DIFFERENT keys
-  /// carry identical text by accident (a copy-paste mistake during a fix).
-  /// A handful of texts are genuinely, verifiably shared between two web
-  /// locations (the rail's "Library" nav label and the Library page's own
-  /// `<h1>` render the same word; ditto "Agents"; "Delete" labels both the
-  /// agent-card delete control and the chat-row delete action; "Upload a
-  /// file" is the verified aria-label on both the chat composer's `+` button
-  /// and the Library "+ Add" menu's upload item) — those are allowlisted by
-  /// key pair so a genuinely accidental duplicate still fails loudly.
+  /// A catalog-level sanity net independent of the rendered web check — no
+  /// key text is empty, and no two DIFFERENT keys carry identical text by
+  /// accident (a copy-paste mistake during a fix). A handful of texts are
+  /// genuinely, verifiably shared between two web locations (the rail's
+  /// "Library" nav label and the Library page's own `<h1>` render the same
+  /// word; ditto "Agents"; "Delete" labels both the agent-card delete
+  /// control and the chat-row delete action; "Upload a file" is the verified
+  /// aria-label on both the chat composer's `+` button and the Library "+
+  /// Add" menu's upload item) — those are allowlisted by key pair so a
+  /// genuinely accidental duplicate still fails loudly.
   func testNoEmptyOrAccidentallyDuplicatedKeyText() throws {
     let data = try Data(contentsOf: Self.catalogURL)
     let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -146,29 +146,29 @@ final class VocabularyTests: XCTestCase {
       // Agents screen title and the rail's Agents entry — three different
       // referents, one correct English word for each.
       ["agents.title", "library.detail_agents", "rail.agents"],
-      // Deferred wave, section A: the search popover's "Knowledge" group
-      // heading (`global_search.js`'s `GROUPS` — the corporate-memory
-      // result bucket) is the same plain English word as the Library tab
-      // named "Knowledge" — two different screens, one correct word each.
+      // The search popover's "Knowledge" group heading
+      // (`global_search.js`'s `GROUPS` — the corporate-memory result
+      // bucket) is the same plain English word as the Library tab named
+      // "Knowledge" — two different screens, one correct word each.
       ["library.tab_knowledge", "search.group_knowledge"],
-      // Deferred wave, B3: Library and Chats each get their own paging
-      // "Load more" row — two independent lists, one word. Both are
-      // desktop_only since the main merge (the web pages page by cursor
-      // without a "Load more" control of their own).
+      // Library and Chats each get their own paging "Load more" row —
+      // two independent lists, one word. Both are desktop_only since
+      // the main merge (the web pages page by cursor without a "Load
+      // more" control of their own).
       ["desktop_only:chats.load_more", "desktop_only:library.load_more"],
       // The Agents card's "Shared with you" lock badge and the Library
       // ownership filter's "Shared with you" chip (the web's own
       // `_OWNERSHIP_LABELS['shared_with_me']`) are the same relationship
       // described on two screens.
       ["agents.shared_with_you", "desktop_only:library.filter_shared"],
-      // Deferred wave, B8: the developer-only protocol inspector's field
-      // labels are the plain English words for what they show, coinciding
-      // with an existing chrome string by accident of vocabulary, not by
-      // any relationship between the two surfaces.
+      // The developer-only protocol inspector's field labels are the
+      // plain English words for what they show, coinciding with an
+      // existing chrome string by accident of vocabulary, not by any
+      // relationship between the two surfaces.
       ["desktop_only:chats.column_agent", "desktop_only:desktop.inspector_agent"],
       ["desktop_only:desktop.inspector_state", "desktop_only:desktop.library_detail_state"],
-      // Residual round, N6: the Library ownership facet's "Shared with you"
-      // option (`library.html`'s `[data-cat="ownership"]` checkbox for
+      // The Library ownership facet's "Shared with you" option
+      // (`library.html`'s `[data-cat="ownership"]` checkbox for
       // `shared_with_me`) is the same plain English phrase the Agents
       // screen already uses for its own sharing state — two different
       // surfaces, one correct phrase each.
@@ -184,7 +184,7 @@ final class VocabularyTests: XCTestCase {
     }
   }
 
-  /// Spec 4: the exception registry is printed so a review sees every
+  /// Spec 4: the exception registry is printed so a reviewer sees every
   /// addition, and every initial entry the spec lists is present.
   func testDesktopOnlyRegistryIsPrintedAndComplete() {
     for exception in Vocabulary.exceptions {
@@ -197,9 +197,9 @@ final class VocabularyTests: XCTestCase {
       "desktop.one_shot_run", "desktop.opens_in_your_browser", "desktop.manage_agent",
       "desktop.sign_out", "desktop.sign_out_confirmation", "desktop.sign_in",
       "desktop.update_cli", "desktop.copying", "desktop.suggestions_failed",
-      // Fix round 1, Minor 10: the spec's "reconnect and uncertainty copy
-      // from #2488" — the failed-refresh notice, the server's 409 wording,
-      // and the non-409 send rejection.
+      // The spec's "reconnect and uncertainty copy from #2488" — the
+      // failed-refresh notice, the server's 409 wording, and the non-409
+      // send rejection.
       "desktop.offline_notice", "desktop.answering_elsewhere", "desktop.send_rejected",
     ] {
       XCTAssertTrue(keys.contains(required), "the spec's initial registry entry \(required) is missing")
@@ -233,28 +233,27 @@ final class VocabularyTests: XCTestCase {
 
   /// Only decreases. A task migrating one of the entries above to
   /// `Vocabulary` must delete its `exempt` row AND lower this number in the
-  /// same diff — the guard cannot go quietly vacuous again (fix round 1,
-  /// Important 5).
+  /// same diff — the guard cannot go quietly vacuous again.
   ///
-  /// Deferred wave, B8: `Views/ChatInspectorView.swift`'s ~15 field labels
-  /// are now `desktop_only` catalog entries — its exempt row is gone and
-  /// this count drops from 4 to 3.
+  /// `Views/ChatInspectorView.swift`'s ~15 field labels are now
+  /// `desktop_only` catalog entries — its exempt row is gone and this
+  /// count drops from 4 to 3.
   private static let exemptCount = 3
 
   /// Spec 4: "views use keys, never literals." Recursively walks the whole
   /// `Sources/AgnesDesktop` tree (not just `Views/`, and not just its top
-  /// level) — fix round 1, Important 4: a view in a subdirectory, or a
-  /// literal in `AgnesDesktopApp.swift` / `ViewModels/`, must not be able to
-  /// hide from this guard the way `FileManager.contentsOfDirectory` let it.
+  /// level) — a view in a subdirectory, or a literal in
+  /// `AgnesDesktopApp.swift` / `ViewModels/`, must not be able to hide from
+  /// this guard the way `FileManager.contentsOfDirectory` let it.
   func testNoUserFacingStringLiteralsInSources() throws {
     XCTAssertEqual(
       Self.exempt.count, Self.exemptCount,
       "the exempt map and exemptCount drifted — update both together")
 
     /// SwiftUI initialisers whose first argument is user-facing text.
-    /// Extended past the original SwiftUI-basics list (fix round 1, Minor
-    /// 12) with the controls later tasks are expected to use: navigation,
-    /// pickers, alerts, search, and explicit verbatim text.
+    /// Extended past the original SwiftUI-basics list with the controls
+    /// later tasks are expected to use: navigation, pickers, alerts,
+    /// search, and explicit verbatim text.
     let patterns = [
       "Text(\"", "Text(verbatim: \"", "Button(\"", "Label(\"", "Toggle(\"", "TextField(\"",
       "SecureField(\"", "Menu(\"", "Link(\"", "Picker(\"", "Section(\"", "NavigationLink(\"",
@@ -310,14 +309,14 @@ final class VocabularyTests: XCTestCase {
         + "Vocabulary (spec section 4); offenders:\n" + offenders.joined(separator: "\n"))
   }
 
-  /// Deferred wave, B5: the line-pattern scan above only catches a literal
-  /// passed straight to a SwiftUI initializer — it never saw `ChatGateReason`
+  /// The line-pattern scan above only catches a literal passed straight to a
+  /// SwiftUI initializer — it never saw `ChatGateReason`
   /// (`Models/ChatRendering.swift`), a "shown under a disabled control"
   /// reason enum whose two `static let`s were plain string literals with no
   /// SwiftUI call in sight. Named "reason" enums documented as user-facing
   /// (`ChatGateReason`, `SendBlockedReason` — both say so in their own doc
-  /// comments) must build every member from `Vocabulary.*`, never a raw
-  /// `"…"` literal.
+  /// comments) must build every member from `Vocabulary.*`, never a raw `"…"`
+  /// literal.
   func testGateReasonEnumsBuildEveryMemberFromTheCatalog() throws {
     let url = Self.sourcesRoot.appendingPathComponent("Models/ChatRendering.swift")
     let source = try String(contentsOf: url, encoding: .utf8)
@@ -339,7 +338,7 @@ final class VocabularyTests: XCTestCase {
     }
   }
 
-  // MARK: - Generator validation (fix round 1, Important 7)
+  // MARK: - Generator validation
 
   func testGeneratorRejectsAMissingKey() throws {
     let out = URL(fileURLWithPath: NSTemporaryDirectory())

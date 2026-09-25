@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders. Server-side addendum (Task 12, fix round 1): `web.selector` and `web.js` are independent checks, not exclusive modes \u2014 a `null` selector always requires `js: true` (the string exists only inside a <script> block or a standalone .js file, checked as an anchored JS-string-literal match), but a NON-null selector paired with `js: true` means the same text is rendered from BOTH a static Jinja location and a JS fallback literal for the same string, and the web-side test checks both independently so either one drifting fails the guard (equivalent to a `sources: [\"rendered\", \"js\"]` shape without adding a new field).",
+  "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders. Server-side addendum (Task 12): `web.selector` and `web.js` are independent checks, not exclusive modes \u2014 a `null` selector always requires `js: true` (the string exists only inside a <script> block or a standalone .js file, checked as an anchored JS-string-literal match), but a NON-null selector paired with `js: true` means the same text is rendered from BOTH a static Jinja location and a JS fallback literal for the same string, and the web-side test checks both independently so either one drifting fails the guard (equivalent to a `sources: [\"rendered\", \"js\"]` shape without adding a new field).",
   "paths": {
     "profile": "/me/profile",
     "change_password": "/auth/password/change",
@@ -990,7 +990,7 @@
     "desktop.settings_heading": {
       "text": "Desktop settings",
       "vars": [],
-      "rationale": "Fix round 1, Minor 1: the screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '\u2026' belongs to the menu item that opens it, not to a page title."
+      "rationale": "The screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '\u2026' belongs to the menu item that opens it, not to a page title."
     },
     "desktop.settings_lede": {
       "text": "Connect the desktop app to the Agnes CLI already configured on this Mac.",
@@ -1040,7 +1040,7 @@
     "desktop.authentication_body": {
       "text": "The desktop app never reads or stores your Agnes token. It launches the CLI, which uses the session created by agnes auth login and its configuration under ~/.config/agnes.",
       "vars": [],
-      "rationale": "Fix round 1, Important 4: the authentication card's explanatory paragraph, named explicitly in the review even though the multi-line Text() call escaped the literal-scan pattern."
+      "rationale": "The authentication card's explanatory paragraph \u2014 the multi-line Text() call escaped the literal-scan pattern, so it is named explicitly."
     },
     "desktop.command_surface_note": {
       "text": "The two --jsonl invocations drive the Chat screen: one long-lived process per conversation, JSON commands on stdin, JSON records on stdout. The protocol reference is docs/cli-chat-jsonl.md in the Agnes repository.",
@@ -1050,7 +1050,7 @@
     "desktop.choose_cli_panel_title": {
       "text": "Choose Agnes CLI",
       "vars": [],
-      "rationale": "NSOpenPanel.title for the CLI executable picker; named in the fix round 1 review alongside the other CLI-path copy."
+      "rationale": "NSOpenPanel.title for the CLI executable picker; catalogued alongside the other CLI-path copy."
     },
     "desktop.choose_cli_panel_prompt": {
       "text": "Choose",
@@ -1085,7 +1085,7 @@
     "desktop.one_shot_run_menu_item": {
       "text": "One-shot run\u2026",
       "vars": [],
-      "rationale": "Fix round 2, Minor N5: the Developer menu ITEM that opens the window carries the spec's ellipsis (macOS HIG: a menu item that opens a window takes '\u2026'), distinct from desktop.one_shot_run, which is the window title and in-view header \u2014 the same split M1 introduced for desktop.settings / desktop.settings_heading."
+      "rationale": "The Developer menu ITEM that opens the window carries the spec's ellipsis (macOS HIG: a menu item that opens a window takes '\u2026'), distinct from desktop.one_shot_run, which is the window title and in-view header \u2014 the same split as desktop.settings / desktop.settings_heading."
     },
     "desktop.one_shot_run_lede": {
       "text": "Runs one prompt in an isolated session through `agnes chat --once`; not a conversation.",
@@ -1296,7 +1296,7 @@
     "desktop.agents_load_failed": {
       "text": "Couldn't load your agents.",
       "vars": [],
-      "rationale": "Same per-surface load-failure headline as desktop.library_load_failed, for the Agents screen (Task 5 fix round 1, Important 5) \u2014 the raw CLI/decoder message is demoted to secondary detail text, never the headline."
+      "rationale": "Same per-surface load-failure headline as desktop.library_load_failed, for the Agents screen \u2014 the raw CLI/decoder message is demoted to secondary detail text, never the headline."
     },
     "desktop.retry": {
       "text": "Try again",
@@ -1308,7 +1308,7 @@
       "vars": [
         "n"
       ],
-      "rationale": "Spec 5.3 pages chat sessions via --limit/--cursor; the desktop shows this disclosure whenever ChatsBrowseModel.hasMoreRows (the server's own next_cursor) says there is another page, alongside a \"Load more\" control (chats.load_more) that fetches it \u2014 deferred wave, section B3."
+      "rationale": "Spec 5.3 pages chat sessions via --limit/--cursor; the desktop shows this disclosure whenever ChatsBrowseModel.hasMoreRows (the server's own next_cursor) says there is another page, alongside a \"Load more\" control (chats.load_more) that fetches it."
     },
     "desktop.chat_start_new_conversation": {
       "text": "Start a new conversation",
@@ -1358,172 +1358,172 @@
     "desktop.file_download": {
       "text": "Download",
       "vars": [],
-      "rationale": "Fix round 1 (C2): the Files drawer's per-file download control is icon-only (arrow.down.circle); this is its assistive name, same precedent as desktop.chat_send/desktop.library_view_table (a name carried only in aria-label, not rendered text, on the web equivalent)."
+      "rationale": "The Files drawer's per-file download control is icon-only (arrow.down.circle); this is its assistive name, same precedent as desktop.chat_send/desktop.library_view_table (a name carried only in aria-label, not rendered text, on the web equivalent)."
     },
     "desktop.row_more_actions": {
       "text": "More actions",
       "vars": [],
-      "rationale": "Fix round 1 (C2): the icon-only overflow menu (ellipsis.circle) on Library and Chats rows, which holds Remove / Rename / Delete / Delete permanently \u2014 the review found it announces as an unnamed \"pop up button\" otherwise, indistinguishable from any other row's overflow. One key shared by both rows: the control means the same thing in both places."
+      "rationale": "The icon-only overflow menu (ellipsis.circle) on Library and Chats rows, which holds Remove / Rename / Delete / Delete permanently \u2014 without this it announces as an unnamed \"pop up button\" otherwise, indistinguishable from any other row's overflow. One key shared by both rows: the control means the same thing in both places."
     },
     "desktop.attachment_remove": {
       "text": "Remove attachment",
       "vars": [],
-      "rationale": "Fix round 1 (C2): the composer's per-attachment remove control is icon-only (xmark.circle.fill); no web equivalent exists to be verbatim with, so this names the action directly."
+      "rationale": "The composer's per-attachment remove control is icon-only (xmark.circle.fill); no web equivalent exists to be verbatim with, so this names the action directly."
     },
     "desktop.sheet_close": {
       "text": "Close",
       "vars": [],
-      "rationale": "Fix round 1 (C2): the Library detail sheet's dismiss control is icon-only (xmark.circle.fill); no web equivalent (the web page has no modal sheet for this content)."
+      "rationale": "The Library detail sheet's dismiss control is icon-only (xmark.circle.fill); no web equivalent (the web page has no modal sheet for this content)."
     },
     "chat.gate_starting_conversation": {
       "text": "Starting a conversation\u2026",
       "vars": [],
-      "rationale": "Deferred wave, B5: why a \"Suggested for you\" chip cannot be tapped right now (Task 7 fix round 1, Critical 1) \u2014 the desktop-specific moment between tapping a chip and the new conversation actually starting; the web has no equivalent client-side transition state to word."
+      "rationale": "Why a \"Suggested for you\" chip cannot be tapped right now \u2014 the desktop-specific moment between tapping a chip and the new conversation actually starting; the web has no equivalent client-side transition state to word."
     },
     "chat.gate_no_default_agent": {
       "text": "No default agent is available yet.",
       "vars": [],
-      "rationale": "Deferred wave, B5: same gate as chat.gate_starting_conversation, for the case no default agent has resolved yet \u2014 a desktop-only precondition on tapping a suggestion chip."
+      "rationale": "Same gate as chat.gate_starting_conversation, for the case no default agent has resolved yet \u2014 a desktop-only precondition on tapping a suggestion chip."
     },
     "desktop.send_blocked_not_connected": {
       "text": "Not connected to the Agnes CLI.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.notConnected \u2014 a CLI-subprocess connection state with no web analogue (the web talks to a WebSocket, never a local process)."
+      "rationale": "SendBlockedReason.notConnected \u2014 a CLI-subprocess connection state with no web analogue (the web talks to a WebSocket, never a local process)."
     },
     "desktop.send_blocked_session_not_ready": {
       "text": "The session is not ready to send yet.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.sessionNotReady \u2014 the protocol handshake window before HELLO, specific to the desktop CLI-subprocess transport."
+      "rationale": "SendBlockedReason.sessionNotReady \u2014 the protocol handshake window before HELLO, specific to the desktop CLI-subprocess transport."
     },
     "desktop.send_blocked_fatal": {
       "text": "The session failed; start a new conversation to keep going.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.fatal \u2014 the desktop protocol session's own fatal-state recovery text (carried from #2488)."
+      "rationale": "SendBlockedReason.fatal \u2014 the desktop protocol session's own fatal-state recovery text (carried from #2488)."
     },
     "desktop.send_blocked_read_only": {
       "text": "This conversation is read-only.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.readOnly \u2014 short form of desktop.chat_read_only_notice, shown as the Send button's disabled reason/.help() text rather than the composer banner."
+      "rationale": "SendBlockedReason.readOnly \u2014 short form of desktop.chat_read_only_notice, shown as the Send button's disabled reason/.help() text rather than the composer banner."
     },
     "desktop.send_blocked_uncertain": {
       "text": "Resolve the previous request before sending another.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.uncertain \u2014 the protocol's uncertain-outcome recovery gate (carried from #2488), specific to the desktop CLI-subprocess transport."
+      "rationale": "SendBlockedReason.uncertain \u2014 the protocol's uncertain-outcome recovery gate (carried from #2488), specific to the desktop CLI-subprocess transport."
     },
     "desktop.send_blocked_turn_running": {
       "text": "A response is still running.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.turnRunning \u2014 a protocol-level in-flight-turn state with no web analogue (the web disables its own send button with no reason text)."
+      "rationale": "SendBlockedReason.turnRunning \u2014 a protocol-level in-flight-turn state with no web analogue (the web disables its own send button with no reason text)."
     },
     "desktop.send_blocked_cancel_pending": {
       "text": "Waiting for the cancel to be acknowledged.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.cancelPending \u2014 the desktop protocol's own cancel-acknowledgement window."
+      "rationale": "SendBlockedReason.cancelPending \u2014 the desktop protocol's own cancel-acknowledgement window."
     },
     "desktop.send_blocked_upload_pending": {
       "text": "Waiting for the upload to finish.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.uploadPending \u2014 the desktop's own attachment-upload gate on the composer."
+      "rationale": "SendBlockedReason.uploadPending \u2014 the desktop's own attachment-upload gate on the composer."
     },
     "desktop.send_blocked_empty_draft": {
       "text": "Type a message to send.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.emptyDraft \u2014 the ordinary empty-composer disabled reason."
+      "rationale": "SendBlockedReason.emptyDraft \u2014 the ordinary empty-composer disabled reason."
     },
     "desktop.inspector_tab_turn": {
       "text": "Turn",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_tab_session": {
       "text": "Session",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_tab_raw": {
       "text": "Raw",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_state": {
       "text": "State",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_pending_cancel": {
       "text": "Pending cancel",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_pending_upload": {
       "text": "Pending upload",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_pending_history": {
       "text": "Pending history",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_execution_may_continue": {
       "text": "Execution may continue",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_agent": {
       "text": "Agent",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_resumed": {
       "text": "Resumed",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_retained_stdout": {
       "text": "Retained stdout",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_history_truncated": {
       "text": "History truncated",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_fatal": {
       "text": "Fatal",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_disconnected": {
       "text": "Disconnected",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_stderr_tail": {
       "text": "stderr tail",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_no_raw_title": {
       "text": "No raw records yet",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_no_raw_message": {
       "text": "Tool calls, unknown events and refused commands appear here.",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
+      "rationale": "ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "library.filter_yours": {
       "text": "Created by you",
       "vars": [],
-      "rationale": "Final review, C2: the single \"Yours or shared\" filter sent a token pair the server can never satisfy (yours + shared intersect to nothing \u2014 app/library_model.py). Replaced by the two independent CLI filter tokens the server actually supports; the web has no single verified chrome string for this exact partition (its own ownership facet is Created by you / Shared by you / Shared with you), so this is the CLI tokens own vocabulary word, not a rendered web string. Residual N6: the text is the web's own ownership chip label (app/web/router.py _OWNERSHIP_LABELS['mine']), but that chip renders only when the page holds a row the caller created, so it cannot be rendered-checked against the seeded app; it stays desktop_only with the web's wording."
+      "rationale": "One of the two independent ownership filter tokens the CLI supports (a single \"Yours or shared\" filter would send a token pair the server can never satisfy: yours + shared intersect to nothing, app/library_model.py). The text is the web's own ownership chip label (app/web/router.py _OWNERSHIP_LABELS['mine']), but that chip renders only when the page holds a row the caller created, so it cannot be rendered-checked against the seeded app; it stays desktop_only with the web's wording."
     },
     "library.filter_shared": {
       "text": "Shared with you",
       "vars": [],
-      "rationale": "Final review, C2: the counterpart to library.filter_yours \u2014 see its rationale. Residual N6: the web's own chip label (app/web/router.py _OWNERSHIP_LABELS['shared_with_me']); same rendered-check limitation as library.filter_yours."
+      "rationale": "The counterpart to library.filter_yours: the web's own chip label (app/web/router.py _OWNERSHIP_LABELS['shared_with_me']); same rendered-check limitation as library.filter_yours."
     },
     "agents.counts": {
       "text": "{knowledge} knowledge \u00b7 {tools} tools \u00b7 {surfaces} surfaces",
@@ -1554,17 +1554,17 @@
     "desktop.account_offline_cached_token": {
       "text": "Offline \u2014 showing your last known sign-in.",
       "vars": [],
-      "rationale": "Final review, I2: cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) \u2014 the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."
+      "rationale": "cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) \u2014 the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."
     },
     "desktop.chat_files_truncated": {
       "text": "Listing truncated \u2014 not every file is shown.",
       "vars": [],
-      "rationale": "Final review, M5: SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated \u2014 not every file is shown)\") \u2014 the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."
+      "rationale": "SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated \u2014 not every file is shown)\") \u2014 the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."
     },
     "desktop.account_identity_incomplete": {
       "text": "Couldn't confirm your account \u2014 showing your last known sign-in.",
       "vars": [],
-      "rationale": "Residual round, N1: a whoami body that decodes (I2s tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the I1 phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent \u2014 the web trusts /api/me unconditionally."
+      "rationale": "A whoami body that decodes (the tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent \u2014 the web trusts /api/me unconditionally."
     },
     "chat.ask_anything": {
       "text": "Ask {brand} anything",

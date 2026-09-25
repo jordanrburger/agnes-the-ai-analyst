@@ -1,15 +1,15 @@
 import Foundation
 
-/// Fix round 1, Important 1: `String`-backed, decoded through `rawValue` —
-/// not `Decodable` directly — so an unrecognised group never gets coerced
-/// into a known one. See `ConversationFile.groupRaw`/`.group`/`.groupLabel`.
+/// `String`-backed, decoded through `rawValue` — not `Decodable` directly —
+/// so an unrecognised group never gets coerced into a known one. See
+/// `ConversationFile.groupRaw`/`.group`/`.groupLabel`.
 ///
-/// Deferred wave, section A, D1: the real
-/// `chat sessions files --json` (`GET /api/chat/sessions/{id}/files`,
+/// The real `chat sessions files --json` (`GET
+/// /api/chat/sessions/{id}/files`,
 /// `app/api/chat_session_files.py:345-357`'s `SessionFileEntry`, verified
-/// read-only on `pd-desktop-web-ia-parity`) carries no `group` field at
-/// all — every file is `{"path", "name", "size_bytes", "modified_at"}`, and
-/// the web's own Files drawer (`app/web/templates/chat.html:120`) is a flat
+/// read-only on `pd-desktop-web-ia-parity`) carries no `group` field at all
+/// — every file is `{"path", "name", "size_bytes", "modified_at"}`, and the
+/// web's own Files drawer (`app/web/templates/chat.html:120`) is a flat
 /// list, not split into uploaded/generated sections. `groupRaw` is kept,
 /// still tolerant of an optional `group` key (a server that starts sending
 /// one degrades gracefully, per this file's usual unknown-value discipline)
@@ -58,11 +58,11 @@ public struct ConversationFile: Decodable, Equatable, Sendable, Identifiable {
 /// (`SessionFilesResponse`): `{"files": [...], "truncated", "source",
 /// "supported"}` — never `{"items": [...]}`.
 ///
-/// Final review, M5: `truncated` is real (the CLI's own human renderer
-/// prints "listing truncated — not every file is shown" for it,
-/// `cli/commands/chat.py`) but used to be silently dropped, so a truncated
-/// Files drawer read as complete. Decoded here; see `ConversationFilesPage`
-/// for the caller-facing shape that carries it.
+/// `truncated` is real (the CLI's own human renderer prints "listing
+/// truncated — not every file is shown" for it, `cli/commands/chat.py`) but
+/// used to be silently dropped, so a truncated Files drawer read as
+/// complete. Decoded here; see `ConversationFilesPage` for the
+/// caller-facing shape that carries it.
 struct ConversationFileEnvelope: Decodable {
   let files: [ConversationFile]
   let truncated: Bool
@@ -76,11 +76,11 @@ struct ConversationFileEnvelope: Decodable {
   enum CodingKeys: String, CodingKey { case files, truncated }
 }
 
-/// Final review, M5: `chat sessions files`'s files plus whether the
-/// listing was truncated server-side — `conversationFiles(executable:
-/// conversationID:)` stays the plain `[ConversationFile]` convenience for
-/// callers that never needed the flag; `ChatModel.refreshFiles` uses this
-/// instead so the Files drawer can say so.
+/// `chat sessions files`'s files plus whether the listing was truncated
+/// server-side — `conversationFiles(executable: conversationID:)` stays
+/// the plain `[ConversationFile]` convenience for callers that never
+/// needed the flag; `ChatModel.refreshFiles` uses this instead so the
+/// Files drawer can say so.
 public struct ConversationFilesPage: Equatable, Sendable {
   public let files: [ConversationFile]
   public let truncated: Bool
@@ -107,12 +107,12 @@ struct ChatTranscriptEnvelope: Decodable {
   let messages: [ChatTranscriptMessage]
 }
 
-/// Deferred wave, B3: `chat sessions --json`'s rows plus whatever
-/// `next_cursor` the server sent — `AgnesCLIOutputParser.parseChatSessions`
-/// stays the bare-`[ConversationRow]` convenience for existing callers that
-/// never needed to page (the rail merge, the dashboard); a caller that
-/// needs to page (`ChatsBrowseModel`'s "Load more") calls
-/// `parseChatSessionsPage` instead.
+/// `chat sessions --json`'s rows plus whatever `next_cursor` the server
+/// sent — `AgnesCLIOutputParser.parseChatSessions` stays the
+/// bare-`[ConversationRow]` convenience for existing callers that never
+/// needed to page (the rail merge, the dashboard); a caller that needs to
+/// page (`ChatsBrowseModel`'s "Load more") calls `parseChatSessionsPage`
+/// instead.
 public struct ConversationPage: Equatable, Sendable {
   public let rows: [ConversationRow]
   public let nextCursor: String?

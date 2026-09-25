@@ -74,12 +74,12 @@ final class AccountModelTests: XCTestCase {
       ])
   }
 
-  /// Final review, I1: `cli/commands/status.py` deliberately returns
-  /// `account_id: ""` / `instance_id: ""` when it cannot reach the server —
-  /// an empty id must never become a real workspace key, and must never be
-  /// announced as "the workspace changed to nothing" (which would wipe
-  /// every cache for a workspace that has not actually changed). The last
-  /// KNOWN key survives; only `state` carries the offline signal.
+  /// `cli/commands/status.py` deliberately returns `account_id: ""` /
+  /// `instance_id: ""` when it cannot reach the server — an empty id must
+  /// never become a real workspace key, and must never be announced as "the
+  /// workspace changed to nothing" (which would wipe every cache for a
+  /// workspace that has not actually changed). The last KNOWN key survives;
+  /// only `state` carries the offline signal.
   func testOfflineStatusWithEmptyIdsNeverFormsAPhantomWorkspaceKeyAndKeepsTheLastKnownOne()
     async throws
   {
@@ -113,11 +113,11 @@ final class AccountModelTests: XCTestCase {
       "an empty-id status must never announce a workspace change")
   }
 
-  /// Final review, I2: `whoami`'s offline cached-token shape must render as
-  /// the unavailable state, not a blank-named "signed in" identity, and
-  /// must never touch the last known workspace key (the shape carries no
-  /// real `account_id`/`instance`, so announcing it would wipe every
-  /// cache — the same failure mode I1 fixed for `status`).
+  /// `whoami`'s offline cached-token shape must render as the unavailable
+  /// state, not a blank-named "signed in" identity, and must never touch
+  /// the last known workspace key (the shape carries no real
+  /// `account_id`/`instance`, so announcing it would wipe every cache — the
+  /// same failure mode already fixed for `status`).
   func testOfflineCachedTokenWhoamiRendersUnavailableAndKeepsTheLastKnownWorkspaceKey()
     async throws
   {
@@ -146,13 +146,13 @@ final class AccountModelTests: XCTestCase {
       "the cached-token fallback must never announce a workspace change")
   }
 
-  /// Residual round, N1: `AccountIdentity.workspaceKey` is the one guard —
-  /// it must also catch a 200 body that decodes (I2's tolerant `init(from:)`)
-  /// but is missing `account_id`/`instance` for some reason OTHER than the
-  /// labelled `cached_token` fallback (a truncated or malformed body,
-  /// say), not only the cached-token shape `testOfflineCachedTokenWhoami…`
-  /// covers. Before this guard such a body announced `WorkspaceKey("", "")`
-  /// — I1's phantom-key cache wipe — and rendered a blank-named "signed in"
+  /// `AccountIdentity.workspaceKey` is the one guard — it must also catch a
+  /// 200 body that decodes (the tolerant `init(from:)`) but is missing
+  /// `account_id`/`instance` for some reason OTHER than the labelled
+  /// `cached_token` fallback (a truncated or malformed body, say), not only
+  /// the cached-token shape `testOfflineCachedTokenWhoami…` covers. Before
+  /// this guard such a body announced `WorkspaceKey("", "")` — the
+  /// phantom-key cache wipe — and rendered a blank-named "signed in"
   /// identity.
   func testDegenerateNonCachedTokenWhoamiAlsoKeepsTheLastKnownWorkspaceKey() async throws {
     let cli = ChatTestCLI()
@@ -223,9 +223,9 @@ final class AccountModelTests: XCTestCase {
         + "Your token is removed from this machine, not revoked on the server.")
   }
 
-  /// Fix round 1, Important 1: a CLI older than `CLIRequirements.step1Release`
-  /// never even attempts `whoami` — it renders "Update the Agnes CLI", never
-  /// a raw Click usage error.
+  /// A CLI older than `CLIRequirements.step1Release` never even attempts
+  /// `whoami` — it renders "Update the Agnes CLI", never a raw Click usage
+  /// error.
   func testTooOldCLIRendersUpdateCLIState() async throws {
     let cli = ChatTestCLI()
     cli.versionResult = "agnes, version 0.101.0"
@@ -238,11 +238,11 @@ final class AccountModelTests: XCTestCase {
     XCTAssertEqual(model.cliVersion, AgnesCLIVersion(0, 101, 0))
   }
 
-  /// Fix round 1, Important 1: even if the version gate is somehow
-  /// satisfied, a `command_unavailable` typed error from `whoami` itself
-  /// still renders the same "Update the Agnes CLI" copy — never the raw
-  /// Click usage text carried in the error's message, and never the
-  /// signed-out state.
+  /// Even if the version gate is somehow satisfied, a
+  /// `command_unavailable` typed error from `whoami` itself still
+  /// renders the same "Update the Agnes CLI" copy — never the raw Click
+  /// usage text carried in the error's message, and never the signed-out
+  /// state.
   func testCommandUnavailableFromWhoamiRendersUpdateCLIState() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .failure(
@@ -256,7 +256,7 @@ final class AccountModelTests: XCTestCase {
     XCTAssertEqual(model.state, .unavailable(Vocabulary.desktopUpdateCLI))
   }
 
-  /// Fix round 1, Minor 7a.
+  ///
   func testBootstrapWithNilExecutableIsUnavailable() async {
     let model = AccountModel(cli: ChatTestCLI())
 
@@ -265,8 +265,8 @@ final class AccountModelTests: XCTestCase {
     XCTAssertEqual(model.state, .unavailable(Vocabulary.cliNotFound))
   }
 
-  /// Fix round 1, Minor 7b: the single most important negative — a
-  /// transport failure must never be read as "signed out".
+  /// The single most important negative — a transport failure must
+  /// never be read as "signed out".
   func testRefreshWithTransportErrorIsUnavailableNotSignedOut() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .failure(
@@ -281,7 +281,7 @@ final class AccountModelTests: XCTestCase {
     XCTAssertFalse(reason.isEmpty)
   }
 
-  /// Fix round 1, Minor 7c.
+  ///
   func testSignOutFailingForNonAuthReasonIsUnavailable() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try identity())

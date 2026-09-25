@@ -12,16 +12,15 @@ struct ChatView: View {
   /// mode on AND the Developer menu's "Show chat inspector" toggled on.
   private var isChatInspectorVisible: Bool { app.isChatInspectorVisible }
 
-  /// Round 1 (final review, finding 1): a plain stored property here was
-  /// reinitialized on every `ChatView(model:)` construction — which SwiftUI
-  /// does on every body re-evaluation of the parent — so the cap, the
-  /// eviction and the whole point of `ChatMarkdownCache` were dead in
-  /// production. Forwarding `model.markdownCache` instead of holding a
-  /// separate `@State` ties the cache's lifetime to the model's, which is
-  /// what the cap and `retainOnly` were already designed around. Not
-  /// `private`: `ChatViewTests` (or an equivalent identity check) reads it
-  /// through `@testable import` to prove two `ChatView`s over the same model
-  /// share one cache instance.
+  /// A plain stored property here was reinitialized on every
+  /// `ChatView(model:)` construction — which SwiftUI does on every body
+  /// re-evaluation of the parent — so the cap, the eviction and the whole
+  /// point of `ChatMarkdownCache` were dead in production. Forwarding
+  /// `model.markdownCache` instead of holding a separate `@State` ties the
+  /// cache's lifetime to the model's, which is what the cap and `retainOnly`
+  /// were already designed around. Not `private`: `ChatViewTests` (or an
+  /// equivalent identity check) reads it through `@testable import` to prove
+  /// two `ChatView`s over the same model share one cache instance.
   var cache: ChatMarkdownCache { model.markdownCache }
 
   var body: some View {
@@ -50,9 +49,9 @@ struct ChatView: View {
     }
     .background(AgnesTheme.canvas)
     .task {
-      // Task 3 review, Minor 9: the agent list belongs to whoever renders
-      // the agent picker — since the rail no longer does (finding 3), this
-      // screen owns the refresh instead of the retired `ChatSidebarView`.
+      // The agent list belongs to whoever renders the agent picker — since
+      // the rail no longer does (finding 3), this screen owns the refresh
+      // instead of the retired `ChatSidebarView`.
       await model.refreshAgents()
     }
   }
@@ -132,11 +131,10 @@ struct ChatView: View {
           icon: "lock.fill", tint: AgnesTheme.textMuted
         ) { EmptyView() }
       }
-      // Fix round 1, Important 1 / Minor 6: takes priority over the
-      // uncertainty and reconnect banners below — once the server has
-      // confirmed this conversation is gone, offering "Reconnect" (which
-      // would only spawn `agnes chat --session <deleted id>` and fail) is
-      // a dead end, not a recovery.
+      // Takes priority over the uncertainty and reconnect banners below —
+      // once the server has confirmed this conversation is gone, offering
+      // "Reconnect" (which would only spawn `agnes chat --session
+      // <deleted id>` and fail) is a dead end, not a recovery.
       if let notice = model.deletedElsewhereNotice {
         banner(notice, icon: "trash.slash", tint: AgnesTheme.textMuted) { EmptyView() }
       } else if model.currentState.executionMayContinue {

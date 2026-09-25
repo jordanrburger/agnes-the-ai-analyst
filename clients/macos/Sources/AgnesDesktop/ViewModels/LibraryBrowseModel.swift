@@ -12,10 +12,9 @@ public final class LibraryBrowseModel: ObservableObject {
     case locked(String)
   }
 
-  /// One entry in the fixed, catalog-driven tab picker (review fix round 1,
-  /// Critical 1). Independent of whatever `tabs` a `--tab`-restricted
-  /// response returns, so a response holding only one tab's data can never
-  /// strand the reader on it.
+  /// One entry in the fixed, catalog-driven tab picker. Independent of
+  /// whatever `tabs` a `--tab`-restricted response returns, so a response
+  /// holding only one tab's data can never strand the reader on it.
   public struct TabOption: Identifiable, Equatable {
     public let key: String
     public let label: String
@@ -28,9 +27,9 @@ public final class LibraryBrowseModel: ObservableObject {
   @Published public private(set) var needsCLIUpdate = false
   @Published public private(set) var isLoading = false
   @Published public private(set) var isMutating = false
-  /// Deferred wave, B3: true while a `loadMore()` fetch for the current
-  /// tab's next page is in flight — distinct from `isLoading`, which is the
-  /// whole-page (re)load spinner.
+  /// True while a `loadMore()` fetch for the current tab's next page is in
+  /// flight — distinct from `isLoading`, which is the whole-page (re)load
+  /// spinner.
   @Published public private(set) var isLoadingMore = false
   @Published public private(set) var detail: LibraryDetail?
   @Published public private(set) var detailError: String?
@@ -60,25 +59,25 @@ public final class LibraryBrowseModel: ObservableObject {
   public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
 
   private let cli: any AgnesCLIProviding
-  /// Review fix round 1, Important 4: each `refresh` claims the next
-  /// sequence number; a result is applied only when it is still the latest
-  /// one requested, so an overlapping refresh's stale answer is discarded
-  /// instead of racing the newer one for the last write.
+  /// Each `refresh` claims the next sequence number; a result is applied
+  /// only when it is still the latest one requested, so an overlapping
+  /// refresh's stale answer is discarded instead of racing the newer one
+  /// for the last write.
   private var latestRefreshSequence = 0
-  /// External review C4: which `loadMore()` owns `isLoadingMore`. A
-  /// refresh supersedes an in-flight page fetch; it hands the flag back at
-  /// once (bumping this), and the superseded fetch, no longer the owner,
-  /// leaves it alone — before, it never cleared the flag at all, and Load
-  /// more stayed disabled until the app restarted.
+  /// Which `loadMore()` owns `isLoadingMore`. A refresh supersedes an
+  /// in-flight page fetch; it hands the flag back at once (bumping this),
+  /// and the superseded fetch, no longer the owner, leaves it alone —
+  /// before, it never cleared the flag at all, and Load more stayed
+  /// disabled until the app restarted.
   private var loadMoreOwner = 0
-  /// Review fix round 1, Important 6: the section list last seen from a
-  /// response with no `kind` filter applied, per tab — what the Filter
-  /// menu's kind toggles render from, so applying one kind filter cannot
-  /// erase the other kinds' entries (and the way back to "all kinds").
+  /// The section list last seen from a response with no `kind` filter
+  /// applied, per tab — what the Filter menu's kind toggles render from,
+  /// so applying one kind filter cannot erase the other kinds' entries
+  /// (and the way back to "all kinds").
   private var lastUnfilteredSections: [String: [LibrarySection]] = [:]
-  /// External review S3: bumped by `invalidate()`. A mutation, upload or
-  /// detail fetch stamps it before its CLI call and applies nothing — no
-  /// row, no error, no membership announcement — if it moved meanwhile.
+  /// Bumped by `invalidate()`. A mutation, upload or detail fetch stamps
+  /// it before its CLI call and applies nothing — no row, no error, no
+  /// membership announcement — if it moved meanwhile.
   private var workspaceEpoch = 0
   /// Each `present(_:)` claims the next number; only the latest request may
   /// fill the detail sheet, so an older, slower answer cannot replace the
@@ -88,17 +87,17 @@ public final class LibraryBrowseModel: ObservableObject {
   /// Kinds grouped under each tab (spec 3.3's own grouping), used to route
   /// `reveal(rowKey:)` to the right tab from the row key's kind alone —
   /// never from whatever tab the currently loaded (possibly restricted)
-  /// page happens to contain (review fix round 1, Critical 1).
+  /// page happens to contain.
   private static let capabilitiesKinds: Set<String> = ["skill", "plugin", "agent_template"]
 
   public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
     self.cli = cli
   }
 
-  /// The fixed two-segment tab picker (review fix round 1, Critical 1):
-  /// "Knowledge" and "Capabilities" always both appear, with counts from
-  /// `counts.knowledge` / `counts.capabilities` — never derived from the
-  /// (possibly `--tab`-restricted) `tabs` array in the current response.
+  /// The fixed two-segment tab picker: "Knowledge" and "Capabilities"
+  /// always both appear, with counts from `counts.knowledge` /
+  /// `counts.capabilities` — never derived from the (possibly
+  /// `--tab`-restricted) `tabs` array in the current response.
   public var tabOptions: [TabOption] {
     [
       TabOption(
@@ -114,9 +113,9 @@ public final class LibraryBrowseModel: ObservableObject {
     model?.tabs.first { $0.key == selectedTabKey } ?? model?.tabs.first
   }
 
-  /// The stable kind list the Filter menu's toggles render from (review fix
-  /// round 1, Important 6) — falls back to the current tab's own sections
-  /// only before any unfiltered response has ever been seen.
+  /// The stable kind list the Filter menu's toggles render from — falls
+  /// back to the current tab's own sections only before any unfiltered
+  /// response has ever been seen.
   public var filterableSections: [LibrarySection] {
     lastUnfilteredSections[selectedTabKey] ?? currentTab?.sections ?? []
   }
@@ -156,11 +155,11 @@ public final class LibraryBrowseModel: ObservableObject {
       limit: Self.pageSize)
   }
 
-  /// Review fix round 1, Important 4: every call actually runs (no
-  /// `guard !isLoading else { return }` dropping a request that arrived
-  /// while another was in flight); a result is applied only if no later
-  /// `refresh` has since been requested, so the latest query always wins and
-  /// a superseded one is silently discarded rather than raced against it.
+  /// Every call actually runs (no `guard !isLoading else { return }`
+  /// dropping a request that arrived while another was in flight); a result
+  /// is applied only if no later `refresh` has since been requested, so the
+  /// latest query always wins and a superseded one is silently discarded
+  /// rather than raced against it.
   public func refresh(executable: URL) async {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
@@ -186,8 +185,8 @@ public final class LibraryBrowseModel: ObservableObject {
     }
   }
 
-  /// Deferred wave, B3: whether the current tab's response said there is
-  /// more beyond this page — `library list`'s real `next_cursor`
+  /// Whether the current tab's response said there is more beyond this
+  /// page — `library list`'s real `next_cursor`
   /// (`LibraryModel.nextCursor`), not a size heuristic.
   public var hasMoreRows: Bool { model?.nextCursor != nil }
 
@@ -232,21 +231,20 @@ public final class LibraryBrowseModel: ObservableObject {
     await refresh(executable: executable)
   }
 
-  /// Residual round, N3: the server intersects every filter token
-  /// (`app/library_model.py`'s per-row `all(_row_matches_filter(c, tok) for
-  /// tok in query.filters)`, verified read-only) — two `kind=` tokens (a
-  /// row has exactly one kind) or both `yours`/`shared` (disjoint ownership
-  /// sets) can never match any row, always returning zero results. The web
-  /// is a union WITHIN a facet and an intersection ACROSS facets
+  /// The server intersects every filter token (`app/library_model.py`'s
+  /// per-row `all(_row_matches_filter(c, tok) for tok in query.filters)`,
+  /// verified read-only) — two `kind=` tokens (a row has exactly one kind)
+  /// or both `yours`/`shared` (disjoint ownership sets) can never match any
+  /// row, always returning zero results. The web is a union WITHIN a facet
+  /// and an intersection ACROSS facets
   /// (`app/web/static/js/filter_toolbar.js`), so the desktop mirrors that
   /// by making kind and ownership each single-select: choosing a new value
-  /// in a facet clears any other value already selected in that SAME
-  /// facet first; `not_added` is its own independent facet (a row's stack
-  /// state has nothing to do with its kind or ownership) and is untouched.
-  /// A kind token and an ownership token together are fine — they test
-  /// different fields and never intersect to nothing — so both stay
-  /// selectable at once, matching the ruling's "ONE kind token and ONE
-  /// ownership token at a time".
+  /// in a facet clears any other value already selected in that SAME facet
+  /// first; `not_added` is its own independent facet (a row's stack state
+  /// has nothing to do with its kind or ownership) and is untouched. A kind
+  /// token and an ownership token together are fine — they test different
+  /// fields and never intersect to nothing — so both stay selectable at
+  /// once: one kind token and one ownership token at a time.
   public func toggle(_ filter: LibraryFilter, executable: URL) async {
     if filters.contains(filter) {
       filters.remove(filter)
@@ -323,10 +321,9 @@ public final class LibraryBrowseModel: ObservableObject {
   }
 
   /// Library upload is not the chat upload: it stores the file as the user's
-  /// artifact (spec 5.10). Review fix round 1, Important 2: the returned row
-  /// is a brand-new key by definition, so it is inserted into its kind's
-  /// section rather than run through a replace-only splice that would
-  /// silently drop it.
+  /// artifact (spec 5.10). The returned row is a brand-new key by
+  /// definition, so it is inserted into its kind's section rather than run
+  /// through a replace-only splice that would silently drop it.
   public func upload(file: URL, executable: URL) async {
     guard !isMutating else { return }
     let epoch = workspaceEpoch
@@ -345,17 +342,17 @@ public final class LibraryBrowseModel: ObservableObject {
 
   /// Selects the tab owning `key`'s kind and presents its detail sheet — the
   /// landing spot for a native search-result open (spec 5.9, `AppModel.
-  /// pendingLibraryRowKey`). Review fix round 1, Critical 1: the target tab
-  /// is decided from the row key's kind, never from which tab the currently
-  /// loaded (possibly `--tab`-restricted) page happens to contain, so a
-  /// reveal for a row outside today's loaded tab still lands correctly.
+  /// pendingLibraryRowKey`). The target tab is decided from the row key's
+  /// kind, never from which tab the currently loaded (possibly
+  /// `--tab`-restricted) page happens to contain, so a reveal for a row
+  /// outside today's loaded tab still lands correctly.
   ///
-  /// Residual round, N5: returns whether the row was actually found and
-  /// presented. A native hit can name a row this Library page never loaded
-  /// — filtered out by the active filters, or simply not on the fetched
-  /// page/cursor — and the caller (`LibraryView`) falls back to opening the
-  /// browser destination `AppModel` already computed for that hit rather
-  /// than leaving the reveal a silent no-op.
+  /// Returns whether the row was actually found and presented. A native hit
+  /// can name a row this Library page never loaded — filtered out by the
+  /// active filters, or simply not on the fetched page/cursor — and the
+  /// caller (`LibraryView`) falls back to opening the browser destination
+  /// `AppModel` already computed for that hit rather than leaving the
+  /// reveal a silent no-op.
   @discardableResult
   public func reveal(rowKey key: String, executable: URL) async -> Bool {
     let kind = String(key.prefix(while: { $0 != ":" }))
@@ -375,10 +372,10 @@ public final class LibraryBrowseModel: ObservableObject {
     return false
   }
 
-  /// Fix round 1, Important 6 (Agents task review; same gap here): bumps the
-  /// sequence so an in-flight `refresh` from before a workspace switch is
-  /// discarded as superseded when it lands, rather than publishing the OLD
-  /// workspace's list under the new one (spec 3.9).
+  /// Same gap as `AgentsBrowseModel`: bumps the sequence so
+  /// an in-flight `refresh` from before a workspace switch is discarded as
+  /// superseded when it lands, rather than publishing the OLD workspace's
+  /// list under the new one (spec 3.9).
   private func releaseLoadMore() {
     loadMoreOwner += 1
     isLoadingMore = false
@@ -424,9 +421,9 @@ public final class LibraryBrowseModel: ObservableObject {
 
   /// Splices the server's authoritative row back into the loaded page:
   /// replaces it in place if its key is already there, otherwise inserts it
-  /// at the head of the section matching its `kind` (review fix round 1,
-  /// Important 2) so a mutation or upload never needs a whole re-fetch to be
-  /// visible and can never invent a state the server did not report.
+  /// at the head of the section matching its `kind` so a mutation or upload
+  /// never needs a whole re-fetch to be visible and can never invent a state
+  /// the server did not report.
   private func upsert(_ row: LibraryRow) {
     guard let current = model else { return }
     var tabs = current.tabs

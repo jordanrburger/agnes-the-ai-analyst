@@ -13,7 +13,7 @@ final class AgentsBrowseModelTests: XCTestCase {
 
   /// Spec 3.4: bands Ready and Drafts, in that order. The fixture's third
   /// card (`a_3`, shared, ready) exercises a shared card landing in Ready
-  /// alongside the caller's own (Minor 12).
+  /// alongside the caller's own.
   func testSplitsIntoReadyAndDrafts() async throws {
     let cli = ChatTestCLI()
     cli.agentCardsResult = .success(try cards())
@@ -70,8 +70,8 @@ final class AgentsBrowseModelTests: XCTestCase {
     XCTAssertNil(AgentsBrowseModel.deleteControl(for: shared))
   }
 
-  /// Fix round 1, Important 1: an ownership `kind` this build does not
-  /// recognise must never be guessed as `mine` and given Manage/Delete.
+  /// An ownership `kind` this build does not recognise must never be
+  /// guessed as `mine` and given Manage/Delete.
   func testUnknownOwnershipKindRendersNoControl() throws {
     let decoder = JSONDecoder()
     decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -84,9 +84,9 @@ final class AgentsBrowseModelTests: XCTestCase {
     XCTAssertNil(AgentsBrowseModel.deleteControl(for: team))
   }
 
-  /// Fix round 1, Important 1: a card whose `ownership` object is missing
-  /// entirely must decode to the same "unknown" sentinel as an unrecognised
-  /// kind — never default to `mine` — so it, too, renders no control.
+  /// A card whose `ownership` object is missing entirely must decode to the
+  /// same "unknown" sentinel as an unrecognised kind — never default to
+  /// `mine` — so it, too, renders no control.
   func testMissingOwnershipRendersNoControl() throws {
     let decoder = JSONDecoder()
     decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -100,8 +100,8 @@ final class AgentsBrowseModelTests: XCTestCase {
     XCTAssertNil(AgentsBrowseModel.deleteControl(for: noOwnership))
   }
 
-  /// Minor 14(a): a `mine` card whose edit action is not browser-located (or
-  /// carries no path) still renders no control — `mine` alone is not enough.
+  /// A `mine` card whose edit action is not browser-located (or carries no
+  /// path) still renders no control — `mine` alone is not enough.
   func testMineWithoutABrowserEditRendersNoControl() throws {
     let decoder = JSONDecoder()
     decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -114,8 +114,8 @@ final class AgentsBrowseModelTests: XCTestCase {
     XCTAssertNil(AgentsBrowseModel.deleteControl(for: noPath))
   }
 
-  /// Fix round 1, Important 4 (model half): a refresh failure must never
-  /// wipe an already-loaded list — the view's stale-data banner depends on
+  /// Model half: a refresh failure must never wipe an
+  /// already-loaded list — the view's stale-data banner depends on
   /// `ready`/`drafts` surviving a subsequent failed `refresh`.
   func testFailedRefreshDoesNotWipeAnAlreadyLoadedList() async throws {
     let cli = ChatTestCLI()
@@ -132,9 +132,9 @@ final class AgentsBrowseModelTests: XCTestCase {
     XCTAssertNotNil(model.errorMessage)
   }
 
-  /// Fix round 1, Important 6: `invalidate()` must fence an in-flight
-  /// refresh from the OLD workspace, so its answer — arriving after the
-  /// switch — cannot land under the new one (spec 3.9).
+  /// `invalidate()` must fence an in-flight refresh from the OLD
+  /// workspace, so its answer — arriving after the switch — cannot land
+  /// under the new one (spec 3.9).
   func testInvalidateFencesAnInFlightRefresh() async throws {
     let cli = ChatTestCLI()
     cli.agentCardsResult = .success(try cards())
@@ -209,8 +209,8 @@ final class AgentsBrowseModelTests: XCTestCase {
     XCTAssertNotNil(forwarded)
   }
 
-  /// Review pattern (Library, fix round 1 Important 4): the latest refresh
-  /// always wins over a superseded, still-in-flight one.
+  /// Review pattern (Library): the latest refresh always wins over a
+  /// superseded, still-in-flight one.
   func testOverlappingRefreshesCoalesceOnTheLatest() async throws {
     let cli = ChatTestCLI()
     cli.agentCardsResult = .success(try cards())

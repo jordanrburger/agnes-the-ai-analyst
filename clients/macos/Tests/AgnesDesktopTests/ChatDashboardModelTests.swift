@@ -32,14 +32,14 @@ final class ChatDashboardModelTests: XCTestCase {
       Vocabulary.chatGreetingEvening(firstName: "Ada"))
   }
 
-  /// Task 7 review, Minor 10: `now` is refreshed every time
-  /// `refresh(executable:)` runs — which `RefreshCoordinator` already calls
-  /// on the spec 3.9 visibility timer — so a window left open across an
-  /// hour boundary re-evaluates the greeting on the next such refresh
-  /// instead of being stuck on whatever it said when the view first
-  /// appeared. The two boundaries the greeting actually switches on:
-  /// 11:59 -> 12:00 (morning -> afternoon, `afternoonStartHour`) and
-  /// 17:59 -> 18:00 (afternoon -> evening, `eveningStartHour`).
+  /// `now` is refreshed every time `refresh(executable:)` runs — which
+  /// `RefreshCoordinator` already calls on the spec 3.9 visibility timer —
+  /// so a window left open across an hour boundary re-evaluates the
+  /// greeting on the next such refresh instead of being stuck on whatever
+  /// it said when the view first appeared. The two boundaries the greeting
+  /// actually switches on: 11:59 -> 12:00 (morning -> afternoon,
+  /// `afternoonStartHour`) and 17:59 -> 18:00 (afternoon -> evening,
+  /// `eveningStartHour`).
   func testGreetingReEvaluatesAcrossAnHourBoundaryOnRefresh() async throws {
     let calendar = Calendar(identifier: .gregorian)
     var current = date(hour: 11, minute: 59)
@@ -71,10 +71,9 @@ final class ChatDashboardModelTests: XCTestCase {
       Vocabulary.chatGreetingEvening(firstName: "Ada"))
   }
 
-  /// Final review, I3: spec 3.8's "typed error from any command maps to
-  /// the signed-out state" — `LibraryBrowseModel`/`AgentsBrowseModel`/
-  /// `ChatsBrowseModel` all forward this; `ChatDashboardModel` had no such
-  /// callback at all.
+  /// Spec 3.8's "typed error from any command maps to the signed-out
+  /// state" — `LibraryBrowseModel`/`AgentsBrowseModel`/ `ChatsBrowseModel`
+  /// all forward this; `ChatDashboardModel` had no such callback at all.
   func testAuthenticationFailureFromSuggestionsIsForwarded() async {
     let cli = ChatTestCLI()
     cli.suggestionsResult = .failure(
@@ -114,8 +113,8 @@ final class ChatDashboardModelTests: XCTestCase {
     XCTAssertEqual(model.loadState, .failed)
     XCTAssertTrue(model.suggestions.isEmpty)
     XCTAssertEqual(model.statusText, Vocabulary.chatSuggestionsFailed)
-    // Fix round 1, Important 3: the failed state keeps its single line —
-    // the second line is only for a genuinely empty, successful fetch.
+    // The failed state keeps its single line — the second line is only
+    // for a genuinely empty, successful fetch.
     XCTAssertNil(model.statusLede(brand: "Agnes"))
 
     cli.suggestionsResult = .success([])
@@ -125,9 +124,8 @@ final class ChatDashboardModelTests: XCTestCase {
     XCTAssertEqual(model.statusLede(brand: "Agnes"), Vocabulary.chatSuggestionsEmptyLede(brand: "Agnes"))
   }
 
-  /// Deferred wave, B7 (Task 7 review, Minor 15): `statusText`'s
-  /// `needsCLIUpdate` branch, and `invalidate()` resetting every published
-  /// field back to its idle state.
+  /// `statusText`'s `needsCLIUpdate` branch, and `invalidate()` resetting
+  /// every published field back to its idle state.
   func testNeedsCLIUpdateBranchAndInvalidate() async throws {
     let cli = ChatTestCLI()
     cli.suggestionsResult = .failure(
@@ -150,10 +148,9 @@ final class ChatDashboardModelTests: XCTestCase {
     XCTAssertNil(model.statusText)
   }
 
-  /// Fix round 1, Minor 13: a fetch that succeeds but returns only
-  /// suggestions this build cannot send (an unrecognised `action.kind`) must
-  /// still read as "no suggested actions yet" — never a bare "Suggested for
-  /// you" heading over nothing.
+  /// A fetch that succeeds but returns only suggestions this build cannot
+  /// send (an unrecognised `action.kind`) must still read as "no suggested
+  /// actions yet" — never a bare "Suggested for you" heading over nothing.
   func testANonPromptableSuggestionIsTreatedAsEmpty() async throws {
     let cli = ChatTestCLI()
     let decoder = JSONDecoder()

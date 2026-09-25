@@ -20,8 +20,8 @@ struct ChatFilesDrawerView: View {
           .foregroundStyle(.orange)
       }
 
-      // Final review, M5: `SessionFilesResponse.truncated` — say so rather
-      // than let a truncated listing read as complete.
+      // `SessionFilesResponse.truncated` — say so rather than let a
+      // truncated listing read as complete.
       if chat.sessionFilesTruncated {
         Text(Vocabulary.desktopChatFilesTruncated)
           .font(.caption)
@@ -46,8 +46,7 @@ struct ChatFilesDrawerView: View {
       }
 
       // Spec §5: an unknown `group` is never dropped — it renders in its
-      // own section, labelled by the wire value itself (Task 7 fix round 1,
-      // Important 6).
+      // own section, labelled by the wire value itself.
       ForEach(otherFileGroups, id: \.label) { section in
         group(title: section.label, files: section.files)
       }
@@ -55,7 +54,7 @@ struct ChatFilesDrawerView: View {
     .padding(16)
     .frame(width: 320)
     // Re-listed whenever the open conversation changes, not only the CLI
-    // path (review C5): the drawer stays open across a conversation switch.
+    // path: the drawer stays open across a conversation switch.
     .task(id: FilesListingKey(executable: executable, conversationID: chat.sessionInfo?.sessionID)) {
       guard let executable else { return }
       await chat.refreshFiles(executable: executable)
@@ -83,8 +82,7 @@ struct ChatFilesDrawerView: View {
 
   private func fileRow(_ file: ConversationFile) -> some View {
     HStack(spacing: 8) {
-      // Fix round 1, Minor 4: decorative — the file's own name carries the
-      // meaning.
+      // Decorative — the file's own name carries the meaning.
       Image(systemName: "doc")
         .foregroundStyle(AgnesTheme.textMuted)
         .accessibilityHidden(true)

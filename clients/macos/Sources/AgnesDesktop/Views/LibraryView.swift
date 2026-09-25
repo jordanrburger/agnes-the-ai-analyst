@@ -35,20 +35,19 @@ struct LibraryView: View {
       .frame(maxWidth: .infinity)
     }
     .background(AgnesTheme.canvas)
-    // Review fix round 1, Minor 15: keyed on the executable so a Library
-    // appearance that beats `ContentView`'s bootstrap (executable still nil)
-    // re-runs once it resolves, instead of loading nothing forever.
+    // Keyed on the executable so a Library appearance that beats
+    // `ContentView`'s bootstrap (executable still nil) re-runs once it
+    // resolves, instead of loading nothing forever.
     // `onAuthenticationFailure` is assigned once, centrally, by
-    // `ContentView` (Fix round 1, Minor 2) — not here too.
+    // `ContentView` — not here too.
     .task(id: executable) {
       guard let executable else { return }
       await model.refresh(executable: executable)
       await consumePendingReveal(executable: executable)
     }
-    // Review fix round 1, Important 3: a search result naming a Library row
-    // while Library is already the open destination only changes this
-    // value — the view itself is not re-created, so `.task` alone would
-    // never see it land.
+    // A search result naming a Library row while Library is already the
+    // open destination only changes this value — the view itself is not
+    // re-created, so `.task` alone would never see it land.
     .onChange(of: app.pendingLibraryRowKey) { _, newValue in
       guard newValue != nil, let executable else { return }
       Task { await consumePendingReveal(executable: executable) }
@@ -148,11 +147,11 @@ struct LibraryView: View {
             Task { await model.toggle(.notAdded, executable: executable) }
           })
       )
-      // Final review, C2: the combined "Yours or shared" toggle sent a
-      // token pair the server can never satisfy (its `all(...)` filter
-      // predicate intersects, and `yours`/`shared` partition a disjoint
-      // set) — two independent toggles instead, matching the two tokens
-      // the server actually supports.
+      // The combined "Yours or shared" toggle sent a token pair the
+      // server can never satisfy (its `all(...)` filter predicate
+      // intersects, and `yours`/`shared` partition a disjoint set) —
+      // two independent toggles instead, matching the two tokens the
+      // server actually supports.
       Toggle(
         Vocabulary.libraryFilterYours,
         isOn: Binding(
@@ -233,8 +232,8 @@ struct LibraryView: View {
     }
   }
 
-  /// Review fix round 1, Critical 1: a fixed two-segment control from
-  /// `model.tabOptions` (the catalog's "Knowledge"/"Capabilities" with
+  /// A fixed two-segment control from `model.tabOptions` (the catalog's
+  /// "Knowledge"/"Capabilities" with
   /// `counts.knowledge`/`counts.capabilities`), never rebuilt from whichever
   /// tabs a `--tab`-restricted response happened to return — a restricted
   /// first load must not strand the reader with no way to reach the other
@@ -270,14 +269,13 @@ struct LibraryView: View {
       }
       .frame(maxWidth: .infinity, minHeight: 220)
     } else if let error = model.errorMessage, model.model == nil {
-      // Review fix round 1, Important 5: a load failure (signed-out,
-      // network, server error — anything that is not the missing-command
-      // state above) must never read as "you own nothing".
+      // A load failure (signed-out, network, server error — anything
+      // that is not the missing-command state above) must never read as
+      // "you own nothing".
       errorState(error)
     } else {
       VStack(alignment: .leading, spacing: AgnesTheme.sectionSpacing) {
-        // Task 8 carried fix (Task 4 review, N5); fix round 1, Minor 5:
-        // hoisted above the `isEmpty` branch — a refresh failure while a
+        // Hoisted above the `isEmpty` branch — a refresh failure while a
         // page is already loaded (the common case: the visible-timer or
         // foreground refresh) must never wipe it, INCLUDING when the
         // loaded page happens to be empty, which used to fall through to
@@ -293,9 +291,9 @@ struct LibraryView: View {
           ForEach(model.currentTab?.sections ?? []) { section in
             sectionView(section)
           }
-          // Deferred wave, B3: `hasMoreRows` reflects `library list`'s own
-          // `next_cursor` — "Load more" fetches the current tab's next
-          // page and appends it to every section shown.
+          // `hasMoreRows` reflects `library list`'s own `next_cursor` —
+          // "Load more" fetches the current tab's next page and appends it
+          // to every section shown.
           if model.hasMoreRows {
             HStack(spacing: AgnesTheme.compactSpacing) {
               if model.isLoadingMore {
@@ -445,8 +443,7 @@ struct LibraryView: View {
     } label: {
       HStack(alignment: .top, spacing: AgnesTheme.compactSpacing) {
         // Spec 3.3: "Name (kind icon, title, description)"; an unrecognized
-        // kind still renders, with a neutral glyph (review fix round 1,
-        // Minor 9).
+        // kind still renders, with a neutral glyph.
         Image(systemName: AgnesTheme.systemImage(forKind: row.kind))
           .foregroundStyle(AgnesTheme.kindColor(for: row.kind))
           .frame(width: 16)
@@ -492,9 +489,8 @@ struct LibraryView: View {
           .foregroundStyle(AgnesTheme.textMuted)
       }
 
-      // Review fix round 1, Important 7: a visible overflow affordance —
-      // the context menu above stays as a duplicate, but Remove must not be
-      // discoverable only by right-click.
+      // A visible overflow affordance — the context menu above stays as a
+      // duplicate, but Remove must not be discoverable only by right-click.
       if row.access.actions.remove.available {
         Menu {
           Button(row.access.actions.remove.label ?? Vocabulary.libraryAccessRemove, role: .destructive) {
@@ -524,10 +520,10 @@ struct LibraryView: View {
   }
 
   /// Consumes `app.pendingLibraryRowKey` exactly once, from whichever of
-  /// `.task`/`.onChange` observes it first. Residual round, N5: when the
-  /// reveal comes back empty-handed — the row was never on the loaded
-  /// page — falls back to the browser destination `AppModel` staged for
-  /// the same hit rather than leaving the search result a dead click.
+  /// `.task`/`.onChange` observes it first. When the reveal comes back
+  /// empty-handed — the row was never on the loaded page — falls back to
+  /// the browser destination `AppModel` staged for the same hit rather
+  /// than leaving the search result a dead click.
   private func consumePendingReveal(executable: URL) async {
     guard let key = app.pendingLibraryRowKey else { return }
     app.pendingLibraryRowKey = nil

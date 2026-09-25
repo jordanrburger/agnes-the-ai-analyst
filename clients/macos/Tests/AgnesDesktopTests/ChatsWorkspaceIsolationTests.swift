@@ -3,7 +3,7 @@ import XCTest
 
 @testable import AgnesDesktop
 
-/// The S3 fix applied to the Chats page: a pin, rename, archive or delete
+/// The Library workspace-change guard, applied to the Chats page: a pin, rename, archive or delete
 /// still running when the workspace changes must not touch the next
 /// workspace's rows, fire its callbacks into the rail, issue a follow-up
 /// call, surface an error, or keep the mutation lock.

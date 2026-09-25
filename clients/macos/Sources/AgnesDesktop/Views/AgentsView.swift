@@ -34,9 +34,9 @@ struct AgentsView: View {
     }
   }
 
-  // Fix round 1, Important 3: "+ New agent" is no longer a header button —
-  // web evidence §4 (`agents.html::newCard`/`group`) is explicit that it is
-  // the first CARD of whichever band renders first, not a toolbar action.
+  // "+ New agent" is no longer a header button — web evidence §4
+  // (`agents.html::newCard`/`group`) is explicit that it is the first CARD
+  // of whichever band renders first, not a toolbar action.
   private var header: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(Vocabulary.agentsTitle)
@@ -60,18 +60,18 @@ struct AgentsView: View {
       .frame(maxWidth: .infinity, minHeight: 220)
     } else if let error = model.errorMessage, model.isEmpty {
       // Distinct from "no agents yet" (spec 3.4): a load failure must never
-      // read as an empty library of agents. Fix round 1, Important 4: this
-      // full-pane state only applies while nothing has loaded yet — the
-      // `model.isEmpty` guard mirrors `LibraryView`'s `model.model == nil`.
+      // read as an empty library of agents. This full-pane state only
+      // applies while nothing has loaded yet — the `model.isEmpty` guard
+      // mirrors `LibraryView`'s `model.model == nil`.
       errorState(error)
     } else if model.isEmpty {
       emptyState
     } else {
       VStack(alignment: .leading, spacing: AgnesTheme.sectionSpacing) {
-        // Fix round 1, Important 4: a refresh failure while a list is
-        // already loaded (the common case: the `didBecomeActive` refresh
-        // after a browser jump) must never wipe that list — it shows as a
-        // banner over the stale content instead.
+        // A refresh failure while a list is already loaded (the common
+        // case: the `didBecomeActive` refresh after a browser jump) must
+        // never wipe that list — it shows as a banner over the stale
+        // content instead.
         if let error = model.errorMessage {
           staleDataBanner(error)
         }
@@ -94,8 +94,8 @@ struct AgentsView: View {
     .agnesCard(padding: 20)
   }
 
-  // Fix round 1, Important 5: leads with a `Vocabulary` headline; the raw
-  // CLI/decoder message is secondary detail text, never the headline.
+  // Leads with a `Vocabulary` headline; the raw CLI/decoder message is
+  // secondary detail text, never the headline.
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 8) {
       Text(Vocabulary.agentsLoadFailed)
@@ -144,9 +144,9 @@ struct AgentsView: View {
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 420)
-      // Fix round 1, Important 2: every browser-located control — this one
-      // included — carries the external-link glyph and "Opens in your
-      // browser" help, per spec principle 6.
+      // Every browser-located control — this one included — carries the
+      // external-link glyph and "Opens in your browser" help, per spec
+      // principle 6.
       Button {
         openBuilder(path: Vocabulary.Path.agentsNew)
       } label: {
@@ -198,10 +198,10 @@ struct AgentsView: View {
 }
 
 /// The dashed "+ New agent" card (web evidence §4: `agents.html::newCard`) —
-/// a peer of the cards beside it in size, deliberately not one in fill.
-/// Fix round 1, Important 2 + 3: it now leads whichever band renders first
-/// (never a header button) and, being a browser jump on the desktop, carries
-/// the external-link glyph and "Opens in your browser" help.
+/// a peer of the cards beside it in size, deliberately not one in fill. It
+/// now leads whichever band renders first (never a header button) and, being
+/// a browser jump on the desktop, carries the external-link glyph and "Opens
+/// in your browser" help.
 private struct NewAgentCardView: View {
   let action: () -> Void
 
@@ -237,8 +237,8 @@ private struct AgentCardView: View {
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
 
-  /// Minor 10: a server-sent empty string is "no role" too, same as `nil` —
-  /// `canChat` already treats an empty slug as absent for the same reason.
+  /// A server-sent empty string is "no role" too, same as `nil` — `canChat`
+  /// already treats an empty slug as absent for the same reason.
   private var roleText: String {
     let trimmed = card.role?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return trimmed.isEmpty ? Vocabulary.agentsNoRole : trimmed
@@ -274,9 +274,9 @@ private struct AgentCardView: View {
 
       HStack {
         Spacer(minLength: 0)
-        // Minor 8: the slug lives behind `card.canChat`, so read it through
-        // the same optional binding rather than force-unwrapping a second
-        // property the compiler cannot tie back to that check.
+        // The slug lives behind `card.canChat`, so read it through the same
+        // optional binding rather than force-unwrapping a second property
+        // the compiler cannot tie back to that check.
         if card.canChat, let slug = card.slug {
           Button(Vocabulary.agentsChat) {
             Task { await app.openChat(agentSlug: slug, chat: chat) }
@@ -284,9 +284,9 @@ private struct AgentCardView: View {
           .buttonStyle(AgnesSecondaryButtonStyle())
         }
         if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
-          // Minor 7: this only opens a web page — it does not delete
-          // anything itself, so it must not carry the destructive (red)
-          // role, which would read as an immediate delete.
+          // This only opens a web page — it does not delete anything
+          // itself, so it must not carry the destructive (red) role,
+          // which would read as an immediate delete.
           Button {
             WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
           } label: {

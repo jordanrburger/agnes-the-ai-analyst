@@ -42,10 +42,10 @@ final class RecordingProcessRunner: AgnesCLIProcessRunning, @unchecked Sendable 
 final class CLIArgumentTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
 
-  /// Final review, C3: `--filter` is repeatable, never comma-joined — a
-  /// joined value like `"kind=data_package,not_added"` reads its kind as
-  /// the whole `"data_package,not_added"` string server-side, which the
-  /// closed vocabulary does not recognize.
+  /// `--filter` is repeatable, never comma-joined — a joined value like
+  /// `"kind=data_package,not_added"` reads its kind as the whole
+  /// `"data_package,not_added"` string server-side, which the closed
+  /// vocabulary does not recognize.
   func testLibraryListBuildsEveryFlag() async throws {
     let runner = RecordingProcessRunner()
     runner.stdout = try CLIFixture.text("handauthored_library_list")
@@ -67,8 +67,8 @@ final class CLIArgumentTests: XCTestCase {
       ])
   }
 
-  /// Final review, C2: `.yours`/`.shared` are two independent tokens, each
-  /// its own `--filter` pair — never joined, and never the old combined
+  /// `.yours`/`.shared` are two independent tokens, each its own
+  /// `--filter` pair — never joined, and never the old combined
   /// `.yoursOrShared` (which the server's `all(...)` intersection could
   /// never satisfy: `yours` and `shared` partition a disjoint ownership
   /// set).
@@ -85,12 +85,12 @@ final class CLIArgumentTests: XCTestCase {
       ["library", "list", "--filter", "shared", "--filter", "yours", "--json"])
   }
 
-  /// Residual round, N3: a kind token and an ownership token together are
-  /// NOT disjoint (`_row_matches_filter` tests `_wire_kind` for one,
-  /// `ownership` for the other) — the ruling's "ONE kind token and ONE
-  /// ownership token at a time" — so `AgnesCLIProviding` (the low-level
-  /// argument builder, which does not itself enforce facet exclusivity —
-  /// see `LibraryBrowseModel.toggle` for that) must still send both when
+  /// A kind token and an ownership token together are NOT disjoint
+  /// (`_row_matches_filter` tests `_wire_kind` for one, `ownership` for
+  /// the other) — one kind token and one ownership token at a time is
+  /// fine — so `AgnesCLIProviding` (the low-level argument builder,
+  /// which does not itself enforce facet exclusivity — see
+  /// `LibraryBrowseModel.toggle` for that) must still send both when
   /// asked.
   func testLibraryListSendsAKindAndAnOwnershipTokenTogether() async throws {
     let runner = RecordingProcessRunner()
@@ -160,9 +160,9 @@ final class CLIArgumentTests: XCTestCase {
     }
   }
 
-  // MARK: - Fix round 1
+  // MARK: - Chat session commands
 
-  /// Important 2: `agnes chat sessions [--archived|--all] [--limit] [--cursor] --json`.
+  /// `agnes chat sessions [--archived|--all] [--limit] [--cursor] --json`.
   func testListChatSessionsBuildsScopeLimitAndCursorFlags() async throws {
     let cases: [(scope: ChatSessionScope, limit: Int?, cursor: String?, expected: [String])] = [
       (.active, nil, nil, ["chat", "sessions", "--json"]),
@@ -184,9 +184,9 @@ final class CLIArgumentTests: XCTestCase {
     }
   }
 
-  /// Important 2: `agnes chat sessions --json` may answer either the legacy
-  /// bare array or the paged `{"sessions": [...], "next_cursor": ...}`
-  /// object; both must parse into rows.
+  /// `agnes chat sessions --json` may answer either the legacy bare array
+  /// or the paged `{"sessions": [...], "next_cursor": ...}` object; both
+  /// must parse into rows.
   func testParseChatSessionsAcceptsLegacyArrayAndPagedShape() throws {
     let legacy = #"[{"id":"s1"}]"#
     XCTAssertEqual(try AgnesCLIOutputParser.parseChatSessions(legacy).map(\.id), ["s1"])
@@ -195,9 +195,9 @@ final class CLIArgumentTests: XCTestCase {
     XCTAssertEqual(try AgnesCLIOutputParser.parseChatSessions(paged).map(\.id), ["s2", "s3"])
   }
 
-  /// Important 3 (ruling): the typed-error wire shape is exactly
-  /// `{"error": "<code>", "message": "..."}` at top level. Pinned per code
-  /// by a `handauthored_typed_error_<code>.json` fixture.
+  /// The typed-error wire shape is exactly `{"error": "<code>", "message":
+  /// "..."}` at top level. Pinned per code by a
+  /// `handauthored_typed_error_<code>.json` fixture.
   func testTypedErrorWireShapeIsPinnedPerCode() async throws {
     let cases: [(fixture: String, code: String, isAuth: Bool)] = [
       ("handauthored_typed_error_not_signed_in", "not_signed_in", true),
@@ -228,9 +228,9 @@ final class CLIArgumentTests: XCTestCase {
     }
   }
 
-  /// Important 3 (ruling): no fallback shapes. A nested `{"error": {"code":
-  /// ...}}` object — not a top-level string `error` — must NOT be recognised
-  /// as a typed error; it falls back to the untyped `.commandFailed`.
+  /// No fallback shapes. A nested `{"error": {"code": ...}}` object — not a
+  /// top-level string `error` — must NOT be recognised as a typed error; it
+  /// falls back to the untyped `.commandFailed`.
   func testNestedErrorShapeIsNotRecognisedAsTyped() async throws {
     let runner = RecordingProcessRunner()
     runner.exitCode = 1
@@ -250,11 +250,11 @@ final class CLIArgumentTests: XCTestCase {
     }
   }
 
-  /// Important 4: every argument array this adapter builds, asserted from
-  /// one table. `RecordingProcessRunner` records the array before the
-  /// client attempts to parse `stdout`, so a row's return type does not
-  /// matter — a parse failure against the default `"{}"` stdout is
-  /// swallowed with `try?`.
+  /// Every argument array this adapter builds, asserted from one table.
+  /// `RecordingProcessRunner` records the array before the client
+  /// attempts to parse `stdout`, so a row's return type does not matter —
+  /// a parse failure against the default `"{}"` stdout is swallowed with
+  /// `try?`.
   func testEveryArgumentArrayIsBuiltExactly() async throws {
     struct Case {
       let name: String
@@ -305,9 +305,9 @@ final class CLIArgumentTests: XCTestCase {
       Case(name: "conversationFiles", expected: ["chat", "sessions", "files", "s1", "--json"]) {
         _ = try await $0.conversationFiles(executable: executable, conversationID: "s1")
       },
-      // Final review, I5: --force is always sent — the NSSavePanel the
-      // destination came from has already asked the user to confirm
-      // replacing an existing file, so this is that consent taking effect.
+      // --force is always sent — the NSSavePanel the destination came from
+      // has already asked the user to confirm replacing an existing file,
+      // so this is that consent taking effect.
       Case(
         name: "downloadConversationFile",
         expected: [

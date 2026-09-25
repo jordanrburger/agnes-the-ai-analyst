@@ -107,12 +107,11 @@ final class ChatParitySurfaceTests: XCTestCase {
 
   /// Spec 3.2: the Files drawer lists uploaded and generated files; without
   /// the `artifacts` capability it shows only the uploaded ones plus a note.
-  /// Deferred wave, section A, D1: the real `chat sessions files` wire
-  /// (`app/api/chat_session_files.py`'s `SessionFileEntry`) has no `group`
-  /// field at all — every file decodes to the `.uploaded` default, and
-  /// `generatedFiles` is empty. This replaces the old fixture-invented
-  /// "splits uploaded from generated" scenario, which no server response
-  /// could ever produce.
+  /// The real `chat sessions files` wire (`app/api/chat_session_files.py`'s
+  /// `SessionFileEntry`) has no `group` field at all — every file decodes to
+  /// the `.uploaded` default, and `generatedFiles` is empty. This replaces
+  /// the old fixture-invented "splits uploaded from generated" scenario,
+  /// which no server response could ever produce.
   func testFilesDrawerListsEveryFileUnderUploadedWhenTheServerSendsNoGroup() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     cli.filesResult = .success(
@@ -127,9 +126,8 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(model.generatedFilesNotice, Vocabulary.chatGeneratedFilesUnavailable)
   }
 
-  /// Final review, M5: `SessionFilesResponse.truncated` used to be silently
-  /// dropped by `ConversationFileEnvelope` — a truncated listing read as
-  /// complete.
+  /// `SessionFilesResponse.truncated` used to be silently dropped by
+  /// `ConversationFileEnvelope` — a truncated listing read as complete.
   func testFilesDrawerSurfacesATruncatedListing() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     cli.filesResult = .success(
@@ -142,16 +140,15 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertTrue(model.sessionFilesTruncated)
   }
 
-  /// Deferred wave, B7 (Task 7 review, Minor 15): `download(file:to:
-  /// executable:)` had no test at all — not the argument shape, not the
-  /// `filesError` path.
+  /// `download(file:to: executable:)` had no test at all — not the
+  /// argument shape, not the `filesError` path.
   func testDownloadPassesTheConversationAndFileIDAndDestinationThrough() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     let destination = URL(fileURLWithPath: "/tmp/orders.csv")
     let conversationFile = try AgnesCLIOutputParser.decode(
       ConversationFile.self, from: #"{"path": "workspace/orders.csv", "name": "orders.csv"}"#)
-    // Review C5: a download is only ever of a row the drawer listed for the
-    // open conversation.
+    // A download is only ever of a row the drawer listed for the open
+    // conversation.
     cli.filesResult = .success([conversationFile])
     await model.refreshFiles(executable: executable)
 
@@ -237,9 +234,9 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertTrue(model.lastRefreshSucceeded)
   }
 
-  /// Fix round 1, Minor 12: a workspace change must drop a previous
-  /// workspace's "the trust line may claim sync" flag, not let it survive
-  /// until the next refresh against the new workspace actually runs.
+  /// A workspace change must drop a previous workspace's "the trust line
+  /// may claim sync" flag, not let it survive until the next refresh
+  /// against the new workspace actually runs.
   func testInvalidateTrustClearsTheRefreshFlag() async {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     await model.refreshConversations()
@@ -264,10 +261,10 @@ final class ChatParitySurfaceTests: XCTestCase {
       """
   }
 
-  /// Fix round 1, Critical 1 (ruling): a "Suggested for you" chip clicked
-  /// with no conversation open opens a new one with the account's default
-  /// agent and sends the prompt as the first message once connected — never
-  /// stranding the prompt in a draft that outlives a failed launch.
+  /// A "Suggested for you" chip clicked with no conversation open opens a
+  /// new one with the account's default agent and sends the prompt as the
+  /// first message once connected — never stranding the prompt in a draft
+  /// that outlives a failed launch.
   func testSuggestionChipOpensAConversationWithTheDefaultAgentAndSendsThePrompt() async throws {
     cli.agentCardsResult = .success(
       try AgnesCLIOutputParser.parseAgentCards(
@@ -290,10 +287,10 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(sends, ["Show revenue"])
   }
 
-  /// External review C2: New chat lands on the empty state with no
-  /// connection; typing a first message and pressing Send must open the
-  /// default agent and send that text as the conversation's first message,
-  /// exactly like a suggestion chip.
+  /// New chat lands on the empty state with no connection; typing a first
+  /// message and pressing Send must open the default agent and send that
+  /// text as the conversation's first message, exactly like a suggestion
+  /// chip.
   func testNewChatThenTypedFirstMessageOpensTheDefaultAgentAndSendsIt() async throws {
     cli.agentCardsResult = .success(
       try AgnesCLIOutputParser.parseAgentCards(
@@ -339,8 +336,8 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(model.currentState.draft, "hello", "the typed text is kept")
   }
 
-  /// Fix round 1, Critical 1: with no default agent known yet the chip is a
-  /// named, disabled no-op — it must never write a draft or start a child.
+  /// With no default agent known yet the chip is a named, disabled no-op —
+  /// it must never write a draft or start a child.
   func testSuggestionChipIsBlockedUntilADefaultAgentIsKnown() async {
     XCTAssertEqual(model.suggestionChipBlockedReason, ChatGateReason.noDefaultAgent)
 
@@ -351,9 +348,9 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(model.currentState.draft, "")
   }
 
-  /// Fix round 1, Important 2: the agent-scoped intro replaces the empty
-  /// transcript for a freshly opened, named, non-default agent, and is
-  /// withdrawn once that same agent turns out to be the account's default.
+  /// The agent-scoped intro replaces the empty transcript for a freshly
+  /// opened, named, non-default agent, and is withdrawn once that same
+  /// agent turns out to be the account's default.
   func testAgentScopedIntroForANamedAgentButNotForTheDefault() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     cli.agentCardsResult = .success(
@@ -373,10 +370,9 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertNil(model.agentScopedIntroAgent, "the account's default agent never gets the intro")
   }
 
-  /// Task 8 carried fix (Task 7 review, N5): the intro must also render for
-  /// a RESUMED conversation that has no messages yet — gated on the
-  /// session's own agent, never on whether this desktop just opened the
-  /// conversation fresh.
+  /// The intro must also render for a RESUMED conversation that has no
+  /// messages yet — gated on the session's own agent, never on whether this
+  /// desktop just opened the conversation fresh.
   func testAgentScopedIntroAlsoRendersForAResumedEmptyAgentScopedConversation() async throws {
     model.conversations = [ConversationRow(id: "s1", agentID: "a1")]
     async let selected: Void = model.select(conversationID: "s1")
@@ -400,9 +396,8 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(card.name, "Bot Agent")
   }
 
-  /// Fix round 1, Minor 8: a draft the user had already started typing must
-  /// survive an "Ask again" click, not be silently replaced by the resent
-  /// text.
+  /// A draft the user had already started typing must survive an "Ask
+  /// again" click, not be silently replaced by the resent text.
   func testAskAgainRestoresANonEmptyDraftAfterResending() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     model.setDraft("what is revenue")
@@ -423,9 +418,9 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(model.currentState.draft, "a different question, still being typed")
   }
 
-  /// Fix round 1, Important 6: spec §5 requires an unknown enum value be
-  /// rendered as its `label`, never dropped — a file in a `group` this build
-  /// does not recognise must still be listed.
+  /// Spec §5 requires an unknown enum value be rendered as its `label`,
+  /// never dropped — a file in a `group` this build does not recognise must
+  /// still be listed.
   func testFilesDrawerKeepsAFileWithAnUnknownGroup() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     let json = """
@@ -442,10 +437,10 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(model.otherFiles.first?.groupLabel, "archived")
   }
 
-  /// Fix round 1, Important 7: before `agentCards` has loaded or matched,
-  /// the selector falls back to the plain `AgentRow` name it already has —
-  /// never the brand default for a genuinely named agent — and only shows
-  /// the brand name once a card confirms the agent really is the default.
+  /// Before `agentCards` has loaded or matched, the selector falls back to
+  /// the plain `AgentRow` name it already has — never the brand default
+  /// for a genuinely named agent — and only shows the brand name once a
+  /// card confirms the agent really is the default.
   func testAgentSelectorLabelNeverBrandNamesAKnownAgent() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     cli.agents = [AgentRow(id: "a1", slug: "bot", name: "Bot Named")]

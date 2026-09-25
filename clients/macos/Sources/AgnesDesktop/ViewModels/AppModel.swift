@@ -1,13 +1,13 @@
 import Foundation
 
-/// The minimal `UserDefaults` surface `AppModel` needs. Fix round 2, Minor
-/// N4: `UserDefaults(suiteName:)` leaves a `.plist` file under
+/// The minimal `UserDefaults` surface `AppModel` needs.
+/// `UserDefaults(suiteName:)` leaves a `.plist` file under
 /// `~/Library/Preferences` even after `removePersistentDomain` AND an
 /// explicit file delete in `tearDown` — `cfprefsd` can hold a dirty write
 /// for the domain and re-flush it to disk after the delete, so no
 /// disk-backed suite is fully reliable to clean up from a test. Tests
 /// inject `InMemoryAppDefaults` instead — a volatile double that never
-/// touches disk at all, per the coordinator's ruling.
+/// touches disk at all.
 protocol AppDefaultsProviding {
   func bool(forKey key: String) -> Bool
   func string(forKey key: String) -> String?
@@ -143,12 +143,12 @@ final class AppModel: ObservableObject {
   /// Set when a native search result asks Library to reveal a row; Library
   /// consumes and clears it (Task 4).
   @Published var pendingLibraryRowKey: String?
-  /// Residual round, N5: the browser destination to fall back to if
-  /// `pendingLibraryRowKey` turns out to name a row the loaded Library page
-  /// never fetched (filtered out, or simply not on the fetched page) —
-  /// computed alongside the key, from the same hit, in `openSearchResult`.
-  /// `LibraryView` opens it only when `LibraryBrowseModel.reveal` reports
-  /// the row was not found; a successful reveal discards it unused.
+  /// The browser destination to fall back to if `pendingLibraryRowKey`
+  /// turns out to name a row the loaded Library page never fetched
+  /// (filtered out, or simply not on the fetched page) — computed alongside
+  /// the key, from the same hit, in `openSearchResult`. `LibraryView` opens
+  /// it only when `LibraryBrowseModel.reveal` reports the row was not
+  /// found; a successful reveal discards it unused.
   @Published var pendingLibraryRowFallbackPath: String?
   /// Paired with `pendingLibraryRowFallbackPath` — the instance web URL the
   /// path is relative to (`WebLinkOpener.url`'s `webUrl`), captured at the
@@ -164,17 +164,17 @@ final class AppModel: ObservableObject {
   /// Whether the one-shot window is currently showing its workspace. This is
   /// a LATCH, not a live recomputation: `oneShotWindowDidAppear()` sets it
   /// once, at appear time, and nothing else changes it until
-  /// `oneShotWindowDidClose()` runs. Fix round 2, Important N1: the
-  /// previous version had `OneShotRunWindowContent`'s body re-evaluate
-  /// `keepsOneShotWindowOpen` continuously, so an open window's content
-  /// blanked the instant a run finished with the switch off — the window
-  /// (the NSWindow) survived per the I1 ruling, but its content did not,
-  /// which defeated the ruling's actual point. Latching at appear means a
-  /// later change to `isDeveloperModeEnabled` or `isRunningAgent` cannot
-  /// retroactively hide an already-showing session. This is also the flag's
-  /// production reader (fix round 2, Minor N3): `OneShotRunWindowContent`
-  /// renders off it directly, and it is the only state the Developer menu's
-  /// "One-shot run…" action and a real window close ultimately affect.
+  /// `oneShotWindowDidClose()` runs. The previous version had
+  /// `OneShotRunWindowContent`'s body re-evaluate `keepsOneShotWindowOpen`
+  /// continuously, so an open window's content blanked the instant a run
+  /// finished with the switch off — the window (the NSWindow) survived per
+  /// the keep-open rule, but its content did not, which defeated the
+  /// rule's actual point. Latching at appear means a later change to
+  /// `isDeveloperModeEnabled` or `isRunningAgent` cannot retroactively hide
+  /// an already-showing session. This is also the flag's production reader:
+  /// `OneShotRunWindowContent` renders off it directly, and it is the only
+  /// state the Developer menu's "One-shot run…" action and a real window
+  /// close ultimately affect.
   @Published var isOneShotWindowOpen = false
   /// Backing store for the inspector toggle; the public property refuses to
   /// report `true` while the switch is off, so no path can leave a protocol
@@ -184,9 +184,9 @@ final class AppModel: ObservableObject {
   var isChatInspectorVisible: Bool {
     get { isDeveloperModeEnabled && wantsChatInspector }
     set {
-      // Fix round 1, Minor 3: `ObservableObject`'s contract is
-      // will-change-BEFORE-change; sending after mutating happened to work
-      // only because SwiftUI reads the value on its next render pass.
+      // `ObservableObject`'s contract is will-change-BEFORE-change;
+      // sending after mutating happened to work only because SwiftUI reads
+      // the value on its next render pass.
       objectWillChange.send()
       wantsChatInspector = newValue
     }
@@ -194,22 +194,22 @@ final class AppModel: ObservableObject {
 
   var isDeveloperMenuVisible: Bool { isDeveloperModeEnabled }
 
-  /// Whether a FRESH appearance of the one-shot window is currently
-  /// ALLOWED — consulted only by `oneShotWindowDidAppear()` below, never to
-  /// force-close an already-latched-open window. Fix round 1, Important 1
-  /// (ruling): turning the switch off leaves an already-open window alone
-  /// until the user closes it — including after an active run finishes —
-  /// so this is deliberately independent of `isOneShotWindowOpen`.
+  /// Whether a FRESH appearance of the one-shot window is currently ALLOWED
+  /// — consulted only by `oneShotWindowDidAppear()` below, never to
+  /// force-close an already-latched-open window. Turning the switch off
+  /// leaves an already-open window alone until the user closes it —
+  /// including after an active run finishes — so this is deliberately
+  /// independent of `isOneShotWindowOpen`.
   var keepsOneShotWindowOpen: Bool { isDeveloperModeEnabled || isRunningAgent }
 
   /// Called from the one-shot window's `onAppear` (`AgnesDesktopApp`).
   /// Decides ONCE whether this appearance may show the workspace, and
   /// latches that decision into `isOneShotWindowOpen` for the window body
-  /// to render off — fix round 2, Important N1: lifting the decision here
-  /// (rather than inlining it in the view) makes the whole state machine —
-  /// refuse-and-clear, allow-and-latch, close-then-reopen — ordinary,
-  /// headlessly testable unit work. Returns the same decision so the
-  /// caller knows whether to dismiss the window.
+  /// to render off — lifting the decision here (rather than inlining it in
+  /// the view) makes the whole state machine — refuse-and-clear,
+  /// allow-and-latch, close-then-reopen — ordinary, headlessly testable
+  /// unit work. Returns the same decision so the caller knows whether to
+  /// dismiss the window.
   @discardableResult
   func oneShotWindowDidAppear() -> Bool {
     isOneShotWindowOpen = keepsOneShotWindowOpen
@@ -218,7 +218,7 @@ final class AppModel: ObservableObject {
 
   /// Called from the one-shot window's `onDisappear`. The only place the
   /// latch is cleared on a real, user-initiated close (Cmd+W, the red-dot
-  /// button, Close from the Window menu) — fix round 1, Critical 3.
+  /// button, Close from the Window menu).
   func oneShotWindowDidClose() {
     isOneShotWindowOpen = false
   }
@@ -228,20 +228,19 @@ final class AppModel: ObservableObject {
     defaults.set(enabled, forKey: Self.developerModeKey)
     if !enabled {
       wantsChatInspector = false
-      // Fix round 1, Important 1 (ruling): do NOT touch
-      // `isOneShotWindowOpen` here — an already-open window (and any run in
-      // it) is left alone until the user closes it themselves; only the
-      // Developer menu disappears.
+      // Do NOT touch `isOneShotWindowOpen` here — an already-open window
+      // (and any run in it) is left alone until the user closes it
+      // themselves; only the Developer menu disappears.
     }
   }
 
   #if DEBUG
     /// Test seam: flips `isRunningAgent` without going through a real CLI
     /// call, so `DeveloperModeTests` can exercise the "keeps the window
-    /// open while a run is active" rule in isolation. Fix round 1, Minor 4:
-    /// `isRunningAgent` is otherwise `private(set)` precisely so only the
-    /// run pipeline can move it — gating these two mutators to debug builds
-    /// keeps that guarantee in a shipped Release binary.
+    /// open while a run is active" rule in isolation. `isRunningAgent` is
+    /// otherwise `private(set)` precisely so only the run pipeline can move
+    /// it — gating these two mutators to debug builds keeps that guarantee
+    /// in a shipped Release binary.
     func beginRunForTesting() { isRunningAgent = true }
     func finishRunForTesting() { isRunningAgent = false }
   #endif
@@ -256,9 +255,9 @@ final class AppModel: ObservableObject {
   /// per machine, never namespaced by account.
   static let developerModeKey = "agnesDeveloperMode"
   private let cli: any AgnesCLIProviding
-  /// Fix round 1, Important 2: injectable so tests never touch
-  /// `UserDefaults.standard` (matching the pattern `AccountModel`/
-  /// `RefreshCoordinator` already use for their own dependencies).
+  /// Injectable so tests never touch `UserDefaults.standard`
+  /// (matching the pattern `AccountModel`/ `RefreshCoordinator`
+  /// already use for their own dependencies).
   private let defaults: any AppDefaultsProviding
   /// `private(set)`: the getter stays internal (default), so the rail, the
   /// user menu and every screen from Task 4 on can read the resolved
@@ -359,8 +358,8 @@ final class AppModel: ObservableObject {
 
   /// Re-runs the same resolve-and-verify pass `bootstrap()` does — the
   /// Desktop settings "Check again" action (`SettingsView`). A distinct name
-  /// for the same call, kept as a thin forward rather than a duplicated body
-  /// (review fix round 1, Minor 12).
+  /// for the same call, kept as a thin forward rather than a duplicated
+  /// body.
   func verifyCLI() async {
     await bootstrap()
   }
@@ -398,11 +397,11 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// External review S1: a workspace change (sign-out included) drops the
-  /// rail search — the typed term, its hits, its error — and any pending
-  /// Library reveal a hit had queued, synchronously, and fences off every
-  /// search still in flight. `RefreshCoordinator.invalidateCaches()` calls
-  /// this alongside every other cache it drops.
+  /// A workspace change (sign-out included) drops the rail search — the
+  /// typed term, its hits, its error — and any pending Library reveal a
+  /// hit had queued, synchronously, and fences off every search still in
+  /// flight. `RefreshCoordinator.invalidateCaches()` calls this alongside
+  /// every other cache it drops.
   func invalidateWorkspace() {
     searchWorkspaceEpoch += 1
     isSearching = false
@@ -414,8 +413,8 @@ final class AppModel: ObservableObject {
     pendingLibraryRowFallbackWebURL = nil
   }
 
-  /// Final review, I6: native when the server said so, browser otherwise —
-  /// the server's own `open` field (`_open_route`), decoded verbatim by
+  /// Native when the server said so, browser otherwise — the server's own
+  /// `open` field (`_open_route`), decoded verbatim by
   /// `SearchResultRow.resolvedAction`, never a client-derived path table.
   /// Shares that same computed action with the popover's own glyph/disabled
   /// state so the two can never disagree.
@@ -433,11 +432,11 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Residual round, N5: the browser destination for a native hit the
-  /// Library page cannot reveal locally — mirrors the server's own
-  /// `_result_web_path` (`app/api/knowledge_search.py`, verified read-only)
-  /// field-for-field rather than inventing a route: a plugin hit reuses its
-  /// own `marketplaceId`/`slug` (or `name`) to land on the exact curated
+  /// The browser destination for a native hit the Library page cannot
+  /// reveal locally — mirrors the server's own `_result_web_path`
+  /// (`app/api/knowledge_search.py`, verified read-only) field-for-field
+  /// rather than inventing a route: a plugin hit reuses its own
+  /// `marketplaceId`/`slug` (or `name`) to land on the exact curated
   /// marketplace page the server would compute, percent-encoded the same
   /// way (`quote(..., safe: "")`); any other kind falls back to the
   /// section-scoped Library deep link (`/library?section=<kind>`,
@@ -465,8 +464,8 @@ final class AppModel: ObservableObject {
   }
 
   /// Consumed by `LibraryView` only when `LibraryBrowseModel.reveal` reports
-  /// the row was not found on the loaded page (residual round, N5) —
-  /// opens the fallback `openSearchResult` computed for that same hit.
+  /// the row was not found on the loaded page — opens the fallback
+  /// `openSearchResult` computed for that same hit.
   func openPendingLibraryFallback() {
     guard let path = pendingLibraryRowFallbackPath else { return }
     let webUrl = pendingLibraryRowFallbackWebURL
@@ -482,11 +481,11 @@ final class AppModel: ObservableObject {
     pendingLibraryRowFallbackWebURL = nil
   }
 
-  /// Agents "Chat" (Task 5 review, 14c): switches to the chat destination
-  /// and opens a new conversation with the tapped agent. Pulled out of the
-  /// button closure it used to live in (`AgentCardView`) so it is directly
-  /// testable — a test can call this and assert both halves (the rail
-  /// destination and `chat.openNew`'s effect) without a view.
+  /// Agents "Chat": switches to the chat destination and opens a new
+  /// conversation with the tapped agent. Pulled out of the button closure
+  /// it used to live in (`AgentCardView`) so it is directly testable — a
+  /// test can call this and assert both halves (the rail destination and
+  /// `chat.openNew`'s effect) without a view.
   func openChat(agentSlug: String, chat: ChatModel) async {
     selectedDestination = .chat
     await chat.openNew(agentSlug: agentSlug)
@@ -610,16 +609,16 @@ final class AppModel: ObservableObject {
   }
 
   /// Cancels an in-flight one-shot run and awaits its own task's completion
-  /// rather than firing the cancel and moving on (Task 8 Minor 12, paired
+  /// rather than firing the cancel and moving on (paired
   /// with `beginTerminating()` above): without the `await`, `runTask` could
   /// still be talking to the CLI process after `applicationShouldTerminate`
   /// has already replied `true`. `cli.cancel`/`cancelAll` (implemented by
   /// `SystemAgnesCLIProcessRunner`) now escalate SIGINT to bounded SIGTERM
-  /// then SIGKILL on their own (re-review round 2, Important 1) — a run
-  /// whose CLI ignores SIGINT no longer hangs this `await` (and therefore
-  /// the whole quit) forever. `TerminationCoordinator` additionally bounds
-  /// this whole call under its own single deadline, so even a bug in that
-  /// escalation cannot hang the quit past the coordinator's own bound.
+  /// then SIGKILL on their own — a run whose CLI ignores SIGINT no longer
+  /// hangs this `await` (and therefore the whole quit) forever.
+  /// `TerminationCoordinator` additionally bounds this whole call under its
+  /// own single deadline, so even a bug in that escalation cannot hang the
+  /// quit past the coordinator's own bound.
   func cancelForTermination() async {
     if let activeRequestID {
       isStoppingAgent = true
@@ -683,12 +682,11 @@ final class AppModel: ObservableObject {
   }
 
   private func refreshAgentUsage(for slug: String, executable: URL) async {
-    // Re-review round 2, Important 1: `submitRun()`'s own `runTask` tail
-    // calls this unconditionally once the run finishes — a run that
-    // finishes normally (not cancelled) after `beginTerminating()` latched
-    // would otherwise still spawn a fresh `agnes agent usage` child inside
-    // the shutdown window, the same class of orphan finding 3 closed on the
-    // chat side.
+    // `submitRun()`'s own `runTask` tail calls this unconditionally once
+    // the run finishes — a run that finishes normally (not cancelled) after
+    // `beginTerminating()` latched would otherwise still spawn a fresh
+    // `agnes agent usage` child inside the shutdown window, the same class
+    // of orphan finding 3 closed on the chat side.
     guard !isTerminating else { return }
     guard !isLoadingAgentUsage else { return }
     isLoadingAgentUsage = true

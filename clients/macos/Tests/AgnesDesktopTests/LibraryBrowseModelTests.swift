@@ -81,12 +81,12 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertGreaterThan(cli.libraryQueries.count, 1)
   }
 
-  /// Residual round, N3: the server intersects every filter token
-  /// (`app/library_model.py`'s per-row `all(...)`), so two `kind=` tokens
-  /// or both `yours`/`shared` can never match any row — single-select
-  /// per facet is enforced in `toggle`. A kind token and an ownership
-  /// token together are NOT disjoint (different fields) and both stay
-  /// selected; `not_added` is independent of either.
+  /// The server intersects every filter token (`app/library_model.py`'s
+  /// per-row `all(...)`), so two `kind=` tokens or both `yours`/`shared`
+  /// can never match any row — single-select per facet is enforced in
+  /// `toggle`. A kind token and an ownership token together are NOT
+  /// disjoint (different fields) and both stay selected; `not_added` is
+  /// independent of either.
   func testFilterFacetsAreSingleSelectExceptAcrossFacets() async throws {
     let (model, cli) = try await loadedModel()
 
@@ -103,8 +103,8 @@ final class LibraryBrowseModelTests: XCTestCase {
       model.filters, [.kind("skill"), .shared],
       "yours and shared must never both be selected — the server intersects them to nothing")
 
-    // A kind AND an ownership token together are fine — the ruling's "ONE
-    // kind token and ONE ownership token at a time" — and not_added is
+    // A kind AND an ownership token together are fine — one kind token
+    // and one ownership token at a time — and not_added is
     // independent of both.
     await model.toggle(.notAdded, executable: executable)
     XCTAssertEqual(model.filters, [.kind("skill"), .shared, .notAdded])
@@ -171,10 +171,10 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertNil(model.errorMessage)
   }
 
-  /// Fix round 1, Important 6 (same gap as `AgentsBrowseModel`): `invalidate()`
-  /// must fence an in-flight `refresh` from the OLD workspace, so its answer
-  /// — arriving after the switch — cannot land under the new one (spec 3.9:
-  /// "a CLI configuration switch can never mix workspaces").
+  /// Same gap as `AgentsBrowseModel`: `invalidate()` must fence
+  /// an in-flight `refresh` from the OLD workspace, so its answer — arriving
+  /// after the switch — cannot land under the new one (spec 3.9: "a CLI
+  /// configuration switch can never mix workspaces").
   func testInvalidateFencesAnInFlightRefresh() async throws {
     let cli = ChatTestCLI()
     cli.libraryListResult = .success(
@@ -206,11 +206,10 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertEqual(model.presentedRow?.key, "data_package:crm")
   }
 
-  /// Residual round, N5: a native key naming a row this page never loaded
-  /// (filtered out, or simply absent from the fixture) reports `false`
-  /// rather than silently doing nothing — `LibraryView` reads that to
-  /// decide whether to fall back to the browser destination `AppModel`
-  /// staged for the same hit.
+  /// A native key naming a row this page never loaded (filtered out, or
+  /// simply absent from the fixture) reports `false` rather than silently
+  /// doing nothing — `LibraryView` reads that to decide whether to fall
+  /// back to the browser destination `AppModel` staged for the same hit.
   func testRevealReportsFalseWhenTheRowIsNotOnTheLoadedPage() async throws {
     let (model, _) = try await loadedModel()
 
@@ -220,12 +219,12 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertNil(model.presentedRow, "no sheet should present for a row that was never found")
   }
 
-  /// Review fix round 1, Critical 1 (ruling): the tab picker is a fixed
-  /// two-segment control built from the catalog and `counts.knowledge`/
-  /// `counts.capabilities`, independent of whatever `tabs` the response
-  /// happens to carry. Spec 5.1: "`--tab` restricts the response to that
-  /// tab" — a response holding only Knowledge's data must not strand the
-  /// reader with no way to reach Capabilities.
+  /// The tab picker is a fixed two-segment control built from the
+  /// catalog and `counts.knowledge`/ `counts.capabilities`, independent
+  /// of whatever `tabs` the response happens to carry. Spec 5.1:
+  /// "`--tab` restricts the response to that tab" — a response holding
+  /// only Knowledge's data must not strand the reader with no way to
+  /// reach Capabilities.
   func testTabPickerStaysFixedEvenWhenTheResponseIsRestrictedToOneTab() async throws {
     let cli = ChatTestCLI()
     cli.libraryListResult = .success(
@@ -253,11 +252,11 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertEqual(model.selectedTabKey, LibraryBrowseModel.capabilitiesTabKey)
   }
 
-  /// Review fix round 1, Important 2: the brief says upload "inserts the
-  /// returned row" — a freshly uploaded artifact by definition is not
-  /// already on the page, so it must land in its kind's section rather than
-  /// silently vanish behind a replace-only splice. A second upload with the
-  /// same key must replace it in place, not duplicate the row.
+  /// The brief says upload "inserts the returned row" — a freshly uploaded
+  /// artifact by definition is not already on the page, so it must land in
+  /// its kind's section rather than silently vanish behind a replace-only
+  /// splice. A second upload with the same key must replace it in place,
+  /// not duplicate the row.
   func testUploadInsertsANewRowAndReplacesAnExistingOne() async throws {
     let (model, cli) = try await loadedModel()
     let sectionKey = "data_package"
@@ -305,11 +304,10 @@ final class LibraryBrowseModelTests: XCTestCase {
       afterReplace.rows.first { $0.key == "data_package:report" }?.name, "Q3 report (v2)")
   }
 
-  /// Review fix round 1, Important 4 (ruling): refreshes are coalesced —
-  /// every call actually runs, but a result is applied only while it is
-  /// still the latest one requested, so an overlapping refresh's answer
-  /// that lands late can never overwrite a fresher one, and no refresh is
-  /// simply dropped.
+  /// Refreshes are coalesced — every call actually runs, but a result is
+  /// applied only while it is still the latest one requested, so an
+  /// overlapping refresh's answer that lands late can never overwrite a
+  /// fresher one, and no refresh is simply dropped.
   func testOverlappingRefreshesDiscardTheSupersededResult() async throws {
     let cli = ChatTestCLI()
     cli.libraryListResultsQueue = [
@@ -338,9 +336,9 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertFalse(model.isLoading)
   }
 
-  /// Review fix round 1, Important 5: a load failure (signed-out, network,
-  /// server error — anything besides the missing-command state) must never
-  /// be indistinguishable from a genuinely empty library.
+  /// A load failure (signed-out, network, server error — anything besides
+  /// the missing-command state) must never be indistinguishable from a
+  /// genuinely empty library.
   func testLoadFailureIsDistinguishableFromAnEmptyLibrary() async throws {
     let cli = ChatTestCLI()
     cli.libraryListResult = .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: "offline"))
@@ -353,10 +351,10 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertFalse(model.needsCLIUpdate)
   }
 
-  /// Review fix round 1, Important 6: applying a kind filter must not erase
-  /// the other kinds from the Filter menu itself — the menu renders from the
-  /// last unfiltered response's section list, not from the (possibly
-  /// server-restricted) currently loaded one.
+  /// Applying a kind filter must not erase the other kinds from the Filter
+  /// menu itself — the menu renders from the last unfiltered response's
+  /// section list, not from the (possibly server-restricted) currently
+  /// loaded one.
   func testFilterableSectionsSurviveAKindFilterEvenWhenTheServerRestrictsSections() async throws {
     let cli = ChatTestCLI()
     cli.libraryListResultsQueue = [.success(try Self.twoSectionModel())]
@@ -413,10 +411,10 @@ final class LibraryBrowseModelTests: XCTestCase {
       """#)
   }
 
-  /// Deferred wave, B3: `loadMore()` fetches the next page (the same
-  /// query, `--cursor <next_cursor>`) and appends the new page's rows to
-  /// the existing ones per section, taking each section's fresher `total`
-  /// — never replacing the page outright.
+  /// `loadMore()` fetches the next page (the same query, `--cursor
+  /// <next_cursor>`) and appends the new page's rows to the existing ones
+  /// per section, taking each section's fresher `total` — never replacing
+  /// the page outright.
   func testLoadMoreAppendsRowsPerSectionAndAdvancesTheCursor() async throws {
     let cli = ChatTestCLI()
     cli.libraryListResultsQueue = [

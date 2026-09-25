@@ -18,7 +18,7 @@ extension KeyedDecodingContainer {
     (value(key, default: [NamedListElement]())).compactMap(\.name)
   }
 
-  /// Deferred wave, B1 (Task 1 Minors 1/2): an identity-bearing field
+  /// An identity-bearing field
   /// (`Identifiable.id`, or a `key` used as one) must never silently
   /// default to `""` on absence or blank — that collapses distinct rows
   /// onto the same SwiftUI identity, and a caller cannot tell "the server
@@ -428,9 +428,9 @@ public struct LibraryDetail: Decodable, Equatable, Sendable {
 /// The v1 filter subset (spec 3.3: kind, "Not added yet", "Yours or shared";
 /// every other web facet is deferred).
 ///
-/// Final review, C2: the spec's `[--filter kind=<k>,not_added,yours|shared]`
-/// is notation for an alternation, not a single wire token — the real CLI
-/// contract has `yours` and `shared` as two separate tokens
+/// The spec's `[--filter kind=<k>,not_added,yours|shared]` is notation for
+/// an alternation, not a single wire token — the real CLI contract has
+/// `yours` and `shared` as two separate tokens
 /// (`app/library_model.py::_FIXED_FILTER_TOKENS`, verified read-only on
 /// `pd-desktop-web-ia-parity`). Sending both together does not union them
 /// either: `build_library_model`'s per-row predicate is
@@ -535,9 +535,9 @@ extension LibrarySection {
     self.rows = rows
   }
 
-  /// Deferred wave, B3: `loadMore()`'s append — `total` defaults to this
-  /// section's own (unchanged across pages of the same tab/filter), but a
-  /// caller may pass the fresher page's own count instead.
+  /// `loadMore()`'s append — `total` defaults to this section's own
+  /// (unchanged across pages of the same tab/filter), but a caller may
+  /// pass the fresher page's own count instead.
   func appending(rows newRows: [LibraryRow], total newTotal: Int? = nil) -> LibrarySection {
     LibrarySection(key: key, label: label, lede: lede, total: newTotal ?? total, rows: rows + newRows)
   }
@@ -575,8 +575,8 @@ extension LibraryModel {
       nextCursor: nextCursor)
   }
 
-  /// Deferred wave, B3: `loadMore()` advances (or clears) the cursor to
-  /// whatever the freshly-fetched page reported.
+  /// `loadMore()` advances (or clears) the cursor to whatever the
+  /// freshly-fetched page reported.
   func withNextCursor(_ cursor: String?) -> LibraryModel {
     LibraryModel(
       generatedFor: generatedFor, definitions: definitions, counts: counts, tabs: tabs,

@@ -4,20 +4,18 @@ import XCTest
 
 @MainActor
 final class DeveloperModeTests: XCTestCase {
-  /// Fix round 1, Important 2: an injected defaults double — never
-  /// `UserDefaults.standard` — so a run of this class leaves nothing
-  /// behind for another test or another run to trip over.
+  /// An injected defaults double — never `UserDefaults.standard` —
+  /// so a run of this class leaves nothing behind for another test
+  /// or another run to trip over.
   ///
-  /// Fix round 2, Minor N4: `UserDefaults(suiteName:)` — even with a fixed
-  /// name, `removePersistentDomain`, AND an explicit file delete in
-  /// `tearDown` — still leaves a `.plist` file under
-  /// `~/Library/Preferences` on this machine (confirmed empirically: the
-  /// file reappears after a full-suite run despite all three cleanup
-  /// steps, matching the re-review's own probe of three variants). The
-  /// only fully reliable fix is to never touch disk at all: `AppModel` now
-  /// takes `any AppDefaultsProviding` (`ViewModels/AppModel.swift`), and
-  /// tests inject `InMemoryAppDefaults` — a volatile, dictionary-backed
-  /// double.
+  /// `UserDefaults(suiteName:)` — even with a fixed name,
+  /// `removePersistentDomain`, AND an explicit file delete in `tearDown` —
+  /// still leaves a `.plist` file under `~/Library/Preferences` on this
+  /// machine (confirmed empirically: the file reappears after a full-suite
+  /// run despite all three cleanup steps, across three probed variants). The only fully reliable fix is to never
+  /// touch disk at all: `AppModel` now takes `any AppDefaultsProviding`
+  /// (`ViewModels/AppModel.swift`), and tests inject `InMemoryAppDefaults`
+  /// — a volatile, dictionary-backed double.
   private var testDefaults: InMemoryAppDefaults!
 
   override func setUp() {
@@ -55,14 +53,13 @@ final class DeveloperModeTests: XCTestCase {
     XCTAssertTrue(reloaded.isDeveloperModeEnabled)
   }
 
-  /// Fix round 1, Critical 1: `isDeveloperMenuVisible` is the flag
-  /// `AgnesDesktopApp` wraps its `CommandMenu` in (`if
-  /// model.isDeveloperMenuVisible { CommandMenu(...) }`), so the menu is
-  /// conditionally PRESENT rather than merely disabled. This test pins the
-  /// flag on both sides of the switch; the actual absence of the menu item
-  /// from the menu bar is a `Scene`-builder concern XCTest cannot drive
-  /// headlessly, and is instead verified by inspection (see the fix-round-1
-  /// report entry for C1).
+  /// `isDeveloperMenuVisible` is the flag `AgnesDesktopApp` wraps its
+  /// `CommandMenu` in (`if model.isDeveloperMenuVisible { CommandMenu(...)
+  /// }`), so the menu is conditionally PRESENT rather than merely disabled.
+  /// This test pins the flag on both sides of the switch; the actual
+  /// absence of the menu item from the menu bar is a `Scene`-builder
+  /// concern XCTest cannot drive headlessly, and is instead verified by
+  /// inspection.
   func testDeveloperMenuVisibilityFollowsTheSwitchExactly() {
     let app = model()
     XCTAssertFalse(app.isDeveloperMenuVisible)
@@ -72,13 +69,13 @@ final class DeveloperModeTests: XCTestCase {
     XCTAssertFalse(app.isDeveloperMenuVisible)
   }
 
-  /// Fix round 1, Important 1 (ruling, replacing the old pinned test):
-  /// turning the switch off while a one-shot run is active leaves an
-  /// ALREADY-OPEN window alone — it does not get auto-dismissed the
-  /// instant the run finishes. Only the menu disappears; the window stays
-  /// open until the user closes it themselves. Routes through
-  /// `oneShotWindowDidAppear()` (the real production entry point, fix
-  /// round 2, Minor N3) rather than setting `isOneShotWindowOpen` by hand.
+  /// Replacing the old pinned test: turning the
+  /// switch off while a one-shot run is active leaves an ALREADY-OPEN
+  /// window alone — it does not get auto-dismissed the instant the run
+  /// finishes. Only the menu disappears; the window stays open until the
+  /// user closes it themselves. Routes through `oneShotWindowDidAppear()`
+  /// (the real production entry point) rather than setting
+  /// `isOneShotWindowOpen` by hand.
   func testTurningItOffDuringARunLeavesAnAlreadyOpenWindowAlone() {
     let app = model()
     app.setDeveloperMode(true)
@@ -99,12 +96,11 @@ final class DeveloperModeTests: XCTestCase {
         + "yank it away out from under them")
   }
 
-  /// Fix round 1, Important 3: `keepsOneShotWindowOpen` gates a FRESH
-  /// appearance of the window scene (restoration, the automatic macOS
-  /// Window menu) — it is `true` whenever developer mode is on OR a run is
-  /// active, independent of whether `isOneShotWindowOpen` happens to be
-  /// set, so a revived window can be told apart from a legitimately open
-  /// one at appear time.
+  /// `keepsOneShotWindowOpen` gates a FRESH appearance of the window scene
+  /// (restoration, the automatic macOS Window menu) — it is `true`
+  /// whenever developer mode is on OR a run is active, independent of
+  /// whether `isOneShotWindowOpen` happens to be set, so a revived window
+  /// can be told apart from a legitimately open one at appear time.
   func testKeepsOneShotWindowOpenGatesAFreshAppearanceIndependentlyOfTheOpenFlag() {
     let app = model()
     XCTAssertFalse(app.keepsOneShotWindowOpen, "switch off, no run: a fresh appearance is refused")
@@ -120,11 +116,11 @@ final class DeveloperModeTests: XCTestCase {
     XCTAssertFalse(app.keepsOneShotWindowOpen, "switch off, run over: refused again")
   }
 
-  /// Fix round 2, Important N1 (a): the re-review's exact sequence — a run
-  /// finishes with the switch off, after the window is already showing
-  /// its workspace. `OneShotRunWindowContent.showsWorkspace` (now
-  /// `internal`, fix round 2, Minor N1/N3) must still read `true`: the
-  /// latch set at appear must not be revoked by a later state change.
+  /// The exact failing sequence — a run finishes with the switch off,
+  /// after the window is already showing its workspace.
+  /// `OneShotRunWindowContent.showsWorkspace` (now `internal`) must still
+  /// read `true`: the latch set at appear must not be revoked by a later
+  /// state change.
   func testAnswerStaysVisibleWhenARunFinishesWithTheSwitchOff() {
     let app = model()
     app.setDeveloperMode(true)
@@ -143,9 +139,9 @@ final class DeveloperModeTests: XCTestCase {
         + "flipping off must not blank an already-showing window")
   }
 
-  /// Fix round 2, Important N1 (b): a window revived (restoration, the
-  /// automatic macOS Window menu) with the switch off and no run active
-  /// must render the empty/closing state, never the developer workspace.
+  /// A window revived (restoration, the automatic macOS Window menu)
+  /// with the switch off and no run active must render the empty/closing
+  /// state, never the developer workspace.
   func testRestoredWindowWithTheSwitchOffRendersTheEmptyState() {
     let app = model()
     let content = OneShotRunWindowContent(model: app)
@@ -155,9 +151,9 @@ final class DeveloperModeTests: XCTestCase {
       content.showsWorkspace, "a refused appearance renders the empty state, not the workspace")
   }
 
-  /// Fix round 2, Important N1 (c): repeatedly appearing (or appearing
-  /// after a close) must be a deterministic, one-shot decision each time —
-  /// never a flip-flop or a self-closing loop.
+  /// Repeatedly appearing (or appearing after a close) must be a
+  /// deterministic, one-shot decision each time — never a flip-flop or a
+  /// self-closing loop.
   func testRepeatedAppearIsIdempotentAndNeverLoops() {
     let app = model()
     app.setDeveloperMode(true)
@@ -174,13 +170,13 @@ final class DeveloperModeTests: XCTestCase {
     XCTAssertFalse(app.isOneShotWindowOpen)
   }
 
-  /// Fix round 1, Critical 3 / fix round 2, Minor N3: the real bug was that
-  /// nothing ever cleared `isOneShotWindowOpen` on a user-initiated close,
-  /// so the Developer menu's "One-shot run…" action became a permanent
-  /// no-op after the first close. This exercises the actual production
-  /// entry points (`oneShotWindowDidAppear()` / `oneShotWindowDidClose()`,
-  /// which `OneShotRunWindowContent.onAppear`/`onDisappear` call) rather
-  /// than assigning the flag directly.
+  /// The real bug was that nothing ever cleared `isOneShotWindowOpen` on a
+  /// user-initiated close, so the Developer menu's "One-shot run…" action
+  /// became a permanent no-op after the first close. This exercises the
+  /// actual production entry points (`oneShotWindowDidAppear()` /
+  /// `oneShotWindowDidClose()`, which
+  /// `OneShotRunWindowContent.onAppear`/`onDisappear` call) rather than
+  /// assigning the flag directly.
   func testWindowCanReopenAfterAClose() {
     let app = model()
     app.setDeveloperMode(true)

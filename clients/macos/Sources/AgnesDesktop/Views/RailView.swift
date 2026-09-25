@@ -4,8 +4,8 @@ import SwiftUI
 /// the ordering and the cap are testable without a view.
 enum RailModel {
   /// The web's `RAIL_RECENT_LIMIT` — `app/web/static/js/rail_history.js:71`,
-  /// mirrored at `app/web/static/js/chat.js:2115`. (Review round 1,
-  /// Important 1: this was pinned at 8, which is neither web source.)
+  /// mirrored at `app/web/static/js/chat.js:2115`. (this was pinned at 8,
+  /// which is neither web source.)
   static let recentLimit = 5
 
   static func pinned(from rows: [ConversationRow]) -> [ConversationRow] {
@@ -18,8 +18,8 @@ enum RailModel {
   }
 
   /// Spec 3.1 item 7 / `_app_rail.html:845`: the onboarding card is gated on
-  /// a chat grant and an incomplete journey — `started` plays no part (review
-  /// round 1, Important 2 corrects the prior `journey.started` requirement,
+  /// a chat grant and an incomplete journey — `started` plays no part (this
+  /// corrects the prior `journey.started` requirement,
   /// which hid the card from the one caller who most needs it: 0 of N done).
   static func showsOnboardingCard(canChat: Bool, journey: AccountJourney?) -> Bool {
     guard canChat, let journey else { return false }
@@ -52,10 +52,10 @@ struct RailView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       brandRow
-      // Review round 1, Minor 7: the web keeps global search reachable for
-      // every rail width (`_app_rail.html:265-286`, outside the `can_chat`
-      // zone); a collapsed rail gets an icon button that opens the same
-      // popover instead of losing the affordance.
+      // The web keeps global search reachable for every rail width
+      // (`_app_rail.html:265-286`, outside the `can_chat` zone); a
+      // collapsed rail gets an icon button that opens the same popover
+      // instead of losing the affordance.
       if app.isRailCollapsed {
         collapsedSearchButton
       } else {
@@ -84,15 +84,15 @@ struct RailView: View {
     .frame(maxHeight: .infinity)
     .background(AgnesTheme.surface)
     .task {
-      // Review round 1, Minor 9: the rail renders no agent data (that moved
-      // to the chat screen's own picker with finding 3) — refreshing it here
-      // was a leftover from when the rail raised the agent-picker popover.
+      // The rail renders no agent data (that moved to the chat screen's own
+      // picker with finding 3) — refreshing it here was a leftover from when
+      // the rail raised the agent-picker popover.
       //
-      // Deferred wave, B2: this used to call `chat.refreshConversations()`
-      // directly, bypassing `RefreshCoordinator`'s coalescing entirely — a
-      // duplicate fetch on top of `ContentView`'s own launch sweep, and one
-      // that skipped the signed-out guard and `lastExecutable` bookkeeping
-      // every other refresh path gets. Routed through the same coordinator
+      // This used to call `chat.refreshConversations()` directly, bypassing
+      // `RefreshCoordinator`'s coalescing entirely — a duplicate fetch on
+      // top of `ContentView`'s own launch sweep, and one that skipped the
+      // signed-out guard and `lastExecutable` bookkeeping every other
+      // refresh path gets. Routed through the same coordinator
       // `ContentView` already owns.
       await coordinator.refreshAll(reason: .foreground, executable: app.executableURL)
     }
@@ -160,14 +160,14 @@ struct RailView: View {
       }
   }
 
-  /// Spec 3.2: "New chat" lands on the empty chat state (review round 1,
-  /// Important 3) — it no longer raises a rail-level agent picker.
+  /// Spec 3.2: "New chat" lands on the empty chat state — it no longer
+  /// raises a rail-level agent picker.
   ///
-  /// Fix round 1, I4: `.chat` is one of the four `AppModel.Destination`
-  /// cases (it is what Cmd+1 selects, below), so it now reports selection
-  /// the same way its three `railRow` siblings do — both the announced
-  /// `.isSelected` trait and the same highlighted background — instead of
-  /// silently defaulting to unselected.
+  /// `.chat` is one of the four `AppModel.Destination` cases (it is what
+  /// Cmd+1 selects, below), so it now reports selection the same way its
+  /// three `railRow` siblings do — both the announced `.isSelected` trait
+  /// and the same highlighted background — instead of silently defaulting
+  /// to unselected.
   private var newChatRow: some View {
     let isSelected = app.selectedDestination == .chat
     return Button {
@@ -242,13 +242,13 @@ struct RailView: View {
   /// destination is the "View all chats" row that closes the lists. The
   /// accessible label always says which one it currently is.
   ///
-  /// Deferred wave, B9 (Task 11 review, Minor 7): Cmd+1…Cmd+4 no longer
-  /// attach here (or to `newChatRow`) as a per-button `.keyboardShortcut` —
-  /// that made them disappear whenever a destination's row was hidden
-  /// (correctly, since a hidden button binds no shortcut), undiscoverable
-  /// (never listed in the menu bar), and live behind a presented sheet with
-  /// no way to suspend them. `AgnesDesktopApp`'s `.commands` now owns them
-  /// as an app-wide `CommandGroup`, gated on the same
+  /// Cmd+1…Cmd+4 no longer attach here (or to `newChatRow`) as a per-button
+  /// `.keyboardShortcut` — that made them disappear whenever a
+  /// destination's row was hidden (correctly, since a hidden button binds
+  /// no shortcut), undiscoverable (never listed in the menu bar), and live
+  /// behind a presented sheet with no way to suspend them.
+  /// `AgnesDesktopApp`'s `.commands` now owns them as an app-wide
+  /// `CommandGroup`, gated on the same
   /// `AppModel.Destination.isVisible(for:)` this rail already uses.
   private func railRow(_ destination: AppModel.Destination) -> some View {
     let collapsedTitle = destination == .chats ? Vocabulary.railChats : destination.title
@@ -298,9 +298,9 @@ struct RailView: View {
     }
     .buttonStyle(.plain)
 
-    // Review round 1, Important 2: gated on a chat grant and an incomplete
-    // journey only — `started` plays no part (the web shows this to a
-    // brand-new caller at 0 of N steps too).
+    // Gated on a chat grant and an incomplete journey only — `started`
+    // plays no part (the web shows this to a brand-new caller at 0 of N
+    // steps too).
     if RailModel.showsOnboardingCard(
       canChat: AppModel.Destination.chat.isVisible(for: identity), journey: identity?.journey),
       let journey = identity?.journey

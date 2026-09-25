@@ -41,10 +41,10 @@ struct ChatTranscriptView: View {
           proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
         }
       }
-      // Round 1, Important 2 (ruling): the cache also evicts by visibility,
-      // not only by its entry cap — a conversation switch (or a teardown
-      // that settles items into a different key) drops every cached parse
-      // that does not belong to what is now on screen.
+      // The cache also evicts by visibility, not only by its entry cap — a
+      // conversation switch (or a teardown that settles items into a
+      // different key) drops every cached parse that does not belong to
+      // what is now on screen.
       .onChange(of: model.selectedConversationID) { _, _ in
         let visible = Set(model.currentState.items.map(\.id))
         Task { await cache.retainOnly(visible) }
@@ -52,10 +52,10 @@ struct ChatTranscriptView: View {
     }
   }
 
-  /// Spec 3.2's agent-scoped intro (Task 7 fix round 1, Important 2): shown
-  /// in place of the empty transcript for a conversation just opened with a
-  /// named, non-default agent (from Agents → Chat, or the composer's own
-  /// selector) — `ChatModel.agentScopedIntroAgent` carries the gating.
+  /// Spec 3.2's agent-scoped intro: shown in place of the empty transcript
+  /// for a conversation just opened with a named, non-default agent (from
+  /// Agents → Chat, or the composer's own selector) —
+  /// `ChatModel.agentScopedIntroAgent` carries the gating.
   private func agentScopedIntro(_ card: AgentCard) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(Vocabulary.chatAgentIntroEyebrow)
@@ -64,11 +64,11 @@ struct ChatTranscriptView: View {
       Text(Vocabulary.chatAgentIntroHeading(name: card.name ?? card.slug ?? card.id))
         .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
         .foregroundStyle(AgnesTheme.text)
-      // Deferred wave, B4 (Task 7 rereview N1): the web always renders a
-      // role line, falling back to a sentence about the ARRANGEMENT rather
-      // than the agent (`chat.js:2670-2677`) when its owner wrote none —
-      // an agent with no role would otherwise get an eyebrow and a heading
-      // and nothing explaining what it is.
+      // The web always renders a role line,
+      // falling back to a sentence about the ARRANGEMENT rather than the
+      // agent (`chat.js:2670-2677`) when its owner wrote none — an agent
+      // with no role would otherwise get an eyebrow and a heading and
+      // nothing explaining what it is.
       let roleText = card.role?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       Text(roleText.isEmpty ? Vocabulary.chatAgentIntroRoleFallback : roleText)
         .font(.callout)
@@ -136,7 +136,7 @@ struct ChatTranscriptView: View {
   /// A non-standard history role (e.g. `tool`, `system`): rendered as a
   /// plain bubble plus the same raw-payload disclosure `.activity` rows get,
   /// so it is genuinely "inspectable" rather than a bubble with no way to
-  /// see the message it came from (re-review round 2, Minor 9).
+  /// see the message it came from.
   private func noteRow(_ item: TranscriptItem) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       bubble(item, alignment: .leading, background: AgnesTheme.surfaceMuted)
@@ -242,11 +242,11 @@ private struct CachedMarkdown: View {
 
   var body: some View {
     Group {
-      // Round 1, Minor 8: `AgentMarkdownView(blocks: [])` on first mount
-      // rendered nothing at all — every agent bubble flashed empty for one
-      // frame, even when the cache already held the parse (e.g. scrolling a
-      // long, already-loaded transcript). Plain, unstyled text is present
-      // from the first frame and upgrades in place once the parse lands.
+      // `AgentMarkdownView(blocks: [])` on first mount rendered nothing at
+      // all — every agent bubble flashed empty for one frame, even when the
+      // cache already held the parse (e.g. scrolling a long, already-loaded
+      // transcript). Plain, unstyled text is present from the first frame
+      // and upgrades in place once the parse lands.
       if renderedRevision < 0 {
         Text(text)
           .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))

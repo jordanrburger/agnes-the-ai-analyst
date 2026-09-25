@@ -1,10 +1,10 @@
 import Foundation
 
-/// Fix round 1, Important 1: kept as a `String`-backed enum decoded through
-/// `rawValue`, never `Decodable` directly — a server status this build does
-/// not know must never be coerced into a known case (that would render a
-/// newer status, e.g. a future `paused`, as a confident but wrong `draft`).
-/// See `AgentCard.statusRaw`/`.status`/`.statusLabel`.
+/// Kept as a `String`-backed enum decoded through `rawValue`, never
+/// `Decodable` directly — a server status this build does not know must
+/// never be coerced into a known case (that would render a newer status,
+/// e.g. a future `paused`, as a confident but wrong `draft`). See
+/// `AgentCard.statusRaw`/`.status`/`.statusLabel`.
 public enum AgentStatus: String, Equatable, Sendable {
   case ready
   case draft
@@ -36,12 +36,12 @@ public struct AgentCounts: Decodable, Equatable, Sendable {
 public struct AgentOwnership: Decodable, Equatable, Sendable {
   /// `mine` | `shared` | `default`; kept as a String so an unknown value
   /// degrades to "no trailing control" rather than failing the whole list.
-  /// Fix round 1, Important 1: a missing/unrecognised `kind` must NOT be
-  /// guessed as `"mine"` — that would hand a card it does not actually own
-  /// Manage/Delete controls. `unknownKind` (empty string, never a real wire
-  /// value) is the sentinel both a missing field and a missing `ownership`
-  /// object (`.empty`) decode to; every switch on `kind` treats it the same
-  /// as any other value it does not recognise — no trailing control.
+  /// A missing/unrecognised `kind` must NOT be guessed as `"mine"` — that
+  /// would hand a card it does not actually own Manage/Delete controls.
+  /// `unknownKind` (empty string, never a real wire value) is the sentinel
+  /// both a missing field and a missing `ownership` object (`.empty`)
+  /// decode to; every switch on `kind` treats it the same as any other
+  /// value it does not recognise — no trailing control.
   public let kind: String
   public let ownerName: String?
 
@@ -130,7 +130,7 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
 
   /// `nil` when `statusRaw` is not one of the cases this build knows —
   /// render `statusLabel` in that case rather than falling back to a known
-  /// case (fix round 1, Important 1).
+  /// case.
   public var status: AgentStatus? { AgentStatus(rawValue: statusRaw) }
 
   /// Always safe to display: the raw wire text, whether or not this build

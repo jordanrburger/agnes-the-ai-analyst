@@ -223,9 +223,9 @@ public struct ChatTurnEnd: Equatable, Sendable {
     requestState != .rejected && remoteState == .unknown
   }
 
-  /// Final review, C4: on `outcome == .httpError`, the server's typed error
-  /// code lives at `error.body.detail.code` — verified against
-  /// `rejected_409.jsonl`'s real shape
+  /// On `outcome == .httpError`, the server's typed error code lives at
+  /// `error.body.detail.code` — verified against `rejected_409.jsonl`'s
+  /// real shape
   /// (`{"status":409,"body":{"detail":{"code":"turn_in_flight"}}}`) and the
   /// CLI's own classification of a caught server 409
   /// (`chat_jsonl.py:330-333`). `nil` for any other outcome, or a shape
