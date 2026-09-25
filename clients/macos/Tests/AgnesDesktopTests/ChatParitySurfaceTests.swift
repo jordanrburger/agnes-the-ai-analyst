@@ -324,6 +324,31 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(model.currentState.draft, "")
   }
 
+  /// A first message whose conversation cannot start stays in the empty
+  /// state's composer, with the launch error shown, so Send can retry it —
+  /// never moved into a placeholder conversation that has no connection.
+  func testAFailedLaunchKeepsTheTypedFirstMessageInTheEmptyState() async throws {
+    let failing = FakeChatSessionRunner(startError: .launchFailed("No such file"))
+    let chat = ChatModel(
+      runnerFactory: { failing }, cli: cli,
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot", ownershipKind: "default")))
+    await chat.refreshAgentCards()
+    await chat.beginNewConversation()
+    chat.setDraft("Summarize sales")
+
+    await chat.send()
+
+    XCTAssertEqual(failing.startCount, 1)
+    XCTAssertNil(chat.selectedConversationID, "back on the empty state, not a dead placeholder")
+    XCTAssertEqual(chat.currentState.draft, "Summarize sales")
+    XCTAssertNotNil(chat.connectionError, "the launch failure is shown")
+    XCTAssertTrue(chat.canSend, "Send can retry")
+    XCTAssertFalse(chat.states.keys.contains { $0.hasPrefix("new:") })
+  }
+
   /// Without a default agent the typed first message cannot be sent, and
   /// Send says why rather than being a dead control.
   func testATypedFirstMessageWaitsForADefaultAgent() async {

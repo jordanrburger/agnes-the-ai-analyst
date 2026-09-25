@@ -623,18 +623,25 @@ public final class ChatModel: ObservableObject {
     await send()
   }
 
-  /// The empty state's typed first message goes the suggestion chip's way
-  /// — open the default agent, then send the text as the new
-  /// conversation's first message. The draft moves with it into whatever
-  /// conversation the launch produced, so a failed launch keeps the text
-  /// visible in that conversation's composer instead of stranding it under
-  /// the empty state's key.
+  /// The empty state's typed first message goes the suggestion chip's way —
+  /// open the default agent, then send the text as the new conversation's
+  /// first message. The draft moves only once a child actually connected.
+  /// If the launch fails, the model returns to the empty state with the
+  /// draft still in its composer and `connectionError` shown, so Send can
+  /// retry — a placeholder conversation with no connection could never send
+  /// it.
   private func sendFirstMessageFromEmptyState() async {
     guard firstMessageBlockedReason == nil, let slug = defaultAgentSlug else { return }
     let emptyKey = conversationKey
     let text = currentState.draft
     await openNew(agentSlug: slug)
     guard conversationKey != emptyKey else { return }
+    guard controller != nil else {
+      let failedKey = conversationKey
+      selectedConversationID = nil
+      if failedKey != emptyKey { pruneIfEmpty(failedKey) }
+      return
+    }
     mutate(emptyKey) { $0.draft = "" }
     pruneIfEmpty(emptyKey)
     setDraft(text)
