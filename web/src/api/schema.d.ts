@@ -21961,6 +21961,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/whats-new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Api Whats New
+         * @description The product changelog, parsed and returned as JSON.
+         *
+         *     Reuses `app.whats_new`'s parse (never re-parses the changelog
+         *     differently): `load_versions()` (released versions, newest first) with
+         *     `load_build()`'s pending-fragment pseudo-version prepended when this
+         *     build carries unreleased changes. `since` compares with
+         *     `whats_new.base_version()` and proper (PEP 440) version ordering, and
+         *     always keeps the `__build__` group when one exists — it is always newer
+         *     than any released version. An unparseable `since` is a 422 client
+         *     error; a released version whose own label doesn't parse (very old,
+         *     pre-semver entries) is excluded from a `since`-filtered result rather
+         *     than guessed at.
+         *
+         *     This is the PRODUCT changelog only — unlike the `/whats-new` web page,
+         *     which pins the admin-authored news item on top when that feature is on,
+         *     this endpoint never mixes the two. There is no news-parity claim here.
+         *
+         *     A plain ``def`` on purpose: a cache miss parses a multi-megabyte file,
+         *     so FastAPI runs it in the threadpool instead of on the event loop.
+         */
+        get: operations["api_whats_new_api_whats_new_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/apps": {
         parameters: {
             query?: never;
@@ -33151,6 +33189,40 @@ export interface components {
              * @description The receiver to try — it need not be a saved webhook yet.
              */
             url: string;
+        };
+        /** WhatsNewEntryModel */
+        WhatsNewEntryModel: {
+            /** Breaking */
+            breaking: boolean;
+            /** Detail */
+            detail: string;
+            /** Headline */
+            headline: string;
+        };
+        /** WhatsNewResponse */
+        WhatsNewResponse: {
+            /** Running Version */
+            running_version: string;
+            /** Versions */
+            versions: components["schemas"]["WhatsNewVersionModel"][];
+        };
+        /** WhatsNewSectionModel */
+        WhatsNewSectionModel: {
+            /** Entries */
+            entries: components["schemas"]["WhatsNewEntryModel"][];
+            /** Name */
+            name: string;
+        };
+        /** WhatsNewVersionModel */
+        WhatsNewVersionModel: {
+            /** Date */
+            date: string | null;
+            /** Is Build */
+            is_build: boolean;
+            /** Sections */
+            sections: components["schemas"]["WhatsNewSectionModel"][];
+            /** Version */
+            version: string;
         };
         /** _AppendRowsBody */
         _AppendRowsBody: {
@@ -74831,6 +74903,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClaudeMdResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_whats_new_api_whats_new_get: {
+        parameters: {
+            query?: {
+                /** @description Number of versions to return. Omitted: every version newer than `since` when it is given (so a long upgrade gap is never cut short), otherwise the 5 newest. */
+                limit?: number | null;
+                /** @description Only versions strictly newer than this one (e.g. the version you upgraded from). */
+                since?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsNewResponse"];
                 };
             };
             /** @description Not authenticated */

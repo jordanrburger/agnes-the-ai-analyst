@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
   @ObservedObject var model: AppModel
+  @ObservedObject var chat: ChatModel
 
   var body: some View {
     NavigationSplitView {
@@ -10,12 +11,14 @@ struct ContentView: View {
     } detail: {
       Group {
         switch model.selectedDestination {
+        case .chat:
+          ChatView(model: chat)
         case .marketplace:
           MarketplaceView(model: model)
         case .runs:
           ChatWorkspaceView(model: model)
         case .settings:
-          SettingsView(model: model)
+          SettingsView(model: model, chat: chat)
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -47,6 +50,7 @@ private struct AgnesSidebar: View {
       .padding(.bottom, 18)
 
       VStack(spacing: 4) {
+        destinationButton(.chat)
         destinationButton(.marketplace)
         destinationButton(.runs)
       }

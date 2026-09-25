@@ -6,6 +6,15 @@ import XCTest
 final class AgnesCLIClientTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
 
+  /// The `ChatFakeChild` executable SwiftPM built next to the test bundle —
+  /// `ignore-sigterm` mode also ignores SIGINT (only SIGKILL stops it),
+  /// which is exactly what a pre-launch-cancel escalation test needs.
+  private var fakeChild: URL {
+    Bundle(for: Self.self).bundleURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("ChatFakeChild")
+  }
+
   func testVersionUsesDirectVersionArgument() async throws {
     let runner = StubRunner(outputs: [
       .success(.init(exitCode: 0, standardOutput: "agnes 1.2.3\n", standardError: ""))
@@ -404,6 +413,27 @@ final class AgnesCLIClientTests: XCTestCase {
     }
   }
 
+  func testListChatSessionsLeavesMessageCountAndPinnedNilWhenTheRowOmitsThem() async throws {
+    let body = """
+      [
+        {"id": "s1", "title": "Revenue", "agent_id": "a1", "message_count": 4, "pinned": true},
+        {"id": "s2", "title": "No counters"}
+      ]
+      """
+    let runner = StubRunner(outputs: [
+      .success(.init(exitCode: 0, standardOutput: body, standardError: ""))
+    ])
+    let client = AgnesCLIClient(runner: runner)
+
+    let rows = try await client.listChatSessions(executable: executable, limit: nil)
+
+    XCTAssertEqual(rows.map(\.id), ["s1", "s2"])
+    XCTAssertEqual(rows[0].messageCount, 4)
+    XCTAssertEqual(rows[0].pinned, true)
+    XCTAssertNil(rows[1].messageCount, "an omitted field must stay unknown, never a fake 0")
+    XCTAssertNil(rows[1].pinned, "an omitted field must stay unknown, never a fake false")
+  }
+
   func testCancelForwardsOnlyTheRequestedProcessID() async throws {
     let runner = BlockingRunner()
     let client = AgnesCLIClient(runner: runner)
@@ -428,6 +458,26 @@ final class AgnesCLIClientTests: XCTestCase {
     }
     let cancelCount = runner.capturedCancelCount()
     XCTAssertEqual(cancelCount, 1)
+  }
+
+  /// Chat discovery listings are awaited by `ChatModel`, not addressed by a
+  /// caller-owned request id: cancelling the awaiting task must cancel that
+  /// exact child, or quitting leaves `agnes chat sessions` running.
+  func testCancellingTheAwaitingTaskCancelsTheListingChild() async throws {
+    let runner = BlockingRunner()
+    let client = AgnesCLIClient(runner: runner)
+    let listing = Task { try await client.listChatSessions(executable: self.executable, limit: nil) }
+    await runner.waitUntilStarted()
+
+    listing.cancel()
+
+    let deadline = Date().addingTimeInterval(2)
+    while runner.capturedCancelCount() == 0, Date() < deadline {
+      try await Task.sleep(nanoseconds: 2_000_000)
+    }
+    XCTAssertEqual(runner.capturedCancelCount(), 1, "task cancellation never reached the child")
+    runner.cancelAll()  // unblocks the listing if the assertion above failed
+    await assertThrowsErrorAsync(try await listing.value) { _ in }
   }
 
   func testAgentUsageUsesStableJSONCommandAndDecodesBudget() async throws {
@@ -543,6 +593,67 @@ final class AgnesCLIClientTests: XCTestCase {
     XCTAssertEqual(fast.exitCode, 0)
     XCTAssertEqual(fast.standardOutput, "still-running")
     XCTAssertNotEqual(cancelled.exitCode, 0)
+  }
+
+  /// The pre-launch cancel path (`run(...)`'s own
+  /// `process.interrupt()` right after `Process.run()`, for a request
+  /// already recorded in `pendingCancellationIDs`) must escalate exactly
+  /// like `cancel(requestID:)`/`cancelAll()` do. Before the fix, a bare
+  /// `interrupt()` there left a child that ignores SIGINT running forever —
+  /// nothing else was ever going to send it SIGTERM/SIGKILL.
+  ///
+  /// This asserts `escalationCountForTesting()` rather than only the
+  /// eventual signal/exit code: a freshly-`exec`'d child racing against a
+  /// signal sent immediately after `Process.run()` returns is not a fair
+  /// fight on a lightly-loaded machine — the initial `interrupt()` reliably
+  /// kills even a native, statically-fast child before it (or the dynamic
+  /// linker) has run a single instruction, `escalateIfStillRunning` present
+  /// or not (verified empirically: `/bin/sh`, a compiled C binary, and
+  /// `python3` all die from the bare initial SIGINT 100% of the time in this
+  /// environment, regardless of the fix). An outcome-only assertion would
+  /// therefore pass identically before and after the fix. Counting the
+  /// actual call is what makes this fail before / pass after: before the
+  /// fix, the pre-launch branch never calls `escalateIfStillRunning` at all
+  /// (count stays 0 no matter how the child dies); after the fix, it always
+  /// does (count becomes 1), independent of which signal ultimately reaps
+  /// the child.
+  func testSystemRunnerEscalatesAPreLaunchCancelAgainstAChildIgnoringSIGINT() async throws {
+    let runner = SystemAgnesCLIProcessRunner()
+    let requestID = UUID()
+    runner.cancel(requestID: requestID)
+
+    let fakeChild = self.fakeChild
+    let output = await withTaskGroup(of: AgnesCLIProcessOutput?.self) { group in
+      group.addTask {
+        try? await runner.run(
+          requestID: requestID,
+          executable: fakeChild,
+          arguments: ["ignore-sigterm"],
+          environment: [:]
+        )
+      }
+      group.addTask {
+        // Generous relative to `AgentRunShutdownEnvelope.worstCase` (6s),
+        // but this is a bound against a hang, not a tight fit — a genuine
+        // regression should fail this test promptly rather than wedge the
+        // whole suite.
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        return nil
+      }
+      let first = await group.next() ?? nil
+      group.cancelAll()
+      return first
+    }
+
+    XCTAssertEqual(
+      runner.escalationCountForTesting(), 1,
+      "the pre-launch cancel branch must call escalateIfStillRunning exactly once")
+
+    guard let output else {
+      return XCTFail(
+        "the pre-launch-cancelled child was never reaped within the escalation bound")
+    }
+    XCTAssertNotEqual(output.exitCode, 0)
   }
 }
 

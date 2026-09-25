@@ -21,6 +21,12 @@ enum AgnesTheme {
   static let compactSpacing: CGFloat = 8
   static let spacing: CGFloat = 16
   static let sectionSpacing: CGFloat = 24
+  /// The chat screen's three-column layout facts — named
+  /// once instead of repeated as a bare `270`/`300` in `ChatView.swift` and
+  /// `ChatSidebarView.swift`/`ChatInspectorView.swift`.
+  static let sidebarWidth: CGFloat = 270
+  static let inspectorWidth: CGFloat = 300
+  static let controlRadius: CGFloat = 9
 
   static let headerGradient = LinearGradient(
     colors: [surface, Color(red: 247 / 255, green: 250 / 255, blue: 255 / 255)],

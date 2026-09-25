@@ -1,0 +1,65 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from './api/client'
+import type { Bootstrap } from './bootstrap'
+import { createAppRouter } from './router'
+import { handoff } from './routes/__root'
+
+// The pilot: a screen the bundle has, at a path the server still renders as Jinja.
+const PILOT = '/admin/knowledge-digests'
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    async () =>
+      new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  )
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function mountAt(path: string, routes: Bootstrap['routes']) {
+  const bootstrap: Bootstrap = {
+    user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
+    csrf_token: 'tok',
+    instance: { name: 'Agnes' },
+    route: path,
+    routes,
+  }
+  const router = createAppRouter(
+    bootstrap,
+    createApiClient('tok', 'http://localhost'),
+    createMemoryHistory({ initialEntries: [path] }),
+  )
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('the server’s route list decides what the bundle renders', () => {
+  it('hands a spa: false path to the server even though the bundle has the screen', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mountAt(PILOT, [{ path: PILOT, spa: false }])
+
+    await waitFor(() => expect(go).toHaveBeenCalledWith(PILOT))
+    expect(screen.queryByRole('heading', { name: 'Knowledge digests' })).toBeNull()
+  })
+
+  it('renders the screen once the server lists the path as a SPA route', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mountAt(PILOT, [{ path: PILOT, spa: true }])
+
+    expect(await screen.findByRole('heading', { name: 'Knowledge digests' })).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
+  })
+})

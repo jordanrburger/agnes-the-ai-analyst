@@ -1,0 +1,2 @@
+### Added
+- Artifacts: an Admin can choose the model the security check for per-reader live data uses in `/admin/server-config` → *Artifacts security check* (`artifacts.code_review.model`). The next check uses it without a restart, and an empty value falls back to the model in the AI settings. It is the only Artifacts setting editable there: turning Artifacts on, the reader host and the storage stay set by the deployment, and a save that tries to change them is refused.

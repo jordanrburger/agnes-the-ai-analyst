@@ -27,6 +27,8 @@ public protocol AgnesCLIProviding: Sendable {
   ) async throws -> AgentRunResult
   func cancel(requestID: UUID)
   func cancelAll()
+  func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow]
+  func listAgents(executable: URL) async throws -> [AgentRow]
 }
 
 public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
@@ -184,16 +186,48 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     runner.cancelAll()
   }
 
+  public func listChatSessions(executable: URL, limit: Int? = nil) async throws -> [ConversationRow]
+  {
+    var arguments = ["chat", "sessions"]
+    if let limit {
+      // A non-positive limit is a caller bug, not a
+      // value to silently rewrite into something else the caller never
+      // asked for.
+      precondition(limit > 0, "listChatSessions(limit:) must be positive, got \(limit)")
+      arguments.append(contentsOf: ["--limit", String(limit)])
+    }
+    arguments.append("--json")
+    let output = try await run(executable: executable, arguments: arguments)
+    return try AgnesCLIOutputParser.parseChatSessions(output.standardOutput)
+  }
+
+  public func listAgents(executable: URL) async throws -> [AgentRow] {
+    let output = try await run(executable: executable, arguments: ["agent", "list", "--json"])
+    return try AgnesCLIOutputParser.parseAgents(output.standardOutput)
+  }
+
+  /// Cancelling the awaiting task cancels this exact child. The one-shot
+  /// read commands have no caller-owned request id to `cancel(requestID:)`
+  /// with, so task cancellation is their only handle — without it, quitting
+  /// while a Chat discovery listing hangs left that child running. The
+  /// runner keeps a cancel that lands before `Process.run()` and escalates
+  /// SIGINT to SIGTERM to SIGKILL on a bounded timer either way.
   private func run(executable: URL, arguments: [String]) async throws -> AgnesCLIProcessOutput {
-    let output = try await runner.run(
-      requestID: UUID(),
-      executable: executable,
-      arguments: arguments,
-      environment: [
-        "NO_COLOR": "1",
-        "AGNES_NO_UPDATE_CHECK": "1",
-      ]
-    )
+    let requestID = UUID()
+    let runner = self.runner
+    let output = try await withTaskCancellationHandler {
+      try await runner.run(
+        requestID: requestID,
+        executable: executable,
+        arguments: arguments,
+        environment: [
+          "NO_COLOR": "1",
+          "AGNES_NO_UPDATE_CHECK": "1",
+        ]
+      )
+    } onCancel: {
+      runner.cancel(requestID: requestID)
+    }
     if output.standardOutputTruncated {
       throw AgnesCLIError.outputLimitExceeded(
         stream: "standard output",
@@ -328,7 +362,7 @@ enum AgnesCLIOutputParser {
       deltas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       ? (finalContent ?? deltas)
       : deltas
-    let answer = stripCompleteNextActionsTrailer(from: rawAnswer)
+    let answer = NextActionsTrailer.parse(rawAnswer).text
 
     let outcome: AgentRunOutcome
     let errorMessage: String?
@@ -413,6 +447,48 @@ enum AgnesCLIOutputParser {
     return collapsed.count > 220 ? String(collapsed.prefix(217)) + "…" : collapsed
   }
 
+  /// `agnes chat sessions --json` prints the server rows verbatim as an array.
+  static func parseChatSessions(_ text: String) throws -> [ConversationRow] {
+    let value: JSONValue
+    do {
+      value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    } catch {
+      throw AgnesCLIError.invalidJSON(error.localizedDescription)
+    }
+    guard let rows = value.arrayValue else {
+      throw AgnesCLIError.invalidJSON("expected an array of conversation rows")
+    }
+    return rows.compactMap { row in
+      guard let id = row["id"]?.stringValue else { return nil }
+      return ConversationRow(
+        id: id,
+        title: row["title"]?.stringValue,
+        agentID: row["agent_id"]?.stringValue,
+        surface: row["surface"]?.stringValue,
+        lastMessageAt: row["last_message_at"]?.stringValue,
+        messageCount: row["message_count"]?.intValue,
+        pinned: row["pinned"]?.boolValue
+      )
+    }
+  }
+
+  /// `agnes agent list --json` prints the `data` array of `GET /api/v1/agents`.
+  static func parseAgents(_ text: String) throws -> [AgentRow] {
+    let value: JSONValue
+    do {
+      value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    } catch {
+      throw AgnesCLIError.invalidJSON(error.localizedDescription)
+    }
+    guard let rows = value.arrayValue else {
+      throw AgnesCLIError.invalidJSON("expected an array of agents")
+    }
+    return rows.compactMap { row in
+      guard let id = row["id"]?.stringValue, let slug = row["slug"]?.stringValue else { return nil }
+      return AgentRow(id: id, slug: slug, name: row["name"]?.stringValue ?? slug)
+    }
+  }
+
   private static func prettyJSON(_ value: Any) -> String {
     guard JSONSerialization.isValidJSONObject(value),
       let data = try? JSONSerialization.data(
@@ -423,41 +499,5 @@ enum AgnesCLIOutputParser {
       return String(describing: value)
     }
     return String(decoding: data, as: UTF8.self)
-  }
-
-  /// Removes only a complete *trailing* next_actions fenced block. An
-  /// unfinished fence remains visible rather than silently hiding content.
-  private static func stripCompleteNextActionsTrailer(from text: String) -> String {
-    let opener = "```next_actions"
-    var searchStart = text.startIndex
-
-    while let opening = text.range(
-      of: opener, options: .caseInsensitive, range: searchStart..<text.endIndex)
-    {
-      var headerEnd = opening.upperBound
-      while headerEnd < text.endIndex,
-        text[headerEnd] == " " || text[headerEnd] == "\t" || text[headerEnd] == "\r"
-      {
-        headerEnd = text.index(after: headerEnd)
-      }
-      guard headerEnd < text.endIndex, text[headerEnd] == "\n" else {
-        searchStart = opening.upperBound
-        continue
-      }
-
-      let bodyStart = text.index(after: headerEnd)
-      guard let closing = text.range(of: "```", range: bodyStart..<text.endIndex) else {
-        searchStart = opening.upperBound
-        continue
-      }
-      let suffix = text[closing.upperBound...]
-      guard suffix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        searchStart = opening.upperBound
-        continue
-      }
-      return String(text[..<opening.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    return text
   }
 }
