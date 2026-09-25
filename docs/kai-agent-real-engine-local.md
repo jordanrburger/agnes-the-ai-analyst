@@ -110,10 +110,11 @@ KAI_BROKER_MCP_ENABLED=true \
 ```
 
 `AGNES_CHAT_ENABLED` is required explicitly: `chat.enabled` defaults to
-`false` (`config/instance.yaml.example` has no `chat:` block at all), so
-without it the provider is selected but `ChatManager` never starts and `/chat`
-stays unavailable — the env override is what turns it on regardless of
-whatever `instance.yaml` says.
+`false`, and the shipped `config/instance.yaml.example` sets it that way too
+(`chat: enabled: false`). Without the env override the provider is selected
+but `ChatManager` never starts and `/chat` stays unavailable — the env wins
+over whatever `instance.yaml` says, so it works whether or not you've edited
+the example's `chat:` block.
 
 Not needed on this route: `KAI_TENANT_ID` (its default is fine), a
 `SERVER_URL` override for `/api/kai/mcp`, the apps-runner sidecar (only the
